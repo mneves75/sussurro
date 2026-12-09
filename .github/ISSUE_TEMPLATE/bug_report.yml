@@ -1,0 +1,29 @@
+name: Bug Report
+description: Report a bug in Sussurro
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly (recording, pasting, Liquid Glass UI, audio routing, or transcription).
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Trigger dictation with ...
+        2. Target app (e.g., Xcode, Ghostty, Chrome): ...
+        3. Observed behavior: ...
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "macOS 27.3 · Apple M5 Pro · Sussurro v1.0.0"
+    validations:
+      required: true

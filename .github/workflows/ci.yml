@@ -1,0 +1,25 @@
+name: Swift CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Checkout sibling cohere-metal dependency
+        uses: actions/checkout@v4
+        with:
+          repository: BradleyFarquharson/cohere-metal
+          path: cohere-metal
+
+      - name: Verify Swift package layout
+        run: |
+          swift --version
+          swift package dump-package > /dev/null

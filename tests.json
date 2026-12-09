@@ -1,0 +1,31 @@
+{
+  "project": "Sussurro",
+  "version": "1.0.0",
+  "build": 2,
+  "status": "verified",
+  "suites": [
+    { "name": "ReplacementDictionaryTests", "tests": 2, "passed": 2, "gate": "cccc cog=7 + regex" },
+    { "name": "SubtitleFormatterTests", "tests": 2, "passed": 2, "gate": "cccc cog=11" },
+    { "name": "PTTStateMachineTests", "tests": 3, "passed": 3, "gate": "cccc cog=8" },
+    { "name": "ClipboardSnapshotTests", "tests": 1, "passed": 1, "gate": "cccc cog=9" },
+    { "name": "FoundationModelsChunkingTests", "tests": 1, "passed": 1, "gate": "cccc cog=7" },
+    { "name": "CohereMetalIntegrationTests", "tests": 1, "passed": 1, "gate": "cccc cog=14/12/6 + live pt-BR Metal E2E" }
+  ],
+  "totals": {
+    "suites": 6,
+    "tests": 10,
+    "passed": 10,
+    "failed": 0,
+    "durationSeconds": 3.186
+  },
+  "gates": {
+    "swiftpm_linkage": "passed",
+    "swift_test": "passed (10/10)",
+    "cccc_complexity": "passed (16 functions > 5 + 1 regex)",
+    "codesign_strict": "passed (Developer ID Application: Marcus Neves (Q96FUTC5G8), runtime=0x10000)",
+    "spctl_assess": "accepted (source=Developer ID)",
+    "appintents_metadata": "extracted (Metadata.appintents)",
+    "runtime_url_ipc": "passed (PID 88148, History 860x560, Settings 610x558, HUD 335x80 layer=3)",
+    "visual_screencapture": "blocked (display asleep / terminal Screen Recording TCC unset; window geometry verified via CGWindowListCopyWindowInfo)"
+  }
+}
