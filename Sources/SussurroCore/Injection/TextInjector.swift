@@ -47,7 +47,9 @@ public enum TextInjector {
             return .copiedNoAccessibility
         }
 
-        let snapshot = ClipboardManager.captureSnapshot()
+        guard let snapshot = ClipboardManager.captureSnapshotIfWithinBudget() else {
+            return .failed("Clipboard > 25 MB preserved; saved in History")
+        }
         let writtenChangeCount = ClipboardManager.writeText(text, transient: true)
 
         guard postCommandV() else {

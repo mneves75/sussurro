@@ -23,21 +23,28 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: BradleyFarquharson/cohere-metal
-          ref: ead347d
+          ref: ead347dba237d2b63b3f515e109785ab054b5522
           path: cohere-metal
+
+      - name: Install everystate TLA+ checker
+        run: brew install mattzcarey/tap/everystate
 
       - name: Cache SwiftPM build artifacts
         uses: actions/cache@v4
         with:
           path: |
             sussurro/.build
-          key: spm-${{ runner.os }}-${{ hashFiles('sussurro/Package.swift') }}-ead347d
+          key: spm-${{ runner.os }}-${{ hashFiles('sussurro/Package.swift') }}-ead347dba237d2b63b3f515e109785ab054b5522
           restore-keys: |
             spm-${{ runner.os }}-
 
-      - name: Build and run deterministic Swift tests
+      - name: Model-check TLA+ specs and run Swift tests
         working-directory: sussurro
+        env:
+          SUSSURRO_REQUIRE_EVERYSTATE: "1"
         run: |
           swift --version
+          everystate -workers auto Specs/DictationLifecycle.tla
+          everystate -workers auto Specs/PTTStateMachine.tla
           swift build
           swift test --skip CohereMetalIntegrationTests

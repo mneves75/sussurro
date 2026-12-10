@@ -168,7 +168,7 @@ struct TranscriptDetailView: View {
             }
             .padding(20)
         }
-        .task(id: entry.id) {
+        .task(id: "\(entry.id.uuidString)-\(coordinator.lastClipCommittedEntryID == entry.id)") {
             copiedFeedback = false
             await loadClip()
         }

@@ -7,6 +7,7 @@ public actor HistoryStore {
     public nonisolated let clipsDirectory: URL
     private let historyFileURL: URL
     private let canonicalClipsPath: String
+    private var knownEntryIDs: Set<UUID> = []
 
     public init(baseDirectory: URL? = nil) {
         let root: URL
@@ -33,12 +34,15 @@ public actor HistoryStore {
         guard let data = try? Data(contentsOf: historyFileURL) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([HistoryEntry].self, from: data)) ?? []
+        let entries = (try? decoder.decode([HistoryEntry].self, from: data)) ?? []
+        knownEntryIDs = Set(entries.map(\.id))
+        return entries
     }
 
     public func saveEntries(_ entries: [HistoryEntry], maxEntries: Int) {
         let limit = max(1, maxEntries)
         let kept = Array(entries.prefix(limit))
+        knownEntryIDs = Set(kept.map(\.id))
         let dropped = entries.dropFirst(limit)
         for item in dropped {
             removeAudioIfPresent(for: item)
@@ -70,9 +74,28 @@ public actor HistoryStore {
     }
 
     public func clearAllAudio() {
+        knownEntryIDs.removeAll()
         guard let files = try? FileManager.default.contentsOfDirectory(at: clipsDirectory, includingPropertiesForKeys: nil) else { return }
         for url in files {
             try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// Atomically publishes an encoded clip only if its owning `HistoryEntry` is still present in history.
+    @discardableResult
+    public func commitClip(from tempURL: URL, entryID: UUID, fileName: String) -> Bool {
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        guard knownEntryIDs.contains(entryID),
+              let destURL = containedClipURL(for: fileName) else {
+            return false
+        }
+        try? FileManager.default.removeItem(at: destURL)
+        do {
+            try FileManager.default.moveItem(at: tempURL, to: destURL)
+            _ = chmod(destURL.path, 0o600)
+            return true
+        } catch {
+            return false
         }
     }
 

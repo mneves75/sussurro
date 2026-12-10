@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import SussurroCore
@@ -132,5 +133,18 @@ struct SecurityHardeningTests {
         let attrs = try FileManager.default.attributesOfItem(atPath: m4aURL.path)
         let posix = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
         #expect(posix == 0o600)
+    }
+
+    @Test @MainActor func clipboardBudgetReturnsNilWithoutMutatingWhenPayloadExceedsCap() {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+
+        let item = NSPasteboardItem()
+        item.setString(String(repeating: "A", count: 2048), forType: .string)
+        pb.clearContents()
+        pb.writeObjects([item])
+
+        #expect(ClipboardManager.captureSnapshotIfWithinBudget(from: pb, maxBytes: 512) == nil)
+        #expect(ClipboardManager.captureSnapshotIfWithinBudget(from: pb, maxBytes: 4096) != nil)
     }
 }

@@ -59,6 +59,7 @@ public final class DictationCoordinator {
     public var carbonHotKeyActive: Bool = false
     public var isTestingMic: Bool = false
     public var selectedHistoryID: UUID?
+    public var lastClipCommittedEntryID: UUID?
 
     public var onRequestOpenRoute: ((AppNavigationRoute) -> Void)?
 
@@ -427,7 +428,7 @@ public final class DictationCoordinator {
     public func handleIncomingURL(_ url: URL) {
         guard let command = SussurroURLParser.parse(url) else { return }
 
-        if command == .toggle || command == .start || command == .stop || command == .cancel || command == .pasteLast {
+        if command == .toggle || command == .start || command == .pasteLast {
             let now = ContinuousClock.now
             if let last = lastURLCommandTime, now - last < .milliseconds(150) {
                 return
@@ -585,12 +586,20 @@ public final class DictationCoordinator {
             let maxEntries = settings.maxHistoryEntries
             await historyStore.saveEntries(snapshot, maxEntries: maxEntries)
 
-            // Write compact M4A clip off the paste critical path once history.json is safely flushed.
+            // Write compact M4A clip to a temp file and commit atomically via HistoryStore only if entry still exists.
             if let saveAudioSamples, let clipDest {
+                let tempClipURL = historyStore.clipsDirectory.appendingPathComponent(".tmp-\(entryID.uuidString).m4a")
+                let fileName = clipDest.fileName
                 Task { [weak self] in
-                    try? await AudioCaptureEngine.writeCompressedClipAsync(samples: saveAudioSamples, to: clipDest.url)
-                    if let self {
-                        self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+                    guard let self else { return }
+                    do {
+                        try await AudioCaptureEngine.writeCompressedClipAsync(samples: saveAudioSamples, to: tempClipURL)
+                        if await self.historyStore.commitClip(from: tempClipURL, entryID: entryID, fileName: fileName) {
+                            self.lastClipCommittedEntryID = entryID
+                            self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+                        }
+                    } catch {
+                        try? FileManager.default.removeItem(at: tempClipURL)
                     }
                 }
             }

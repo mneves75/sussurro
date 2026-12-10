@@ -117,6 +117,27 @@ struct StateMachinePropertyTests {
         }
     }
 
+    private static func resolveEverystateBinary() -> String? {
+        let candidates = [
+            "/opt/homebrew/bin/everystate",
+            "/usr/local/bin/everystate",
+        ]
+        if let hit = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+            return hit
+        }
+        let which = Process()
+        which.executableURL = URL(fileURLWithPath: "/usr/bin/which")
+        which.arguments = ["everystate"]
+        let pipe = Pipe()
+        which.standardOutput = pipe
+        try? which.run()
+        which.waitUntilExit()
+        guard which.terminationStatus == 0 else { return nil }
+        let path = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return path.isEmpty ? nil : path
+    }
+
     @Test func exportedLifecycleTraceConformsToTLASpec() throws {
         var machine = DictationLifecycleMachine()
         var trace: [DictationLifecycleMachine.TraceStep] = [
@@ -157,8 +178,11 @@ struct StateMachinePropertyTests {
         }
         try lines.joined(separator: "\n").write(to: tmpTrace, atomically: true, encoding: .utf8)
 
-        let everystatePath = "/opt/homebrew/bin/everystate"
-        guard FileManager.default.isExecutableFile(atPath: everystatePath) else { return }
+        guard let everystatePath = Self.resolveEverystateBinary() else {
+            let required = ProcessInfo.processInfo.environment["SUSSURRO_REQUIRE_EVERYSTATE"] == "1"
+            #expect(!required, "everystate binary required in CI but missing")
+            return
+        }
 
         let specPath = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -249,8 +273,11 @@ struct StateMachinePropertyTests {
         let lines = try trace.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
         try lines.joined(separator: "\n").write(to: tmpTrace, atomically: true, encoding: .utf8)
 
-        let everystatePath = "/opt/homebrew/bin/everystate"
-        guard FileManager.default.isExecutableFile(atPath: everystatePath) else { return }
+        guard let everystatePath = Self.resolveEverystateBinary() else {
+            let required = ProcessInfo.processInfo.environment["SUSSURRO_REQUIRE_EVERYSTATE"] == "1"
+            #expect(!required, "everystate binary required in CI but missing")
+            return
+        }
 
         let specPath = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

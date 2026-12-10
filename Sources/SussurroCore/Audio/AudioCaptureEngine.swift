@@ -52,6 +52,7 @@ public final class AudioCaptureEngine: Sendable {
     }
 
     private let state = Mutex(CaptureState())
+    private let configQueue = DispatchQueue(label: "dev.mneves.Sussurro.audioConfig", qos: .userInitiated)
     private let targetFormat: AVAudioFormat
 
     public init() {
@@ -117,7 +118,10 @@ public final class AudioCaptureEngine: Sendable {
                     object: newEngine,
                     queue: nil
                 ) { [weak self] _ in
-                    self?.handleConfigurationChange()
+                    guard let self else { return }
+                    self.configQueue.async { [weak self] in
+                        self?.handleConfigurationChange()
+                    }
                 }
 
                 try newEngine.start()
