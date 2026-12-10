@@ -13,10 +13,8 @@ public enum DictationPhase: Equatable, Sendable {
     case error(String)
 
     public var isHUDVisible: Bool {
-        switch self {
-        case .idle: false
-        default: true
-        }
+        if case .idle = self { return false }
+        return true
     }
 
     public var isRecording: Bool {
@@ -47,10 +45,11 @@ public final class DictationCoordinator {
     public var foundationModelsAvailability: FoundationModelsAvailability
     public var inputDevices: [AudioInputDevice] = []
     public var history: [HistoryEntry] = []
+    public var totalClipsBytes: Int64 = 0
     public var settings: AppSettings {
         didSet {
-            settings.save()
             handleSettingsChanged(from: oldValue, to: settings)
+            scheduleSettingsSave()
         }
     }
 
@@ -69,12 +68,15 @@ public final class DictationCoordinator {
     private let hotKeyManager = CarbonHotKeyManager()
     private let pttMonitor = ModifierPTTMonitor()
 
+    private var lifecycle = DictationLifecycleMachine()
     private var keepWarmTask: Task<Void, Never>?
     private var livePreviewTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
     private var idleUnloadTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
-    private var pipelineGeneration: UInt64 = 0
+    private var settingsSaveTask: Task<Void, Never>?
+    private var cachedCues: [String: NSSound] = [:]
+    private var lastURLCommandTime: ContinuousClock.Instant?
     private var hasBootstrapped = false
 
     public init(
@@ -89,8 +91,6 @@ public final class DictationCoordinator {
         self.settings = settings
         self.modelFolderStatus = CohereMetalActor.inspectModelFolder()
         self.foundationModelsAvailability = FoundationModelsPolisher.availability()
-        self.history = historyStore.loadEntries()
-        self.selectedHistoryID = history.first?.id
     }
 
     public func bootstrap() {
@@ -101,8 +101,19 @@ public final class DictationCoordinator {
         refreshPermissions()
         configureTriggers()
 
-        Task {
-            await warmUpEngine()
+        Task { [weak self] in
+            guard let self else { return }
+            let loaded = await self.historyStore.loadEntries()
+            let bytes = await self.historyStore.totalClipsBytes()
+            self.history = loaded
+            self.totalClipsBytes = bytes
+            if self.selectedHistoryID == nil {
+                self.selectedHistoryID = loaded.first?.id
+            }
+        }
+
+        Task { [weak self] in
+            await self?.warmUpEngine()
         }
     }
 
@@ -116,19 +127,16 @@ public final class DictationCoordinator {
         do {
             try await engine.warmUp(quantization: settings.quantization, encoder: settings.encoderPreference)
             engineStatus = await engine.status()
+            _ = lifecycle.send(.completeEngineReload)
         } catch {
             engineStatus = await engine.status()
         }
     }
 
     public func reloadEngine() {
-        reloadTask?.cancel()
-        reloadTask = Task { [weak self] in
-            guard let self else { return }
-            await self.engine.unload()
-            guard !Task.isCancelled else { return }
-            await self.warmUpEngine()
-        }
+        let effects = lifecycle.send(.requestEngineReload)
+        guard effects.contains(.reloadEngine) else { return }
+        performEngineReload()
     }
 
     public func refreshDevices() {
@@ -150,9 +158,9 @@ public final class DictationCoordinator {
 
     public func requestAccessibilityAccess() {
         TextInjector.requestAccessibilityPrompt()
-        Task {
+        Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            refreshPermissions()
+            self?.refreshPermissions()
         }
     }
 
@@ -187,18 +195,19 @@ public final class DictationCoordinator {
         if isTestingMic {
             stopMicTest()
         }
-        guard !phase.isBusy else { return }
+        guard !phase.isBusy, !lifecycle.state.phase.isBusy else { return }
         hudDismissTask?.cancel()
         idleUnloadTask?.cancel()
 
         let auth = AVCaptureDevice.authorizationStatus(for: .audio)
         if auth == .notDetermined {
-            Task {
-                let granted = await requestMicrophoneAccess()
+            Task { [weak self] in
+                guard let self else { return }
+                let granted = await self.requestMicrophoneAccess()
                 if granted {
-                    startRecording(handsFree: handsFree)
+                    self.startRecording(handsFree: handsFree)
                 } else {
-                    showTransientError("Microphone permission is required.")
+                    self.showTransientError("Microphone permission is required.")
                 }
             }
             return
@@ -208,6 +217,13 @@ public final class DictationCoordinator {
             return
         }
 
+        let effects = lifecycle.send(.startRecording)
+        guard effects.contains(.startCapture) else { return }
+        if effects.contains(.cancelReloadTask) {
+            reloadTask?.cancel()
+            reloadTask = nil
+        }
+
         do {
             try captureEngine.start(pinnedDeviceUID: settings.pinnedInputDeviceUID) { [weak self] levels in
                 Task { @MainActor [weak self] in
@@ -215,13 +231,13 @@ public final class DictationCoordinator {
                 }
             }
             playCue(named: "Tink")
-            pipelineGeneration &+= 1
             phase = .recording(handsFree: handsFree, startedAt: Date(), livePreview: nil)
             startKeepWarmLoop()
             if settings.livePreviewEnabled {
                 startLivePreviewLoop(handsFree: handsFree)
             }
         } catch {
+            _ = lifecycle.send(.cancelRecording)
             showTransientError(error.localizedDescription)
         }
     }
@@ -235,18 +251,23 @@ public final class DictationCoordinator {
         pttMonitor.resetState()
 
         guard captured.durationSeconds >= 0.25, captured.peakLevel >= 0.0025 else {
+            let effects = lifecycle.send(.stopRecordingSilent)
             phase = .idle
-            scheduleIdleUnloadIfConfigured()
+            applyPostIdleEffects(effects)
             return
         }
 
-        let gen = pipelineGeneration
-        Task {
-            await finalizeTranscription(
+        let effects = lifecycle.send(.stopRecordingSpeech)
+        guard effects.contains(.runTranscription(generation: lifecycle.state.generation)) else { return }
+        let gen = lifecycle.state.generation
+        phase = .transcribing(sourceName: "Microphone")
+
+        Task { [weak self] in
+            await self?.finalizeTranscription(
                 samples: captured.samples,
                 sourceName: "Microphone",
                 shouldPaste: true,
-                saveAudioSamples: settings.saveAudioInHistory ? captured.samples : nil,
+                saveAudioSamples: self?.settings.saveAudioInHistory == true ? captured.samples : nil,
                 generation: gen
             )
         }
@@ -258,15 +279,16 @@ public final class DictationCoordinator {
         captureEngine.cancel()
         audioLevels = Array(repeating: 0.05, count: 12)
         pttMonitor.resetState()
-        pipelineGeneration &+= 1
+        let effects = lifecycle.send(.cancelRecording)
         phase = .idle
-        scheduleIdleUnloadIfConfigured()
+        applyPostIdleEffects(effects)
     }
 
     public func startMicTest() {
         guard !phase.isBusy, !isTestingMic else { return }
-        let auth = AVCaptureDevice.authorizationStatus(for: .audio)
-        guard auth == .authorized else { return }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        let effects = lifecycle.send(.startMicTest)
+        guard effects.contains(.startCapture) else { return }
         do {
             try captureEngine.start(pinnedDeviceUID: settings.pinnedInputDeviceUID) { [weak self] levels in
                 Task { @MainActor [weak self] in
@@ -275,12 +297,14 @@ public final class DictationCoordinator {
             }
             isTestingMic = true
         } catch {
+            _ = lifecycle.send(.stopMicTest)
             isTestingMic = false
         }
     }
 
     public func stopMicTest() {
         guard isTestingMic else { return }
+        _ = lifecycle.send(.stopMicTest)
         captureEngine.cancel()
         audioLevels = Array(repeating: 0.05, count: 12)
         isTestingMic = false
@@ -317,28 +341,39 @@ public final class DictationCoordinator {
     }
 
     public func transcribeFile(url: URL) {
-        guard !phase.isBusy else { return }
+        if isTestingMic { stopMicTest() }
+        let effects = lifecycle.send(.startFileTranscribe)
+        guard effects.contains(.runTranscription(generation: lifecycle.state.generation)) else { return }
+        if effects.contains(.cancelReloadTask) {
+            reloadTask?.cancel()
+            reloadTask = nil
+        }
+
         hudDismissTask?.cancel()
         idleUnloadTask?.cancel()
-        pipelineGeneration &+= 1
-        let gen = pipelineGeneration
+        let gen = lifecycle.state.generation
+        let sourceName = url.lastPathComponent
+        phase = .transcribing(sourceName: sourceName)
 
-        Task {
-            let sourceName = url.lastPathComponent
-            phase = .transcribing(sourceName: sourceName)
+        Task { [weak self] in
+            guard let self else { return }
             do {
                 let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url)
-                await finalizeTranscription(
+                await self.finalizeTranscription(
                     samples: samples,
                     sourceName: sourceName,
                     shouldPaste: false,
-                    saveAudioSamples: settings.saveAudioInHistory ? samples : nil,
+                    saveAudioSamples: self.settings.saveAudioInHistory ? samples : nil,
                     generation: gen
                 )
-                onRequestOpenRoute?(.history)
+                if gen == self.lifecycle.state.generation {
+                    self.onRequestOpenRoute?(.history)
+                }
             } catch {
-                guard gen == pipelineGeneration else { return }
-                showTransientError(error.localizedDescription)
+                guard gen == self.lifecycle.state.generation else { return }
+                let errEffects = self.lifecycle.send(.finishTranscribeError(generation: gen))
+                self.showTransientError(error.localizedDescription)
+                self.applyPostIdleEffects(errEffects)
             }
         }
     }
@@ -356,62 +391,71 @@ public final class DictationCoordinator {
         return ReplacementDictionary.apply(result.text, rules: settings.replacementRules)
     }
 
-    public func clipURL(for entry: HistoryEntry) -> URL? {
-        historyStore.clipURL(for: entry.audioFileName)
+    public func clipURL(for entry: HistoryEntry) async -> URL? {
+        await historyStore.clipURL(for: entry.audioFileName)
     }
 
     public func deleteHistoryEntry(_ id: UUID) {
-        if let idx = history.firstIndex(where: { $0.id == id }) {
-            let removed = history.remove(at: idx)
-            historyStore.removeAudioIfPresent(for: removed)
-            let snapshot = history
-            let maxEntries = settings.maxHistoryEntries
-            Task {
-                await historyStore.saveEntriesAsync(snapshot, maxEntries: maxEntries)
-            }
-            if selectedHistoryID == id {
-                selectedHistoryID = history.first?.id
-            }
+        guard let idx = history.firstIndex(where: { $0.id == id }) else { return }
+        let removed = history.remove(at: idx)
+        let snapshot = history
+        let maxEntries = settings.maxHistoryEntries
+        if selectedHistoryID == id {
+            selectedHistoryID = history.first?.id
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.historyStore.removeAudioIfPresent(for: removed)
+            await self.historyStore.saveEntries(snapshot, maxEntries: maxEntries)
+            self.totalClipsBytes = await self.historyStore.totalClipsBytes()
         }
     }
 
     public func clearHistory() {
         history.removeAll()
         selectedHistoryID = nil
+        totalClipsBytes = 0
         let maxEntries = settings.maxHistoryEntries
-        Task {
-            historyStore.clearAllAudio()
-            await historyStore.saveEntriesAsync([], maxEntries: maxEntries)
+        Task { [weak self] in
+            guard let self else { return }
+            await self.historyStore.clearAllAudio()
+            await self.historyStore.saveEntries([], maxEntries: maxEntries)
         }
     }
 
     /// Validates and routes incoming `sussurro://` URLs as untrusted IPC input.
     public func handleIncomingURL(_ url: URL) {
-        guard url.scheme?.lowercased() == "sussurro" else { return }
-        guard let host = url.host?.lowercased(), !host.isEmpty else { return }
-        guard url.path.isEmpty || url.path == "/", url.query == nil else { return }
+        guard let command = SussurroURLParser.parse(url) else { return }
 
-        switch host {
-        case "toggle":
+        if command == .toggle || command == .start || command == .stop || command == .cancel || command == .pasteLast {
+            let now = ContinuousClock.now
+            if let last = lastURLCommandTime, now - last < .milliseconds(150) {
+                return
+            }
+            lastURLCommandTime = now
+        }
+
+        switch command {
+        case .toggle:
             guard settings.urlAutomationEnabled else { return }
             toggleRecording()
-        case "start":
+        case .start:
             guard settings.urlAutomationEnabled else { return }
             startRecording(handsFree: true)
-        case "stop":
+        case .stop:
             guard settings.urlAutomationEnabled else { return }
             stopRecording()
-        case "cancel":
+        case .cancel:
             guard settings.urlAutomationEnabled else { return }
             cancelRecording()
-        case "paste-last":
+        case .pasteLast:
             guard settings.urlAutomationEnabled, settings.allowURLPasteLast else { return }
             pasteLast()
-        case "history":
+        case .history:
             onRequestOpenRoute?(.history)
-        case "settings":
+        case .settings:
             onRequestOpenRoute?(.settings)
-        case "hud-demo":
+        case .hudDemo:
             let allowDemo: Bool = {
                 #if DEBUG
                 return true
@@ -421,16 +465,13 @@ public final class DictationCoordinator {
             }()
             guard allowDemo else { return }
             showVisualDemoHUD()
-        default:
-            break
         }
     }
 
     public func showVisualDemoHUD() {
         guard !phase.isBusy else { return }
         hudDismissTask?.cancel()
-        let demoLevels: [Float] = [0.22, 0.48, 0.72, 0.90, 0.65, 0.84, 0.56, 0.78, 0.94, 0.61, 0.39, 0.25]
-        audioLevels = demoLevels
+        audioLevels = [0.22, 0.48, 0.72, 0.90, 0.65, 0.84, 0.56, 0.78, 0.94, 0.61, 0.39, 0.25]
         phase = .recording(
             handsFree: true,
             startedAt: Date().addingTimeInterval(-6.4),
@@ -443,8 +484,15 @@ public final class DictationCoordinator {
     public func dismissHUD() {
         hudDismissTask?.cancel()
         if !phase.isRecording {
+            _ = lifecycle.send(.dismissHUD)
             phase = .idle
         }
+    }
+
+    public func flushPendingSettingsSave() {
+        settingsSaveTask?.cancel()
+        settingsSaveTask = nil
+        settings.save()
     }
 
     // MARK: - Private pipeline
@@ -455,14 +503,12 @@ public final class DictationCoordinator {
             break
         case .startPTT:
             startRecording(handsFree: false)
-        case .stopPTT:
+        case .stopPTT, .stopHandsFree:
             stopRecording()
         case .cancelPTT:
             cancelRecording()
         case .startHandsFree:
             startRecording(handsFree: true)
-        case .stopHandsFree:
-            stopRecording()
         }
     }
 
@@ -491,27 +537,25 @@ public final class DictationCoordinator {
                 encoder: encoder
             )
             engineStatus = await engine.status()
-            guard generation == pipelineGeneration else { return }
+            guard generation == lifecycle.state.generation else { return }
 
             let replaced = ReplacementDictionary.apply(result.text, rules: rules)
             let finalText: String
-            if polishMode != .off && FoundationModelsPolisher.availability().isAvailable {
+            let didPolish = polishMode != .off && FoundationModelsPolisher.availability().isAvailable
+            if didPolish {
+                _ = lifecycle.send(.finishTranscribeToPolish(generation: generation))
                 phase = .polishing
                 let polished = await FoundationModelsPolisher.polish(replaced, mode: polishMode, language: language)
-                guard generation == pipelineGeneration else { return }
+                guard generation == lifecycle.state.generation else { return }
                 finalText = ReplacementDictionary.apply(polished, rules: rules)
             } else {
                 finalText = replaced
             }
 
             let entryID = UUID()
-            var savedFileName: String?
-            if let saveAudioSamples, !saveAudioSamples.isEmpty {
-                let dest = historyStore.newClipDestination(id: entryID, ext: "wav")
-                if (try? await AudioCaptureEngine.writeWAVAsync(samples: saveAudioSamples, to: dest.url)) != nil {
-                    savedFileName = dest.fileName
-                }
-            }
+            let clipDest = (saveAudioSamples != nil && !(saveAudioSamples?.isEmpty ?? true))
+                ? historyStore.newClipDestination(id: entryID, ext: "m4a")
+                : nil
 
             let entry = HistoryEntry(
                 id: entryID,
@@ -523,45 +567,72 @@ public final class DictationCoordinator {
                 polishMode: polishMode,
                 quantization: quantization,
                 sourceName: sourceName,
-                audioFileName: savedFileName,
+                audioFileName: clipDest?.fileName,
                 words: result.words,
                 timing: result.timing
             )
 
-            // Persist-before-paste invariant: transcript can never vanish even if paste fails.
+            // Persist-before-paste invariant: commit HistoryEntry to HistoryStore BEFORE TextInjector.inject.
             history.insert(entry, at: 0)
             if history.count > settings.maxHistoryEntries {
                 let overflow = history.dropFirst(settings.maxHistoryEntries)
-                for item in overflow { historyStore.removeAudioIfPresent(for: item) }
+                for item in overflow {
+                    await historyStore.removeAudioIfPresent(for: item)
+                }
                 history = Array(history.prefix(settings.maxHistoryEntries))
             }
             let snapshot = history
             let maxEntries = settings.maxHistoryEntries
-            Task {
-                await historyStore.saveEntriesAsync(snapshot, maxEntries: maxEntries)
+            await historyStore.saveEntries(snapshot, maxEntries: maxEntries)
+
+            // Write compact M4A clip off the paste critical path once history.json is safely flushed.
+            if let saveAudioSamples, let clipDest {
+                Task { [weak self] in
+                    try? await AudioCaptureEngine.writeCompressedClipAsync(samples: saveAudioSamples, to: clipDest.url)
+                    if let self {
+                        self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+                    }
+                }
             }
+
             selectedHistoryID = entry.id
 
-            let outcome: PasteOutcome
-            if shouldPaste {
-                outcome = TextInjector.inject(
-                    finalText,
-                    autoPaste: settings.autoPasteEnabled,
-                    restoreDelayMs: settings.restoreClipboardDelayMs
-                )
-            } else {
-                outcome = .copiedOnly
-            }
+            let outcome: PasteOutcome = shouldPaste
+                ? TextInjector.inject(finalText, autoPaste: settings.autoPasteEnabled, restoreDelayMs: settings.restoreClipboardDelayMs)
+                : .copiedOnly
 
-            guard generation == pipelineGeneration else { return }
+            guard generation == lifecycle.state.generation else { return }
+            let finishEvent: DictationLifecycleMachine.Event = didPolish
+                ? .finishPolish(generation: generation)
+                : .finishTranscribeDirect(generation: generation)
+            let effects = lifecycle.send(finishEvent)
             phase = .result(entry, outcome)
             scheduleHUDDismiss(after: .seconds(1.8))
+            applyPostIdleEffects(effects)
             scheduleIdleUnloadIfConfigured()
         } catch {
             engineStatus = await engine.status()
-            guard generation == pipelineGeneration else { return }
+            guard generation == lifecycle.state.generation else { return }
+            let effects = lifecycle.send(.finishTranscribeError(generation: generation))
             showTransientError(error.localizedDescription)
+            applyPostIdleEffects(effects)
             scheduleIdleUnloadIfConfigured()
+        }
+    }
+
+    private func applyPostIdleEffects(_ effects: [DictationLifecycleMachine.Effect]) {
+        if effects.contains(.reloadEngine) || lifecycle.send(.runDeferredReload).contains(.reloadEngine) {
+            performEngineReload()
+        }
+    }
+
+    private func performEngineReload() {
+        reloadTask?.cancel()
+        reloadTask = Task { [weak self] in
+            guard let self else { return }
+            await self.engine.unload()
+            guard !Task.isCancelled else { return }
+            await self.warmUpEngine()
         }
     }
 
@@ -578,12 +649,17 @@ public final class DictationCoordinator {
 
     private func startLivePreviewLoop(handsFree: Bool) {
         livePreviewTask?.cancel()
+        let gen = lifecycle.state.generation
         livePreviewTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(650))
-                guard !Task.isCancelled, let self, case let .recording(hf, startedAt, _) = self.phase else { break }
+                guard !Task.isCancelled,
+                      let self,
+                      gen == self.lifecycle.state.generation,
+                      case let .recording(hf, startedAt, _) = self.phase else { break }
                 let snapshot = self.captureEngine.snapshotSamples()
                 guard snapshot.count >= 7_200 else { continue }
+                _ = self.lifecycle.send(.launchLivePreview)
                 let previewRes = try? await self.engine.transcribe(
                     samples: snapshot,
                     language: self.settings.language,
@@ -592,7 +668,10 @@ public final class DictationCoordinator {
                     quantization: self.settings.quantization,
                     encoder: self.settings.encoderPreference
                 )
-                if let raw = previewRes?.text, !raw.isEmpty, self.phase.isRecording {
+                _ = self.lifecycle.send(.finishLivePreview(generation: gen))
+                if let raw = previewRes?.text, !raw.isEmpty,
+                   gen == self.lifecycle.state.generation,
+                   self.phase.isRecording {
                     let clean = ReplacementDictionary.apply(raw, rules: self.settings.replacementRules)
                     self.phase = .recording(handsFree: hf, startedAt: startedAt, livePreview: clean)
                 }
@@ -612,6 +691,7 @@ public final class DictationCoordinator {
         hudDismissTask = Task { [weak self] in
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled, let self, !self.phase.isRecording else { return }
+            _ = self.lifecycle.send(.dismissHUD)
             self.phase = .idle
         }
     }
@@ -622,7 +702,7 @@ public final class DictationCoordinator {
         guard minutes > 0 else { return }
         idleUnloadTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(minutes * 60))
-            guard !Task.isCancelled, let self, !self.phase.isRecording else { return }
+            guard !Task.isCancelled, let self, !self.phase.isBusy else { return }
             await self.engine.unload()
             self.engineStatus = await self.engine.status()
         }
@@ -635,9 +715,27 @@ public final class DictationCoordinator {
 
     private func playCue(named soundName: String) {
         guard settings.audioCuesEnabled else { return }
-        if let sound = NSSound(named: NSSound.Name(soundName)) {
-            sound.volume = 0.25
-            sound.play()
+        let sound: NSSound?
+        if let cached = cachedCues[soundName] {
+            sound = cached
+        } else if let loaded = NSSound(named: NSSound.Name(soundName)) {
+            loaded.volume = 0.25
+            cachedCues[soundName] = loaded
+            sound = loaded
+        } else {
+            sound = nil
+        }
+        sound?.stop()
+        sound?.play()
+    }
+
+    private func scheduleSettingsSave() {
+        settingsSaveTask?.cancel()
+        let snapshot = settings
+        settingsSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, self != nil else { return }
+            snapshot.save()
         }
     }
 

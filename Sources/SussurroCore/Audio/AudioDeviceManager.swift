@@ -53,7 +53,28 @@ public enum AudioDeviceManager {
     }
 
     public static func deviceID(forUID uid: String) -> AudioDeviceID? {
-        listInputDevices().first(where: { $0.uid == uid })?.id
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var cfUID = uid as CFString
+        var deviceID: AudioDeviceID = kAudioObjectUnknown
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = withUnsafeMutablePointer(to: &cfUID) { uidPtr in
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                UInt32(MemoryLayout<CFString>.size),
+                uidPtr,
+                &size,
+                &deviceID
+            )
+        }
+        if status == noErr && deviceID != kAudioObjectUnknown {
+            return deviceID
+        }
+        return listInputDevices().first(where: { $0.uid == uid })?.id
     }
 
     public static func defaultInputDeviceID() -> AudioDeviceID? {

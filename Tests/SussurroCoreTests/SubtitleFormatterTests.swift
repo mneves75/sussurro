@@ -40,4 +40,18 @@ struct SubtitleFormatterTests {
         #expect(cues.count >= 3)
         #expect(cues.allSatisfy { ($0.end - $0.start) <= 3.0 })
     }
+
+    @Test func activeWordBinarySearchMatchesLinearTimeRanges() {
+        let words: [TimedWord] = [
+            TimedWord(text: "um", start: 0.20, end: 0.40),
+            TimedWord(text: "dois", start: 0.45, end: 0.70),
+            TimedWord(text: "três", start: 1.10, end: 1.35),
+        ]
+        #expect(SubtitleFormatter.activeWordIndex(at: 0.05, in: words) == nil)
+        #expect(SubtitleFormatter.activeWordIndex(at: 0.25, in: words) == 0)
+        #expect(SubtitleFormatter.activeWordIndex(at: 0.55, in: words) == 1)
+        #expect(SubtitleFormatter.activeWordIndex(at: 0.90, in: words) == nil)
+        #expect(SubtitleFormatter.activeWordIndex(at: 1.20, in: words) == 2)
+        #expect(SubtitleFormatter.activeWordIndex(at: 2.00, in: words) == nil)
+    }
 }

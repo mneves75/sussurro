@@ -3,27 +3,23 @@ import Foundation
 
 @MainActor
 public final class CarbonHotKeyManager {
-    private final class CleanupBox: @unchecked Sendable {
-        var hotKeyRef: EventHotKeyRef?
-        var handlerRef: EventHandlerRef?
-
-        deinit {
-            if let hotKeyRef {
-                UnregisterEventHotKey(hotKeyRef)
-            }
-            if let handlerRef {
-                RemoveEventHandler(handlerRef)
-            }
-        }
-    }
-
-    private let box = CleanupBox()
+    private var hotKeyRef: EventHotKeyRef?
+    private var handlerRef: EventHandlerRef?
     private var onTrigger: (() -> Void)?
 
     private static let signature: OSType = 0x53555352 // 'SUSR'
     private static let hotKeyID: UInt32 = 1
 
     public init() {}
+
+    isolated deinit {
+        if let hotKeyRef {
+            UnregisterEventHotKey(hotKeyRef)
+        }
+        if let handlerRef {
+            RemoveEventHandler(handlerRef)
+        }
+    }
 
     @discardableResult
     public func register(keyCode: UInt32, modifiers: UInt32, onTrigger: @escaping () -> Void) -> Bool {
@@ -56,7 +52,7 @@ public final class CarbonHotKeyManager {
             self.onTrigger = nil
             return false
         }
-        box.handlerRef = installedHandler
+        handlerRef = installedHandler
 
         let hkID = EventHotKeyID(signature: Self.signature, id: Self.hotKeyID)
         var ref: EventHotKeyRef?
@@ -72,18 +68,18 @@ public final class CarbonHotKeyManager {
             unregister()
             return false
         }
-        box.hotKeyRef = ref
+        hotKeyRef = ref
         return true
     }
 
     public func unregister() {
-        if let hotKeyRef = box.hotKeyRef {
+        if let hotKeyRef {
             UnregisterEventHotKey(hotKeyRef)
-            box.hotKeyRef = nil
+            self.hotKeyRef = nil
         }
-        if let handlerRef = box.handlerRef {
+        if let handlerRef {
             RemoveEventHandler(handlerRef)
-            box.handlerRef = nil
+            self.handlerRef = nil
         }
         onTrigger = nil
     }

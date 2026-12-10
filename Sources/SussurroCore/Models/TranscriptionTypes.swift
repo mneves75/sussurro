@@ -5,6 +5,11 @@ public enum SupportedLanguage: String, CaseIterable, Codable, Sendable, Identifi
 
     public var id: String { rawValue }
 
+    /// Cohere word-level alignment supports space-delimited languages (`zh` and `ja` throw in CohereMetal).
+    public var supportsWordTimestamps: Bool {
+        self != .zh && self != .ja
+    }
+
     public var shortBadge: String {
         switch self {
         case .pt: "PT"
@@ -333,5 +338,38 @@ public struct AppSettings: Codable, Hashable, Sendable {
         if let data = try? JSONEncoder().encode(self) {
             defaults.set(data, forKey: "dev.mneves.Sussurro.settings")
         }
+    }
+}
+
+public enum SussurroURLCommand: String, Equatable, Sendable {
+    case toggle
+    case start
+    case stop
+    case cancel
+    case pasteLast = "paste-last"
+    case history
+    case settings
+    case hudDemo = "hud-demo"
+}
+
+public enum SussurroURLParser {
+    /// Parses `sussurro://` IPC URLs with strict RFC 3986 component checks (no userinfo, port, query, fragment, or extra path).
+    public static func parse(_ url: URL) -> SussurroURLCommand? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "sussurro",
+              components.user == nil,
+              components.password == nil,
+              components.port == nil,
+              components.query == nil,
+              components.percentEncodedQuery == nil,
+              components.fragment == nil,
+              components.percentEncodedFragment == nil else {
+            return nil
+        }
+
+        let rawPath = components.percentEncodedPath
+        guard rawPath.isEmpty || rawPath == "/" else { return nil }
+        guard let host = components.host?.lowercased(), !host.isEmpty else { return nil }
+        return SussurroURLCommand(rawValue: host)
     }
 }
