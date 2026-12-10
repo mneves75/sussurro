@@ -12,7 +12,10 @@ let package = Package(
         .executable(name: "Sussurro", targets: ["SussurroApp"]),
     ],
     dependencies: [
-        .package(path: "../cohere-metal")
+        .package(
+            url: "https://github.com/BradleyFarquharson/cohere-metal.git",
+            revision: "03ee5b8c0597c8bd414875944ddacbac96985d58"
+        )
     ],
     targets: [
         .target(

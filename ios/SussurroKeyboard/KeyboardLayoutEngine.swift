@@ -1,8 +1,75 @@
 import Foundation
+import SussurroCore
 import UIKit
 
+/// Keycap theme palette for `KeyboardColorTheme`, leaving background system glass untouched.
+public struct KeyboardThemePalette {
+    public let keyBackground: UIColor
+    public let specialKeyBackground: UIColor
+    public let keyText: UIColor
+    public let accentBackground: UIColor
+
+    public static func palette(
+        for theme: KeyboardColorTheme,
+        traitCollection: UITraitCollection
+    ) -> KeyboardThemePalette {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        switch theme {
+        case .automatic:
+            return KeyboardThemePalette(
+                keyBackground: isDark ? UIColor(white: 1.0, alpha: 0.22) : .systemBackground,
+                specialKeyBackground: isDark ? UIColor(white: 1.0, alpha: 0.12) : .secondarySystemFill,
+                keyText: .label,
+                accentBackground: .systemBlue
+            )
+        case .black:
+            return KeyboardThemePalette(
+                keyBackground: UIColor(white: 0.14, alpha: 0.96),
+                specialKeyBackground: UIColor(white: 0.08, alpha: 0.96),
+                keyText: .white,
+                accentBackground: .systemIndigo
+            )
+        case .white:
+            return KeyboardThemePalette(
+                keyBackground: UIColor(white: 0.98, alpha: 0.98),
+                specialKeyBackground: UIColor(white: 0.88, alpha: 0.96),
+                keyText: .black,
+                accentBackground: .systemBlue
+            )
+        case .navy:
+            return KeyboardThemePalette(
+                keyBackground: UIColor(red: 0.12, green: 0.19, blue: 0.34, alpha: 0.96),
+                specialKeyBackground: UIColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 0.96),
+                keyText: .white,
+                accentBackground: UIColor(red: 0.24, green: 0.52, blue: 0.96, alpha: 1.0)
+            )
+        case .forest:
+            return KeyboardThemePalette(
+                keyBackground: UIColor(red: 0.12, green: 0.27, blue: 0.20, alpha: 0.96),
+                specialKeyBackground: UIColor(red: 0.08, green: 0.18, blue: 0.13, alpha: 0.96),
+                keyText: .white,
+                accentBackground: UIColor(red: 0.22, green: 0.68, blue: 0.45, alpha: 1.0)
+            )
+        case .ember:
+            return KeyboardThemePalette(
+                keyBackground: UIColor(red: 0.31, green: 0.18, blue: 0.11, alpha: 0.96),
+                specialKeyBackground: UIColor(red: 0.21, green: 0.12, blue: 0.07, alpha: 0.96),
+                keyText: .white,
+                accentBackground: UIColor(red: 0.94, green: 0.50, blue: 0.20, alpha: 1.0)
+            )
+        case .burgundy:
+            return KeyboardThemePalette(
+                keyBackground: UIColor(red: 0.33, green: 0.12, blue: 0.18, alpha: 0.96),
+                specialKeyBackground: UIColor(red: 0.22, green: 0.08, blue: 0.12, alpha: 0.96),
+                keyText: .white,
+                accentBackground: UIColor(red: 0.85, green: 0.32, blue: 0.45, alpha: 1.0)
+            )
+        }
+    }
+}
+
 /// Pure-Swift keyboard layout, diacritics, auto-capitalization, double-space period,
-/// iPadOS docked clearance, and offline `UITextChecker` + `UILexicon` suggestion engine.
+/// iPadOS docked clearance, emoji catalog, and offline `UITextChecker` + `UILexicon` suggestion engine.
 /// Works 100% offline without Full Access (App Review Guideline 4.4.1).
 @MainActor
 public struct KeyboardLayoutEngine {
@@ -17,6 +84,13 @@ public struct KeyboardLayoutEngine {
     public var plane: Plane = .lettersLower
     private var lastShiftTapAt: TimeInterval = 0
     private var lastSpaceTapAt: TimeInterval = 0
+
+    public static let emojiItems: [String] = [
+        "😀", "😂", "🥹", "😊", "😉", "😍", "🤔", "😎", "🥳", "😭", "😅", "🤯",
+        "👍", "👎", "👏", "🙌", "🙏", "🤝", "✌️", "👌", "🫶", "💪", "👀", "❤️",
+        "🔥", "✨", "🎉", "✅", "❌", "⚡️", "💡", "📌", "🎙️", "🎧", "💻", "📱",
+        "🇧🇷", "🇺🇸", "☕️", "🚀",
+    ]
 
     public static let accentVariants: [String: [String]] = [
         "a": ["á", "à", "â", "ã", "ä", "å"],
@@ -44,34 +118,60 @@ public struct KeyboardLayoutEngine {
     }
 
     public func rowsForCurrentPlane() -> [[String]] {
+        rowsForCurrentPlane(includeNumberRow: false, includeEmojiKey: false)
+    }
+
+    public func rowsForCurrentPlane(includeNumberRow: Bool, includeEmojiKey: Bool) -> [[String]] {
+        var bottomRow = ["123", "🌐"]
+        if includeEmojiKey {
+            bottomRow.append("😀")
+        }
+        bottomRow.append(contentsOf: ["space", "return"])
+
+        var abcBottomRow = ["ABC", "🌐"]
+        if includeEmojiKey {
+            abcBottomRow.append("😀")
+        }
+        abcBottomRow.append(contentsOf: ["space", "return"])
+
         switch plane {
         case .lettersLower:
-            [
+            var rows: [[String]] = []
+            if includeNumberRow {
+                rows.append(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"])
+            }
+            rows.append(contentsOf: [
                 ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
                 ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
                 ["⇧", "z", "x", "c", "v", "b", "n", "m", "⌫"],
-                ["123", "🌐", "space", "return"],
-            ]
+                bottomRow,
+            ])
+            return rows
         case .lettersUpper, .capsLock:
-            [
+            var rows: [[String]] = []
+            if includeNumberRow {
+                rows.append(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"])
+            }
+            rows.append(contentsOf: [
                 ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
                 ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
                 [plane == .capsLock ? "⇪" : "⇧", "Z", "X", "C", "V", "B", "N", "M", "⌫"],
-                ["123", "🌐", "space", "return"],
-            ]
+                bottomRow,
+            ])
+            return rows
         case .numbers:
-            [
+            return [
                 ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
                 ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""],
                 ["#+=", ".", ",", "?", "!", "'", "⌫"],
-                ["ABC", "🌐", "space", "return"],
+                abcBottomRow,
             ]
         case .symbols:
-            [
+            return [
                 ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="],
                 ["_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"],
                 ["123", ".", ",", "?", "!", "'", "⌫"],
-                ["ABC", "🌐", "space", "return"],
+                abcBottomRow,
             ]
         }
     }

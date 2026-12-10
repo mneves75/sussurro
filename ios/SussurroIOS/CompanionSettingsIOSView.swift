@@ -1,125 +1,126 @@
 import SussurroCore
 import SwiftUI
 
+/// Hex-inspired Privacy & Sync page: on-device privacy posture + Mac Companion offload + iCloud Sync.
 struct CompanionSettingsIOSView: View {
     @Bindable var model: AppModel
     @State private var pairingJSONInput = ""
     @State private var discoveredHosts: [DiscoveredCompanionHost] = []
-    @State private var companionStatusText = "Not checked"
+    @State private var companionStatusText = ""
     @State private var isScanning = false
-    @State private var newFind = ""
-    @State private var newReplace = ""
+
+    private var l: AppUILanguage { model.uiLanguage }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Inference Routing") {
-                    Picker("Engine Preference", selection: $model.companionPreference) {
-                        ForEach(CompanionEnginePreference.allCases) { pref in
-                            Text(pref.displayName).tag(pref)
-                        }
+        Form {
+            Section {
+                Label(
+                    l.resolvedIsPortuguese
+                        ? "Todo áudio e transcrição permanecem neste iPhone/iPad (a menos que você conecte o seu próprio Mac Companion ou ative o iCloud)."
+                        : "All audio and transcripts stay on this iPhone/iPad unless you pair your own Mac Companion or enable iCloud Sync.",
+                    systemImage: "lock.shield.fill"
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            } header: {
+                Text(l.resolvedIsPortuguese ? "Privacidade Local" : "On-Device Privacy")
+            }
+
+            Section(l.resolvedIsPortuguese ? "Roteamento de Inferência" : "Inference Routing") {
+                Picker(l.resolvedIsPortuguese ? "Preferência" : "Engine Preference", selection: Binding(
+                    get: { model.companionPreference },
+                    set: {
+                        model.companionPreference = $0
+                        model.persistSettings()
                     }
-
-                    Picker("Keyboard Warm Mic", selection: $model.warmDuration) {
-                        ForEach(WarmSessionDuration.allCases, id: \.self) { dur in
-                            Text(dur.shortLabel).tag(dur)
-                        }
-                    }
-                }
-
-                Section("Mac Companion (LAN / Tailscale)") {
-                    if let paired = model.pairedCompanion {
-                        LabeledContent("Paired Mac", value: paired.serverName)
-                        LabeledContent("Endpoint", value: "\(paired.host):\(paired.port)")
-                        if let ts = paired.tailscaleHost {
-                            LabeledContent("Tailscale", value: ts)
-                        }
-                        HStack {
-                            Button("Ping Mac") {
-                                Task { companionStatusText = await model.pingCompanion() }
-                            }
-                            Spacer()
-                            Button("Unpair", role: .destructive) {
-                                model.unpairCompanion()
-                                companionStatusText = "Unpaired"
-                            }
-                        }
-                    } else {
-                        Text("Pair with Sussurro on macOS (Settings -> Companion & Sync) for ~15–30 ms Metal 4 GPU inference from iPhone.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    TextField("Paste Pairing JSON Payload", text: $pairingJSONInput, axis: .vertical)
-                        .lineLimit(2...4)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    Button("Pair with Mac") {
-                        Task {
-                            companionStatusText = await model.pairCompanion(jsonPayload: pairingJSONInput)
-                        }
-                    }
-                    .disabled(CompanionPairingPayload.decode(from: pairingJSONInput) == nil)
-
-                    Button(isScanning ? "Scanning Bonjour…" : "Scan Local Network (_sussurro._tcp)") {
-                        Task {
-                            isScanning = true
-                            discoveredHosts = await CompanionClient.discoverBonjourHosts()
-                            isScanning = false
-                        }
-                    }
-                    .disabled(isScanning)
-
-                    ForEach(discoveredHosts) { host in
-                        LabeledContent(host.name, value: host.host)
-                            .font(.caption)
-                    }
-
-                    LabeledContent("Companion Status", value: companionStatusText)
-                }
-
-                Section("iCloud Sync") {
-                    Toggle("Sync History & Dictionary", isOn: $model.iCloudSyncEnabled)
-                    LabeledContent("Status", value: model.cloudSyncStatus.label)
-                    Button("Sync Now") {
-                        Task { await model.syncWithICloud() }
-                    }
-                    .disabled(!model.iCloudSyncEnabled)
-                }
-
-                Section("Replacement Dictionary") {
-                    HStack {
-                        TextField("Heard as", text: $newFind)
-                        TextField("Replace with", text: $newReplace)
-                        Button("Add") {
-                            let f = newFind.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !f.isEmpty else { return }
-                            model.addReplacementRule(find: f, replace: newReplace)
-                            newFind = ""
-                            newReplace = ""
-                        }
-                        .disabled(newFind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-
-                    ForEach(model.replacementRules) { rule in
-                        HStack {
-                            Text(rule.find)
-                            Image(systemName: "arrow.right")
-                                .foregroundStyle(.secondary)
-                            Text(rule.replace)
-                            Spacer()
-                            Button(role: .destructive) {
-                                model.removeReplacementRule(id: rule.id)
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                        }
+                )) {
+                    ForEach(CompanionEnginePreference.allCases) { pref in
+                        Text(pref.displayName).tag(pref)
                     }
                 }
             }
-            .navigationTitle("Companion & Sync")
+
+            Section("Mac Companion (LAN / Tailscale)") {
+                if let paired = model.pairedCompanion {
+                    LabeledContent(l.resolvedIsPortuguese ? "Mac pareado" : "Paired Mac", value: paired.serverName)
+                    LabeledContent(l.resolvedIsPortuguese ? "Endereço" : "Endpoint", value: "\(paired.host):\(paired.port)")
+                    if let ts = paired.tailscaleHost {
+                        LabeledContent("Tailscale", value: ts)
+                    }
+                    HStack {
+                        Button(l.resolvedIsPortuguese ? "Testar Mac" : "Ping Mac") {
+                            Task { companionStatusText = await model.pingCompanion() }
+                        }
+                        Spacer()
+                        Button(l.resolvedIsPortuguese ? "Desparear" : "Unpair", role: .destructive) {
+                            model.unpairCompanion()
+                            companionStatusText = l.resolvedIsPortuguese ? "Despareado" : "Unpaired"
+                        }
+                    }
+                } else {
+                    Text(
+                        l.resolvedIsPortuguese
+                            ? "Pareie com o Sussurro no macOS (Ajustes → Companion & Sync) para usar sua GPU M-series em ~15–30 ms."
+                            : "Pair with Sussurro on macOS (Settings -> Companion & Sync) for ~15–30 ms M-series GPU inference from iPhone."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+
+                TextField(
+                    l.resolvedIsPortuguese ? "Cole o JSON de pareamento" : "Paste Pairing JSON Payload",
+                    text: $pairingJSONInput,
+                    axis: .vertical
+                )
+                .lineLimit(2...4)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+                Button(l.resolvedIsPortuguese ? "Parear com Mac" : "Pair with Mac") {
+                    Task {
+                        companionStatusText = await model.pairCompanion(jsonPayload: pairingJSONInput)
+                    }
+                }
+                .disabled(CompanionPairingPayload.decode(from: pairingJSONInput) == nil)
+
+                Button(
+                    isScanning
+                        ? (l.resolvedIsPortuguese ? "Buscando na rede Bonjour…" : "Scanning Bonjour…")
+                        : (l.resolvedIsPortuguese ? "Buscar na rede local (_sussurro._tcp)" : "Scan Local Network (_sussurro._tcp)")
+                ) {
+                    Task {
+                        isScanning = true
+                        discoveredHosts = await CompanionClient.discoverBonjourHosts()
+                        isScanning = false
+                    }
+                }
+                .disabled(isScanning)
+
+                ForEach(discoveredHosts) { host in
+                    LabeledContent(host.name, value: host.host)
+                        .font(.caption)
+                }
+
+                if !companionStatusText.isEmpty {
+                    LabeledContent("Status", value: companionStatusText)
+                }
+            }
+
+            Section(l.resolvedIsPortuguese ? "Sincronização iCloud" : "iCloud Sync") {
+                Toggle(l.resolvedIsPortuguese ? "Sincronizar Histórico e Dicionário" : "Sync History & Dictionary", isOn: Binding(
+                    get: { model.iCloudSyncEnabled },
+                    set: {
+                        model.iCloudSyncEnabled = $0
+                        model.persistSettings()
+                    }
+                ))
+                LabeledContent("Status", value: model.cloudSyncStatus.label)
+                Button(l.resolvedIsPortuguese ? "Sincronizar Agora" : "Sync Now") {
+                    Task { await model.syncWithICloud() }
+                }
+                .disabled(!model.iCloudSyncEnabled)
+            }
         }
+        .navigationTitle(L10n.privacySyncTitle(l))
     }
 }

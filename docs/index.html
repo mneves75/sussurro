@@ -364,22 +364,21 @@
 
         <ol class="steps">
           <li class="step reveal">
-            <h3 data-i18n="inst.s1Title">Clone os dois repositórios lado a lado</h3>
-            <p data-i18n="inst.s1Text">O Sussurro usa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> como pasta irmã, fixado no commit <code>03ee5b8</code>.</p>
+            <h3 data-i18n="inst.s1Title">Clone o Sussurro</h3>
+            <p data-i18n="inst.s1Text">O SwiftPM baixa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> (fixado no commit <code>03ee5b8</code>) automaticamente durante o build.</p>
             <div class="code-block">
-              <pre id="cmd-clone"><code>git clone https://github.com/BradleyFarquharson/cohere-metal.git
-git -C cohere-metal checkout 03ee5b8c0597c8bd414875944ddacbac96985d58
-git clone https://github.com/mneves75/sussurro.git</code></pre>
+              <pre id="cmd-clone"><code>git clone https://github.com/mneves75/sussurro.git
+cd sussurro</code></pre>
               <button type="button" class="copy-btn" data-copy="cmd-clone" hidden>Copiar</button>
             </div>
           </li>
           <li class="step reveal">
             <h3 data-i18n="inst.s2Title">Exporte o modelo uma vez</h3>
-            <p data-i18n="inst.s2Text">O Python só é usado aqui. Em tempo de execução, o app não depende dele.</p>
+            <p data-i18n="inst.s2Text">O Python só é usado aqui para gravar os pesos em <code>~/.cache/cohere-metal/nano</code>. Em tempo de execução, o app não depende dele.</p>
             <div class="code-block">
-              <pre id="cmd-export"><code>cd cohere-metal
-python3 -m venv .venv &amp;&amp; .venv/bin/pip install -r tools/requirements.txt
-.venv/bin/python tools/export.py</code></pre>
+              <pre id="cmd-export"><code>git clone https://github.com/BradleyFarquharson/cohere-metal.git /tmp/cohere-metal
+python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/pip install -r /tmp/cohere-metal/tools/requirements.txt
+/tmp/cohere-metal/.venv/bin/python /tmp/cohere-metal/tools/export.py</code></pre>
               <button type="button" class="copy-btn" data-copy="cmd-export" hidden>Copiar</button>
             </div>
           </li>
@@ -387,8 +386,7 @@ python3 -m venv .venv &amp;&amp; .venv/bin/pip install -r tools/requirements.txt
             <h3 data-i18n="inst.s3Title">Compile, assine e instale</h3>
             <p data-i18n="inst.s3Text">Builds Release são assinados com Developer ID e Hardened Runtime. Antes, defina <code>APP_IDENTITY</code> em <code>version.env</code> com a sua identidade de assinatura. Para rodar os testes, use <code>swift test</code>.</p>
             <div class="code-block">
-              <pre id="cmd-build"><code>cd ../sussurro
-INSTALL_APPS=1 ./Scripts/package_app.sh release</code></pre>
+              <pre id="cmd-build"><code>INSTALL_APPS=1 ./Scripts/package_app.sh release</code></pre>
               <button type="button" class="copy-btn" data-copy="cmd-build" hidden>Copiar</button>
             </div>
           </li>

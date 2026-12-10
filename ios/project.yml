@@ -3,9 +3,6 @@ options:
   minimumXcodeGenVersion: 2.46.0
   bundleIdPrefix: dev.mneves.Sussurro
   developmentLanguage: en
-  knownRegions:
-    - en
-    - pt-BR
   deploymentTarget:
     iOS: "26.0"
 packages:

@@ -23,10 +23,12 @@ fi
 
 EXPECTED_COHERE_METAL_SHA="03ee5b8c0597c8bd414875944ddacbac96985d58"
 if [[ "$CONF" == "release" && "${ALLOW_UNPINNED_COHERE:-0}" != "1" ]]; then
-  ACTUAL_COHERE_SHA=$(git -C "$ROOT/../cohere-metal" rev-parse HEAD 2>/dev/null || echo "")
-  COHERE_DIRTY=$(git -C "$ROOT/../cohere-metal" status --porcelain 2>/dev/null || echo "dirty")
-  if [[ "$ACTUAL_COHERE_SHA" != "$EXPECTED_COHERE_METAL_SHA" || -n "$COHERE_DIRTY" ]]; then
-    echo "ERROR: ../cohere-metal must be clean at pinned SHA $EXPECTED_COHERE_METAL_SHA (got '$ACTUAL_COHERE_SHA'). Set ALLOW_UNPINNED_COHERE=1 to override." >&2
+  if ! grep -q "$EXPECTED_COHERE_METAL_SHA" "$ROOT/Package.swift"; then
+    echo "ERROR: Package.swift must pin cohere-metal at $EXPECTED_COHERE_METAL_SHA. Set ALLOW_UNPINNED_COHERE=1 to override." >&2
+    exit 1
+  fi
+  if [[ -f "$ROOT/Package.resolved" ]] && ! grep -q "$EXPECTED_COHERE_METAL_SHA" "$ROOT/Package.resolved"; then
+    echo "ERROR: Package.resolved does not match pinned cohere-metal SHA $EXPECTED_COHERE_METAL_SHA. Run 'swift package resolve' or set ALLOW_UNPINNED_COHERE=1." >&2
     exit 1
   fi
 fi

@@ -4,6 +4,14 @@ import SussurroCore
 import SwiftUI
 import WidgetKit
 
+private func resolvedWidgetLanguage() -> AppUILanguage {
+    if let defaults = UserDefaults(suiteName: CohereCoreMLModelStore.appGroupIdentifier) {
+        let prefs = IOSKeyboardPreferences.load(from: defaults)
+        return AppUILanguage(rawValue: prefs.uiLanguageCode) ?? .system
+    }
+    return .system
+}
+
 struct StartSussurroDictationIntent: AppIntent {
     static let title: LocalizedStringResource = "Start Sussurro Dictation"
     static let openAppWhenRun = true
@@ -15,7 +23,8 @@ struct StartSussurroDictationIntent: AppIntent {
 
 struct SussurroLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
-        ActivityConfiguration(for: SussurroActivityAttributes.self) { context in
+        let l = resolvedWidgetLanguage()
+        return ActivityConfiguration(for: SussurroActivityAttributes.self) { context in
             HStack {
                 Image(systemName: context.state.isRecording ? "mic.fill" : "waveform")
                 Text(context.state.stateLabel)
@@ -33,7 +42,7 @@ struct SussurroLiveActivityWidget: Widget {
             } compactLeading: {
                 Image(systemName: context.state.isRecording ? "mic.fill" : "waveform")
             } compactTrailing: {
-                Text(context.state.isRecording ? "REC" : "OK")
+                Text(context.state.isRecording ? "REC" : L10n.done(l))
                     .font(.caption2)
             } minimal: {
                 Image(systemName: "waveform")
@@ -44,13 +53,18 @@ struct SussurroLiveActivityWidget: Widget {
 
 struct SussurroControlToggle: ControlWidget {
     var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: "dev.mneves.Sussurro.ios.control.dictate") {
+        let l = resolvedWidgetLanguage()
+        return StaticControlConfiguration(kind: "dev.mneves.Sussurro.ios.control.dictate") {
             ControlWidgetButton(action: StartSussurroDictationIntent()) {
-                Label("Dictate", systemImage: "mic.fill")
+                Label(L10n.dictateCTA(l), systemImage: "mic.fill")
             }
         }
-        .displayName("Sussurro Dictation")
-        .description("Launch Sussurro and start private dictation.")
+        .displayName(l.resolvedIsPortuguese ? "Ditado Sussurro" : "Sussurro Dictation")
+        .description(
+            l.resolvedIsPortuguese
+                ? "Abre o Sussurro e inicia o ditado privado no aparelho."
+                : "Launch Sussurro and start private on-device dictation."
+        )
     }
 }
 

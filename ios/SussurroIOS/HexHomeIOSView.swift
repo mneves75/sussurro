@@ -96,7 +96,7 @@ struct HexHomeIOSView: View {
             if model.showSwipeBackCue {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.uturn.backward.circle.fill")
-                        .foregroundStyle(.accent)
+                        .foregroundStyle(Color.accentColor)
                     Text(L10n.swipeBackCue(l))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -410,7 +410,7 @@ struct HexHomeIOSView: View {
             HStack(spacing: 12) {
                 Image(systemName: "cpu")
                     .font(.title3)
-                    .foregroundStyle(.accent)
+                    .foregroundStyle(Color.accentColor)
                     .frame(width: 28)
 
                 VStack(alignment: .leading, spacing: 2) {

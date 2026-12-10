@@ -58,6 +58,22 @@ struct SussurroIOSTests {
             language: "pt_BR"
         )
         #expect(suggestions.contains("Sussurro"))
+
+        let withNumAndEmoji = engine.rowsForCurrentPlane(includeNumberRow: true, includeEmojiKey: true)
+        #expect(withNumAndEmoji.count == 5)
+        #expect(withNumAndEmoji.last?.contains("😀") == true)
+    }
+
+    @Test func localizationAndThemesCoverPtBRAndEnUS() {
+        #expect(L10n.continueCTA(.ptBR) == "Continuar")
+        #expect(L10n.continueCTA(.enUS) == "Continue")
+        #expect(!L10n.continueCTA(.ptBR).localizedCaseInsensitiveContains("Permitir"))
+        #expect(!L10n.continueCTA(.enUS).localizedCaseInsensitiveContains("Allow"))
+        #expect(L10n.kbdSpace(.ptBR) == "espaço")
+        #expect(L10n.kbdSpace(.enUS) == "space")
+        #expect(L10n.kbdReturn(.ptBR, typeCode: 7) == "enviar")
+        #expect(L10n.kbdReturn(.enUS, typeCode: 7) == "send")
+        #expect(KeyboardColorTheme.allCases.count == 7)
     }
 
     @Test func phase0DeviceTelemetryAndBenchmarks() async throws {
@@ -111,9 +127,13 @@ struct SussurroIOSTests {
         }
         #endif
 
-        // 2. CohereMetal (Metal 4 GPU + word timestamps when supported) if weights present
+        // 2. CohereMetal (Metal 4 GPU + word timestamps when supported): verify bundled discovery everywhere,
+        // and execute Metal 4 kernels on physical device hardware (Simulator GPU lacks MetalPerformancePrimitives).
         let metalStatus = CohereMetalActor.bestAvailableModelFolder()
         print("[PHASE0][CohereMetal] folder=\(metalStatus.folderURL.path) kind=\(metalStatus.bundleKind.displayLabel) ready=\(metalStatus.hasRequiredWeights) missing=\(metalStatus.missingFiles)")
+        #expect(metalStatus.hasRequiredWeights)
+        #expect(metalStatus.hasWordTimestamps)
+        #if !targetEnvironment(simulator)
         if metalStatus.hasRequiredWeights {
             let metal = CohereMetalActor(folderURL: metalStatus.folderURL)
             let warmStart = ContinuousClock.now
@@ -139,6 +159,7 @@ struct SussurroIOSTests {
             }
             await metal.unload()
         }
+        #endif
 
         // 3. CohereCoreML (ANE int8) if compiled bundle present
         if let installed = CohereCoreMLModelStore.installed(requiresMarker: false) {

@@ -1,7 +1,7 @@
 # Sussurro — Agent Guidelines
 
 ## Architecture & Boundaries
-- **Package layout:** Swift 6.4 / SwiftPM (`swift-tools-version: 6.2`, `macOS("26.0")` + `iOS("26.0")` minimum) linking local `../cohere-metal` (`CohereMetal`, pinned at `03ee5b8c0597c8bd414875944ddacbac96985d58`).
+- **Package layout:** Swift 6.4 / SwiftPM (`swift-tools-version: 6.2`, `macOS("26.0")` + `iOS("26.0")` minimum) depending via SwiftPM on `BradleyFarquharson/cohere-metal` (`CohereMetal`, pinned at revision `03ee5b8c0597c8bd414875944ddacbac96985d58`).
 - **`SussurroCore`:** Pure headless Swift library (`Models`, `Engine` incl. `AudioChunker`, `CohereCoreML*`, `AppleSpeechActor`, `Audio` incl. `AudioEngineRetirementDrain`, `Pipeline` incl. `ProtectedSpanScanner`, `DictationContextSnapshot`, `DictionaryCorrectionDetector`, `Injection` incl. `AccessibilityTimeoutGuard`, `PasteKeyCodeResolver`, `DeliveryTargetAssessment`, `PasteVerifier`, `Companion` incl. `LocalAPIRequestGuard`, `IOS`, `Sync`, `Storage` incl. `words/` sidecars, `Hotkeys`). Keep UI imports (`SwiftUI`) out of `SussurroCore`.
 - **`SussurroApp`:** Thin macOS 26/27 Liquid Glass UI (`MenuBarExtra`, non-activating `NSPanel` HUD, **Live Studio**, History window with virtualized segment/word playback, Settings, `AppIntents`).
 - **`ios/`:** Cross-platform iOS/iPadOS 26 host app, `SussurroKeyboard`, `SussurroWidgets`, and `SussurroShare` targets sharing `SussurroCore`.

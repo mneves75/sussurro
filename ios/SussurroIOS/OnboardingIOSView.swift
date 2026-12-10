@@ -76,7 +76,7 @@ struct OnboardingIOSView: View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "waveform.circle.fill")
                 .font(.system(size: 56))
-                .foregroundStyle(.accent)
+                .foregroundStyle(Color.accentColor)
             Text(L10n.welcomeTitle(l))
                 .font(.largeTitle.bold())
             Text(L10n.welcomeBody(l))

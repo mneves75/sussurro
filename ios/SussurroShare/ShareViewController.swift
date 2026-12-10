@@ -18,7 +18,7 @@ final class ShareViewController: UIViewController {
         let supportedTypes = [UTType.audio.identifier, UTType.movie.identifier]
         for provider in providers {
             if let matchedType = supportedTypes.first(where: { provider.hasItemConformingToTypeIdentifier($0) }) {
-                provider.loadFileRepresentation(forTypeIdentifier: matchedType) { [weak self] url, _ in
+                provider.loadFileRepresentation(forTypeIdentifier: matchedType) { @Sendable [weak self] url, _ in
                     if let url,
                        let container = FileManager.default.containerURL(
                            forSecurityApplicationGroupIdentifier: CohereCoreMLModelStore.appGroupIdentifier
@@ -28,7 +28,7 @@ final class ShareViewController: UIViewController {
                         let dest = inbox.appendingPathComponent("\(UUID().uuidString)-\(url.lastPathComponent)")
                         try? FileManager.default.copyItem(at: url, to: dest)
                     }
-                    DispatchQueue.main.async {
+                    Task { @MainActor [weak self] in
                         self?.openHostApp()
                     }
                 }

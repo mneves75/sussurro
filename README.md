@@ -40,7 +40,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 ## Requirements & Setup
 
 1. **macOS 26+** on Apple Silicon + **Xcode 26/27+** (tested on macOS 27.3, Apple M5 Pro, Xcode 27.3 / Swift 6.4.4).
-2. Clone [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) alongside this repository (`../cohere-metal`) at pinned commit `03ee5b8c0597c8bd414875944ddacbac96985d58` and export the Cohere Transcribe 2.0 Nano weights to `~/.cache/cohere-metal/nano` via `../cohere-metal/tools/export.py`.
+2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `03ee5b8c0597c8bd414875944ddacbac96985d58` automatically — no sibling checkout needed to build) and export the Cohere Transcribe 2.0 Nano weights once to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`.
 3. Build, sign with Developer ID, and install into `/Applications/Sussurro.app`:
 
 ```sh

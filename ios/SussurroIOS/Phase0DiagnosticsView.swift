@@ -22,50 +22,81 @@ struct Phase0BenchmarkReport: Codable, Sendable {
     let generatedAt: Date
 }
 
+/// Hex-inspired Labs & Diagnostics page: experimental Signature, Voice Isolation, plus hardware benchmark runner.
 struct Phase0DiagnosticsView: View {
-    let model: AppModel
+    @Bindable var model: AppModel
     @State private var memory = MachMemoryTelemetry.sample()
-    @State private var reportText = "Tap Run Phase 0 Bench to measure Mach VM, Metal 4, Core ML ANE, SpeechAnalyzer, and FoundationModels on this device."
+    @State private var reportText = ""
     @State private var isRunning = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    private var l: AppUILanguage { model.uiLanguage }
+
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Mach VM & Device Telemetry") {
-                    LabeledContent("Physical RAM", value: String(format: "%.2f GB", Double(memory.physicalMemoryBytes) / 1_073_741_824))
-                    LabeledContent("phys_footprint", value: String(format: "%.1f MB", memory.footprintMB))
-                    LabeledContent("os_proc_available_memory", value: String(format: "%.1f MB", memory.availableMB))
-                    LabeledContent("Estimated Limit", value: String(format: "%.1f MB", memory.limitMB))
-                    LabeledContent("Metal GPU", value: MTLCreateSystemDefaultDevice()?.name ?? "Unavailable")
-                    LabeledContent("Neural Engine", value: CohereCoreMLActor.hasNeuralEngine ? "Available" : "Unavailable")
-                    LabeledContent("Apple Intelligence", value: FoundationModelsPolisher.availability().label)
-                    Button("Refresh Telemetry") {
-                        memory = MachMemoryTelemetry.sample()
+        List {
+            Section(l.resolvedIsPortuguese ? "Recursos Experimentais (Labs)" : "Labs") {
+                Toggle(l.resolvedIsPortuguese ? "Isolamento de voz (Hardware)" : "Voice isolation", isOn: Binding(
+                    get: { model.keyboardPrefs.voiceIsolation },
+                    set: {
+                        model.keyboardPrefs.voiceIsolation = $0
+                        model.persistSettings()
                     }
+                ))
+
+                TextField(
+                    l.resolvedIsPortuguese ? "Assinatura opcional ao final do ditado" : "Optional signature appended to dictations",
+                    text: Binding(
+                        get: { model.formatting.signature ?? "" },
+                        set: {
+                            let trimmed = $0.trimmingCharacters(in: .whitespaces)
+                            model.formatting.signature = trimmed.isEmpty ? nil : String($0.prefix(200))
+                            model.persistSettings()
+                        }
+                    )
+                )
+            }
+
+            Section(l.resolvedIsPortuguese ? "Telemetria Mach VM e Hardware" : "Mach VM & Device Telemetry") {
+                LabeledContent("RAM", value: String(format: "%.2f GB", Double(memory.physicalMemoryBytes) / 1_073_741_824))
+                LabeledContent("phys_footprint", value: String(format: "%.1f MB", memory.footprintMB))
+                LabeledContent("os_proc_available_memory", value: String(format: "%.1f MB", memory.availableMB))
+                LabeledContent(l.resolvedIsPortuguese ? "Limite estimado" : "Estimated Limit", value: String(format: "%.1f MB", memory.limitMB))
+                LabeledContent("Metal GPU", value: MTLCreateSystemDefaultDevice()?.name ?? "Unavailable")
+                LabeledContent("Neural Engine", value: CohereCoreMLActor.hasNeuralEngine ? "Available" : "Unavailable")
+                LabeledContent("Apple Intelligence", value: FoundationModelsPolisher.availability().label)
+                Button(l.resolvedIsPortuguese ? "Atualizar Telemetria" : "Refresh Telemetry") {
+                    memory = MachMemoryTelemetry.sample()
                 }
+            }
 
-                Section("Hardware Falsification Bench") {
-                    Button(isRunning ? "Running Bench…" : "Run Phase 0 Bench (2s Tone + Speech)") {
-                        Task { await runBench() }
-                    }
-                    .disabled(isRunning)
+            Section(l.resolvedIsPortuguese ? "Benchmark Real no Aparelho" : "Hardware Falsification Bench") {
+                Button(
+                    isRunning
+                        ? (l.resolvedIsPortuguese ? "Executando benchmark…" : "Running Bench…")
+                        : (l.resolvedIsPortuguese ? "Executar Benchmark (Cohere + ANE + Apple Speech)" : "Run Bench (Cohere + ANE + Apple Speech)")
+                ) {
+                    Task { await runBench() }
+                }
+                .disabled(isRunning)
 
+                if !reportText.isEmpty {
                     Text(reportText)
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                 }
             }
-            .navigationTitle("Phase 0 Diagnostics")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+        }
+        .navigationTitle(L10n.labsDiagnosticsTitle(l))
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if !reportText.isEmpty {
                     if #available(iOS 26.0, *), !reduceTransparency {
-                        Button("Copy JSON") {
+                        Button(l.resolvedIsPortuguese ? "Copiar JSON" : "Copy JSON") {
                             ClipboardManager.writeText(reportText)
                         }
                         .buttonStyle(.glass)
                     } else {
-                        Button("Copy JSON") {
+                        Button(l.resolvedIsPortuguese ? "Copiar JSON" : "Copy JSON") {
                             ClipboardManager.writeText(reportText)
                         }
                     }

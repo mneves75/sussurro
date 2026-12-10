@@ -50,7 +50,20 @@ public actor CohereMetalActor: TranscriptionEngine {
     private var isInferencing = false
 
     public init(folderURL: URL? = nil) {
-        self.folderURL = folderURL ?? Self.bestAvailableModelFolder().folderURL
+        if let folderURL {
+            self.folderURL = folderURL
+            return
+        }
+        #if os(macOS)
+        let canonical = Self.defaultModelFolder(for: .nano)
+        if Self.inspectModelFolder(canonical).hasRequiredWeights {
+            self.folderURL = canonical
+        } else {
+            self.folderURL = Self.bestAvailableModelFolder().folderURL
+        }
+        #else
+        self.folderURL = Self.bestAvailableModelFolder().folderURL
+        #endif
     }
 
     /// Resolves the canonical storage folder for a Cohere Metal model variant without using volatile `Caches` on iOS.

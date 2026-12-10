@@ -524,18 +524,24 @@ final class AppModel {
         }
 
         // Bundled or locally installed Cohere Transcribe 2.0 Nano (Metal 4 GPU + word timestamps)
+        #if !targetEnvironment(simulator)
         let metalStatus = CohereMetalActor.bestAvailableModelFolder()
         if metalStatus.hasRequiredWeights {
-            await metalActor.setModelFolder(metalStatus.folderURL)
-            return try await metalActor.transcribe(
-                samples: samples,
-                language: language,
-                mode: mode,
-                timestamps: metalStatus.hasWordTimestamps,
-                quantization: .int4,
-                encoder: .gpu
-            )
+            do {
+                await metalActor.setModelFolder(metalStatus.folderURL)
+                return try await metalActor.transcribe(
+                    samples: samples,
+                    language: language,
+                    mode: mode,
+                    timestamps: metalStatus.hasWordTimestamps,
+                    quantization: .int4,
+                    encoder: .gpu
+                )
+            } catch {
+                // Fall through cleanly to Core ML ANE / Apple Speech if Metal 4 cannot run on this device.
+            }
         }
+        #endif
 
         if CohereCoreMLModelStore.installed() != nil {
             return try await coreMLActor.transcribe(
