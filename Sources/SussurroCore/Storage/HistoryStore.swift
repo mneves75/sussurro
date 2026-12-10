@@ -39,7 +39,7 @@ public actor HistoryStore {
         return entries
     }
 
-    public func saveEntries(_ entries: [HistoryEntry], maxEntries: Int) {
+    public func saveEntries(_ entries: [HistoryEntry], maxEntries: Int) throws {
         let limit = max(1, maxEntries)
         let kept = Array(entries.prefix(limit))
         knownEntryIDs = Set(kept.map(\.id))
@@ -50,10 +50,15 @@ public actor HistoryStore {
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(kept) {
-            try? data.write(to: historyFileURL, options: .atomic)
-            _ = chmod(historyFileURL.path, 0o600)
-        }
+        let data = try encoder.encode(kept)
+        try data.write(to: historyFileURL, options: .atomic)
+        _ = chmod(historyFileURL.path, 0o600)
+    }
+
+    public func deleteEntryAndSave(_ entry: HistoryEntry, remaining: [HistoryEntry], maxEntries: Int) throws {
+        knownEntryIDs.remove(entry.id)
+        removeAudioIfPresent(for: entry)
+        try saveEntries(remaining, maxEntries: maxEntries)
     }
 
     public func clipURL(for fileName: String?) -> URL? {
@@ -73,11 +78,19 @@ public actor HistoryStore {
         try? FileManager.default.removeItem(at: url)
     }
 
-    public func clearAllAudio() {
+    public func clearAllAudio() throws {
         knownEntryIDs.removeAll()
-        guard let files = try? FileManager.default.contentsOfDirectory(at: clipsDirectory, includingPropertiesForKeys: nil) else { return }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: clipsDirectory.path),
+           (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
+            throw NSError(domain: "dev.mneves.Sussurro.HistoryStore", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Refusing to enumerate symlinked clips directory."
+            ])
+        }
+        let files = try FileManager.default.contentsOfDirectory(at: clipsDirectory, includingPropertiesForKeys: nil)
         for url in files {
-            try? FileManager.default.removeItem(at: url)
+            if url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(canonicalClipsPath) {
+                try FileManager.default.removeItem(at: url)
+            }
         }
     }
 

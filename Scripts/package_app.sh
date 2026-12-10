@@ -21,6 +21,15 @@ if [[ ${#ARCH_LIST[@]} -eq 0 ]]; then
   ARCH_LIST=("$HOST_ARCH")
 fi
 
+EXPECTED_COHERE_METAL_SHA="ead347dba237d2b63b3f515e109785ab054b5522"
+if [[ "$CONF" == "release" && "${ALLOW_UNPINNED_COHERE:-0}" != "1" ]]; then
+  ACTUAL_COHERE_SHA=$(git -C "$ROOT/../cohere-metal" rev-parse HEAD 2>/dev/null || echo "")
+  if [[ "$ACTUAL_COHERE_SHA" != "$EXPECTED_COHERE_METAL_SHA" ]]; then
+    echo "ERROR: ../cohere-metal HEAD ($ACTUAL_COHERE_SHA) != expected pinned SHA ($EXPECTED_COHERE_METAL_SHA). Set ALLOW_UNPINNED_COHERE=1 to override." >&2
+    exit 1
+  fi
+fi
+
 for ARCH in "${ARCH_LIST[@]}"; do
   swift build -c "$CONF" --arch "$ARCH"
 done
@@ -175,6 +184,10 @@ xattr -cr "$APP"
 find "$APP" -name '._*' -delete
 
 APP_ENTITLEMENTS="$ROOT/Resources/Sussurro.entitlements"
+if [[ "$CONF" == "release" && ( "$SIGNING_MODE" == "adhoc" || -z "$APP_IDENTITY" ) && "${ALLOW_ADHOC_RELEASE:-0}" != "1" ]]; then
+  echo "ERROR: Release packaging requires Developer ID signing (APP_IDENTITY); adhoc signing is blocked unless ALLOW_ADHOC_RELEASE=1." >&2
+  exit 1
+fi
 if [[ "$SIGNING_MODE" == "adhoc" || -z "$APP_IDENTITY" ]]; then
   CODESIGN_ARGS=(--force --sign "-")
 else

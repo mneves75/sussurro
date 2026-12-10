@@ -81,8 +81,9 @@ public actor CohereMetalActor: TranscriptionEngine {
 
         let cohereMode: CohereMetal.Engine.Mode = (mode == .verbatim) ? .verbatim : .clean
         let audioSeconds = Double(samples.count) / 16_000.0
-        // Word timestamps in CohereMetal are GPU-only and unsupported for `zh`/`ja`; fall back cleanly instead of throwing.
-        let effectiveTimestamps = timestamps && language.supportsWordTimestamps && encoder != .neuralEngine
+        // Check resolved backend so GPU fallback preserves word timestamps when encoder.mlmodelc is absent.
+        let resolvedBackend = activeEncoder ?? encoder
+        let effectiveTimestamps = timestamps && language.supportsWordTimestamps && resolvedBackend != .neuralEngine
 
         if effectiveTimestamps {
             let transcript = try loaded.transcribe(samples, mode: cohereMode, language: language.rawValue, timestamps: true)

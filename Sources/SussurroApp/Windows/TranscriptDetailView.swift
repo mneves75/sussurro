@@ -168,9 +168,14 @@ struct TranscriptDetailView: View {
             }
             .padding(20)
         }
-        .task(id: "\(entry.id.uuidString)-\(coordinator.lastClipCommittedEntryID == entry.id)") {
+        .task(id: entry.id) {
             copiedFeedback = false
             await loadClip()
+        }
+        .onChange(of: coordinator.lastClipCommittedEntryID) { _, committedID in
+            if committedID == entry.id {
+                Task { await loadClip() }
+            }
         }
         .onDisappear {
             copyResetTask?.cancel()
@@ -221,7 +226,12 @@ struct TranscriptDetailView: View {
     }
 
     private func loadClip() async {
+        let targetID = entry.id
         let url = await coordinator.clipURL(for: entry)
+        guard !Task.isCancelled, targetID == entry.id else { return }
+        if url == cachedClipURL && playback.activeURL == url {
+            return
+        }
         cachedClipURL = url
         playback.load(url: url, words: entry.words)
     }

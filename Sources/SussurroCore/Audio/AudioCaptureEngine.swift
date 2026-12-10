@@ -30,6 +30,8 @@ public struct CapturedAudio: Sendable {
 
 /// Captures microphone audio strictly on demand so Bluetooth headphones stay in A2DP when idle.
 public final class AudioCaptureEngine: Sendable {
+    public static let maxCaptureSamples = 16_000 * 60 * 30 // 30 minutes max (~115 MB Float32)
+
     private struct CaptureState {
         // AVAudioEngine / AVAudioConverter are confined strictly inside Synchronization.Mutex; never leaked outside.
         var engine: AVAudioEngine?
@@ -65,17 +67,25 @@ public final class AudioCaptureEngine: Sendable {
     }
 
     deinit {
-        state.withLock { s in
-            Self.teardownLocked(&s)
+        let tornDown = state.withLock { s -> (AVAudioEngine?, NSObjectProtocol?) in
+            Self.detachSessionLocked(&s)
         }
+        Self.stopDetachedEngine(tornDown.0, observer: tornDown.1)
     }
 
     public func start(
         pinnedDeviceUID: String?,
         onLevels: @escaping @Sendable ([Float]) -> Void
     ) throws {
-        try state.withLock { s in
-            guard !s.isCapturing else { throw AudioCaptureError.alreadyRecording }
+        enum StartOutcome {
+            case started
+            case failed(any Error, AVAudioEngine?, NSObjectProtocol?)
+        }
+
+        let outcome = state.withLock { s -> StartOutcome in
+            guard !s.isCapturing else {
+                return .failed(AudioCaptureError.alreadyRecording, nil, nil)
+            }
 
             let newEngine = AVAudioEngine()
             s.engine = newEngine
@@ -126,12 +136,18 @@ public final class AudioCaptureEngine: Sendable {
 
                 try newEngine.start()
                 s.isCapturing = true
+                return .started
             } catch {
-                Self.teardownLocked(&s)
+                let detached = Self.detachSessionLocked(&s)
                 s.samples.removeAll(keepingCapacity: false)
                 s.peakLevel = 0
-                throw error
+                return .failed(error, detached.0, detached.1)
             }
+        }
+
+        if case let .failed(error, engine, observer) = outcome {
+            Self.stopDetachedEngine(engine, observer: observer)
+            throw error
         }
     }
 
@@ -140,26 +156,30 @@ public final class AudioCaptureEngine: Sendable {
     }
 
     public func stop() -> CapturedAudio {
-        state.withLock { s in
-            Self.teardownLocked(&s)
+        let (tornDown, captured, peak) = state.withLock { s -> ((AVAudioEngine?, NSObjectProtocol?), [Float], Float) in
+            let detached = Self.detachSessionLocked(&s)
             let captured = s.samples
             let peak = s.peakLevel
             s.samples.removeAll(keepingCapacity: false)
             s.peakLevel = 0
-            return CapturedAudio(
-                samples: captured,
-                durationSeconds: Double(captured.count) / 16_000.0,
-                peakLevel: peak
-            )
+            return (detached, captured, peak)
         }
+        Self.stopDetachedEngine(tornDown.0, observer: tornDown.1)
+        return CapturedAudio(
+            samples: captured,
+            durationSeconds: Double(captured.count) / 16_000.0,
+            peakLevel: peak
+        )
     }
 
     public func cancel() {
-        state.withLock { s in
-            Self.teardownLocked(&s)
+        let tornDown = state.withLock { s -> (AVAudioEngine?, NSObjectProtocol?) in
+            let detached = Self.detachSessionLocked(&s)
             s.samples.removeAll(keepingCapacity: false)
             s.peakLevel = 0
+            return detached
         }
+        Self.stopDetachedEngine(tornDown.0, observer: tornDown.1)
     }
 
     /// Processes an `AVAudioPCMBuffer` into 16 kHz mono samples and updates peak/visual bands.
@@ -206,17 +226,19 @@ public final class AudioCaptureEngine: Sendable {
     }
 
     private func handleConfigurationChange() {
-        state.withLock { s in
-            guard s.isCapturing, let eng = s.engine else { return }
+        let detached: (AVAudioEngine?, NSObjectProtocol?) = state.withLock { s in
+            guard s.isCapturing, let eng = s.engine else { return (nil, nil) }
             do {
                 try installTapAndConfigureLocked(&s, on: eng)
                 if !eng.isRunning {
                     try eng.start()
                 }
+                return (nil, nil)
             } catch {
-                Self.teardownLocked(&s)
+                return Self.detachSessionLocked(&s)
             }
         }
+        Self.stopDetachedEngine(detached.0, observer: detached.1)
     }
 
     private static func extractSendableChunk(_ src: AVAudioPCMBuffer) -> SendableTapChunk? {
@@ -292,7 +314,11 @@ public final class AudioCaptureEngine: Sendable {
             }
             let count = Int(outBuffer.frameLength)
             let slice = UnsafeBufferPointer(start: channelData, count: count)
-            s.samples.append(contentsOf: slice)
+            let remainingBudget = Self.maxCaptureSamples - s.samples.count
+            if remainingBudget > 0 {
+                let appendCount = min(count, remainingBudget)
+                s.samples.append(contentsOf: UnsafeBufferPointer(start: channelData, count: appendCount))
+            }
 
             var blockPeak: Float = 0
             vDSP_maxmgv(channelData, 1, &blockPeak, vDSP_Length(count))
@@ -312,23 +338,30 @@ public final class AudioCaptureEngine: Sendable {
         }
     }
 
-    private static func teardownLocked(_ s: inout CaptureState) {
+    /// Detaches state under the mutex so `AVAudioEngine.stop()` / `removeTap()` run outside the lock without deadlocking in-flight tap callbacks.
+    private static func detachSessionLocked(_ s: inout CaptureState) -> (AVAudioEngine?, NSObjectProtocol?) {
         s.isCapturing = false
         s.levelHandler = nil
-        if let observer = s.configObserver {
-            NotificationCenter.default.removeObserver(observer)
-            s.configObserver = nil
-        }
-        if let engine = s.engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            engine.reset()
-        }
+        let engine = s.engine
+        let observer = s.configObserver
+        s.configObserver = nil
         s.engine = nil
         s.inputFormat = nil
         s.converter = nil
         s.reusableInBuffer = nil
         s.reusableOutBuffer = nil
+        return (engine, observer)
+    }
+
+    private static func stopDetachedEngine(_ engine: AVAudioEngine?, observer: NSObjectProtocol?) {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            engine.reset()
+        }
     }
 
     @concurrent

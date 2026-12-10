@@ -76,6 +76,8 @@ public final class DictationCoordinator {
     private var idleUnloadTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
     private var settingsSaveTask: Task<Void, Never>?
+    private var historyLoadTask: Task<Void, Never>?
+    private var recordingTargetPID: pid_t?
     private var cachedCues: [String: NSSound] = [:]
     private var lastURLCommandTime: ContinuousClock.Instant?
     private var hasBootstrapped = false
@@ -102,14 +104,20 @@ public final class DictationCoordinator {
         refreshPermissions()
         configureTriggers()
 
-        Task { [weak self] in
+        historyLoadTask = Task { [weak self] in
             guard let self else { return }
             let loaded = await self.historyStore.loadEntries()
             let bytes = await self.historyStore.totalClipsBytes()
-            self.history = loaded
+            if self.history.isEmpty {
+                self.history = loaded
+            } else {
+                let existingIDs = Set(self.history.map(\.id))
+                let merged = self.history + loaded.filter { !existingIDs.contains($0.id) }
+                self.history = Array(merged.prefix(self.settings.maxHistoryEntries))
+            }
             self.totalClipsBytes = bytes
             if self.selectedHistoryID == nil {
-                self.selectedHistoryID = loaded.first?.id
+                self.selectedHistoryID = self.history.first?.id
             }
         }
 
@@ -232,6 +240,7 @@ public final class DictationCoordinator {
                 }
             }
             playCue(named: "Tink")
+            recordingTargetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
             phase = .recording(handsFree: handsFree, startedAt: Date(), livePreview: nil)
             startKeepWarmLoop()
             if settings.livePreviewEnabled {
@@ -247,6 +256,8 @@ public final class DictationCoordinator {
         guard case .recording = phase else { return }
         stopRecordingLoops()
         let captured = captureEngine.stop()
+        let targetPID = recordingTargetPID
+        recordingTargetPID = nil
         audioLevels = Array(repeating: 0.05, count: 12)
         playCue(named: "Pop")
         pttMonitor.resetState()
@@ -268,6 +279,7 @@ public final class DictationCoordinator {
                 samples: captured.samples,
                 sourceName: "Microphone",
                 shouldPaste: true,
+                targetAppPID: targetPID,
                 saveAudioSamples: self?.settings.saveAudioInHistory == true ? captured.samples : nil,
                 generation: gen
             )
@@ -278,6 +290,7 @@ public final class DictationCoordinator {
         guard phase.isRecording else { return }
         stopRecordingLoops()
         captureEngine.cancel()
+        recordingTargetPID = nil
         audioLevels = Array(repeating: 0.05, count: 12)
         pttMonitor.resetState()
         let effects = lifecycle.send(.cancelRecording)
@@ -312,6 +325,26 @@ public final class DictationCoordinator {
     }
 
     public func pasteLast() {
+        guard !phase.isBusy else { return }
+        if history.isEmpty, let historyLoadTask {
+            Task { [weak self] in
+                await historyLoadTask.value
+                self?.pasteLastLoaded()
+            }
+            return
+        }
+        pasteLastLoaded()
+    }
+
+    public func pasteLastAsync() async -> String {
+        if let historyLoadTask {
+            await historyLoadTask.value
+        }
+        pasteLastLoaded()
+        return history.first?.finalText ?? ""
+    }
+
+    private func pasteLastLoaded() {
         guard !phase.isBusy else { return }
         guard let latest = history.first else {
             showTransientError("No transcripts in history yet.")
@@ -364,6 +397,7 @@ public final class DictationCoordinator {
                     samples: samples,
                     sourceName: sourceName,
                     shouldPaste: false,
+                    targetAppPID: nil,
                     saveAudioSamples: self.settings.saveAudioInHistory ? samples : nil,
                     generation: gen
                 )
@@ -380,6 +414,9 @@ public final class DictationCoordinator {
     }
 
     public func transcribeFileDirect(url: URL, language: SupportedLanguage) async throws -> String {
+        guard !phase.isBusy, !lifecycle.state.phase.isBusy else {
+            throw AudioCaptureError.alreadyRecording
+        }
         let result = try await engine.transcribeFile(
             url: url,
             language: language,
@@ -406,9 +443,13 @@ public final class DictationCoordinator {
         }
         Task { [weak self] in
             guard let self else { return }
-            await self.historyStore.removeAudioIfPresent(for: removed)
-            await self.historyStore.saveEntries(snapshot, maxEntries: maxEntries)
-            self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+            do {
+                try await self.historyStore.deleteEntryAndSave(removed, remaining: snapshot, maxEntries: maxEntries)
+                self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+            } catch {
+                self.history = await self.historyStore.loadEntries()
+                self.showTransientError("Failed to delete history entry: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -419,8 +460,14 @@ public final class DictationCoordinator {
         let maxEntries = settings.maxHistoryEntries
         Task { [weak self] in
             guard let self else { return }
-            await self.historyStore.clearAllAudio()
-            await self.historyStore.saveEntries([], maxEntries: maxEntries)
+            do {
+                try await self.historyStore.clearAllAudio()
+                try await self.historyStore.saveEntries([], maxEntries: maxEntries)
+            } catch {
+                self.history = await self.historyStore.loadEntries()
+                self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+                self.showTransientError("Failed to clear history: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -517,6 +564,7 @@ public final class DictationCoordinator {
         samples: [Float],
         sourceName: String,
         shouldPaste: Bool,
+        targetAppPID: pid_t?,
         saveAudioSamples: [Float]?,
         generation: UInt64
     ) async {
@@ -584,7 +632,15 @@ public final class DictationCoordinator {
             }
             let snapshot = history
             let maxEntries = settings.maxHistoryEntries
-            await historyStore.saveEntries(snapshot, maxEntries: maxEntries)
+            do {
+                try await historyStore.saveEntries(snapshot, maxEntries: maxEntries)
+            } catch {
+                // If history disk save fails, fall back to copying text and transition lifecycle cleanly out of busy state.
+                ClipboardManager.writeText(finalText, transient: false)
+                _ = lifecycle.send(.finishTranscribeError(generation: generation))
+                showTransientError("Failed to save history (\(error.localizedDescription)); copied transcript to clipboard.")
+                return
+            }
 
             // Write compact M4A clip to a temp file and commit atomically via HistoryStore only if entry still exists.
             if let saveAudioSamples, let clipDest {
@@ -607,7 +663,12 @@ public final class DictationCoordinator {
             selectedHistoryID = entry.id
 
             let outcome: PasteOutcome = shouldPaste
-                ? TextInjector.inject(finalText, autoPaste: settings.autoPasteEnabled, restoreDelayMs: settings.restoreClipboardDelayMs)
+                ? TextInjector.inject(
+                    finalText,
+                    autoPaste: settings.autoPasteEnabled,
+                    restoreDelayMs: settings.restoreClipboardDelayMs,
+                    expectedAppPID: targetAppPID
+                )
                 : .copiedOnly
 
             guard generation == lifecycle.state.generation else { return }

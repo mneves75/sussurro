@@ -85,7 +85,7 @@ struct SecurityHardeningTests {
             words: [],
             timing: TimingMetrics(audioSeconds: 1, melMs: 1, encoderMs: 1, decoderMs: 1, alignMs: 0, totalMs: 3, tokenCount: 1)
         )
-        await store.saveEntries([entry], maxEntries: 10)
+        try await store.saveEntries([entry], maxEntries: 10)
 
         let historyFile = base.appendingPathComponent("history.json")
         let attrs = try FileManager.default.attributesOfItem(atPath: historyFile.path)
@@ -146,5 +146,40 @@ struct SecurityHardeningTests {
 
         #expect(ClipboardManager.captureSnapshotIfWithinBudget(from: pb, maxBytes: 512) == nil)
         #expect(ClipboardManager.captureSnapshotIfWithinBudget(from: pb, maxBytes: 4096) != nil)
+    }
+
+    @Test @MainActor func defaultSettingsDisableURLAutomationAndRejectSymlinkedClipsClear() async throws {
+        let defaults = AppSettings()
+        #expect(!defaults.urlAutomationEnabled)
+        #expect(!defaults.allowURLPasteLast)
+
+        let coordinator = DictationCoordinator(settings: defaults)
+        coordinator.handleIncomingURL(URL(string: "sussurro://start")!)
+        #expect(!coordinator.phase.isBusy)
+
+        // Verify TextInjector refuses synthetic paste when frontmost PID differs from expected target
+        let outcome = TextInjector.inject("test", autoPaste: true, restoreDelayMs: 200, expectedAppPID: -999_999)
+        #expect(outcome == .copiedFocusChanged || outcome == .copiedSecureInput)
+
+        // Verify clearAllAudio refuses a symlinked clips directory
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sussurro-sym-\(UUID().uuidString)", isDirectory: true)
+        let outsideDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sussurro-outside-dir-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: tmpRoot)
+            try? FileManager.default.removeItem(at: outsideDir)
+        }
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: outsideDir.appendingPathComponent("keep.wav"))
+
+        let clipsSymlink = tmpRoot.appendingPathComponent("clips")
+        try FileManager.default.createSymbolicLink(at: clipsSymlink, withDestinationURL: outsideDir)
+        let store = HistoryStore(baseDirectory: tmpRoot)
+        await #expect(throws: Error.self) {
+            try await store.clearAllAudio()
+        }
+        #expect(FileManager.default.fileExists(atPath: outsideDir.appendingPathComponent("keep.wav").path))
     }
 }

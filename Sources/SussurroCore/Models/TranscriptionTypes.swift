@@ -279,6 +279,7 @@ public enum PasteOutcome: Equatable, Sendable {
     case pasted
     case copiedSecureInput
     case copiedNoAccessibility
+    case copiedFocusChanged
     case copiedOnly
     case failed(String)
 
@@ -287,6 +288,7 @@ public enum PasteOutcome: Equatable, Sendable {
         case .pasted: "Pasted"
         case .copiedSecureInput: "Secure Input — Copied"
         case .copiedNoAccessibility: "Copied (Enable Accessibility to Auto-Paste)"
+        case .copiedFocusChanged: "Focus Changed — Copied"
         case .copiedOnly: "Copied"
         case let .failed(reason): "Copy Failed: \(reason)"
         }
@@ -315,7 +317,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var saveAudioInHistory: Bool = true
     public var maxHistoryEntries: Int = 200
     public var idleUnloadMinutes: Int = 0 // 0 = keep loaded in memory
-    public var urlAutomationEnabled: Bool = true
+    public var urlAutomationEnabled: Bool = false
     public var allowURLPasteLast: Bool = false
     public var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
 

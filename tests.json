@@ -9,16 +9,16 @@
     { "name": "PTTStateMachineTests", "tests": 3, "passed": 3, "gate": "cccc cog=8" },
     { "name": "ClipboardSnapshotTests", "tests": 1, "passed": 1, "gate": "cccc cog=13" },
     { "name": "FoundationModelsChunkingTests", "tests": 1, "passed": 1, "gate": "cccc cog=16" },
-    { "name": "SecurityHardeningTests", "tests": 6, "passed": 6, "gate": "SSRF/caps/URL/permissions/prompt-injection/M4A/clipboard-budget" },
+    { "name": "SecurityHardeningTests", "tests": 7, "passed": 7, "gate": "SSRF/caps/URL-opt-in/permissions/prompt-injection/M4A/clipboard-budget/focus-pin" },
     { "name": "StateMachinePropertyTests", "tests": 4, "passed": 4, "gate": "randomized invariants + everystate conform" },
     { "name": "CohereMetalIntegrationTests", "tests": 2, "passed": 2, "gate": "live pt-BR Metal E2E + zh/ja guard" }
   ],
   "totals": {
     "suites": 8,
-    "tests": 22,
-    "passed": 22,
+    "tests": 23,
+    "passed": 23,
     "failed": 0,
-    "durationSeconds": 2.2
+    "durationSeconds": 2.0
   },
   "gates": {
     "zero_unchecked_sendable": "passed (0 occurrences in Sources/)",

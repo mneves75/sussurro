@@ -14,9 +14,11 @@ Sussurro runs **100% locally on your Mac**:
 - `TranscribeAudioFileIntent` enforces the same 512 MB size cap and writes temporary payloads off `@MainActor` with `0o600` permissions.
 
 ## URL Scheme Security (`sussurro://`)
-- Incoming `sussurro://` URLs are parsed strictly via `URLComponents` (`SussurroURLParser`): non-`sussurro` schemes, userinfo, ports, queries, fragments, non-root paths, and unlisted hosts are rejected, and state-mutating commands enforce a 150 ms burst cooldown.
-- `sussurro://paste-last` is **disabled by default** (`allowURLPasteLast = false`); opt in under **Settings → Hotkeys**.
+- Incoming `sussurro://` URLs are parsed strictly via `URLComponents` (`SussurroURLParser`): non-`sussurro` schemes, userinfo, ports, queries, fragments, non-root paths, and unlisted hosts are rejected, and state-mutating commands (`toggle`, `start`, `paste-last`) enforce a 150 ms burst cooldown.
+- Privileged URL automation (`sussurro://toggle|start|stop|cancel|paste-last`) is **disabled by default** (`urlAutomationEnabled = false`, `allowURLPasteLast = false`) so no same-session app can activate the microphone or paste without explicit user opt-in under **Settings → Hotkeys**.
 - `sussurro://hud-demo` is disabled in Release builds unless launched with `SUSSURRO_ALLOW_HUD_DEMO=1`.
+- Background `AppIntents` enforce `IntentAuthenticationPolicy.requiresLocalDeviceAuthentication`.
+- Auto-paste verifies the frontmost application PID matches the window active when dictation began (`.copiedFocusChanged` prevents pasting into an unintended window), and preserves clipboards > 25 MB or overlapping transient pastes intact.
 
 ## Reporting a Vulnerability
 Please open a private GitHub Security Advisory on `mneves75/sussurro` or contact the repository owner directly. Do not disclose security issues in public issues.

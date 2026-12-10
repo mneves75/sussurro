@@ -197,12 +197,13 @@ struct DictationHUDView: View {
         let icon: String = switch outcome {
         case .pasted: "checkmark.circle.fill"
         case .copiedSecureInput: "lock.shield.fill"
+        case .copiedFocusChanged: "macwindow.badge.plus"
         case .copiedNoAccessibility, .copiedOnly: "doc.on.clipboard.fill"
         case .failed: "exclamationmark.triangle.fill"
         }
         let tint: Color = switch outcome {
         case .pasted: .green
-        case .copiedSecureInput: .orange
+        case .copiedSecureInput, .copiedFocusChanged: .orange
         case .copiedNoAccessibility, .copiedOnly: .blue
         case .failed: .red
         }

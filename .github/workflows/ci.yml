@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -15,22 +18,24 @@ jobs:
     runs-on: macos-26
     steps:
       - name: Checkout Sussurro
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: sussurro
+          persist-credentials: false
 
       - name: Checkout sibling cohere-metal dependency
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: BradleyFarquharson/cohere-metal
           ref: ead347dba237d2b63b3f515e109785ab054b5522
           path: cohere-metal
+          persist-credentials: false
 
       - name: Install everystate TLA+ checker
         run: brew install mattzcarey/tap/everystate
 
       - name: Cache SwiftPM build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             sussurro/.build
