@@ -1,3 +1,4 @@
+#if os(macOS)
 import CoreAudio
 import Foundation
 
@@ -32,7 +33,8 @@ public enum AudioDeviceManager {
         let allIDs = allDeviceIDs()
         var result: [AudioInputDevice] = []
         for id in allIDs {
-            guard hasInputChannels(deviceID: id),
+            guard isDeviceAlive(deviceID: id),
+                  hasInputChannels(deviceID: id),
                   let uid = deviceUID(deviceID: id),
                   let name = deviceName(deviceID: id) else {
                 continue
@@ -71,10 +73,40 @@ public enum AudioDeviceManager {
                 &deviceID
             )
         }
-        if status == noErr && deviceID != kAudioObjectUnknown {
+        if status == noErr, deviceID != kAudioObjectUnknown, isDeviceAlive(deviceID: deviceID) {
             return deviceID
         }
         return listInputDevices().first(where: { $0.uid == uid })?.id
+    }
+
+    public static func isDeviceAlive(deviceID: AudioDeviceID) -> Bool {
+        guard deviceID != kAudioObjectUnknown else { return false }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsAlive,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var alive: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &alive)
+        return status == noErr && alive != 0
+    }
+
+    public static func hasAvailableInputSource(deviceID: AudioDeviceID) -> Bool {
+        guard isDeviceAlive(deviceID: deviceID) else { return false }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        if AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &size) == noErr, size >= MemoryLayout<UInt32>.size {
+            var sourceID: UInt32 = 0
+            if AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &sourceID) == noErr {
+                return sourceID != 0
+            }
+        }
+        return hasInputChannels(deviceID: deviceID)
     }
 
     public static func defaultInputDeviceID() -> AudioDeviceID? {
@@ -93,7 +125,7 @@ public enum AudioDeviceManager {
             &size,
             &deviceID
         )
-        return status == noErr && deviceID != kAudioObjectUnknown ? deviceID : nil
+        return status == noErr && deviceID != kAudioObjectUnknown && isDeviceAlive(deviceID: deviceID) ? deviceID : nil
     }
 
     private static func allDeviceIDs() -> [AudioDeviceID] {
@@ -173,3 +205,4 @@ public enum AudioDeviceManager {
         return status == noErr ? value : 0
     }
 }
+#endif

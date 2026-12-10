@@ -274,8 +274,8 @@
             </div>
             <div class="pillar-body">
               <h3 data-i18n="arch.p3Title">Privacidade e segurança</h3>
-              <p data-i18n="arch.p3Text">O reconhecimento de voz é 100% offline. O histórico fica em um <code>actor</code>, com pastas <code>0o700</code>, arquivos <code>0o600</code> (incluindo <code>words/</code> e <code>clips/</code>) e rejeição de symlinks. A colagem detecta <code>IsSecureEventInputEnabled()</code> e só restaura sua área de transferência se ela não tiver mudado. Arquivos de mídia abrem com <code>AVAssetReferenceRestrictions.forbidAll</code> e limites de tamanho e duração.</p>
-              <p class="detail" data-i18n="arch.p3Detail">O polimento com Apple Intelligence é opcional, roda no dispositivo e isola o texto em tags <code>&lt;transcript&gt;</code>.</p>
+              <p data-i18n="arch.p3Text">O reconhecimento de voz é 100% offline. O histórico fica em um <code>actor</code>, com pastas <code>0o700</code>, arquivos <code>0o600</code> (incluindo <code>words/</code> e <code>clips/</code>) e rejeição de symlinks. A colagem resolve <code>⌘V</code> por layout (<code>UCKeyTranslate</code>), checa <code>IsSecureEventInputEnabled()</code>, protege a área de transferência com <code>PasteboardReadReceipt</code> e valida a entrega. Regras de dicionário protegem URLs, e-mails e código, e a API OpenAI local (<code>127.0.0.1</code>) bloqueia CSRF e DNS rebinding.</p>
+              <p class="detail" data-i18n="arch.p3Detail">O polimento com Apple Intelligence é opcional, por app, no dispositivo e isola o texto em <code>&lt;transcript&gt;</code> e <code>&lt;context&gt;</code>.</p>
             </div>
           </article>
 
@@ -286,8 +286,8 @@
             </div>
             <div class="pillar-body">
               <h3 data-i18n="arch.p4Title">Cuidado com áudio e bateria</h3>
-              <p data-i18n="arch.p4Text">O <code>AVAudioEngine</code> só abre durante a gravação ou o teste de microfone, e o microfone fica fixado pelo UID do CoreAudio, o que mantém os AirPods em A2DP estéreo de alta qualidade. Os clipes são salvos em <code>.m4a</code> AAC de 32 kbps, fora do caminho crítico da colagem.</p>
-              <p class="detail" data-i18n="arch.p4Detail">Medição de nível com <code>Accelerate</code> (vDSP). Nenhuma GPU aquecida em repouso.</p>
+              <p data-i18n="arch.p4Text">O <code>AVAudioEngine</code> só abre durante a gravação ou o teste de microfone, aceita hardware <code>Float32</code>, <code>Float64</code>, <code>Int16</code> e <code>Int32</code>, filtra dispositivos mortos (<code>isDeviceAlive</code>) e fixa o microfone por UID do CoreAudio para manter AirPods em A2DP estéreo. A destruição ocorre fora da <code>@MainActor</code> com tail drain de <code>120 ms</code>, e os clipes salvam em <code>.m4a</code> AAC de 32 kbps.</p>
+              <p class="detail" data-i18n="arch.p4Detail">Medição de nível com <code>Accelerate</code> (vDSP). Zero CPU ociosa após a entrega e nenhuma GPU aquecida em repouso.</p>
             </div>
           </article>
         </div>
@@ -337,6 +337,11 @@
                 <td data-i18n="trig.r6Action">Cola de novo a última transcrição. Desativado por padrão nos Ajustes.</td>
                 <td data-i18n="trig.permOptIn">Opt-in + Acessibilidade</td>
               </tr>
+              <tr>
+                <th scope="row"><code>POST 127.0.0.1:8421/v1/audio/transcriptions</code></th>
+                <td data-i18n="trig.r7Action">API local compatível com OpenAI (<code>json</code>, <code>verbose_json</code>, <code>text</code>, <code>srt</code>, <code>vtt</code>), com proteção contra CSRF e DNS rebinding.</td>
+                <td data-i18n="trig.permLoopbackOptIn">Opt-in (Somente Loopback)</td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -360,10 +365,10 @@
         <ol class="steps">
           <li class="step reveal">
             <h3 data-i18n="inst.s1Title">Clone os dois repositórios lado a lado</h3>
-            <p data-i18n="inst.s1Text">O Sussurro usa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> como pasta irmã, fixado no commit <code>ead347d</code>.</p>
+            <p data-i18n="inst.s1Text">O Sussurro usa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> como pasta irmã, fixado no commit <code>03ee5b8</code>.</p>
             <div class="code-block">
               <pre id="cmd-clone"><code>git clone https://github.com/BradleyFarquharson/cohere-metal.git
-git -C cohere-metal checkout ead347dba237d2b63b3f515e109785ab054b5522
+git -C cohere-metal checkout 03ee5b8c0597c8bd414875944ddacbac96985d58
 git clone https://github.com/mneves75/sussurro.git</code></pre>
               <button type="button" class="copy-btn" data-copy="cmd-clone" hidden>Copiar</button>
             </div>
@@ -394,7 +399,7 @@ INSTALL_APPS=1 ./Scripts/package_app.sh release</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p class="footer-brand"><img src="./assets/icon.png" alt="" width="20" height="20"> <span data-i18n="footer.license">Sussurro · Licença MIT</span></p>
+      <p class="footer-brand"><img src="./assets/icon.png" alt="" width="20" height="20"> <span data-i18n="footer.license">Sussurro v0.2.0 · Licença MIT</span></p>
       <ul class="footer-links">
         <li><a href="https://github.com/mneves75/sussurro" target="_blank" rel="noopener noreferrer">GitHub</a></li>
         <li><a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer" data-i18n="footer.cohereMetal">Motor Metal: BradleyFarquharson/cohere-metal</a></li>

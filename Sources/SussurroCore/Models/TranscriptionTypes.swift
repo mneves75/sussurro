@@ -56,6 +56,7 @@ public enum TranscriptMode: String, CaseIterable, Codable, Sendable, Identifiabl
 
 public enum QuantizationMode: String, CaseIterable, Codable, Sendable, Identifiable {
     case int8
+    case balanced
     case int4
 
     public var id: String { rawValue }
@@ -63,6 +64,7 @@ public enum QuantizationMode: String, CaseIterable, Codable, Sendable, Identifia
     public var displayName: String {
         switch self {
         case .int8: "8-bit (Max PT-BR Accuracy)"
+        case .balanced: "Balanced (Head & MLP 8-bit, Rest 4-bit)"
         case .int4: "4-bit (Max Speed)"
         }
     }
@@ -70,8 +72,49 @@ public enum QuantizationMode: String, CaseIterable, Codable, Sendable, Identifia
     public var shortLabel: String {
         switch self {
         case .int8: "INT8"
+        case .balanced: "BAL"
         case .int4: "INT4"
         }
+    }
+}
+
+public enum ModelVariant: String, CaseIterable, Codable, Sendable, Identifiable {
+    case nano
+    case nanoQ8
+    case nanoCompact
+    case full215B
+
+    public var id: String { rawValue }
+
+    public var defaultSubdirectory: String {
+        switch self {
+        case .nano: "nano"
+        case .nanoQ8: "nano-q8q4"
+        case .nanoCompact: "nano-compact"
+        case .full215B: "full"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .nano: "Nano (FP16 · ~913 MB · Timestamps)"
+        case .nanoQ8: "Nano 8-bit (Q8/Q4 · ~485 MB · Timestamps)"
+        case .nanoCompact: "Nano Compact (3-bit · ~210 MB · Fast)"
+        case .full215B: "Transcribe 2.0 (2.15B · ~4.27 GB · Max Accuracy)"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .nano: "Nano FP16"
+        case .nanoQ8: "Nano Q8/Q4"
+        case .nanoCompact: "Compact 3-bit"
+        case .full215B: "2.15B Full"
+        }
+    }
+
+    public var isCompactFormat: Bool {
+        self == .nanoCompact
     }
 }
 
@@ -416,11 +459,32 @@ public struct HistoryEntry: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+public struct AppPolishOverride: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { bundleIdentifier }
+    public var bundleIdentifier: String
+    public var appName: String
+    public var polishMode: PolishMode
+    public var terminalSingleLinePaste: Bool
+
+    public init(
+        bundleIdentifier: String,
+        appName: String,
+        polishMode: PolishMode,
+        terminalSingleLinePaste: Bool = false
+    ) {
+        self.bundleIdentifier = bundleIdentifier
+        self.appName = appName
+        self.polishMode = polishMode
+        self.terminalSingleLinePaste = terminalSingleLinePaste
+    }
+}
+
 public enum PasteOutcome: Equatable, Sendable {
     case pasted
     case copiedSecureInput
     case copiedNoAccessibility
     case copiedFocusChanged
+    case copiedNotEditableTarget
     case copiedOnly
     case failed(String)
 
@@ -430,6 +494,7 @@ public enum PasteOutcome: Equatable, Sendable {
         case .copiedSecureInput: "Secure Input — Copied"
         case .copiedNoAccessibility: "Copied (Enable Accessibility to Auto-Paste)"
         case .copiedFocusChanged: "Focus Changed — Copied"
+        case .copiedNotEditableTarget: "No Text Field — Copied"
         case .copiedOnly: "Copied"
         case let .failed(reason): "Copy Failed: \(reason)"
         }
@@ -439,10 +504,12 @@ public enum PasteOutcome: Equatable, Sendable {
 public struct AppSettings: Codable, Hashable, Sendable {
     public var language: SupportedLanguage = .pt
     public var transcriptMode: TranscriptMode = .clean
+    public var modelVariant: ModelVariant = .nano
     public var quantization: QuantizationMode = .int4
     public var encoderPreference: EncoderPreference = .gpu
     public var polishMode: PolishMode = .off
     public var wordTimestampsEnabled: Bool = true
+    public var beamSearchEnabled: Bool = false
 
     public var modifierPTTKey: ModifierPTTKey = .rightOption
     public var doubleTapHandsFree: Bool = true
@@ -461,6 +528,16 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var idleUnloadMinutes: Int = 0 // 0 = keep loaded in memory
     public var urlAutomationEnabled: Bool = false
     public var allowURLPasteLast: Bool = false
+    public var companionServerEnabled: Bool = false
+    public var companionServerPort: UInt16 = 8420
+    public var companionTailscaleHost: String? = nil
+    public var iCloudSyncEnabled: Bool = false
+    public var appOverrides: [AppPolishOverride] = []
+    public var autoLearnDictionaryEnabled: Bool = true
+    public var pttTailDrainMs: Int = 120
+    public var terminalSingleLinePaste: Bool = false
+    public var localOpenAIAPIEnabled: Bool = false
+    public var localOpenAIAPIPort: UInt16 = 8421
     public var settingsVersion: Int = 2
     public var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
 
@@ -476,10 +553,12 @@ public struct AppSettings: Codable, Hashable, Sendable {
         let d = AppSettings()
         language = try c.decodeIfPresent(SupportedLanguage.self, forKey: .language) ?? d.language
         transcriptMode = try c.decodeIfPresent(TranscriptMode.self, forKey: .transcriptMode) ?? d.transcriptMode
+        modelVariant = try c.decodeIfPresent(ModelVariant.self, forKey: .modelVariant) ?? d.modelVariant
         quantization = try c.decodeIfPresent(QuantizationMode.self, forKey: .quantization) ?? d.quantization
         encoderPreference = try c.decodeIfPresent(EncoderPreference.self, forKey: .encoderPreference) ?? d.encoderPreference
         polishMode = try c.decodeIfPresent(PolishMode.self, forKey: .polishMode) ?? d.polishMode
         wordTimestampsEnabled = try c.decodeIfPresent(Bool.self, forKey: .wordTimestampsEnabled) ?? d.wordTimestampsEnabled
+        beamSearchEnabled = try c.decodeIfPresent(Bool.self, forKey: .beamSearchEnabled) ?? d.beamSearchEnabled
         modifierPTTKey = try c.decodeIfPresent(ModifierPTTKey.self, forKey: .modifierPTTKey) ?? d.modifierPTTKey
         doubleTapHandsFree = try c.decodeIfPresent(Bool.self, forKey: .doubleTapHandsFree) ?? d.doubleTapHandsFree
         carbonHotKeyEnabled = try c.decodeIfPresent(Bool.self, forKey: .carbonHotKeyEnabled) ?? d.carbonHotKeyEnabled
@@ -507,6 +586,16 @@ public struct AppSettings: Codable, Hashable, Sendable {
             allowURLPasteLast = try c.decodeIfPresent(Bool.self, forKey: .allowURLPasteLast) ?? false
             settingsVersion = decodedVersion
         }
+        companionServerEnabled = try c.decodeIfPresent(Bool.self, forKey: .companionServerEnabled) ?? false
+        companionServerPort = try c.decodeIfPresent(UInt16.self, forKey: .companionServerPort) ?? 8420
+        companionTailscaleHost = try c.decodeIfPresent(String?.self, forKey: .companionTailscaleHost) ?? nil
+        iCloudSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .iCloudSyncEnabled) ?? false
+        appOverrides = try c.decodeIfPresent([AppPolishOverride].self, forKey: .appOverrides) ?? []
+        autoLearnDictionaryEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoLearnDictionaryEnabled) ?? true
+        pttTailDrainMs = try c.decodeIfPresent(Int.self, forKey: .pttTailDrainMs) ?? 120
+        terminalSingleLinePaste = try c.decodeIfPresent(Bool.self, forKey: .terminalSingleLinePaste) ?? false
+        localOpenAIAPIEnabled = try c.decodeIfPresent(Bool.self, forKey: .localOpenAIAPIEnabled) ?? false
+        localOpenAIAPIPort = try c.decodeIfPresent(UInt16.self, forKey: .localOpenAIAPIPort) ?? 8421
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> AppSettings {

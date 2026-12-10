@@ -1,5 +1,7 @@
+#if os(macOS)
 import ApplicationServices
 import Carbon.HIToolbox
+#endif
 import Foundation
 
 public enum PTTAction: Equatable, Sendable {
@@ -116,6 +118,7 @@ public struct PTTStateMachine: Sendable {
     }
 }
 
+#if os(macOS)
 @MainActor
 public final class ModifierPTTMonitor {
     // IOLLEvent.h device-dependent modifier masks prevent stuck state when left/right modifiers overlap.
@@ -275,3 +278,4 @@ public final class ModifierPTTMonitor {
         }
     }
 }
+#endif

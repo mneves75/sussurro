@@ -1,0 +1,773 @@
+import ActivityKit
+import AVFoundation
+import Foundation
+import SussurroCore
+import SwiftUI
+import UIKit
+
+@main
+struct SussurroIOSApp: App {
+    @State private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if model.onboardingCompleted {
+                    HexHomeIOSView(model: model)
+                } else {
+                    OnboardingIOSView(model: model) {
+                        model.completeOnboarding()
+                    }
+                }
+            }
+            .environment(\.locale, model.uiLanguage.effectiveLocale)
+            .onOpenURL { url in
+                model.handleIncomingURL(url)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    model.refreshSetupStatus()
+                    Task { await model.processSharedInbox() }
+                }
+            }
+            .task {
+                await model.bootstrap()
+            }
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    enum Destination: Hashable {
+        case history
+        case dictation
+        case keyboard
+        case privacySync
+        case labsDiagnostics
+        case modelManager
+    }
+
+    var uiLanguage: AppUILanguage = .system
+    var selectedLanguage: SupportedLanguage = .pt
+    var selectedMode: TranscriptMode = .clean
+    var polishMode: PolishMode = .off
+    var formatting = DictationFormattingOptions()
+    var keyboardPrefs = IOSKeyboardPreferences()
+    var companionPreference: CompanionEnginePreference = .auto
+    var warmDuration: WarmSessionDuration = .off
+    var warmRemainingSeconds: Int = 0
+    var iCloudSyncEnabled: Bool = false
+    var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
+    var pairedCompanion: CompanionPairingRecord?
+    var cloudSyncStatus: CloudSyncStatus = .disabled
+
+    var onboardingCompleted: Bool = false
+    var micGranted: Bool = false
+    var keyboardAdded: Bool = false
+    var fullAccessConfirmed: Bool = false
+    var fullAccessKnownOff: Bool = false
+    var bundledModelReady: Bool = false
+    var bundledModelSizeMB: Int?
+
+    var isRecording = false
+    var isTranscribing = false
+    var audioLevels: [Float] = Array(repeating: 0.05, count: 14)
+    var lastTranscript = ""
+    var statusText = ""
+    var history: [HistoryEntry] = []
+    var handoffBanner: String?
+    var showSwipeBackCue = false
+    var showSetupSheet = false
+    var showAcknowledgementsSheet = false
+
+    private let captureEngine = AudioCaptureEngine()
+    private let historyStore: HistoryStore
+    private let bridge = KeyboardBridgeStore()
+    private let wal = AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory())
+    private let keychainStore = CompanionKeychainStore()
+    private let companionClient: CompanionClient
+    private let cloudSyncActor = SussurroCloudSyncActor()
+    private let metalActor = CohereMetalActor(folderURL: CohereMetalActor.bestAvailableModelFolder().folderURL)
+    private let coreMLActor = CohereCoreMLActor()
+    private let appleSpeechActor = AppleSpeechActor()
+    private var activeActivityID: String?
+    private var activeKeyboardJobID: String?
+    private var lastBecameActiveAt: TimeInterval = Date().timeIntervalSince1970
+    private var warmSessionEndDate: Date?
+    private var warmSessionTask: Task<Void, Never>?
+    private var warmRecordingJobID: String?
+    private var lastProcessedCommandID: String?
+    private var setupPollTask: Task<Void, Never>?
+
+    var missingSetupCount: Int {
+        var count = 0
+        if !micGranted { count += 1 }
+        if !keyboardAdded { count += 1 }
+        if !fullAccessConfirmed { count += 1 }
+        if !bundledModelReady && CohereCoreMLModelStore.installed() == nil { count += 1 }
+        return count
+    }
+
+    init() {
+        let root: URL
+        if let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: CohereCoreMLModelStore.appGroupIdentifier
+        ) {
+            root = container.appendingPathComponent("Sussurro", isDirectory: true)
+        } else {
+            root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+                .appendingPathComponent("Sussurro", isDirectory: true)
+        }
+        self.historyStore = HistoryStore(baseDirectory: root)
+        let loadedCompanion = keychainStore.load()
+        self.pairedCompanion = loadedCompanion
+        self.companionClient = CompanionClient(record: loadedCompanion)
+
+        let defaults = bridge.sharedDefaults ?? .standard
+        let savedSettings = AppSettings.load(from: defaults)
+        self.selectedLanguage = savedSettings.language
+        self.selectedMode = savedSettings.transcriptMode
+        self.polishMode = savedSettings.polishMode
+        self.replacementRules = savedSettings.replacementRules
+        self.iCloudSyncEnabled = savedSettings.iCloudSyncEnabled
+
+        let prefs = IOSKeyboardPreferences.load(from: defaults)
+        self.keyboardPrefs = prefs
+        self.formatting = prefs.formatting
+        self.warmDuration = prefs.warmDuration
+        self.uiLanguage = AppUILanguage(rawValue: prefs.uiLanguageCode) ?? .system
+        self.companionPreference = CompanionEnginePreference(rawValue: prefs.companionPreferenceRaw) ?? .auto
+        self.onboardingCompleted = prefs.onboardingCompleted
+            || UserDefaults.standard.bool(forKey: "sussurro.ios.onboardingCompleted")
+
+        refreshSetupStatus()
+    }
+
+    func bootstrap() async {
+        history = await historyStore.loadEntries()
+        refreshSetupStatus()
+        await recoverPendingWALIfAny()
+        await processSharedInbox()
+        if iCloudSyncEnabled {
+            await syncWithICloud()
+        }
+        if !onboardingCompleted && micGranted && keyboardAdded && fullAccessConfirmed {
+            completeOnboarding()
+        }
+    }
+
+    func completeOnboarding() {
+        onboardingCompleted = true
+        keyboardPrefs.onboardingCompleted = true
+        UserDefaults.standard.set(true, forKey: "sussurro.ios.onboardingCompleted")
+        persistSettings()
+    }
+
+    func resetOnboarding() {
+        onboardingCompleted = false
+        keyboardPrefs.onboardingCompleted = false
+        UserDefaults.standard.set(false, forKey: "sussurro.ios.onboardingCompleted")
+        persistSettings()
+    }
+
+    func setUILanguage(_ newValue: AppUILanguage) {
+        uiLanguage = newValue
+        keyboardPrefs.uiLanguageCode = newValue.rawValue
+        persistSettings()
+    }
+
+    func persistSettings() {
+        let defaults = bridge.sharedDefaults ?? .standard
+        var s = AppSettings.load(from: defaults)
+        s.language = selectedLanguage
+        s.transcriptMode = selectedMode
+        s.polishMode = polishMode
+        s.replacementRules = replacementRules
+        s.iCloudSyncEnabled = iCloudSyncEnabled
+        s.save(to: defaults)
+
+        var prefs = keyboardPrefs
+        prefs.formatting = formatting
+        prefs.warmDuration = warmDuration
+        prefs.uiLanguageCode = uiLanguage.rawValue
+        prefs.companionPreferenceRaw = companionPreference.rawValue
+        prefs.onboardingCompleted = onboardingCompleted
+        prefs.save(to: defaults)
+        keyboardPrefs = prefs
+        bridge.postDarwinNotification(KeyboardBridgeStore.presenceChangedNotification)
+    }
+
+    // MARK: - Live Setup & Full Access Monitor
+
+    func startSetupMonitoring() {
+        refreshSetupStatus()
+        guard setupPollTask == nil else { return }
+        setupPollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { break }
+                self.refreshSetupStatus()
+            }
+        }
+    }
+
+    func stopSetupMonitoring() {
+        setupPollTask?.cancel()
+        setupPollTask = nil
+    }
+
+    func refreshSetupStatus() {
+        micGranted = AVAudioApplication.shared.recordPermission == .granted
+        keyboardAdded = UITextInputMode.activeInputModes.contains { mode in
+            let desc = String(describing: mode)
+            return desc.localizedCaseInsensitiveContains("dev.mneves.Sussurro.ios.keyboard")
+                || desc.localizedCaseInsensitiveContains("Sussurro")
+        }
+
+        if let report = bridge.readPresence() {
+            if report.hasFullAccess {
+                fullAccessConfirmed = true
+                fullAccessKnownOff = false
+            } else if report.updatedAt >= lastBecameActiveAt {
+                fullAccessConfirmed = false
+                fullAccessKnownOff = true
+            }
+        }
+
+        let metalStatus = CohereMetalActor.bestAvailableModelFolder()
+        bundledModelReady = metalStatus.hasRequiredWeights
+        if let bytes = CohereMetalActor.bundledModelSizeBytes() {
+            bundledModelSizeMB = max(1, Int(bytes / (1024 * 1024)))
+        } else {
+            bundledModelSizeMB = nil
+        }
+
+        if !keyboardAdded {
+            lastBecameActiveAt = Date().timeIntervalSince1970
+        }
+    }
+
+    // MARK: - Dictation & Warm Mic Sessions
+
+    func setWarmDuration(_ newDuration: WarmSessionDuration) {
+        warmDuration = newDuration
+        persistSettings()
+        if newDuration == .off {
+            stopWarmSession()
+        } else {
+            startWarmSessionIfAuthorized(duration: newDuration)
+        }
+    }
+
+    func startWarmSessionIfAuthorized(duration: WarmSessionDuration) {
+        refreshSetupStatus()
+        guard micGranted, let seconds = duration.seconds else { return }
+        stopWarmSession()
+
+        do {
+            try captureEngine.start(pinnedDeviceUID: nil) { [weak self] bands in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.isRecording {
+                        self.audioLevels = bands
+                    }
+                }
+            }
+        } catch {
+            statusText = error.localizedDescription
+            return
+        }
+
+        let deadline = Date().addingTimeInterval(seconds)
+        warmSessionEndDate = deadline
+        warmRemainingSeconds = Int(seconds)
+        bridge.writeSnapshot(KeyboardSnapshot(
+            state: .ready,
+            updatedAt: Date().timeIntervalSince1970,
+            warmUntil: deadline.timeIntervalSince1970
+        ))
+
+        warmSessionTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, let end = self.warmSessionEndDate else { break }
+                let remaining = Int(end.timeIntervalSinceNow.rounded(.down))
+                if remaining <= 0 {
+                    self.stopWarmSession()
+                    break
+                }
+                self.warmRemainingSeconds = remaining
+                if let cmd = self.bridge.readCommand(), cmd.id != self.lastProcessedCommandID {
+                    self.lastProcessedCommandID = cmd.id
+                    await self.handleWarmKeyboardCommand(cmd)
+                }
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+        }
+    }
+
+    func stopWarmSession() {
+        warmSessionTask?.cancel()
+        warmSessionTask = nil
+        warmSessionEndDate = nil
+        warmRemainingSeconds = 0
+        if !isRecording {
+            _ = captureEngine.stop()
+        }
+        bridge.writeSnapshot(KeyboardSnapshot(
+            state: .ready,
+            updatedAt: Date().timeIntervalSince1970,
+            warmUntil: nil
+        ))
+    }
+
+    private func handleWarmKeyboardCommand(_ command: KeyboardCommand) async {
+        switch command.kind {
+        case .start:
+            warmRecordingJobID = command.jobID
+            isRecording = true
+            statusText = L10n.recordingForKeyboardStatus(uiLanguage)
+            bridge.writeSnapshot(KeyboardSnapshot(
+                state: .recording,
+                jobID: command.jobID,
+                updatedAt: Date().timeIntervalSince1970,
+                warmUntil: warmSessionEndDate?.timeIntervalSince1970
+            ))
+            startLiveActivity(jobID: command.jobID)
+        case .stop:
+            guard isRecording else { return }
+            let captured = captureEngine.stop()
+            isRecording = false
+            audioLevels = Array(repeating: 0.05, count: 14)
+            let jobID = warmRecordingJobID ?? command.jobID
+            warmRecordingJobID = nil
+            if !captured.samples.isEmpty {
+                await transcribeAndSave(
+                    samples: captured.samples,
+                    sourceName: L10n.keyboardTitle(uiLanguage),
+                    keyboardJobID: jobID,
+                    overrideLanguage: command.language,
+                    overrideMode: command.mode
+                )
+            } else {
+                bridge.writeSnapshot(KeyboardSnapshot(
+                    state: .failed,
+                    jobID: jobID,
+                    errorMessage: L10n.noSpeechCaptured(uiLanguage),
+                    updatedAt: Date().timeIntervalSince1970
+                ))
+            }
+            await endLiveActivity()
+            if warmDuration != .off {
+                startWarmSessionIfAuthorized(duration: warmDuration)
+            }
+        case .cancel:
+            isRecording = false
+            warmRecordingJobID = nil
+            await endLiveActivity()
+            bridge.writeSnapshot(KeyboardSnapshot(
+                state: .ready,
+                updatedAt: Date().timeIntervalSince1970,
+                warmUntil: warmSessionEndDate?.timeIntervalSince1970
+            ))
+        }
+    }
+
+    func toggleRecording() async {
+        if isRecording {
+            await stopAndTranscribe()
+        } else {
+            await startRecording(keyboardJobID: nil)
+        }
+    }
+
+    func startRecording(keyboardJobID: String?) async {
+        guard !isRecording, !isTranscribing else { return }
+        if warmSessionTask != nil {
+            warmSessionTask?.cancel()
+            warmSessionTask = nil
+            _ = captureEngine.stop()
+        }
+        do {
+            try captureEngine.start(pinnedDeviceUID: nil) { [weak self] bands in
+                Task { @MainActor [weak self] in
+                    self?.audioLevels = bands
+                }
+            }
+            activeKeyboardJobID = keyboardJobID
+            isRecording = true
+            showSwipeBackCue = (keyboardJobID != nil)
+            statusText = keyboardJobID == nil
+                ? L10n.listeningStatus(uiLanguage)
+                : L10n.recordingForKeyboardStatus(uiLanguage)
+            startLiveActivity(jobID: keyboardJobID ?? UUID().uuidString)
+        } catch {
+            statusText = error.localizedDescription
+        }
+    }
+
+    func stopAndTranscribe() async {
+        guard isRecording else { return }
+        let captured = captureEngine.stop()
+        isRecording = false
+        audioLevels = Array(repeating: 0.05, count: 14)
+        guard !captured.samples.isEmpty else {
+            statusText = L10n.noSpeechCaptured(uiLanguage)
+            await endLiveActivity()
+            return
+        }
+
+        await transcribeAndSave(samples: captured.samples, sourceName: "iOS Mic", keyboardJobID: activeKeyboardJobID)
+        activeKeyboardJobID = nil
+        await endLiveActivity()
+    }
+
+    func importAndTranscribeFile(url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        isTranscribing = true
+        statusText = L10n.transcribingPill(uiLanguage)
+        defer { isTranscribing = false }
+        do {
+            let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url)
+            await transcribeAndSave(samples: samples, sourceName: url.lastPathComponent, keyboardJobID: nil)
+        } catch {
+            statusText = error.localizedDescription
+        }
+    }
+
+    private func transcribeAndSave(
+        samples: [Float],
+        sourceName: String,
+        keyboardJobID: String?,
+        overrideLanguage: SupportedLanguage? = nil,
+        overrideMode: TranscriptMode? = nil
+    ) async {
+        let lang = overrideLanguage ?? selectedLanguage
+        let mode = overrideMode ?? selectedMode
+        isTranscribing = true
+        statusText = L10n.transcribingPill(uiLanguage)
+        await updateLiveActivity(label: L10n.transcribingPill(uiLanguage), isRecording: false)
+        defer { isTranscribing = false }
+
+        do {
+            let result = try await transcribeBestAvailable(samples: samples, language: lang, mode: mode)
+            let replaced = ReplacementDictionary.apply(result.text, rules: replacementRules)
+            let styled = DictationStyleFormatter.format(replaced, options: formatting, language: lang)
+            let finalText = polishMode == .off
+                ? styled
+                : await FoundationModelsPolisher.polish(styled, mode: polishMode, language: lang)
+
+            let entryID = UUID()
+            let clipDest = historyStore.newClipDestination(id: entryID, ext: "m4a")
+            let entry = HistoryEntry(
+                id: entryID,
+                rawText: result.text,
+                finalText: finalText,
+                language: lang,
+                mode: mode,
+                polishMode: polishMode,
+                quantization: .int4,
+                sourceName: sourceName,
+                audioFileName: clipDest.fileName,
+                words: result.words,
+                timing: result.timing
+            )
+            // Zero-Vanishing-Text: persist BEFORE updating handoff snapshot / pasteboard
+            history.insert(entry, at: 0)
+            try await historyStore.saveEntries(history, maxEntries: 200)
+            lastTranscript = finalText
+            persistSettings()
+
+            let job = keyboardJobID ?? entry.id.uuidString
+            bridge.writeSnapshot(KeyboardSnapshot(
+                state: .ready,
+                jobID: job,
+                transcript: finalText,
+                updatedAt: Date().timeIntervalSince1970,
+                warmUntil: warmSessionEndDate?.timeIntervalSince1970
+            ))
+            bridge.postDarwinNotification(KeyboardBridgeStore.snapshotUpdatedNotification)
+            statusText = L10n.doneLatency(uiLanguage, ms: result.timing.totalMs)
+
+            let tempClipURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("sussurro-tmp-\(entryID.uuidString).m4a")
+            Task { [historyStore] in
+                try? await AudioCaptureEngine.writeCompressedClipAsync(samples: samples, to: tempClipURL)
+                _ = await historyStore.commitClip(from: tempClipURL, entryID: entryID, fileName: clipDest.fileName)
+            }
+        } catch {
+            statusText = error.localizedDescription
+        }
+    }
+
+    private func transcribeBestAvailable(
+        samples: [Float],
+        language: SupportedLanguage,
+        mode: TranscriptMode
+    ) async throws -> TranscriptionResult {
+        if companionPreference != .localOnly, pairedCompanion != nil {
+            do {
+                return try await companionClient.transcribe(
+                    samples: samples,
+                    language: language,
+                    mode: mode,
+                    timestamps: true,
+                    quantization: .int4,
+                    encoder: .gpu
+                )
+            } catch {
+                if companionPreference == .companionOnly { throw error }
+            }
+        }
+
+        // Bundled or locally installed Cohere Transcribe 2.0 Nano (Metal 4 GPU + word timestamps)
+        let metalStatus = CohereMetalActor.bestAvailableModelFolder()
+        if metalStatus.hasRequiredWeights {
+            await metalActor.setModelFolder(metalStatus.folderURL)
+            return try await metalActor.transcribe(
+                samples: samples,
+                language: language,
+                mode: mode,
+                timestamps: metalStatus.hasWordTimestamps,
+                quantization: .int4,
+                encoder: .gpu
+            )
+        }
+
+        if CohereCoreMLModelStore.installed() != nil {
+            return try await coreMLActor.transcribe(
+                samples: samples,
+                language: language,
+                mode: mode,
+                timestamps: false,
+                quantization: .int8,
+                encoder: .neuralEngine
+            )
+        }
+
+        return try await appleSpeechActor.transcribe(
+            samples: samples,
+            language: language,
+            mode: mode,
+            timestamps: false,
+            quantization: .int8,
+            encoder: .neuralEngine
+        )
+    }
+
+    func recoverPendingWALIfAny() async {
+        let pending = wal.pendingJobIDs()
+        for jobID in pending {
+            if let samples = try? wal.readSamples(jobID: jobID), !samples.isEmpty {
+                handoffBanner = "WAL: \(samples.count) samples (\(jobID))."
+                await transcribeAndSave(samples: samples, sourceName: "WAL Recovery", keyboardJobID: jobID)
+            }
+            wal.discard(jobID: jobID)
+        }
+    }
+
+    func processSharedInbox() async {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: CohereCoreMLModelStore.appGroupIdentifier
+        ) else {
+            return
+        }
+        let inbox = container.appendingPathComponent("Inbox", isDirectory: true)
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: inbox,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ), !files.isEmpty else {
+            return
+        }
+
+        for fileURL in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            do {
+                statusText = L10n.transcribingPill(uiLanguage)
+                let samples = try await AudioFileDecoder.decode16kMonoFloat(url: fileURL)
+                await transcribeAndSave(samples: samples, sourceName: fileURL.lastPathComponent, keyboardJobID: nil)
+                try? FileManager.default.removeItem(at: fileURL)
+                handoffBanner = fileURL.lastPathComponent
+            } catch {
+                handoffBanner = "\(fileURL.lastPathComponent): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func loadWords(for entryID: UUID) async -> [TimedWord] {
+        await historyStore.loadWords(for: entryID)
+    }
+
+    func clipURL(for fileName: String?) async -> URL? {
+        await historyStore.clipURL(for: fileName)
+    }
+
+    func deleteHistoryEntries(_ entries: [HistoryEntry]) async {
+        let ids = Set(entries.map(\.id))
+        let remaining = history.filter { !ids.contains($0.id) }
+        history = remaining
+        for item in entries {
+            try? await historyStore.deleteEntryAndSave(item, remaining: remaining, maxEntries: 200)
+        }
+    }
+
+    func pairCompanion(jsonPayload: String) async -> String {
+        guard let payload = CompanionPairingPayload.decode(from: jsonPayload) else {
+            return "JSON inválido / Invalid JSON"
+        }
+        do {
+            let record = try await companionClient.pair(
+                payload: payload,
+                clientDeviceName: ProcessInfo.processInfo.hostName,
+                useTLS: payload.certSHA256 != nil
+            )
+            try keychainStore.save(record)
+            pairedCompanion = record
+            return record.serverName
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func unpairCompanion() {
+        try? keychainStore.delete()
+        pairedCompanion = nil
+        Task { await companionClient.configure(with: nil) }
+    }
+
+    func pingCompanion() async -> String {
+        do {
+            let health = try await companionClient.healthCheck()
+            return "\(health.serverName): \(health.status)"
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func syncWithICloud() async {
+        let snap = SyncSnapshot(entries: history, rules: replacementRules, updatedAt: Date())
+        let merged = await cloudSyncActor.sync(local: snap, enabled: iCloudSyncEnabled)
+        cloudSyncStatus = await cloudSyncActor.status()
+        if iCloudSyncEnabled {
+            history = merged.entries
+            replacementRules = merged.rules
+            try? await historyStore.saveEntries(merged.entries, maxEntries: 200)
+            persistSettings()
+        }
+    }
+
+    func addReplacementRule(find: String, replace: String) {
+        replacementRules.append(ReplacementRule(find: find, replace: replace))
+        persistSettings()
+    }
+
+    func removeReplacementRule(id: UUID) {
+        replacementRules.removeAll { $0.id == id }
+        persistSettings()
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard let req = KeyboardLaunchRequest(url: url) else { return }
+        switch req {
+        case .setup:
+            showSetupSheet = true
+        case .home:
+            showSwipeBackCue = false
+            Task { await processSharedInbox() }
+        case .startSession:
+            setWarmDuration(warmDuration == .off ? .fifteenMinutes : warmDuration)
+            showSwipeBackCue = true
+        case let .startRecording(jobID, _, language):
+            if let language {
+                selectedLanguage = language
+            }
+            if req.isHandoffExpired() {
+                handoffBanner = uiLanguage.resolvedIsPortuguese
+                    ? "Tempo de transição expirado (>10s)."
+                    : "Handoff timed out (>10s)."
+            } else {
+                Task { await startRecording(keyboardJobID: jobID) }
+            }
+        }
+    }
+
+    private func startLiveActivity(jobID: String) {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let attr = SussurroActivityAttributes(jobID: jobID)
+        let state = SussurroActivityAttributes.ContentState(
+            stateLabel: L10n.listeningStatus(uiLanguage),
+            isRecording: true
+        )
+        activeActivityID = try? Activity.request(
+            attributes: attr,
+            content: ActivityContent(state: state, staleDate: nil)
+        ).id
+    }
+
+    private func updateLiveActivity(label: String, isRecording: Bool) async {
+        guard let id = activeActivityID else { return }
+        await Self.updateActivity(id: id, label: label, isRecording: isRecording)
+    }
+
+    private func endLiveActivity() async {
+        guard let id = activeActivityID else { return }
+        activeActivityID = nil
+        await Self.endActivity(id: id, doneLabel: L10n.done(uiLanguage))
+    }
+
+    @concurrent
+    private nonisolated static func updateActivity(id: String, label: String, isRecording: Bool) async {
+        guard let activity = Activity<SussurroActivityAttributes>.activities.first(where: { $0.id == id }) else {
+            return
+        }
+        let state = SussurroActivityAttributes.ContentState(stateLabel: label, isRecording: isRecording)
+        await activity.update(ActivityContent(state: state, staleDate: nil))
+    }
+
+    @concurrent
+    private nonisolated static func endActivity(id: String, doneLabel: String) async {
+        guard let activity = Activity<SussurroActivityAttributes>.activities.first(where: { $0.id == id }) else {
+            return
+        }
+        let state = SussurroActivityAttributes.ContentState(stateLabel: doneLabel, isRecording: false)
+        await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
+    }
+
+    func runMetal4Benchmark(samples: [Float]) async throws -> TranscriptionResult {
+        let status = CohereMetalActor.bestAvailableModelFolder()
+        await metalActor.setModelFolder(status.folderURL)
+        return try await metalActor.transcribe(
+            samples: samples,
+            language: selectedLanguage,
+            mode: selectedMode,
+            timestamps: status.hasWordTimestamps,
+            quantization: .int4,
+            encoder: .gpu
+        )
+    }
+
+    func runCoreMLBenchmark(samples: [Float]) async throws -> TranscriptionResult {
+        try await coreMLActor.transcribe(
+            samples: samples,
+            language: selectedLanguage,
+            mode: selectedMode,
+            timestamps: false,
+            quantization: .int8,
+            encoder: .neuralEngine
+        )
+    }
+
+    func runAppleSpeechBenchmark(samples: [Float]) async throws -> TranscriptionResult {
+        try await appleSpeechActor.transcribe(
+            samples: samples,
+            language: selectedLanguage,
+            mode: selectedMode,
+            timestamps: false,
+            quantization: .int8,
+            encoder: .neuralEngine
+        )
+    }
+}

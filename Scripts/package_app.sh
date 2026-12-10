@@ -21,7 +21,7 @@ if [[ ${#ARCH_LIST[@]} -eq 0 ]]; then
   ARCH_LIST=("$HOST_ARCH")
 fi
 
-EXPECTED_COHERE_METAL_SHA="ead347dba237d2b63b3f515e109785ab054b5522"
+EXPECTED_COHERE_METAL_SHA="03ee5b8c0597c8bd414875944ddacbac96985d58"
 if [[ "$CONF" == "release" && "${ALLOW_UNPINNED_COHERE:-0}" != "1" ]]; then
   ACTUAL_COHERE_SHA=$(git -C "$ROOT/../cohere-metal" rev-parse HEAD 2>/dev/null || echo "")
   COHERE_DIRTY=$(git -C "$ROOT/../cohere-metal" status --porcelain 2>/dev/null || echo "dirty")

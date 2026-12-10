@@ -12,7 +12,7 @@ struct DictationHUDView: View {
     var body: some View {
         let alignment: Alignment = coordinator.settings.hudPosition == .topCenter ? .top : .bottom
         ZStack(alignment: alignment) {
-            if coordinator.phase.isHUDVisible {
+            if coordinator.phase.isHUDVisible || coordinator.pendingDictionarySuggestion != nil {
                 GlassEffectContainer(spacing: 10) {
                     VStack(spacing: 8) {
                         if case let .recording(_, _, preview) = coordinator.phase,
@@ -21,7 +21,14 @@ struct DictationHUDView: View {
                             previewBubble(text: preview)
                         }
 
-                        mainRow
+                        if coordinator.phase.isHUDVisible {
+                            mainRow
+                        }
+
+                        if let suggestion = coordinator.pendingDictionarySuggestion {
+                            dictionarySuggestionCapsule(suggestion)
+                                .glassEffectID("hud-dict-suggestion", in: glassNamespace)
+                        }
 
                         if case let .recording(_, _, preview) = coordinator.phase,
                            let preview, !preview.isEmpty,
@@ -37,6 +44,7 @@ struct DictationHUDView: View {
                     }
                 }
                 .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: coordinator.phase)
+                .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.88), value: coordinator.pendingDictionarySuggestion)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
@@ -265,12 +273,13 @@ struct DictationHUDView: View {
         case .pasted: "checkmark.circle.fill"
         case .copiedSecureInput: "lock.shield.fill"
         case .copiedFocusChanged: "macwindow.badge.plus"
+        case .copiedNotEditableTarget: "cursorarrow.click.badge.clock"
         case .copiedNoAccessibility, .copiedOnly: "doc.on.clipboard.fill"
         case .failed: "exclamationmark.triangle.fill"
         }
         let tint: Color = switch outcome {
         case .pasted: .green
-        case .copiedSecureInput, .copiedFocusChanged: .orange
+        case .copiedSecureInput, .copiedFocusChanged, .copiedNotEditableTarget: .orange
         case .copiedNoAccessibility, .copiedOnly: .blue
         case .failed: .red
         }
@@ -289,6 +298,33 @@ struct DictationHUDView: View {
         .padding(.horizontal, 14)
         .accessibilityElement(children: .combine)
         .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: tint.opacity(0.12), interactive: false, in: .capsule)
+    }
+
+    private func dictionarySuggestionCapsule(_ suggestion: DictionaryCorrectionSuggestion) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "text.book.closed.fill")
+                .foregroundStyle(.teal)
+            Text("Aprender \"\(suggestion.heard)\" → \"\(suggestion.corrected)\"?")
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+            Button("Save Dictionary Rule", systemImage: "checkmark") {
+                coordinator.acceptPendingDictionarySuggestion()
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .foregroundStyle(.green)
+            .help("Adicionar ao dicionário")
+            Button("Dismiss Suggestion", systemImage: "xmark") {
+                coordinator.dismissPendingDictionarySuggestion()
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("Dispensar")
+        }
+        .frame(minHeight: 34)
+        .padding(.horizontal, 12)
+        .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: Color.teal.opacity(0.12), interactive: true, in: .capsule)
     }
 
     private func errorCapsule(message: String) -> some View {

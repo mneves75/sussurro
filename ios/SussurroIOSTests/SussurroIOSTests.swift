@@ -1,0 +1,177 @@
+import Foundation
+import Metal
+import SussurroCore
+import Testing
+import UIKit
+@testable import SussurroIOS
+
+private final class TestBundleAnchor {}
+
+struct SussurroIOSTests {
+    @Test func appGroupHandoffAndWALRoundTrip() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ios-wal-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let wal = AudioCaptureWAL(directory: dir)
+        let samples: [Float] = [0.25, -0.5, 0.75]
+        try wal.append(samples: samples, jobID: "ios-job")
+        #expect(try wal.readSamples(jobID: "ios-job") == samples)
+
+        let req = KeyboardLaunchRequest.startRecording(jobID: "ios-job", requestedAt: 1_000, language: .pt)
+        #expect(KeyboardLaunchRequest(url: req.url()) == req)
+    }
+
+    @Test func machMemorySampleReturnsValidFootprint() {
+        let mem = MachMemoryTelemetry.sample()
+        #expect(mem.physFootprintBytes > 0)
+        #expect(mem.physicalMemoryBytes > 0)
+    }
+
+    @Test @MainActor func keyboardLayoutEngineSupportsOfflineTypingAccentsAndIPadClearance() {
+        var engine = KeyboardLayoutEngine(plane: .lettersLower)
+        engine.toggleShift(at: 100.0)
+        #expect(engine.plane == .lettersUpper)
+        engine.toggleShift(at: 100.15)
+        #expect(engine.plane == .capsLock)
+        engine.toggleShift(at: 100.5)
+        #expect(engine.plane == .lettersLower)
+
+        #expect(KeyboardLayoutEngine.accentVariants["a"]?.contains("ã") == true)
+        #expect(KeyboardLayoutEngine.accentVariants["c"] == ["ç"])
+        #expect(KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: "Olá. "))
+        #expect(!KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: "olá "))
+
+        let firstSpace = engine.handleSpaceTap(contextBefore: "olá", at: 200.0)
+        #expect(!firstSpace)
+        let secondSpace = engine.handleSpaceTap(contextBefore: "olá ", at: 200.15)
+        #expect(secondSpace)
+
+        #expect(KeyboardLayoutEngine.topClearancePoints(isPad: true, isFloating: false) == 44.0)
+        #expect(KeyboardLayoutEngine.topClearancePoints(isPad: true, isFloating: true) == 0.0)
+        #expect(KeyboardLayoutEngine.topClearancePoints(isPad: false, isFloating: false) == 0.0)
+
+        let suggestions = KeyboardLayoutEngine.offlineSuggestions(
+            prefix: "suss",
+            checker: UITextChecker(),
+            lexiconEntries: ["Sussurro", "Swift"],
+            language: "pt_BR"
+        )
+        #expect(suggestions.contains("Sussurro"))
+    }
+
+    @Test func phase0DeviceTelemetryAndBenchmarks() async throws {
+        let baseline = MachMemoryTelemetry.sample()
+        let gpuName = MTLCreateSystemDefaultDevice()?.name ?? "Unavailable"
+        let hasANE = CohereCoreMLActor.hasNeuralEngine
+        print("[PHASE0] Device: \(ProcessInfo.processInfo.hostName) | OS: \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        print(String(format: "[PHASE0] RAM: %.2f GB | GPU: %@ | ANE: %@ | Baseline footprint: %.1f MB | Available: %.1f MB | EstLimit: %.1f MB",
+                     Double(baseline.physicalMemoryBytes) / 1_073_741_824.0,
+                     gpuName,
+                     hasANE ? "YES" : "NO",
+                     baseline.footprintMB,
+                     baseline.availableMB,
+                     baseline.limitMB))
+
+        let bundle = Bundle(for: TestBundleAnchor.self)
+        let fixtures: [(name: String, lang: SupportedLanguage)] = [
+            ("pt_br_sample", .pt),
+            ("en_us_sample", .en),
+            ("code_switch_sample", .pt),
+        ]
+
+        var decodedClips: [(name: String, lang: SupportedLanguage, samples: [Float])] = []
+        for fx in fixtures {
+            if let url = bundle.url(forResource: fx.name, withExtension: "wav") ?? Bundle.main.url(forResource: fx.name, withExtension: "wav") {
+                let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url)
+                #expect(!samples.isEmpty)
+                decodedClips.append((fx.name, fx.lang, samples))
+            }
+        }
+        #expect(decodedClips.count == 3)
+
+        // 1. Apple SpeechAnalyzer (skip in simulator where asset downloads are unavailable)
+        #if !targetEnvironment(simulator)
+        let appleSpeech = AppleSpeechActor()
+        for clip in decodedClips {
+            do {
+                let res = try await appleSpeech.transcribe(
+                    samples: clip.samples,
+                    language: clip.lang,
+                    mode: .clean,
+                    timestamps: false,
+                    quantization: .int8,
+                    encoder: .neuralEngine
+                )
+                print(String(format: "[PHASE0][AppleSpeech] %@ (%.2fs): %.1f ms | text=\"%@\"",
+                             clip.name, res.timing.audioSeconds, res.timing.totalMs, res.text))
+            } catch {
+                print("[PHASE0][AppleSpeech] \(clip.name): unavailable/error (\(error.localizedDescription))")
+            }
+        }
+        #endif
+
+        // 2. CohereMetal (Metal 4 GPU + word timestamps when supported) if weights present
+        let metalStatus = CohereMetalActor.bestAvailableModelFolder()
+        print("[PHASE0][CohereMetal] folder=\(metalStatus.folderURL.path) kind=\(metalStatus.bundleKind.displayLabel) ready=\(metalStatus.hasRequiredWeights) missing=\(metalStatus.missingFiles)")
+        if metalStatus.hasRequiredWeights {
+            let metal = CohereMetalActor(folderURL: metalStatus.folderURL)
+            let warmStart = ContinuousClock.now
+            try await metal.warmUp(quantization: .int4, encoder: .gpu)
+            let coldLoadMs = Self.elapsedMs(since: warmStart)
+            let afterLoad = MachMemoryTelemetry.sample()
+            print(String(format: "[PHASE0][CohereMetal] Cold load: %.1f ms | footprint=%.1f MB", coldLoadMs, afterLoad.footprintMB))
+
+            for clip in decodedClips {
+                let res = try await metal.transcribe(
+                    samples: clip.samples,
+                    language: clip.lang,
+                    mode: .clean,
+                    timestamps: metalStatus.hasWordTimestamps,
+                    quantization: .int4,
+                    encoder: .gpu
+                )
+                let post = MachMemoryTelemetry.sample()
+                print(String(format: "[PHASE0][CohereMetal] %@ (%.2fs): total=%.1f ms RTFx=%.1fx words=%d footprint=%.1f MB text=\"%@\"",
+                             clip.name, res.timing.audioSeconds, res.timing.totalMs,
+                             res.timing.rtfx, res.words.count, post.footprintMB, res.text))
+                #expect(!res.text.isEmpty)
+            }
+            await metal.unload()
+        }
+
+        // 3. CohereCoreML (ANE int8) if compiled bundle present
+        if let installed = CohereCoreMLModelStore.installed(requiresMarker: false) {
+            let aneRatio = await CohereCoreMLActor.encoderNeuralEngineRatio(encoderURL: installed.encoder)
+            let coreML = CohereCoreMLActor(modelDirectoryURL: installed.directory, requireMarker: false)
+            let t0 = ContinuousClock.now
+            try await coreML.warmUp(quantization: .int8, encoder: .neuralEngine)
+            let coldMs = Self.elapsedMs(since: t0)
+            let afterLoad = MachMemoryTelemetry.sample()
+            print(String(format: "[PHASE0][CohereCoreML] ANE ratio=%.3f | Cold load: %.1f ms | footprint=%.1f MB",
+                         aneRatio, coldMs, afterLoad.footprintMB))
+
+            for clip in decodedClips {
+                let res = try await coreML.transcribe(
+                    samples: clip.samples,
+                    language: clip.lang,
+                    mode: .clean,
+                    timestamps: false,
+                    quantization: .int8,
+                    encoder: .neuralEngine
+                )
+                let post = MachMemoryTelemetry.sample()
+                print(String(format: "[PHASE0][CohereCoreML] %@ (%.2fs): total=%.1f ms RTFx=%.1fx footprint=%.1f MB text=\"%@\"",
+                             clip.name, res.timing.audioSeconds, res.timing.totalMs,
+                             res.timing.rtfx, post.footprintMB, res.text))
+                #expect(!res.text.isEmpty)
+            }
+            await coreML.unload()
+        }
+    }
+
+    private static func elapsedMs(since start: ContinuousClock.Instant) -> Double {
+        let elapsed = ContinuousClock.now - start
+        return Double(elapsed.components.seconds) * 1_000.0 + Double(elapsed.components.attoseconds) / 1e15
+    }
+}

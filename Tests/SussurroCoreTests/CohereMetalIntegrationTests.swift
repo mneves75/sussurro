@@ -126,4 +126,70 @@ struct CohereMetalIntegrationTests {
             #expect(last.start > 25.0)
         }
     }
+
+    @Test func transcribesBalancedPrecisionAlignsAndRunsBeamSearchOnPtBR() async throws {
+        let status = CohereMetalActor.inspectModelFolder()
+        try #require(status.hasRequiredWeights, "Exported Cohere Nano model required at \(status.folderURL.path)")
+
+        let tmpAudio = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sussurro-test-balanced-\(UUID().uuidString).aiff")
+        defer { try? FileManager.default.removeItem(at: tmpAudio) }
+
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = [
+            "-v", "Luciana",
+            "-o", tmpAudio.path,
+            "Olá, testando precisão balanceada e busca em feixe."
+        ]
+        try say.run()
+        say.waitUntilExit()
+        #expect(say.terminationStatus == 0)
+
+        let samples = try await AudioFileDecoder.decode16kMonoFloat(url: tmpAudio)
+        let actor = CohereMetalActor()
+
+        // 1. Balanced precision + timestamps (head is 8-bit in .balanced, so beam search is disabled)
+        try await actor.warmUp(quantization: .balanced, encoder: .gpu)
+        let balancedInfo = await actor.loadedEngineInfo()
+        #expect(balancedInfo?.decoderPrecisionLabel == "BAL")
+        #expect(balancedInfo?.supportsBeamSearch == false)
+        #expect(!(balancedInfo?.gpuProfile.isEmpty ?? true))
+
+        let balancedResult = try await actor.transcribe(
+            samples: samples,
+            language: .pt,
+            mode: .clean,
+            timestamps: true,
+            quantization: .balanced,
+            encoder: .gpu
+        )
+        #expect(balancedResult.text.lowercased().contains("olá"))
+        #expect(balancedResult.words.count >= 5)
+
+        // 2. Forced alignment directly on the transcript
+        let alignedWords = try await actor.align(
+            samples: samples,
+            text: balancedResult.text,
+            language: .pt
+        )
+        #expect(alignedWords.count >= 5)
+        #expect(alignedWords.allSatisfy { $0.end >= $0.start })
+
+        // 3. Micro-beam search with timestamps disabled in int4 mode
+        await actor.setBeamSearchEnabled(true)
+        let beamResult = try await actor.transcribe(
+            samples: samples,
+            language: .pt,
+            mode: .clean,
+            timestamps: false,
+            quantization: .int4,
+            encoder: .gpu
+        )
+        #expect(beamResult.text.lowercased().contains("olá"))
+        #expect(beamResult.words.isEmpty)
+        let int4Info = await actor.loadedEngineInfo()
+        #expect(int4Info?.decoderPrecisionLabel == "INT4")
+        #expect(int4Info?.supportsBeamSearch == true)
+    }
 }

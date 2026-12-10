@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import AVFoundation
 import Foundation
 import Observation
@@ -40,6 +42,7 @@ public enum AppNavigationRoute: Equatable, Sendable {
     case settings
 }
 
+#if os(macOS)
 @MainActor
 @Observable
 public final class DictationCoordinator {
@@ -47,6 +50,7 @@ public final class DictationCoordinator {
     public var audioLevels: [Float] = Array(repeating: 0.05, count: 12)
     public var engineStatus: EngineStatus = .unloaded
     public var modelFolderStatus: ModelFolderStatus
+    public var loadedEngineInfo: LoadedEngineInfo?
     public var foundationModelsAvailability: FoundationModelsAvailability
     public var inputDevices: [AudioInputDevice] = []
     public var history: [HistoryEntry] = []
@@ -66,6 +70,14 @@ public final class DictationCoordinator {
     public var selectedHistoryID: UUID?
     public var showingLiveStudio: Bool = true
     public var lastClipCommittedEntryID: UUID?
+    public var companionServerRunning: Bool = false
+    public var companionListeningPort: UInt16 = 0
+    public var companionPairingJSON: String = ""
+    public var localOpenAIAPIRunning: Bool = false
+    public var localOpenAIAPIListeningPort: UInt16 = 0
+    public var pendingDictionarySuggestion: DictionaryCorrectionSuggestion?
+    public var lastPasteVerificationVerdict: PasteVerificationVerdict?
+    public var cloudSyncStatus: CloudSyncStatus = .disabled
 
     public var onRequestOpenRoute: ((AppNavigationRoute) -> Void)?
 
@@ -74,17 +86,24 @@ public final class DictationCoordinator {
     private let historyStore: HistoryStore
     private let hotKeyManager = CarbonHotKeyManager()
     private let pttMonitor = ModifierPTTMonitor()
+    private let companionServer: CompanionServer
+    private let cloudSyncActor = SussurroCloudSyncActor()
+    private let correctionMonitor = PostPasteCorrectionMonitor()
 
     private var lifecycle = DictationLifecycleMachine()
     private var keepWarmTask: Task<Void, Never>?
     private var livePreviewTask: Task<Void, Never>?
     private var activeTranscriptionTask: Task<Void, Never>?
+    private var stopDrainTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
+    private var suggestionDismissTask: Task<Void, Never>?
     private var idleUnloadTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
     private var settingsSaveTask: Task<Void, Never>?
     private var historyLoadTask: Task<Void, Never>?
     private var recordingTargetPID: pid_t?
+    private var recordingContext: DictationContextSnapshot?
+    private var isDrainingStop = false
     private var isDirectTranscribing = false
     private var cachedCues: [String: NSSound] = [:]
     private var lastURLCommandTime: ContinuousClock.Instant?
@@ -96,11 +115,14 @@ public final class DictationCoordinator {
         historyStore: HistoryStore = HistoryStore(),
         settings: AppSettings = AppSettings.load()
     ) {
-        self.engine = engine ?? CohereMetalActor()
+        let initialFolder = CohereMetalActor.defaultModelFolder(for: settings.modelVariant)
+        let resolvedEngine = engine ?? CohereMetalActor(folderURL: initialFolder)
+        self.engine = resolvedEngine
         self.captureEngine = captureEngine
         self.historyStore = historyStore
         self.settings = settings
-        self.modelFolderStatus = CohereMetalActor.inspectModelFolder()
+        self.companionServer = CompanionServer(engine: resolvedEngine)
+        self.modelFolderStatus = CohereMetalActor.inspectModelFolder(initialFolder)
         self.foundationModelsAvailability = FoundationModelsPolisher.availability()
     }
 
@@ -108,9 +130,16 @@ public final class DictationCoordinator {
         guard !hasBootstrapped else { return }
         hasBootstrapped = true
 
+        AccessibilityTimeoutGuard.configureSystemWideTimeout()
         refreshDevices()
         refreshPermissions()
         configureTriggers()
+
+        if settings.companionServerEnabled || settings.localOpenAIAPIEnabled {
+            Task { [weak self] in
+                await self?.applyCompanionSettings()
+            }
+        }
 
         historyLoadTask = Task { [weak self] in
             guard let self else { return }
@@ -134,9 +163,17 @@ public final class DictationCoordinator {
         }
     }
 
+    public var activeModelFolderURL: URL {
+        CohereMetalActor.defaultModelFolder(for: settings.modelVariant)
+    }
+
     public func warmUpEngine() async {
-        modelFolderStatus = CohereMetalActor.inspectModelFolder()
+        let folderURL = activeModelFolderURL
+        modelFolderStatus = CohereMetalActor.inspectModelFolder(folderURL)
+        await engine.setModelFolder(folderURL)
+        await engine.setBeamSearchEnabled(settings.beamSearchEnabled)
         guard modelFolderStatus.hasRequiredWeights else {
+            loadedEngineInfo = nil
             engineStatus = .missingModel(path: modelFolderStatus.folderURL.path)
             return
         }
@@ -144,9 +181,11 @@ public final class DictationCoordinator {
         do {
             try await engine.warmUp(quantization: settings.quantization, encoder: settings.encoderPreference)
             engineStatus = await engine.status()
+            loadedEngineInfo = await engine.loadedEngineInfo()
             _ = lifecycle.send(.completeEngineReload)
         } catch {
             engineStatus = await engine.status()
+            loadedEngineInfo = await engine.loadedEngineInfo()
         }
     }
 
@@ -212,9 +251,15 @@ public final class DictationCoordinator {
         if isTestingMic {
             stopMicTest()
         }
-        guard !phase.isBusy, !lifecycle.state.phase.isBusy else { return }
+        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDrainingStop else { return }
         hudDismissTask?.cancel()
         idleUnloadTask?.cancel()
+        stopDrainTask?.cancel()
+        stopDrainTask = nil
+        correctionMonitor.cancel()
+        suggestionDismissTask?.cancel()
+        pendingDictionarySuggestion = nil
+        lastPasteVerificationVerdict = nil
 
         let auth = AVCaptureDevice.authorizationStatus(for: .audio)
         if auth == .notDetermined {
@@ -234,6 +279,7 @@ public final class DictationCoordinator {
             return
         }
 
+        let capturedContext = DictationContextSnapshot.captureFrontmost()
         let effects = lifecycle.send(.startRecording)
         guard effects.contains(.startCapture) else { return }
         if effects.contains(.cancelReloadTask) {
@@ -248,7 +294,8 @@ public final class DictationCoordinator {
                 }
             }
             playCue(named: "Tink")
-            recordingTargetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            recordingContext = capturedContext
+            recordingTargetPID = capturedContext.frontmostPID
             phase = .recording(handsFree: handsFree, startedAt: Date(), livePreview: nil)
             startKeepWarmLoop()
             if settings.livePreviewEnabled {
@@ -256,18 +303,59 @@ public final class DictationCoordinator {
             }
         } catch {
             _ = lifecycle.send(.cancelRecording)
+            recordingContext = nil
+            recordingTargetPID = nil
             showTransientError(error.localizedDescription)
         }
     }
 
     public func stopRecording() {
-        guard case .recording = phase else { return }
+        guard case .recording = phase, !isDrainingStop else { return }
         stopRecordingLoops()
-        let captured = captureEngine.stop()
+        let gen = lifecycle.state.generation
         let targetPID = recordingTargetPID
-        recordingTargetPID = nil
-        audioLevels = Array(repeating: 0.05, count: 12)
+        let capturedContext = recordingContext
+        let tailDrainMs = settings.pttTailDrainMs
         playCue(named: "Pop")
+
+        if tailDrainMs > 0 {
+            isDrainingStop = true
+            stopDrainTask?.cancel()
+            stopDrainTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let captured = await self.captureEngine.stopWithTailDrain(maxDrainMs: tailDrainMs)
+                guard !Task.isCancelled,
+                      gen == self.lifecycle.state.generation,
+                      case .recording = self.phase else {
+                    self.isDrainingStop = false
+                    return
+                }
+                self.isDrainingStop = false
+                self.stopDrainTask = nil
+                self.completeStopRecording(
+                    captured: captured,
+                    targetPID: targetPID,
+                    context: capturedContext
+                )
+            }
+        } else {
+            let captured = captureEngine.stop()
+            completeStopRecording(
+                captured: captured,
+                targetPID: targetPID,
+                context: capturedContext
+            )
+        }
+    }
+
+    private func completeStopRecording(
+        captured: CapturedAudio,
+        targetPID: pid_t?,
+        context: DictationContextSnapshot?
+    ) {
+        recordingTargetPID = nil
+        recordingContext = nil
+        audioLevels = Array(repeating: 0.05, count: 12)
         pttMonitor.resetState()
 
         guard captured.durationSeconds >= 0.25, captured.peakLevel >= 0.0025 else {
@@ -300,6 +388,7 @@ public final class DictationCoordinator {
                 sourceFileURL: nil,
                 shouldPaste: true,
                 targetAppPID: targetPID,
+                context: context,
                 saveAudioSamples: self?.settings.saveAudioInHistory == true ? captured.samples : nil,
                 generation: gen
             )
@@ -334,14 +423,38 @@ public final class DictationCoordinator {
 
     public func cancelRecording() {
         guard phase.isRecording else { return }
+        stopDrainTask?.cancel()
+        stopDrainTask = nil
+        isDrainingStop = false
         stopRecordingLoops()
         captureEngine.cancel()
         recordingTargetPID = nil
+        recordingContext = nil
         audioLevels = Array(repeating: 0.05, count: 12)
         pttMonitor.resetState()
         let effects = lifecycle.send(.cancelRecording)
         phase = .idle
         applyPostIdleEffects(effects)
+    }
+
+    public func acceptPendingDictionarySuggestion() {
+        guard let suggestion = pendingDictionarySuggestion else { return }
+        let alreadyExists = settings.replacementRules.contains {
+            $0.find.lowercased() == suggestion.heard.lowercased() && $0.replace == suggestion.corrected
+        }
+        if !alreadyExists {
+            settings.replacementRules.append(
+                ReplacementRule(find: suggestion.heard, replace: suggestion.corrected)
+            )
+            flushPendingSettingsSave()
+        }
+        pendingDictionarySuggestion = nil
+        suggestionDismissTask?.cancel()
+    }
+
+    public func dismissPendingDictionarySuggestion() {
+        pendingDictionarySuggestion = nil
+        suggestionDismissTask?.cancel()
     }
 
     public func startMicTest() {
@@ -647,6 +760,7 @@ public final class DictationCoordinator {
         sourceFileURL: URL?,
         shouldPaste: Bool,
         targetAppPID: pid_t?,
+        context: DictationContextSnapshot? = nil,
         saveAudioSamples: [Float]?,
         generation: UInt64
     ) async {
@@ -654,7 +768,8 @@ public final class DictationCoordinator {
         let mode = settings.transcriptMode
         let quantization = settings.quantization
         let encoder = settings.encoderPreference
-        let polishMode = settings.polishMode
+        let polishMode = context?.resolvedPolishMode(defaultMode: settings.polishMode, overrides: settings.appOverrides) ?? settings.polishMode
+        let terminalSingleLine = context?.resolvedTerminalSingleLinePaste(defaultValue: settings.terminalSingleLinePaste, overrides: settings.appOverrides) ?? settings.terminalSingleLinePaste
         let timestampsEnabled = settings.wordTimestampsEnabled
         let rules = settings.replacementRules
         let totalAudioSec = Double(samples.count) / 16_000.0
@@ -696,7 +811,7 @@ public final class DictationCoordinator {
             if didPolish {
                 _ = lifecycle.send(.finishTranscribeToPolish(generation: generation))
                 phase = .polishing
-                let polished = await FoundationModelsPolisher.polish(replaced, mode: polishMode, language: language)
+                let polished = await FoundationModelsPolisher.polish(replaced, mode: polishMode, language: language, context: context)
                 try Task.checkCancellation()
                 guard generation == lifecycle.state.generation else { return }
                 finalText = ReplacementDictionary.apply(polished, rules: rules)
@@ -791,7 +906,24 @@ public final class DictationCoordinator {
                     finalText,
                     autoPaste: settings.autoPasteEnabled,
                     restoreDelayMs: settings.restoreClipboardDelayMs,
-                    expectedAppPID: targetAppPID
+                    expectedAppPID: targetAppPID,
+                    terminalSingleLinePaste: terminalSingleLine,
+                    onVerification: { [weak self] verdict in
+                        guard let self else { return }
+                        self.lastPasteVerificationVerdict = verdict
+                        if verdict.isConfirmed,
+                           self.settings.autoLearnDictionaryEnabled,
+                           let targetAppPID {
+                            self.correctionMonitor.beginWatching(
+                                targetPID: targetAppPID,
+                                pastedText: finalText,
+                                existingRulesProvider: { [weak self] in self?.settings.replacementRules ?? [] },
+                                onSuggestion: { [weak self] suggestion in
+                                    self?.presentDictionarySuggestion(suggestion)
+                                }
+                            )
+                        }
+                    }
                 )
                 : .copiedOnly
 
@@ -919,7 +1051,18 @@ public final class DictationCoordinator {
             try? await Task.sleep(for: .seconds(minutes * 60))
             guard !Task.isCancelled, let self, !self.phase.isBusy else { return }
             await self.engine.unload()
+            self.loadedEngineInfo = nil
             self.engineStatus = await self.engine.status()
+        }
+    }
+
+    private func presentDictionarySuggestion(_ suggestion: DictionaryCorrectionSuggestion) {
+        pendingDictionarySuggestion = suggestion
+        suggestionDismissTask?.cancel()
+        suggestionDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(9))
+            guard !Task.isCancelled, let self else { return }
+            self.pendingDictionarySuggestion = nil
         }
     }
 
@@ -962,8 +1105,89 @@ public final class DictationCoordinator {
             old.carbonModifiers != new.carbonModifiers {
             configureTriggers()
         }
-        if old.quantization != new.quantization || old.encoderPreference != new.encoderPreference {
+        if old.beamSearchEnabled != new.beamSearchEnabled {
+            let enabled = new.beamSearchEnabled
+            Task { [weak self] in
+                await self?.engine.setBeamSearchEnabled(enabled)
+            }
+        }
+        if old.modelVariant != new.modelVariant || old.quantization != new.quantization || old.encoderPreference != new.encoderPreference {
+            modelFolderStatus = CohereMetalActor.inspectModelFolder(CohereMetalActor.defaultModelFolder(for: new.modelVariant))
             reloadEngine()
+        }
+        if old.companionServerEnabled != new.companionServerEnabled ||
+            old.companionServerPort != new.companionServerPort ||
+            old.localOpenAIAPIEnabled != new.localOpenAIAPIEnabled ||
+            old.localOpenAIAPIPort != new.localOpenAIAPIPort {
+            Task { [weak self] in
+                await self?.applyCompanionSettings()
+            }
+        }
+    }
+
+    public func applyCompanionSettings() async {
+        let companionOn = settings.companionServerEnabled
+        let openAIOn = settings.localOpenAIAPIEnabled
+
+        if companionOn || openAIOn {
+            let portToBind = companionOn ? settings.companionServerPort : settings.localOpenAIAPIPort
+            let localhostOnly = !companionOn && openAIOn
+            let advertiseBonjour = companionOn
+            do {
+                let port = try await companionServer.start(
+                    port: portToBind,
+                    localhostOnly: localhostOnly,
+                    advertiseBonjour: advertiseBonjour,
+                    localOpenAIAPIEnabled: openAIOn
+                )
+                companionServerRunning = companionOn
+                companionListeningPort = companionOn ? port : 0
+                localOpenAIAPIRunning = openAIOn
+                localOpenAIAPIListeningPort = openAIOn ? port : 0
+                if companionOn {
+                    await regenerateCompanionPairingPayload()
+                } else {
+                    companionPairingJSON = ""
+                }
+            } catch {
+                companionServerRunning = false
+                companionListeningPort = 0
+                localOpenAIAPIRunning = false
+                localOpenAIAPIListeningPort = 0
+            }
+        } else {
+            await companionServer.stop()
+            companionServerRunning = false
+            companionListeningPort = 0
+            companionPairingJSON = ""
+            localOpenAIAPIRunning = false
+            localOpenAIAPIListeningPort = 0
+        }
+    }
+
+    public func regenerateCompanionPairingPayload() async {
+        guard companionServerRunning else { return }
+        let host = Host.current().name ?? "localhost"
+        let payload = await companionServer.issuePairingPayload(
+            host: host,
+            tailscaleHost: settings.companionTailscaleHost
+        )
+        companionPairingJSON = payload.encodedJSONString() ?? ""
+    }
+
+    public func syncWithICloudNow() async {
+        let local = SyncSnapshot(
+            entries: history,
+            rules: settings.replacementRules,
+            updatedAt: Date()
+        )
+        let merged = await cloudSyncActor.sync(local: local, enabled: settings.iCloudSyncEnabled)
+        cloudSyncStatus = await cloudSyncActor.status()
+        if settings.iCloudSyncEnabled {
+            history = merged.entries
+            settings.replacementRules = merged.rules
+            try? await historyStore.saveEntries(merged.entries, maxEntries: settings.maxHistoryEntries)
         }
     }
 }
+#endif

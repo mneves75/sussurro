@@ -1,0 +1,108 @@
+import AVFoundation
+import SussurroCore
+import SwiftUI
+import UIKit
+
+/// Hex-inspired Setup Sheet with live permission monitors, "Continue" mic CTA (App Review 5.1.1(iv)),
+/// and embedded test field to confirm Keyboard Full Access in real time.
+struct SetupSheetIOSView: View {
+    @Bindable var model: AppModel
+    @State private var confirmationText = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var l: AppUILanguage { model.uiLanguage }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(L10n.stepPermissionsTitle(l)) {
+                    HStack {
+                        Label(
+                            L10n.micAccessTitle(l),
+                            systemImage: model.micGranted ? "checkmark.circle.fill" : "mic.fill"
+                        )
+                        .foregroundStyle(model.micGranted ? .green : .primary)
+                        Spacer()
+                        if !model.micGranted {
+                            Button(L10n.continueCTA(l)) {
+                                Task {
+                                    _ = await AVAudioApplication.requestRecordPermission()
+                                    model.refreshSetupStatus()
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+
+                    HStack {
+                        Label(
+                            L10n.keyboardAddedTitle(l),
+                            systemImage: model.keyboardAdded ? "checkmark.circle.fill" : "keyboard"
+                        )
+                        .foregroundStyle(model.keyboardAdded ? .green : .primary)
+                        Spacer()
+                        if !model.keyboardAdded {
+                            Button(L10n.openSettings(l)) {
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    UIApplication.shared.open(url)
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Label(
+                                L10n.fullAccessTitle(l),
+                                systemImage: model.fullAccessConfirmed ? "checkmark.circle.fill" : "lock.open"
+                            )
+                            .foregroundStyle(model.fullAccessConfirmed ? .green : .primary)
+                            Spacer()
+                            if !model.fullAccessConfirmed {
+                                Button(L10n.openSettings(l)) {
+                                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                                        UIApplication.shared.open(url)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        if !model.fullAccessConfirmed {
+                            Text(L10n.fullAccessNotConfirmed(l))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    HStack {
+                        Label(
+                            L10n.modelReadyTitle(l),
+                            systemImage: model.bundledModelReady ? "checkmark.circle.fill" : "cpu"
+                        )
+                        .foregroundStyle(model.bundledModelReady ? .green : .primary)
+                        Spacer()
+                        Text(model.bundledModelReady ? "OK" : "Fallback")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section {
+                    TextField(L10n.testKeyboardFieldPrompt(l), text: $confirmationText, axis: .vertical)
+                        .lineLimit(2...4)
+                } footer: {
+                    Text(L10n.fullAccessHint(l))
+                }
+            }
+            .navigationTitle(L10n.setupCompleteTitle(l))
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L10n.done(l)) { dismiss() }
+                }
+            }
+            .onAppear { model.startSetupMonitoring() }
+            .onDisappear { model.stopSetupMonitoring() }
+        }
+    }
+}

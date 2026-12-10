@@ -125,8 +125,11 @@ struct MenuBarPopoverView: View {
                 Spacer()
 
                 Button {
-                    coordinator.settings.quantization =
-                        coordinator.settings.quantization == .int8 ? .int4 : .int8
+                    coordinator.settings.quantization = switch coordinator.settings.quantization {
+                    case .int4: .balanced
+                    case .balanced: .int8
+                    case .int8: .int4
+                    }
                 } label: {
                     Text(coordinator.settings.quantization.shortLabel)
                         .font(.caption.monospaced().weight(.semibold))
@@ -134,7 +137,8 @@ struct MenuBarPopoverView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("Toggle 8-bit (max PT-BR accuracy) vs 4-bit (max speed)")
+                .disabled(!coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
+                .help("Cycle decoder precision: INT4 / Balanced / INT8")
             }
         }
     }

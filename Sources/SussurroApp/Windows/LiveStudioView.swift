@@ -89,19 +89,20 @@ struct LiveStudioView: View {
             .disabled(coordinator.phase.isBusy)
 
             Picker("Precisão", selection: $coordinator.settings.quantization) {
-                Text("INT4 Rápido").tag(QuantizationMode.int4)
-                Text("INT8 Máximo").tag(QuantizationMode.int8)
+                Text("INT4").tag(QuantizationMode.int4)
+                Text("Bal.").tag(QuantizationMode.balanced)
+                Text("INT8").tag(QuantizationMode.int8)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 196)
-            .disabled(coordinator.phase.isBusy)
-            .help("INT4 acelera arquivos longos mantendo a precisão; INT8 prioriza precisão máxima.")
+            .frame(width: 210)
+            .disabled(coordinator.phase.isBusy || !coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
+            .help("INT4 acelera arquivos longos; Balanced usa 8-bit na saída/MLP e 4-bit no restante; INT8 prioriza precisão máxima.")
 
             Toggle("Palavras", isOn: $coordinator.settings.wordTimestampsEnabled)
                 .toggleStyle(.checkbox)
                 .font(.caption)
-                .disabled(coordinator.phase.isBusy)
+                .disabled(coordinator.phase.isBusy || !coordinator.modelFolderStatus.hasWordTimestamps)
                 .help("Gerar alinhamento por palavra para karaoke e legendas SRT/VTT.")
         }
     }

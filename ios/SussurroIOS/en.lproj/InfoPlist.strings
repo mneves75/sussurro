@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "Sussurro";
+"NSMicrophoneUsageDescription" = "Sussurro captures your voice strictly on demand for private on-device transcription.";
+"NSSpeechRecognitionUsageDescription" = "Sussurro uses on-device Apple Speech recognition when selected or when memory is constrained.";

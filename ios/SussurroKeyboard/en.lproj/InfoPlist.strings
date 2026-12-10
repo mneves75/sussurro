@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "Sussurro Keyboard";
+"NSMicrophoneUsageDescription" = "Sussurro Keyboard captures audio on demand for private dictation.";
+"NSSpeechRecognitionUsageDescription" = "Sussurro Keyboard uses on-device speech recognition when needed.";

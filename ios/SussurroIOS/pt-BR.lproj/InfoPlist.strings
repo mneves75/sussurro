@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "Sussurro";
+"NSMicrophoneUsageDescription" = "O Sussurro captura sua voz apenas quando solicitado para transcrição privada no aparelho.";
+"NSSpeechRecognitionUsageDescription" = "O Sussurro usa o reconhecimento de fala da Apple no aparelho quando selecionado ou com pouca memória.";

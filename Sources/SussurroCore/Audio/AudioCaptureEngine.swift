@@ -1,6 +1,8 @@
 import Accelerate
 import AVFoundation
+#if os(macOS)
 import CoreAudio
+#endif
 import Foundation
 import Synchronization
 
@@ -36,25 +38,31 @@ public final class AudioCaptureEngine: Sendable {
         // AVAudioEngine / AVAudioConverter are confined strictly inside Synchronization.Mutex; never leaked outside.
         var engine: AVAudioEngine?
         var inputFormat: AVAudioFormat?
+        var normalizedInputFormat: AVAudioFormat?
         var converter: AVAudioConverter?
         var reusableInBuffer: AVAudioPCMBuffer?
         var reusableOutBuffer: AVAudioPCMBuffer?
         var samples: [Float] = []
         var peakLevel: Float = 0
         var isCapturing = false
+        var receivedFirstPCM = false
         var lastMeterUpdate = ContinuousClock.now
         var levelHandler: (@Sendable ([Float]) -> Void)?
+        var firstPCMHandler: (@Sendable () -> Void)?
         var configObserver: NSObjectProtocol?
     }
 
-    private struct SendableTapChunk: Sendable {
-        let data: [Float]
-        let frameLength: Int
-        let channelCount: Int
+    public struct SendableTapChunk: Sendable {
+        /// Planar channel-major Float32 samples: `[ch0_frame0..ch0_frameN, ch1_frame0..ch1_frameN]`.
+        public let data: [Float]
+        public let frameLength: Int
+        public let channelCount: Int
+        public let sampleRate: Double
     }
 
     private let state = Mutex(CaptureState())
     private let configQueue = DispatchQueue(label: "dev.mneves.Sussurro.audioConfig", qos: .userInitiated)
+    private let retirementDrain = AudioEngineRetirementDrain()
     private let targetFormat: AVAudioFormat
 
     public init() {
@@ -70,11 +78,24 @@ public final class AudioCaptureEngine: Sendable {
         let tornDown = state.withLock { s -> (AVAudioEngine?, NSObjectProtocol?) in
             Self.detachSessionLocked(&s)
         }
-        Self.stopDetachedEngine(tornDown.0, observer: tornDown.1)
+        if let observer = tornDown.1 {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let engine = tornDown.0 {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            engine.reset()
+        }
+    }
+
+    /// Waits for any off-main `AVAudioEngine` retirement in flight before constructing a new engine.
+    public func prepareForNextCapture() async {
+        _ = await retirementDrain.waitForPendingRetirements()
     }
 
     public func start(
         pinnedDeviceUID: String?,
+        onFirstPCM: (@Sendable () -> Void)? = nil,
         onLevels: @escaping @Sendable ([Float]) -> Void
     ) throws {
         enum StartOutcome {
@@ -91,10 +112,22 @@ public final class AudioCaptureEngine: Sendable {
             s.engine = newEngine
 
             do {
+                #if os(iOS)
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(
+                    .playAndRecord,
+                    mode: .measurement,
+                    options: [.allowBluetoothHFP, .defaultToSpeaker]
+                )
+                try session.setActive(true)
+                #endif
+
                 let inputNode = newEngine.inputNode
 
+                #if os(macOS)
                 if let uid = pinnedDeviceUID {
                     guard let devID = AudioDeviceManager.deviceID(forUID: uid),
+                          AudioDeviceManager.isDeviceAlive(deviceID: devID),
                           let audioUnit = inputNode.audioUnit else {
                         throw AudioCaptureError.pinnedDeviceUnavailable
                     }
@@ -111,10 +144,15 @@ public final class AudioCaptureEngine: Sendable {
                         throw AudioCaptureError.pinnedDeviceUnavailable
                     }
                 }
+                #else
+                _ = pinnedDeviceUID
+                #endif
 
                 s.samples.removeAll(keepingCapacity: true)
                 s.samples.reserveCapacity(16_000 * 30)
                 s.peakLevel = 0
+                s.receivedFirstPCM = false
+                s.firstPCMHandler = onFirstPCM
                 s.levelHandler = onLevels
                 s.lastMeterUpdate = ContinuousClock.now
 
@@ -146,13 +184,28 @@ public final class AudioCaptureEngine: Sendable {
         }
 
         if case let .failed(error, engine, observer) = outcome {
-            Self.stopDetachedEngine(engine, observer: observer)
+            scheduleRetirement(engine: engine, observer: observer)
             throw error
         }
     }
 
     public func snapshotSamples() -> [Float] {
         state.withLock { $0.samples }
+    }
+
+    /// Waits briefly (`maxDrainMs`, cancellable in 30 ms steps) for trailing hardware audio frames before stopping capture.
+    public func stopWithTailDrain(maxDrainMs: Int = 120) async -> CapturedAudio {
+        let clampedMs = max(0, min(maxDrainMs, 300))
+        if clampedMs > 0 {
+            let steps = max(1, clampedMs / 30)
+            for _ in 0..<steps {
+                if Task.isCancelled { break }
+                let stillCapturing = state.withLock { $0.isCapturing }
+                if !stillCapturing { break }
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+        }
+        return stop()
     }
 
     public func stop() -> CapturedAudio {
@@ -164,7 +217,7 @@ public final class AudioCaptureEngine: Sendable {
             s.peakLevel = 0
             return (detached, captured, peak)
         }
-        Self.stopDetachedEngine(tornDown.0, observer: tornDown.1)
+        scheduleRetirement(engine: tornDown.0, observer: tornDown.1)
         return CapturedAudio(
             samples: captured,
             durationSeconds: Double(captured.count) / 16_000.0,
@@ -179,10 +232,175 @@ public final class AudioCaptureEngine: Sendable {
             s.peakLevel = 0
             return detached
         }
-        Self.stopDetachedEngine(tornDown.0, observer: tornDown.1)
+        scheduleRetirement(engine: tornDown.0, observer: tornDown.1)
     }
 
-    /// Processes an `AVAudioPCMBuffer` into 16 kHz mono samples and updates peak/visual bands.
+    /// Extracts planar normalized Float32 channel data from Float32, Float64, Int16, or Int32 buffers (planar or interleaved).
+    public static func extractNormalizedChunk(from src: AVAudioPCMBuffer) -> SendableTapChunk? {
+        let frames = Int(src.frameLength)
+        let channels = Int(src.format.channelCount)
+        let sampleRate = src.format.sampleRate
+        guard frames > 0, channels > 0, sampleRate > 0 else { return nil }
+
+        var planar = [Float](repeating: 0, count: frames * channels)
+        let isInterleaved = src.format.isInterleaved
+
+        switch src.format.commonFormat {
+        case .pcmFormatFloat32:
+            if !isInterleaved, let chData = src.floatChannelData {
+                planar.withUnsafeMutableBufferPointer { dst in
+                    guard let base = dst.baseAddress else { return }
+                    for ch in 0..<channels {
+                        base.advanced(by: ch * frames).update(from: chData[ch], count: frames)
+                    }
+                }
+                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+            }
+            if isInterleaved, let mData = src.audioBufferList.pointee.mBuffers.mData {
+                let raw = mData.assumingMemoryBound(to: Float.self)
+                for f in 0..<frames {
+                    for ch in 0..<channels {
+                        planar[ch * frames + f] = raw[f * channels + ch]
+                    }
+                }
+                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+            }
+
+        case .pcmFormatFloat64:
+            if !isInterleaved, let chData = src.audioBufferList.pointee.mBuffers.mData {
+                _ = chData // handled generically via UnsafeAudioBufferList below
+            }
+            let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: src.audioBufferList))
+            if isInterleaved, let firstData = list.first?.mData {
+                let raw = firstData.assumingMemoryBound(to: Double.self)
+                for f in 0..<frames {
+                    for ch in 0..<channels {
+                        planar[ch * frames + f] = Float(raw[f * channels + ch])
+                    }
+                }
+                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+            } else if list.count >= channels {
+                for ch in 0..<channels {
+                    guard let ptr = list[ch].mData?.assumingMemoryBound(to: Double.self) else { return nil }
+                    for f in 0..<frames {
+                        planar[ch * frames + f] = Float(ptr[f])
+                    }
+                }
+                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+            }
+
+        case .pcmFormatInt16:
+            let scale: Float = 1.0 / 32_768.0
+            if !isInterleaved, let chData = src.int16ChannelData {
+                for ch in 0..<channels {
+                    let srcPtr = chData[ch]
+                    let offset = ch * frames
+                    for f in 0..<frames {
+                        planar[offset + f] = Float(srcPtr[f]) * scale
+                    }
+                }
+                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+            }
+            if isInterleaved, let mData = src.audioBufferList.pointee.mBuffers.mData {
+                let raw = mData.assumingMemoryBound(to: Int16.self)
+                for f in 0..<frames {
+                    for ch in 0..<channels {
+                        planar[ch * frames + f] = Float(raw[f * channels + ch]) * scale
+                    }
+                }
+                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+            }
+
+        case .pcmFormatInt32:
+            let scale: Float = 1.0 / 2_147_483_648.0
+            if !isInterleaved, let chData = src.int32ChannelData {
+                for ch in 0..<channels {
+                    let srcPtr = chData[ch]
+                    let offset = ch * frames
+                    for f in 0..<frames {
+                        planar[offset + f] = Float(srcPtr[f]) * scale
+                    }
+                }
+                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+            }
+            if isInterleaved, let mData = src.audioBufferList.pointee.mBuffers.mData {
+                let raw = mData.assumingMemoryBound(to: Int32.self)
+                for f in 0..<frames {
+                    for ch in 0..<channels {
+                        planar[ch * frames + f] = Float(raw[f * channels + ch]) * scale
+                    }
+                }
+                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+            }
+
+        default:
+            break
+        }
+
+        return nil
+    }
+
+    /// Direct, testable converter entry point used by format-resilience tests for Int16/Int32/Float32/Float64 hardware buffers.
+    public static func convertBufferTo16kMono(_ src: AVAudioPCMBuffer) throws -> [Float] {
+        guard let chunk = extractNormalizedChunk(from: src) else {
+            throw AudioCaptureError.invalidInputFormat
+        }
+        guard let normalizedFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: chunk.sampleRate,
+            channels: AVAudioChannelCount(chunk.channelCount),
+            interleaved: false
+        ),
+        let targetFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 16_000,
+            channels: 1,
+            interleaved: false
+        ),
+        let converter = AVAudioConverter(from: normalizedFormat, to: targetFormat) else {
+            throw AudioCaptureError.converterInitFailed
+        }
+        converter.downmix = true
+
+        let frames = AVAudioFrameCount(chunk.frameLength)
+        guard let inBuffer = AVAudioPCMBuffer(pcmFormat: normalizedFormat, frameCapacity: frames) else {
+            throw AudioCaptureError.converterInitFailed
+        }
+        inBuffer.frameLength = frames
+        if let dstData = inBuffer.floatChannelData {
+            chunk.data.withUnsafeBufferPointer { srcPtr in
+                guard let base = srcPtr.baseAddress else { return }
+                for ch in 0..<chunk.channelCount {
+                    dstData[ch].update(from: base.advanced(by: ch * chunk.frameLength), count: chunk.frameLength)
+                }
+            }
+        }
+
+        let ratio = 16_000.0 / max(chunk.sampleRate, 1.0)
+        let neededFrames = AVAudioFrameCount(Double(chunk.frameLength) * ratio) + 128
+        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: neededFrames) else {
+            throw AudioCaptureError.converterInitFailed
+        }
+
+        var fed = false
+        var convError: NSError?
+        converter.convert(to: outBuffer, error: &convError) { _, outStatus in
+            if fed {
+                outStatus.pointee = .endOfStream
+                return nil
+            }
+            fed = true
+            outStatus.pointee = .haveData
+            return inBuffer
+        }
+        if let convError { throw convError }
+        guard outBuffer.frameLength > 0, let channelData = outBuffer.floatChannelData?[0] else {
+            return []
+        }
+        return Array(UnsafeBufferPointer(start: channelData, count: Int(outBuffer.frameLength)))
+    }
+
+    /// Computes log-compressed visual energy bands from 16 kHz mono samples.
     public static func computeVisualBands(slice: UnsafeBufferPointer<Float>, bandCount: Int) -> [Float] {
         guard !slice.isEmpty, bandCount > 0, let base = slice.baseAddress else {
             return [Float](repeating: 0, count: bandCount)
@@ -203,23 +421,30 @@ public final class AudioCaptureEngine: Sendable {
     private func installTapAndConfigureLocked(_ s: inout CaptureState, on eng: AVAudioEngine) throws {
         let inputNode = eng.inputNode
         let hwFormat = inputNode.outputFormat(forBus: 0)
-        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0,
+              let normalizedFormat = AVAudioFormat(
+                  commonFormat: .pcmFormatFloat32,
+                  sampleRate: hwFormat.sampleRate,
+                  channels: hwFormat.channelCount,
+                  interleaved: false
+              ) else {
             throw AudioCaptureError.invalidInputFormat
         }
-        guard let conv = AVAudioConverter(from: hwFormat, to: targetFormat) else {
+        guard let conv = AVAudioConverter(from: normalizedFormat, to: targetFormat) else {
             throw AudioCaptureError.converterInitFailed
         }
         conv.downmix = true
         s.inputFormat = hwFormat
+        s.normalizedInputFormat = normalizedFormat
         s.converter = conv
 
         let ratio = targetFormat.sampleRate / max(hwFormat.sampleRate, 1.0)
         let cap = AVAudioFrameCount(max(512, Int(4096.0 * ratio) + 128))
-        s.reusableInBuffer = AVAudioPCMBuffer(pcmFormat: hwFormat, frameCapacity: 4096)
+        s.reusableInBuffer = AVAudioPCMBuffer(pcmFormat: normalizedFormat, frameCapacity: 4096)
         s.reusableOutBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: cap)
 
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] buffer, _ in
-            guard let self, let chunk = Self.extractSendableChunk(buffer) else { return }
+            guard let self, let chunk = Self.extractNormalizedChunk(from: buffer) else { return }
             self.processTapChunk(chunk)
         }
     }
@@ -247,43 +472,34 @@ public final class AudioCaptureEngine: Sendable {
                 return Self.detachSessionLocked(&s)
             }
         }
-        Self.stopDetachedEngine(detachedOnFailure.0, observer: detachedOnFailure.1)
-    }
-
-    private static func extractSendableChunk(_ src: AVAudioPCMBuffer) -> SendableTapChunk? {
-        let frames = Int(src.frameLength)
-        guard frames > 0, let srcData = src.floatChannelData else { return nil }
-        let channels = Int(src.format.channelCount)
-        var flat = [Float](repeating: 0, count: frames * channels)
-        flat.withUnsafeMutableBufferPointer { dst in
-            guard let base = dst.baseAddress else { return }
-            for ch in 0..<channels {
-                base.advanced(by: ch * frames).update(from: srcData[ch], count: frames)
-            }
-        }
-        return SendableTapChunk(data: flat, frameLength: frames, channelCount: channels)
+        scheduleRetirement(engine: detachedOnFailure.0, observer: detachedOnFailure.1)
     }
 
     private func processTapChunk(_ chunk: SendableTapChunk) {
-        let meterUpdate: (handler: @Sendable ([Float]) -> Void, bands: [Float])? = state.withLock { s in
-            guard s.isCapturing, let converter = s.converter, let inputFormat = s.inputFormat else {
-                return nil
+        let callbacks: (
+            meter: (@Sendable ([Float]) -> Void, [Float])?,
+            firstPCM: (@Sendable () -> Void)?
+        ) = state.withLock { s in
+            guard s.isCapturing, let converter = s.converter, let normalizedFormat = s.normalizedInputFormat else {
+                return (nil, nil)
             }
             let frames = AVAudioFrameCount(chunk.frameLength)
             let inBuffer: AVAudioPCMBuffer
-            if let cachedIn = s.reusableInBuffer, cachedIn.frameCapacity >= frames {
+            if let cachedIn = s.reusableInBuffer,
+               cachedIn.format.channelCount == normalizedFormat.channelCount,
+               cachedIn.frameCapacity >= frames {
                 cachedIn.frameLength = frames
                 inBuffer = cachedIn
             } else {
-                guard let freshIn = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: max(frames, 1024)) else {
-                    return nil
+                guard let freshIn = AVAudioPCMBuffer(pcmFormat: normalizedFormat, frameCapacity: max(frames, 1024)) else {
+                    return (nil, nil)
                 }
                 freshIn.frameLength = frames
                 s.reusableInBuffer = freshIn
                 inBuffer = freshIn
             }
             if let dstData = inBuffer.floatChannelData {
-                let channels = min(Int(inputFormat.channelCount), chunk.channelCount)
+                let channels = min(Int(normalizedFormat.channelCount), chunk.channelCount)
                 chunk.data.withUnsafeBufferPointer { srcPtr in
                     guard let base = srcPtr.baseAddress else { return }
                     for ch in 0..<channels {
@@ -292,7 +508,7 @@ public final class AudioCaptureEngine: Sendable {
                 }
             }
 
-            let ratio = targetFormat.sampleRate / max(inputFormat.sampleRate, 1.0)
+            let ratio = targetFormat.sampleRate / max(normalizedFormat.sampleRate, 1.0)
             let neededFrames = AVAudioFrameCount(Double(frames) * ratio) + 64
             let outBuffer: AVAudioPCMBuffer
             if let cached = s.reusableOutBuffer, cached.frameCapacity >= neededFrames {
@@ -300,7 +516,7 @@ public final class AudioCaptureEngine: Sendable {
                 outBuffer = cached
             } else {
                 guard let fresh = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: max(neededFrames, 256)) else {
-                    return nil
+                    return (nil, nil)
                 }
                 s.reusableOutBuffer = fresh
                 outBuffer = fresh
@@ -319,7 +535,7 @@ public final class AudioCaptureEngine: Sendable {
             }
 
             guard error == nil, outBuffer.frameLength > 0, let channelData = outBuffer.floatChannelData?[0] else {
-                return nil
+                return (nil, nil)
             }
             let count = Int(outBuffer.frameLength)
             let slice = UnsafeBufferPointer(start: channelData, count: count)
@@ -333,17 +549,28 @@ public final class AudioCaptureEngine: Sendable {
             vDSP_maxmgv(channelData, 1, &blockPeak, vDSP_Length(count))
             if blockPeak > s.peakLevel { s.peakLevel = blockPeak }
 
+            var firstPCMCallback: (@Sendable () -> Void)?
+            if !s.receivedFirstPCM {
+                s.receivedFirstPCM = true
+                firstPCMCallback = s.firstPCMHandler
+                s.firstPCMHandler = nil
+            }
+
+            var meterPair: (@Sendable ([Float]) -> Void, [Float])?
             let now = ContinuousClock.now
             if now - s.lastMeterUpdate >= .milliseconds(33), let handler = s.levelHandler {
                 s.lastMeterUpdate = now
                 let bands = Self.computeVisualBands(slice: slice, bandCount: 12)
-                return (handler, bands)
+                meterPair = (handler, bands)
             }
-            return nil
+            return (meterPair, firstPCMCallback)
         }
 
-        if let meterUpdate {
-            meterUpdate.handler(meterUpdate.bands)
+        if let firstPCM = callbacks.firstPCM {
+            firstPCM()
+        }
+        if let meter = callbacks.meter {
+            meter.0(meter.1)
         }
     }
 
@@ -351,25 +578,28 @@ public final class AudioCaptureEngine: Sendable {
     private static func detachSessionLocked(_ s: inout CaptureState) -> (AVAudioEngine?, NSObjectProtocol?) {
         s.isCapturing = false
         s.levelHandler = nil
+        s.firstPCMHandler = nil
         let engine = s.engine
         let observer = s.configObserver
         s.configObserver = nil
         s.engine = nil
         s.inputFormat = nil
+        s.normalizedInputFormat = nil
         s.converter = nil
         s.reusableInBuffer = nil
         s.reusableOutBuffer = nil
         return (engine, observer)
     }
 
-    private static func stopDetachedEngine(_ engine: AVAudioEngine?, observer: NSObjectProtocol?) {
+    private func scheduleRetirement(engine: sending AVAudioEngine?, observer: NSObjectProtocol?) {
         if let observer {
             NotificationCenter.default.removeObserver(observer)
         }
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            engine.reset()
+        guard let engine else { return }
+        let drain = retirementDrain
+        drain.markEnqueued()
+        Task(priority: .utility) {
+            await drain.retire(engine)
         }
     }
 

@@ -1,0 +1,975 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		00B75A5DA9B037530E7F4EA7 /* SussurroActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E31154938CD479250D20AD0 /* SussurroActivityAttributes.swift */; };
+		0DC49263BD07FCCF8EBA7B57 /* SussurroCore in Frameworks */ = {isa = PBXBuildFile; productRef = 8655DF2763622031C45D78EE /* SussurroCore */; };
+		194905937EE7C7B9020340EE /* SussurroCore in Frameworks */ = {isa = PBXBuildFile; productRef = A6C303B3B85ABC44C8786F37 /* SussurroCore */; };
+		1A678482BB33B5D0BB031259 /* KeyboardLayoutEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */; };
+		22A143D747D78C39D9916D31 /* SussurroActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E31154938CD479250D20AD0 /* SussurroActivityAttributes.swift */; };
+		30FEE3C760E9E025F0125EF1 /* en_us_sample.wav in Resources */ = {isa = PBXBuildFile; fileRef = 5E8433C37B179A74F60BE461 /* en_us_sample.wav */; };
+		335DFFCFBFB4B50B7416C2BA /* SussurroCore in Frameworks */ = {isa = PBXBuildFile; productRef = 31F92CB7BE6B5D43E807B75F /* SussurroCore */; };
+		33C4836817904244603E44E2 /* ModelManagerIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75EDA62979B228860CBB9028 /* ModelManagerIOSView.swift */; };
+		38D044F7B244D11D23076932 /* SussurroIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CD97B60264414AB996AB27B /* SussurroIOSApp.swift */; };
+		4D38E57908786B0E2CDA329C /* LiveStudioIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D7B791FD18A36D29090AAF /* LiveStudioIOSView.swift */; };
+		59E35ECF71E0135EAB2FAE7A /* HistoryIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8330511EBDBE5A15CAAA66E0 /* HistoryIOSView.swift */; };
+		602AF5D2B047BAB0B4EFA76F /* SussurroCore in Frameworks */ = {isa = PBXBuildFile; productRef = 09E562E68F8AEF380300C577 /* SussurroCore */; };
+		628A1B0CC25A2007D5A0A591 /* CompanionSettingsIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B3A0A17FC5987B7269736BD /* CompanionSettingsIOSView.swift */; };
+		629D924C7422C267D262C5FC /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C30C6B1580A4F69B0658073 /* KeyboardViewController.swift */; };
+		63264BF6747D2CEC709D6000 /* Phase0DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C914D4E2B26A99FA468442B /* Phase0DiagnosticsView.swift */; };
+		6B5BC472BA09C17CEF4D016F /* TranscriptDetailIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393C4EAF5BCF9B2C8AF17D87 /* TranscriptDetailIOSView.swift */; };
+		73B2CC08492E5A71888B09F9 /* SussurroKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9D62158F9B5278245AF9739B /* SussurroKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		84A597760722E7D3ADD04D53 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */; };
+		96C916B4FEBEAEB42562A3CA /* SussurroWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = C89487A0F396A1D13C6B2AA4 /* SussurroWidgets.swift */; };
+		9743AD0616D0120C616F6ADB /* SussurroShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8CA8C5D2ED73AD16FD9EF986 /* SussurroShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		9BE67FAC4D63A577D10F4C29 /* code_switch_sample.wav in Resources */ = {isa = PBXBuildFile; fileRef = ADFEAF3B982D4925AC67A52F /* code_switch_sample.wav */; };
+		9CC9C8D516CAC47B02452C8C /* code_switch_sample.wav in Resources */ = {isa = PBXBuildFile; fileRef = ADFEAF3B982D4925AC67A52F /* code_switch_sample.wav */; };
+		A297439EE025B2215F00AEC7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */; };
+		A4EC876E1F5CC342E04BE4E9 /* WebKitKeyboardCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CF990993C73656A116F091C /* WebKitKeyboardCapture.swift */; };
+		ACFAF76D5E790D27AC716E77 /* en_us_sample.wav in Resources */ = {isa = PBXBuildFile; fileRef = 5E8433C37B179A74F60BE461 /* en_us_sample.wav */; };
+		BB083426A95E98FA5FFBED3E /* WaveformStripIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F77111673020A8FEFE7508B7 /* WaveformStripIOSView.swift */; };
+		CB410878FF352DF4C2214A00 /* KeyboardLayoutEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */; };
+		CCB22AE81C61E2F1B7F578FD /* SussurroWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0F92307FA8AC411BD5A10FAC /* SussurroWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D44438CB13F65AE2F25183CA /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C8E066EAA8C5B603D8999B4 /* ShareViewController.swift */; };
+		DF9B94E71B7A44017A2B2E23 /* SussurroIOSTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78C03F7BE184FB1A090833EC /* SussurroIOSTests.swift */; };
+		E1634B3F9DCDC6DB55BE868E /* pt_br_sample.wav in Resources */ = {isa = PBXBuildFile; fileRef = 374B5FCF0D7118A6111480E5 /* pt_br_sample.wav */; };
+		E5B58F126F463CC5E77DB8EA /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */; };
+		E90D593F1C5658C468AA53EF /* pt_br_sample.wav in Resources */ = {isa = PBXBuildFile; fileRef = 374B5FCF0D7118A6111480E5 /* pt_br_sample.wav */; };
+		EF9C667972BEFED33FED5C32 /* SussurroCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1BD8FAA6B5842EB4A30369B6 /* SussurroCore */; };
+		F1DA87E7A9F61365D8DDF314 /* OnboardingIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3E831854A589C876E98639A /* OnboardingIOSView.swift */; };
+		FFAF0C4F713BB2F78F7BA7F3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		1365E3461E264704BD235859 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8125BEB37BF4BCE1DEDC8EA1 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 352E81D6F3B26422D503C2EA;
+			remoteInfo = SussurroKeyboard;
+		};
+		9EE085EA168E688EC9D0BABC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8125BEB37BF4BCE1DEDC8EA1 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7EF6BC852AB8395A4159019E;
+			remoteInfo = SussurroShare;
+		};
+		C28E01922A7AC3419BB8CE9A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8125BEB37BF4BCE1DEDC8EA1 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 14846039B90F5C084CAF1C26;
+			remoteInfo = SussurroIOS;
+		};
+		F1C23601F9BF7A0AF33BB81F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8125BEB37BF4BCE1DEDC8EA1 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 53FC2810942E294D9B3731C6;
+			remoteInfo = SussurroWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B5B64D3E8FE850B4B0A44441 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				73B2CC08492E5A71888B09F9 /* SussurroKeyboard.appex in Embed Foundation Extensions */,
+				CCB22AE81C61E2F1B7F578FD /* SussurroWidgets.appex in Embed Foundation Extensions */,
+				9743AD0616D0120C616F6ADB /* SussurroShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		002FBAD4877285702FF6BC9D /* SussurroWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SussurroWidgets.entitlements; sourceTree = "<group>"; };
+		0E46D6E70CE303D12AFF5E97 /* sussurro */ = {isa = PBXFileReference; lastKnownFileType = folder; name = sussurro; path = ..; sourceTree = SOURCE_ROOT; };
+		0F92307FA8AC411BD5A10FAC /* SussurroWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = SussurroWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		1712BB62894A33329498696C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		1B8989D3F4CE1D74F4A1319D /* SussurroKeyboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SussurroKeyboard.entitlements; sourceTree = "<group>"; };
+		1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		2A09F264613636001EFA2396 /* SussurroShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SussurroShare.entitlements; sourceTree = "<group>"; };
+		2C8E066EAA8C5B603D8999B4 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		374B5FCF0D7118A6111480E5 /* pt_br_sample.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = pt_br_sample.wav; sourceTree = "<group>"; };
+		393C4EAF5BCF9B2C8AF17D87 /* TranscriptDetailIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptDetailIOSView.swift; sourceTree = "<group>"; };
+		3C30C6B1580A4F69B0658073 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
+		42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardLayoutEngine.swift; sourceTree = "<group>"; };
+		4E31154938CD479250D20AD0 /* SussurroActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroActivityAttributes.swift; sourceTree = "<group>"; };
+		5B3A0A17FC5987B7269736BD /* CompanionSettingsIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionSettingsIOSView.swift; sourceTree = "<group>"; };
+		5E8433C37B179A74F60BE461 /* en_us_sample.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = en_us_sample.wav; sourceTree = "<group>"; };
+		75EDA62979B228860CBB9028 /* ModelManagerIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelManagerIOSView.swift; sourceTree = "<group>"; };
+		7782FF3FF58EE855D78F4645 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		78C03F7BE184FB1A090833EC /* SussurroIOSTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroIOSTests.swift; sourceTree = "<group>"; };
+		799E2EC83FFFF22FE5BFCD5F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		7C914D4E2B26A99FA468442B /* Phase0DiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Phase0DiagnosticsView.swift; sourceTree = "<group>"; };
+		7CA78561504F835C1EEE22B6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		8330511EBDBE5A15CAAA66E0 /* HistoryIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryIOSView.swift; sourceTree = "<group>"; };
+		8CA8C5D2ED73AD16FD9EF986 /* SussurroShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = SussurroShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		8CF990993C73656A116F091C /* WebKitKeyboardCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebKitKeyboardCapture.swift; sourceTree = "<group>"; };
+		93521D990D31EA9DE6D1D21D /* SussurroIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SussurroIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		96249F9D56020030C8DEBF03 /* SussurroIOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SussurroIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		9CD97B60264414AB996AB27B /* SussurroIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroIOSApp.swift; sourceTree = "<group>"; };
+		9D62158F9B5278245AF9739B /* SussurroKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = SussurroKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1A92367A4A3E16B91B05566 /* SussurroIOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SussurroIOS.entitlements; sourceTree = "<group>"; };
+		A8D7B791FD18A36D29090AAF /* LiveStudioIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveStudioIOSView.swift; sourceTree = "<group>"; };
+		ADFEAF3B982D4925AC67A52F /* code_switch_sample.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = code_switch_sample.wav; sourceTree = "<group>"; };
+		B3E831854A589C876E98639A /* OnboardingIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingIOSView.swift; sourceTree = "<group>"; };
+		BE2A7A386CA6210672232E4E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C89487A0F396A1D13C6B2AA4 /* SussurroWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroWidgets.swift; sourceTree = "<group>"; };
+		F77111673020A8FEFE7508B7 /* WaveformStripIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformStripIOSView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		080E7DBD4BC817FFF6A649FD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EF9C667972BEFED33FED5C32 /* SussurroCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		380B0B05F5A50590AB44804D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0DC49263BD07FCCF8EBA7B57 /* SussurroCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8F985EACAB0EA28C78E26761 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				335DFFCFBFB4B50B7416C2BA /* SussurroCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AE7CB4825B91BFC038AD7404 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				194905937EE7C7B9020340EE /* SussurroCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D8F2333B22B07DD7F4C6FD6A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				602AF5D2B047BAB0B4EFA76F /* SussurroCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1260012BF33D228D4D8BEDB6 /* Fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				ADFEAF3B982D4925AC67A52F /* code_switch_sample.wav */,
+				5E8433C37B179A74F60BE461 /* en_us_sample.wav */,
+				374B5FCF0D7118A6111480E5 /* pt_br_sample.wav */,
+			);
+			name = Fixtures;
+			path = SussurroIOSTests/Fixtures;
+			sourceTree = "<group>";
+		};
+		4B259AA4BC671B504AA8ED4F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				93521D990D31EA9DE6D1D21D /* SussurroIOS.app */,
+				96249F9D56020030C8DEBF03 /* SussurroIOSTests.xctest */,
+				9D62158F9B5278245AF9739B /* SussurroKeyboard.appex */,
+				8CA8C5D2ED73AD16FD9EF986 /* SussurroShare.appex */,
+				0F92307FA8AC411BD5A10FAC /* SussurroWidgets.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		6118557E6385BD3E18E71D47 /* SussurroIOS */ = {
+			isa = PBXGroup;
+			children = (
+				5B3A0A17FC5987B7269736BD /* CompanionSettingsIOSView.swift */,
+				8330511EBDBE5A15CAAA66E0 /* HistoryIOSView.swift */,
+				BE2A7A386CA6210672232E4E /* Info.plist */,
+				A8D7B791FD18A36D29090AAF /* LiveStudioIOSView.swift */,
+				75EDA62979B228860CBB9028 /* ModelManagerIOSView.swift */,
+				B3E831854A589C876E98639A /* OnboardingIOSView.swift */,
+				7C914D4E2B26A99FA468442B /* Phase0DiagnosticsView.swift */,
+				A1A92367A4A3E16B91B05566 /* SussurroIOS.entitlements */,
+				9CD97B60264414AB996AB27B /* SussurroIOSApp.swift */,
+				393C4EAF5BCF9B2C8AF17D87 /* TranscriptDetailIOSView.swift */,
+				F77111673020A8FEFE7508B7 /* WaveformStripIOSView.swift */,
+			);
+			path = SussurroIOS;
+			sourceTree = "<group>";
+		};
+		7C61BAF924869FAA274CAA46 /* SussurroKeyboard */ = {
+			isa = PBXGroup;
+			children = (
+				799E2EC83FFFF22FE5BFCD5F /* Info.plist */,
+				42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */,
+				3C30C6B1580A4F69B0658073 /* KeyboardViewController.swift */,
+				1B8989D3F4CE1D74F4A1319D /* SussurroKeyboard.entitlements */,
+				8CF990993C73656A116F091C /* WebKitKeyboardCapture.swift */,
+			);
+			path = SussurroKeyboard;
+			sourceTree = "<group>";
+		};
+		A08FA78C7F7A9A735BD85F50 /* SussurroShare */ = {
+			isa = PBXGroup;
+			children = (
+				7782FF3FF58EE855D78F4645 /* Info.plist */,
+				2C8E066EAA8C5B603D8999B4 /* ShareViewController.swift */,
+				2A09F264613636001EFA2396 /* SussurroShare.entitlements */,
+			);
+			path = SussurroShare;
+			sourceTree = "<group>";
+		};
+		C25A21D0D6662F4ABB2F99CA /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				0E46D6E70CE303D12AFF5E97 /* sussurro */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		D387C9781E14F8BBEAA1F4F7 /* SussurroIOSTests */ = {
+			isa = PBXGroup;
+			children = (
+				1712BB62894A33329498696C /* Info.plist */,
+				78C03F7BE184FB1A090833EC /* SussurroIOSTests.swift */,
+			);
+			path = SussurroIOSTests;
+			sourceTree = "<group>";
+		};
+		EDE96071E91E6630B9117381 /* SussurroWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				7CA78561504F835C1EEE22B6 /* Info.plist */,
+				002FBAD4877285702FF6BC9D /* SussurroWidgets.entitlements */,
+				C89487A0F396A1D13C6B2AA4 /* SussurroWidgets.swift */,
+			);
+			path = SussurroWidgets;
+			sourceTree = "<group>";
+		};
+		F3006119C63CACFCB99AF1C5 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */,
+				4E31154938CD479250D20AD0 /* SussurroActivityAttributes.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		F42BA1D2A61E12F651C2E4D9 = {
+			isa = PBXGroup;
+			children = (
+				1260012BF33D228D4D8BEDB6 /* Fixtures */,
+				C25A21D0D6662F4ABB2F99CA /* Packages */,
+				F3006119C63CACFCB99AF1C5 /* Shared */,
+				6118557E6385BD3E18E71D47 /* SussurroIOS */,
+				D387C9781E14F8BBEAA1F4F7 /* SussurroIOSTests */,
+				7C61BAF924869FAA274CAA46 /* SussurroKeyboard */,
+				A08FA78C7F7A9A735BD85F50 /* SussurroShare */,
+				EDE96071E91E6630B9117381 /* SussurroWidgets */,
+				4B259AA4BC671B504AA8ED4F /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		14846039B90F5C084CAF1C26 /* SussurroIOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 744521935858E944A897AD14 /* Build configuration list for PBXNativeTarget "SussurroIOS" */;
+			buildPhases = (
+				E9DD806C66EB9343DEEE4CA5 /* Sources */,
+				C259F09E4F18BB9E5CB27EFF /* Resources */,
+				D8F2333B22B07DD7F4C6FD6A /* Frameworks */,
+				B5B64D3E8FE850B4B0A44441 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7EBBFF7DCE62487D04063E73 /* PBXTargetDependency */,
+				6A4138A459787B5E16275E98 /* PBXTargetDependency */,
+				232B9A96480E40020F1B8BAA /* PBXTargetDependency */,
+			);
+			name = SussurroIOS;
+			packageProductDependencies = (
+				09E562E68F8AEF380300C577 /* SussurroCore */,
+			);
+			productName = SussurroIOS;
+			productReference = 93521D990D31EA9DE6D1D21D /* SussurroIOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+		352E81D6F3B26422D503C2EA /* SussurroKeyboard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4066BF388E0E4AF244541141 /* Build configuration list for PBXNativeTarget "SussurroKeyboard" */;
+			buildPhases = (
+				D5AFF53A4E79D3B8EC9D091B /* Sources */,
+				89655723791DB2F75060099E /* Resources */,
+				380B0B05F5A50590AB44804D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SussurroKeyboard;
+			packageProductDependencies = (
+				8655DF2763622031C45D78EE /* SussurroCore */,
+			);
+			productName = SussurroKeyboard;
+			productReference = 9D62158F9B5278245AF9739B /* SussurroKeyboard.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		53FC2810942E294D9B3731C6 /* SussurroWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C9A17085661955C927241E7A /* Build configuration list for PBXNativeTarget "SussurroWidgets" */;
+			buildPhases = (
+				ED599F3866A36F433A88D573 /* Sources */,
+				4225B118944726194EFAB3E2 /* Resources */,
+				8F985EACAB0EA28C78E26761 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SussurroWidgets;
+			packageProductDependencies = (
+				31F92CB7BE6B5D43E807B75F /* SussurroCore */,
+			);
+			productName = SussurroWidgets;
+			productReference = 0F92307FA8AC411BD5A10FAC /* SussurroWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		7EF6BC852AB8395A4159019E /* SussurroShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0DFAB0FFEAFEAAF4F3C8FA16 /* Build configuration list for PBXNativeTarget "SussurroShare" */;
+			buildPhases = (
+				E0F0DE1AB3DFF474F4871AFE /* Sources */,
+				D295B6AA22527CD817EB9C25 /* Resources */,
+				080E7DBD4BC817FFF6A649FD /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SussurroShare;
+			packageProductDependencies = (
+				1BD8FAA6B5842EB4A30369B6 /* SussurroCore */,
+			);
+			productName = SussurroShare;
+			productReference = 8CA8C5D2ED73AD16FD9EF986 /* SussurroShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		8E2438746FC3935EF8F64B82 /* SussurroIOSTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E5A960DD242E1B01BC2F5D33 /* Build configuration list for PBXNativeTarget "SussurroIOSTests" */;
+			buildPhases = (
+				A4C15866FB996198A36CED40 /* Sources */,
+				0BFA273C2B1AEDA13A0C255A /* Resources */,
+				AE7CB4825B91BFC038AD7404 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				DFE8B973D5B7C1640C1A09AA /* PBXTargetDependency */,
+			);
+			name = SussurroIOSTests;
+			packageProductDependencies = (
+				A6C303B3B85ABC44C8786F37 /* SussurroCore */,
+			);
+			productName = SussurroIOSTests;
+			productReference = 96249F9D56020030C8DEBF03 /* SussurroIOSTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		8125BEB37BF4BCE1DEDC8EA1 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					14846039B90F5C084CAF1C26 = {
+						DevelopmentTeam = Q96FUTC5G8;
+						ProvisioningStyle = Automatic;
+					};
+					352E81D6F3B26422D503C2EA = {
+						DevelopmentTeam = Q96FUTC5G8;
+						ProvisioningStyle = Automatic;
+					};
+					53FC2810942E294D9B3731C6 = {
+						DevelopmentTeam = Q96FUTC5G8;
+						ProvisioningStyle = Automatic;
+					};
+					7EF6BC852AB8395A4159019E = {
+						DevelopmentTeam = Q96FUTC5G8;
+						ProvisioningStyle = Automatic;
+					};
+					8E2438746FC3935EF8F64B82 = {
+						DevelopmentTeam = Q96FUTC5G8;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 5D875DB9A2987F6FE4D5FA77 /* Build configuration list for PBXProject "SussurroIOS" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = F42BA1D2A61E12F651C2E4D9;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				94CF1F814B26D493CAA69CCE /* XCLocalSwiftPackageReference ".." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4B259AA4BC671B504AA8ED4F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				14846039B90F5C084CAF1C26 /* SussurroIOS */,
+				352E81D6F3B26422D503C2EA /* SussurroKeyboard */,
+				53FC2810942E294D9B3731C6 /* SussurroWidgets */,
+				7EF6BC852AB8395A4159019E /* SussurroShare */,
+				8E2438746FC3935EF8F64B82 /* SussurroIOSTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		0BFA273C2B1AEDA13A0C255A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9BE67FAC4D63A577D10F4C29 /* code_switch_sample.wav in Resources */,
+				30FEE3C760E9E025F0125EF1 /* en_us_sample.wav in Resources */,
+				E90D593F1C5658C468AA53EF /* pt_br_sample.wav in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4225B118944726194EFAB3E2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A297439EE025B2215F00AEC7 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		89655723791DB2F75060099E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E5B58F126F463CC5E77DB8EA /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C259F09E4F18BB9E5CB27EFF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FFAF0C4F713BB2F78F7BA7F3 /* PrivacyInfo.xcprivacy in Resources */,
+				9CC9C8D516CAC47B02452C8C /* code_switch_sample.wav in Resources */,
+				ACFAF76D5E790D27AC716E77 /* en_us_sample.wav in Resources */,
+				E1634B3F9DCDC6DB55BE868E /* pt_br_sample.wav in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D295B6AA22527CD817EB9C25 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				84A597760722E7D3ADD04D53 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A4C15866FB996198A36CED40 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CB410878FF352DF4C2214A00 /* KeyboardLayoutEngine.swift in Sources */,
+				DF9B94E71B7A44017A2B2E23 /* SussurroIOSTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D5AFF53A4E79D3B8EC9D091B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1A678482BB33B5D0BB031259 /* KeyboardLayoutEngine.swift in Sources */,
+				629D924C7422C267D262C5FC /* KeyboardViewController.swift in Sources */,
+				A4EC876E1F5CC342E04BE4E9 /* WebKitKeyboardCapture.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E0F0DE1AB3DFF474F4871AFE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D44438CB13F65AE2F25183CA /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E9DD806C66EB9343DEEE4CA5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				628A1B0CC25A2007D5A0A591 /* CompanionSettingsIOSView.swift in Sources */,
+				59E35ECF71E0135EAB2FAE7A /* HistoryIOSView.swift in Sources */,
+				4D38E57908786B0E2CDA329C /* LiveStudioIOSView.swift in Sources */,
+				33C4836817904244603E44E2 /* ModelManagerIOSView.swift in Sources */,
+				F1DA87E7A9F61365D8DDF314 /* OnboardingIOSView.swift in Sources */,
+				63264BF6747D2CEC709D6000 /* Phase0DiagnosticsView.swift in Sources */,
+				00B75A5DA9B037530E7F4EA7 /* SussurroActivityAttributes.swift in Sources */,
+				38D044F7B244D11D23076932 /* SussurroIOSApp.swift in Sources */,
+				6B5BC472BA09C17CEF4D016F /* TranscriptDetailIOSView.swift in Sources */,
+				BB083426A95E98FA5FFBED3E /* WaveformStripIOSView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ED599F3866A36F433A88D573 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				22A143D747D78C39D9916D31 /* SussurroActivityAttributes.swift in Sources */,
+				96C916B4FEBEAEB42562A3CA /* SussurroWidgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		232B9A96480E40020F1B8BAA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7EF6BC852AB8395A4159019E /* SussurroShare */;
+			targetProxy = 9EE085EA168E688EC9D0BABC /* PBXContainerItemProxy */;
+		};
+		6A4138A459787B5E16275E98 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 53FC2810942E294D9B3731C6 /* SussurroWidgets */;
+			targetProxy = F1C23601F9BF7A0AF33BB81F /* PBXContainerItemProxy */;
+		};
+		7EBBFF7DCE62487D04063E73 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 352E81D6F3B26422D503C2EA /* SussurroKeyboard */;
+			targetProxy = 1365E3461E264704BD235859 /* PBXContainerItemProxy */;
+		};
+		DFE8B973D5B7C1640C1A09AA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 14846039B90F5C084CAF1C26 /* SussurroIOS */;
+			targetProxy = C28E01922A7AC3419BB8CE9A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		08827735C6040875FF89E7E8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = SussurroIOS/SussurroIOS.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = SussurroIOS/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mneves.Sussurro.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		47966FCF991AF4EC39823AB7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = Q96FUTC5G8;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		672A226DC8F82E4BCC584A33 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = SussurroIOS/SussurroIOS.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = SussurroIOS/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mneves.Sussurro.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		8167F35F395965E7487BFBD8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				INFOPLIST_FILE = SussurroIOSTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mneves.Sussurro.ios.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SussurroIOS.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SussurroIOS";
+			};
+			name = Release;
+		};
+		B7F0F2F6F0DFC4F4BB6CB1AD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = SussurroWidgets/SussurroWidgets.entitlements;
+				INFOPLIST_FILE = SussurroWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mneves.Sussurro.ios.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B9FA7B05AF19DDC53612652C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = SussurroShare/SussurroShare.entitlements;
+				INFOPLIST_FILE = SussurroShare/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mneves.Sussurro.ios.share;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C7479A8BA3F6D4BC9E3BB737 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = SussurroKeyboard/SussurroKeyboard.entitlements;
+				INFOPLIST_FILE = SussurroKeyboard/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mneves.Sussurro.ios.keyboard;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		E36965774A70B5C4DF89F200 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = SussurroWidgets/SussurroWidgets.entitlements;
+				INFOPLIST_FILE = SussurroWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mneves.Sussurro.ios.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		E8A58EBFF06F160E3168E2DC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = SussurroKeyboard/SussurroKeyboard.entitlements;
+				INFOPLIST_FILE = SussurroKeyboard/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mneves.Sussurro.ios.keyboard;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F26C6782DF0F5876255DD17C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = SussurroShare/SussurroShare.entitlements;
+				INFOPLIST_FILE = SussurroShare/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mneves.Sussurro.ios.share;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		FA77D2E59C2D323F1961BE7F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = Q96FUTC5G8;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		FCE6427E5A32D916837D6F55 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				INFOPLIST_FILE = SussurroIOSTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.mneves.Sussurro.ios.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SussurroIOS.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SussurroIOS";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0DFAB0FFEAFEAAF4F3C8FA16 /* Build configuration list for PBXNativeTarget "SussurroShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B9FA7B05AF19DDC53612652C /* Debug */,
+				F26C6782DF0F5876255DD17C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		4066BF388E0E4AF244541141 /* Build configuration list for PBXNativeTarget "SussurroKeyboard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E8A58EBFF06F160E3168E2DC /* Debug */,
+				C7479A8BA3F6D4BC9E3BB737 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5D875DB9A2987F6FE4D5FA77 /* Build configuration list for PBXProject "SussurroIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				47966FCF991AF4EC39823AB7 /* Debug */,
+				FA77D2E59C2D323F1961BE7F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		744521935858E944A897AD14 /* Build configuration list for PBXNativeTarget "SussurroIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				08827735C6040875FF89E7E8 /* Debug */,
+				672A226DC8F82E4BCC584A33 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C9A17085661955C927241E7A /* Build configuration list for PBXNativeTarget "SussurroWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B7F0F2F6F0DFC4F4BB6CB1AD /* Debug */,
+				E36965774A70B5C4DF89F200 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E5A960DD242E1B01BC2F5D33 /* Build configuration list for PBXNativeTarget "SussurroIOSTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FCE6427E5A32D916837D6F55 /* Debug */,
+				8167F35F395965E7487BFBD8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		94CF1F814B26D493CAA69CCE /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		09E562E68F8AEF380300C577 /* SussurroCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SussurroCore;
+		};
+		1BD8FAA6B5842EB4A30369B6 /* SussurroCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SussurroCore;
+		};
+		31F92CB7BE6B5D43E807B75F /* SussurroCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SussurroCore;
+		};
+		8655DF2763622031C45D78EE /* SussurroCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SussurroCore;
+		};
+		A6C303B3B85ABC44C8786F37 /* SussurroCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SussurroCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 8125BEB37BF4BCE1DEDC8EA1 /* Project object */;
+}

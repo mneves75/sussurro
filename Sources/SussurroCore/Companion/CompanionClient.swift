@@ -1,0 +1,370 @@
+import CryptoKit
+import Foundation
+import Network
+import Security
+import Synchronization
+
+public enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
+    case notConfigured
+    case invalidEndpoint
+    case certificatePinMismatch
+    case unauthorized
+    case httpError(Int, String)
+    case emptyAudio
+    case timeout
+
+    public var errorDescription: String? {
+        switch self {
+        case .notConfigured: "Mac Companion is not paired."
+        case .invalidEndpoint: "Invalid Mac Companion host or port."
+        case .certificatePinMismatch: "Mac Companion TLS certificate fingerprint did not match the paired QR pin."
+        case .unauthorized: "Mac Companion rejected bearer token (re-pair required)."
+        case let .httpError(code, body): "Mac Companion error HTTP \(code): \(body)"
+        case .emptyAudio: "No audio samples to send to Mac Companion."
+        case .timeout: "Mac Companion did not respond in time."
+        }
+    }
+}
+
+/// Cross-platform Zero-Trust Mac Companion client conforming to `TranscriptionEngine`.
+/// Supports Bonjour `_sussurro._tcp` discovery, optional SHA-256 leaf cert pinning over TLS,
+/// and direct Tailscale/LAN host fallback using strict actor isolation.
+public actor CompanionClient: TranscriptionEngine {
+    private var record: CompanionPairingRecord?
+    private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionClient")
+    private let timeoutSeconds: TimeInterval
+
+    public init(
+        record: CompanionPairingRecord? = CompanionKeychainStore().load(),
+        timeoutSeconds: TimeInterval = 12.0
+    ) {
+        self.record = record
+        self.timeoutSeconds = timeoutSeconds
+    }
+
+    public func configure(with record: CompanionPairingRecord?) {
+        self.record = record
+    }
+
+    public func status() async -> EngineStatus {
+        guard record != nil else {
+            return .failed("Companion not paired")
+        }
+        do {
+            let health = try await healthCheck()
+            return health.engineReady
+                ? .ready(quantization: .int4, encoder: .gpu)
+                : .loading
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    public func warmUp(quantization: QuantizationMode, encoder: EncoderPreference) async throws {
+        _ = try await healthCheck()
+    }
+
+    public func keepWarm() async {}
+    public func unload() async {}
+
+    public func pair(
+        payload: CompanionPairingPayload,
+        clientDeviceName: String,
+        useTLS: Bool = false
+    ) async throws -> CompanionPairingRecord {
+        let pairReq = CompanionPairRequest(
+            pairingToken: payload.pairingToken,
+            clientDeviceName: clientDeviceName
+        )
+        let body = try JSONEncoder().encode(pairReq)
+        let (code, data) = try await sendHTTP(
+            host: payload.host,
+            port: payload.port,
+            method: "POST",
+            path: "/pair",
+            bearerToken: nil,
+            pinnedCertSHA256: payload.certSHA256,
+            useTLS: useTLS,
+            body: body
+        )
+        if code == 401 { throw CompanionClientError.unauthorized }
+        guard code == 200 else {
+            throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
+        }
+        let resp = try JSONDecoder().decode(CompanionPairResponse.self, from: data)
+        let paired = CompanionPairingRecord(
+            host: payload.host,
+            port: payload.port,
+            tailscaleHost: payload.tailscaleHost,
+            certSHA256: payload.certSHA256,
+            bearerToken: resp.bearerToken,
+            serverName: resp.serverName,
+            useTLS: useTLS
+        )
+        self.record = paired
+        return paired
+    }
+
+    public func healthCheck() async throws -> CompanionHealthResponse {
+        guard let record else { throw CompanionClientError.notConfigured }
+        let (code, data) = try await sendWithTailscaleFallback(
+            record: record,
+            method: "GET",
+            path: "/health",
+            bearerToken: nil,
+            body: Data()
+        )
+        guard code == 200 else {
+            throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
+        }
+        return try JSONDecoder().decode(CompanionHealthResponse.self, from: data)
+    }
+
+    public func transcribe(
+        samples: [Float],
+        language: SupportedLanguage,
+        mode: TranscriptMode,
+        timestamps: Bool,
+        quantization: QuantizationMode,
+        encoder: EncoderPreference
+    ) async throws -> TranscriptionResult {
+        guard !samples.isEmpty else { throw CompanionClientError.emptyAudio }
+        guard let record else { throw CompanionClientError.notConfigured }
+
+        let req = CompanionTranscribeRequest(
+            samples: samples,
+            language: language,
+            mode: mode,
+            timestamps: timestamps,
+            quantization: quantization,
+            encoder: encoder
+        )
+        let body = try JSONEncoder().encode(req)
+        let (code, data) = try await sendWithTailscaleFallback(
+            record: record,
+            method: "POST",
+            path: "/transcribe",
+            bearerToken: record.bearerToken,
+            body: body
+        )
+        if code == 401 { throw CompanionClientError.unauthorized }
+        guard code == 200 else {
+            throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
+        }
+        let resp = try JSONDecoder().decode(CompanionTranscribeResponse.self, from: data)
+        return resp.result
+    }
+
+    public func transcribeFile(
+        url: URL,
+        language: SupportedLanguage,
+        mode: TranscriptMode,
+        timestamps: Bool,
+        quantization: QuantizationMode,
+        encoder: EncoderPreference
+    ) async throws -> TranscriptionResult {
+        let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url)
+        return try await transcribe(
+            samples: samples,
+            language: language,
+            mode: mode,
+            timestamps: timestamps,
+            quantization: quantization,
+            encoder: encoder
+        )
+    }
+
+    /// Discovers `_sussurro._tcp` Macs advertised on the local network.
+    public static func discoverBonjourHosts(timeoutSeconds: TimeInterval = 1.5) async -> [DiscoveredCompanionHost] {
+        let params = NWParameters.tcp
+        params.includePeerToPeer = true
+        let browser = NWBrowser(for: .bonjour(type: CompanionAuth.bonjourServiceType, domain: nil), using: params)
+        let found = Mutex<[DiscoveredCompanionHost]>([])
+        let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionBrowser")
+
+        browser.browseResultsChangedHandler = { results, _ in
+            let mapped: [DiscoveredCompanionHost] = results.compactMap { res in
+                if case let .service(name, type, domain, _) = res.endpoint {
+                    return DiscoveredCompanionHost(name: name, host: "\(name).\(type)\(domain)", port: 0)
+                }
+                return nil
+            }
+            found.withLock { $0 = mapped }
+        }
+        browser.start(queue: queue)
+        try? await Task.sleep(for: .milliseconds(Int(timeoutSeconds * 1_000)))
+        browser.cancel()
+        return found.withLock { $0 }
+    }
+
+    private func sendWithTailscaleFallback(
+        record: CompanionPairingRecord,
+        method: String,
+        path: String,
+        bearerToken: String?,
+        body: Data
+    ) async throws -> (Int, Data) {
+        do {
+            return try await sendHTTP(
+                host: record.host,
+                port: record.port,
+                method: method,
+                path: path,
+                bearerToken: bearerToken,
+                pinnedCertSHA256: record.certSHA256,
+                useTLS: record.useTLS,
+                body: body
+            )
+        } catch let firstError {
+            if let tsHost = record.tailscaleHost, !tsHost.isEmpty, tsHost != record.host {
+                return try await sendHTTP(
+                    host: tsHost,
+                    port: record.port,
+                    method: method,
+                    path: path,
+                    bearerToken: bearerToken,
+                    pinnedCertSHA256: record.certSHA256,
+                    useTLS: record.useTLS,
+                    body: body
+                )
+            }
+            throw firstError
+        }
+    }
+
+    private func sendHTTP(
+        host: String,
+        port: UInt16,
+        method: String,
+        path: String,
+        bearerToken: String?,
+        pinnedCertSHA256: String?,
+        useTLS: Bool,
+        body: Data
+    ) async throws -> (Int, Data) {
+        guard !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else {
+            throw CompanionClientError.invalidEndpoint
+        }
+        let params: NWParameters
+        let pinMismatch = Mutex(false)
+        if useTLS {
+            let tlsOpts = NWProtocolTLS.Options()
+            if let expectedPin = pinnedCertSHA256?.lowercased(), !expectedPin.isEmpty {
+                sec_protocol_options_set_verify_block(tlsOpts.securityProtocolOptions, { _, trust, complete in
+                    let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()
+                    guard let chain = SecTrustCopyCertificateChain(secTrust) as? [SecCertificate],
+                          let leaf = chain.first else {
+                        pinMismatch.withLock { $0 = true }
+                        complete(false)
+                        return
+                    }
+                    let der = SecCertificateCopyData(leaf) as Data
+                    let actual = CompanionAuth.sha256Hex(of: der)
+                    let ok = CompanionAuth.constantTimeEquals(actual, expectedPin)
+                    if !ok {
+                        pinMismatch.withLock { $0 = true }
+                    }
+                    complete(ok)
+                }, queue)
+            }
+            params = NWParameters(tls: tlsOpts, tcp: NWProtocolTCP.Options())
+        } else {
+            params = NWParameters.tcp
+        }
+
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
+        defer { connection.cancel() }
+
+        let connected = Mutex(false)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    let win = connected.withLock { flag -> Bool in
+                        guard !flag else { return false }
+                        flag = true
+                        return true
+                    }
+                    if win { continuation.resume() }
+                case let .failed(error):
+                    let win = connected.withLock { flag -> Bool in
+                        guard !flag else { return false }
+                        flag = true
+                        return true
+                    }
+                    if win {
+                        if pinMismatch.withLock({ $0 }) {
+                            continuation.resume(throwing: CompanionClientError.certificatePinMismatch)
+                        } else {
+                            continuation.resume(throwing: error)
+                        }
+                    }
+                case .cancelled:
+                    let win = connected.withLock { flag -> Bool in
+                        guard !flag else { return false }
+                        flag = true
+                        return true
+                    }
+                    if win { continuation.resume(throwing: CompanionClientError.timeout) }
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeoutSeconds) {
+                let timedOut = connected.withLock { flag -> Bool in
+                    guard !flag else { return false }
+                    flag = true
+                    return true
+                }
+                if timedOut {
+                    connection.cancel()
+                    continuation.resume(throwing: CompanionClientError.timeout)
+                }
+            }
+        }
+
+        var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+        if let bearerToken {
+            header += "Authorization: Bearer \(bearerToken)\r\n"
+        }
+        header += "\r\n"
+        var packet = Data(header.utf8)
+        packet.append(body)
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            connection.send(content: packet, completion: .contentProcessed { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            })
+        }
+
+        var responseData = Data()
+        while true {
+            let chunk: Data = try await withCheckedThrowingContinuation { continuation in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if let data, !data.isEmpty {
+                        continuation.resume(returning: data)
+                    } else if isComplete {
+                        continuation.resume(returning: Data())
+                    } else {
+                        continuation.resume(returning: Data())
+                    }
+                }
+            }
+            if chunk.isEmpty { break }
+            responseData.append(chunk)
+        }
+
+        guard let sep = responseData.range(of: Data("\r\n\r\n".utf8)) else {
+            throw CompanionClientError.httpError(0, "Malformed HTTP response")
+        }
+        let headerStr = String(decoding: responseData[..<sep.lowerBound], as: UTF8.self)
+        let statusLine = headerStr.components(separatedBy: "\r\n").first ?? ""
+        let parts = statusLine.split(separator: " ")
+        let statusCode = parts.count >= 2 ? (Int(parts[1]) ?? 0) : 0
+        let respBody = Data(responseData[sep.upperBound...])
+        return (statusCode, respBody)
+    }
+}

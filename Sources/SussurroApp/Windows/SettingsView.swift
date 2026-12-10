@@ -23,6 +23,9 @@ struct SettingsView: View {
             Tab("Dictionary", systemImage: "text.book.closed") {
                 DictionarySettingsTab(coordinator: coordinator)
             }
+            Tab("Companion & Sync", systemImage: "iphone.and.arrow.forward") {
+                CompanionSyncSettingsTab(coordinator: coordinator)
+            }
             Tab("Permissions", systemImage: "lock.shield") {
                 PermissionsSettingsTab(coordinator: coordinator)
             }
@@ -81,14 +84,19 @@ private struct GeneralSettingsTab: View {
 
                 Toggle("Save Audio Clips in History (Enables Word-Synced Replay)", isOn: $coordinator.settings.saveAudioInHistory)
 
+                Toggle("Terminal Single-Line Paste (Ghostty / cmux / TUI safety)", isOn: $coordinator.settings.terminalSingleLinePaste)
+
                 LabeledContent("Saved Transcripts", value: "\(coordinator.history.count) (\(formattedClipsSize) audio)")
             }
 
             Section("Model Cache") {
+                LabeledContent("Variant", value: coordinator.modelFolderStatus.bundleKind.displayLabel)
                 LabeledContent("Location", value: coordinator.modelFolderStatus.folderURL.path)
                 LabeledContent(
                     "Weights",
-                    value: coordinator.modelFolderStatus.hasRequiredWeights ? "Installed" : "Missing"
+                    value: coordinator.modelFolderStatus.hasRequiredWeights
+                        ? "Installed"
+                        : "Missing (\(coordinator.modelFolderStatus.missingFiles.joined(separator: ", ")))"
                 )
             }
         }
@@ -141,7 +149,7 @@ private struct HotkeysSettingsTab: View {
 }
 
 private struct AudioSettingsTab: View {
-    let coordinator: DictationCoordinator
+    @Bindable var coordinator: DictationCoordinator
 
     var body: some View {
         Form {
@@ -164,6 +172,17 @@ private struct AudioSettingsTab: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
+
+                Stepper(
+                    "PTT Release Tail Drain: \(coordinator.settings.pttTailDrainMs) ms",
+                    value: $coordinator.settings.pttTailDrainMs,
+                    in: 0...240,
+                    step: 30
+                )
+
+                Text("Captures trailing syllables after releasing Push-to-Talk without clipping.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
                 HStack {
                     Button("Refresh Devices") {
@@ -193,7 +212,17 @@ private struct EngineSettingsTab: View {
 
     var body: some View {
         Form {
-            Section("Cohere Transcribe 2.0 Nano") {
+            Section("Cohere Transcribe 2.0") {
+                Picker("Model Variant", selection: $coordinator.settings.modelVariant) {
+                    ForEach(ModelVariant.allCases) { variant in
+                        let installed = CohereMetalActor.inspectModelFolder(
+                            CohereMetalActor.defaultModelFolder(for: variant)
+                        ).hasRequiredWeights
+                        Text(installed ? variant.displayName : "\(variant.displayName) · Not Exported")
+                            .tag(variant)
+                    }
+                }
+
                 Picker("Default Language", selection: $coordinator.settings.language) {
                     ForEach(SupportedLanguage.allCases) { lang in
                         Text(lang.displayName).tag(lang)
@@ -211,18 +240,49 @@ private struct EngineSettingsTab: View {
                         Text(q.displayName).tag(q)
                     }
                 }
+                .disabled(!coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
+
+                if !coordinator.modelFolderStatus.supportsDecoderPrecisionSelection {
+                    Text("Pre-quantized and 3-bit compact bundles use their stored decoder weights.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
                 Toggle("Word-Level Timestamps (Karaoke & Subtitles)", isOn: $coordinator.settings.wordTimestampsEnabled)
+                    .disabled(!coordinator.modelFolderStatus.hasWordTimestamps)
+
+                if !coordinator.modelFolderStatus.hasWordTimestamps {
+                    Text("Word timestamps require Nano weights exported with alignment heads.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Toggle("Micro-Beam Search (Higher Accuracy, ~2x Slower)", isOn: $coordinator.settings.beamSearchEnabled)
+                    .disabled(
+                        (coordinator.settings.wordTimestampsEnabled && coordinator.modelFolderStatus.hasWordTimestamps)
+                            || (coordinator.settings.quantization != .int4 && coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
+                    )
+
+                if coordinator.settings.wordTimestampsEnabled && coordinator.modelFolderStatus.hasWordTimestamps {
+                    Text("Beam search runs when word timestamps are turned off.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if coordinator.settings.quantization != .int4 && coordinator.modelFolderStatus.supportsDecoderPrecisionSelection {
+                    Text("Beam search requires 4-bit precision (4-bit output head).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
                 Picker("Encoder Backend", selection: $coordinator.settings.encoderPreference) {
                     Text("Metal GPU (Default · Word Timestamps)").tag(EncoderPreference.gpu)
                     Text(
-                        coordinator.modelFolderStatus.hasNeuralEngineEncoder
+                        coordinator.modelFolderStatus.supportsNeuralEngine
                         ? "Neural Engine (ANE · Fast, No Word Timestamps)"
-                        : "Neural Engine (Export encoder.mlmodelc first)"
+                        : "Neural Engine (Nano + encoder.mlmodelc only)"
                     )
                     .tag(EncoderPreference.neuralEngine)
                 }
+                .disabled(!coordinator.modelFolderStatus.supportsNeuralEngine)
 
                 Picker("Unload Idle Model", selection: $coordinator.settings.idleUnloadMinutes) {
                     Text("Keep Loaded (~30 ms Latency)").tag(0)
@@ -231,6 +291,13 @@ private struct EngineSettingsTab: View {
                 }
 
                 LabeledContent("Engine Status", value: coordinator.engineStatus.label)
+
+                if let info = coordinator.loadedEngineInfo {
+                    LabeledContent(
+                        "Runtime Profile",
+                        value: "\(info.gpuProfile) · enc: \(info.encoderWeights) · dec: \(info.decoderPrecisionLabel)"
+                    )
+                }
             }
 
             Section("On-Device Apple Intelligence Post-Processing") {
@@ -242,8 +309,74 @@ private struct EngineSettingsTab: View {
 
                 LabeledContent("Availability", value: coordinator.foundationModelsAvailability.label)
             }
+
+            Section("Per-App Polish & Terminal Routing") {
+                if coordinator.settings.appOverrides.isEmpty {
+                    Text("No per-app overrides configured. Default Polish Mode applies everywhere.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach($coordinator.settings.appOverrides) { $override in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(override.appName)
+                                    .font(.callout.weight(.medium))
+                                Text(override.bundleIdentifier)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Picker("", selection: $override.polishMode) {
+                                ForEach(PolishMode.allCases) { mode in
+                                    Text(mode.displayName).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 170)
+                            Toggle("1-Line", isOn: $override.terminalSingleLinePaste)
+                                .toggleStyle(.checkbox)
+                            Button("Remove", systemImage: "trash", role: .destructive) {
+                                coordinator.settings.appOverrides.removeAll { $0.id == override.id }
+                            }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Menu("Add Preset App Override") {
+                        Button("Ghostty (Technical / 1-Line)") {
+                            upsertOverride(bundleID: "com.mitchellh.ghostty", name: "Ghostty", mode: .codeComment, singleLine: true)
+                        }
+                        Button("VS Code (Technical)") {
+                            upsertOverride(bundleID: "com.microsoft.VSCode", name: "VS Code", mode: .codeComment, singleLine: false)
+                        }
+                        Button("Xcode (Technical)") {
+                            upsertOverride(bundleID: "com.apple.dt.Xcode", name: "Xcode", mode: .codeComment, singleLine: false)
+                        }
+                        Button("Mail (Email / Message)") {
+                            upsertOverride(bundleID: "com.apple.mail", name: "Mail", mode: .email, singleLine: false)
+                        }
+                        Button("Slack (Concise)") {
+                            upsertOverride(bundleID: "com.tinyspeck.slackmacgap", name: "Slack", mode: .concise, singleLine: false)
+                        }
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
+    }
+
+    private func upsertOverride(bundleID: String, name: String, mode: PolishMode, singleLine: Bool) {
+        if let idx = coordinator.settings.appOverrides.firstIndex(where: { $0.bundleIdentifier == bundleID }) {
+            coordinator.settings.appOverrides[idx].polishMode = mode
+            coordinator.settings.appOverrides[idx].terminalSingleLinePaste = singleLine
+        } else {
+            coordinator.settings.appOverrides.append(
+                AppPolishOverride(bundleIdentifier: bundleID, appName: name, polishMode: mode, terminalSingleLinePaste: singleLine)
+            )
+        }
     }
 }
 
@@ -285,7 +418,11 @@ private struct DictionarySettingsTab: View {
             }
             .frame(minHeight: 200)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Auto-Learn Corrections After Paste (15s bounded watcher, 0% idle CPU)", isOn: $coordinator.settings.autoLearnDictionaryEnabled)
+                Text("URLs, emails, and backtick code spans (`...`) are protected from replacement automatically.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 TextField("Live tester input", text: $sampleInput)
                     .textFieldStyle(.roundedBorder)
                 Text("Result: \(ReplacementDictionary.apply(sampleInput, rules: coordinator.settings.replacementRules))")
@@ -365,5 +502,80 @@ private struct PermissionsSettingsTab: View {
         }
         .formStyle(.grouped)
         .onAppear { coordinator.refreshPermissions() }
+    }
+}
+
+private struct CompanionSyncSettingsTab: View {
+    @Bindable var coordinator: DictationCoordinator
+
+    var body: some View {
+        Form {
+            Section("iOS Companion Server (Opt-In, Authenticated)") {
+                Toggle("Enable LAN / Tailscale Companion Offload", isOn: $coordinator.settings.companionServerEnabled)
+                TextField(
+                    "Tailscale Host / IP (optional)",
+                    text: Binding(
+                        get: { coordinator.settings.companionTailscaleHost ?? "" },
+                        set: { coordinator.settings.companionTailscaleHost = $0.isEmpty ? nil : $0 }
+                    )
+                )
+                LabeledContent(
+                    "Server Status",
+                    value: coordinator.companionServerRunning
+                        ? "Listening on port \(coordinator.companionListeningPort)"
+                        : "Stopped"
+                )
+                if coordinator.companionServerRunning {
+                    Button("Issue New One-Time Pairing Payload") {
+                        Task { await coordinator.regenerateCompanionPairingPayload() }
+                    }
+                    if !coordinator.companionPairingJSON.isEmpty {
+                        HStack {
+                            Text(coordinator.companionPairingJSON)
+                                .font(.system(.caption, design: .monospaced))
+                                .lineLimit(2)
+                                .textSelection(.enabled)
+                            Spacer()
+                            Button("Copy") {
+                                ClipboardManager.writeText(coordinator.companionPairingJSON, transient: false)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section("Local OpenAI-Compatible API (127.0.0.1 Only, CSRF-Hardened)") {
+                Toggle("Enable Local /v1/audio/transcriptions Endpoint", isOn: $coordinator.settings.localOpenAIAPIEnabled)
+                LabeledContent(
+                    "Loopback API Status",
+                    value: coordinator.localOpenAIAPIRunning
+                        ? "http://127.0.0.1:\(coordinator.localOpenAIAPIListeningPort)/v1/audio/transcriptions"
+                        : "Stopped"
+                )
+                if coordinator.localOpenAIAPIRunning {
+                    let curlSample = "curl -F file=@clip.m4a -F response_format=verbose_json http://127.0.0.1:\(coordinator.localOpenAIAPIListeningPort)/v1/audio/transcriptions"
+                    HStack {
+                        Text(curlSample)
+                            .font(.system(.caption, design: .monospaced))
+                            .lineLimit(2)
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button("Copy") {
+                            ClipboardManager.writeText(curlSample, transient: false)
+                        }
+                    }
+                }
+            }
+
+            Section("iCloud Sync (History & Dictionary)") {
+                Toggle("Sync Transcripts & Dictionary via iCloud", isOn: $coordinator.settings.iCloudSyncEnabled)
+                LabeledContent("Status", value: coordinator.cloudSyncStatus.label)
+                Button("Sync Now") {
+                    Task { await coordinator.syncWithICloudNow() }
+                }
+                .disabled(!coordinator.settings.iCloudSyncEnabled)
+            }
+        }
+        .formStyle(.grouped)
     }
 }

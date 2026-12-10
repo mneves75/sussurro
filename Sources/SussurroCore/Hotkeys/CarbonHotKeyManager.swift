@@ -1,3 +1,4 @@
+#if os(macOS)
 import Carbon
 import Foundation
 
@@ -84,3 +85,4 @@ public final class CarbonHotKeyManager {
         onTrigger = nil
     }
 }
+#endif

@@ -1,13 +1,14 @@
 # Sussurro — Agent Guidelines
 
 ## Architecture & Boundaries
-- **Package layout:** Swift 6.4 / SwiftPM (`swift-tools-version: 6.2`, `macOS("26.0")` minimum) linking local `../cohere-metal` (`CohereMetal`).
-- **`SussurroCore`:** Pure headless Swift library (`Models`, `Engine` incl. `AudioChunker`, `Audio`, `Pipeline`, `Injection`, `Storage` incl. `words/` sidecars, `Hotkeys`). Keep UI imports (`SwiftUI`) out of `SussurroCore`.
+- **Package layout:** Swift 6.4 / SwiftPM (`swift-tools-version: 6.2`, `macOS("26.0")` + `iOS("26.0")` minimum) linking local `../cohere-metal` (`CohereMetal`, pinned at `03ee5b8c0597c8bd414875944ddacbac96985d58`).
+- **`SussurroCore`:** Pure headless Swift library (`Models`, `Engine` incl. `AudioChunker`, `CohereCoreML*`, `AppleSpeechActor`, `Audio` incl. `AudioEngineRetirementDrain`, `Pipeline` incl. `ProtectedSpanScanner`, `DictationContextSnapshot`, `DictionaryCorrectionDetector`, `Injection` incl. `AccessibilityTimeoutGuard`, `PasteKeyCodeResolver`, `DeliveryTargetAssessment`, `PasteVerifier`, `Companion` incl. `LocalAPIRequestGuard`, `IOS`, `Sync`, `Storage` incl. `words/` sidecars, `Hotkeys`). Keep UI imports (`SwiftUI`) out of `SussurroCore`.
 - **`SussurroApp`:** Thin macOS 26/27 Liquid Glass UI (`MenuBarExtra`, non-activating `NSPanel` HUD, **Live Studio**, History window with virtualized segment/word playback, Settings, `AppIntents`).
+- **`ios/`:** Cross-platform iOS/iPadOS 26 host app, `SussurroKeyboard`, `SussurroWidgets`, and `SussurroShare` targets sharing `SussurroCore`.
 
 ## Hard Invariants
-1. **Strict Concurrency:** Never add `@unchecked Sendable` anywhere in `Sources/` (use `Synchronization.Mutex`, Swift 6.4 `isolated deinit`, or actors); isolate `CohereMetal.Engine` exclusively inside `actor CohereMetalActor` and serialize local history I/O inside `actor HistoryStore`. Offload file decode/encode with `@concurrent`.
-2. **Formal Lifecycle State Machines:** Keep `Specs/DictationLifecycle.tla` and `Specs/PTTStateMachine.tla` aligned with `DictationLifecycleMachine` and `PTTStateMachine`; verify with `everystate` and `everystate conform` on any lifecycle change.
+1. **Strict Concurrency:** Never add `@unchecked Sendable` anywhere in `Sources/` (use `Synchronization.Mutex`, Swift 6.4 `isolated deinit`, `sending`, or actors); isolate `CohereMetal.Engine` exclusively inside `actor CohereMetalActor` and serialize local history I/O inside `actor HistoryStore`. Offload file decode/encode with `@concurrent` and engine teardown via `AudioEngineRetirementDrain`.
+2. **Formal Lifecycle State Machines:** Keep `Specs/DictationLifecycle.tla`, `Specs/PTTStateMachine.tla`, and `Specs/IOSCaptureHandoff.tla` aligned with `DictationLifecycleMachine`, `PTTStateMachine`, and `IOSCaptureHandoffMachine`; verify with `everystate` and `everystate conform` on any lifecycle change.
 3. **Liquid Glass HIG (macOS 26/27):**
    - Apply `.glassEffect()` / `GlassEffectContainer` ONLY to floating HUD capsules and control/toolbar chrome — never on `ScrollView` content or `List` rows, and never nest `.buttonStyle(.glass)` inside `.glassEffect()`.
    - Never wrap SwiftUI `.glassEffect()` inside AppKit `NSGlassEffectView`.
@@ -18,6 +19,7 @@
 7. **Signing & Bundling:** Always build/install via `./Scripts/package_app.sh release` so `cohere-metal_CohereMetal.bundle` is copied to `Contents/Resources/` and signed with Developer ID + Hardened Runtime (`com.apple.security.device.audio-input`).
 
 ## Verification Gates
-- Run `swift test` after code changes (`Tests/SussurroCoreTests/` covers complexity > 5, regexes, security boundaries, TLA+ trace conformance, randomized state-machine properties, and real `pt-BR` / `zh` / `ja` `CohereMetal` inference).
-- Model-check `Specs/*.tla` via `everystate -workers auto Specs/DictationLifecycle.tla` and `Specs/PTTStateMachine.tla`.
+- Run `swift test` after code changes (`Tests/SussurroCoreTests/` covers all-format audio conversion, layout-aware paste injection, dictionary protection & auto-learning, Companion & loopback OpenAI API security, complexity > 5, TLA+ trace conformance, randomized state-machine properties, and real `pt-BR` / `zh` / `ja` `CohereMetal` inference).
+- Model-check `Specs/*.tla` via `everystate -workers auto Specs/DictationLifecycle.tla`, `Specs/PTTStateMachine.tla`, and `Specs/IOSCaptureHandoff.tla`.
+- Confirm zero `@unchecked Sendable` in `Sources/`: `rg -n '@unchecked Sendable' Sources/`.
 - Verify packaged app signature: `codesign --verify --deep --strict --verbose=2 /Applications/Sussurro.app`.

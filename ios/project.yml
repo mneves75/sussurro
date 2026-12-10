@@ -1,0 +1,205 @@
+name: SussurroIOS
+options:
+  minimumXcodeGenVersion: 2.46.0
+  bundleIdPrefix: dev.mneves.Sussurro
+  developmentLanguage: en
+  knownRegions:
+    - en
+    - pt-BR
+  deploymentTarget:
+    iOS: "26.0"
+packages:
+  Sussurro:
+    path: ..
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: Q96FUTC5G8
+targets:
+  SussurroIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: SussurroIOS
+      - path: Shared/SussurroActivityAttributes.swift
+      - path: Shared/SussurroL10n.swift
+      - path: Shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: SussurroIOSTests/Fixtures
+        buildPhase: resources
+      - path: BundledModel
+        type: folder
+        buildPhase: resources
+        optional: true
+    dependencies:
+      - package: Sussurro
+        product: SussurroCore
+      - target: SussurroKeyboard
+        embed: true
+      - target: SussurroWidgets
+        embed: true
+      - target: SussurroShare
+        embed: true
+    info:
+      path: SussurroIOS/Info.plist
+      properties:
+        CFBundleDisplayName: Sussurro
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        CFBundleLocalizations:
+          - en
+          - pt-BR
+        NSMicrophoneUsageDescription: Sussurro captures your voice strictly on demand for private on-device transcription.
+        NSSpeechRecognitionUsageDescription: Sussurro uses on-device Apple Speech recognition when selected or when memory is constrained.
+        NSSupportsLiveActivities: true
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: dev.mneves.Sussurro.ios.dictation
+            CFBundleURLSchemes:
+              - sussurro-dictation
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.mneves.Sussurro.ios
+        CODE_SIGN_ENTITLEMENTS: SussurroIOS/SussurroIOS.entitlements
+    scheme:
+      testTargets:
+        - SussurroIOSTests
+
+  SussurroKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SussurroKeyboard
+      - path: Shared/SussurroL10n.swift
+      - path: Shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - package: Sussurro
+        product: SussurroCore
+    info:
+      path: SussurroKeyboard/Info.plist
+      properties:
+        CFBundleDisplayName: Sussurro Keyboard
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        CFBundleLocalizations:
+          - en
+          - pt-BR
+        NSMicrophoneUsageDescription: Sussurro Keyboard captures audio on demand for private dictation.
+        NSSpeechRecognitionUsageDescription: Sussurro Keyboard uses on-device speech recognition when needed.
+        NSExtension:
+          NSExtensionAttributes:
+            IsASCIICapable: true
+            PrefersRightToLeft: false
+            PrimaryLanguage: mul
+            RequestsOpenAccess: true
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.mneves.Sussurro.ios.keyboard
+        CODE_SIGN_ENTITLEMENTS: SussurroKeyboard/SussurroKeyboard.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+
+  SussurroWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SussurroWidgets
+      - path: Shared/SussurroActivityAttributes.swift
+      - path: Shared/SussurroL10n.swift
+      - path: Shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - package: Sussurro
+        product: SussurroCore
+    info:
+      path: SussurroWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Sussurro Widgets
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        CFBundleLocalizations:
+          - en
+          - pt-BR
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.mneves.Sussurro.ios.widgets
+        CODE_SIGN_ENTITLEMENTS: SussurroWidgets/SussurroWidgets.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+
+  SussurroShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SussurroShare
+      - path: Shared/SussurroL10n.swift
+      - path: Shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - package: Sussurro
+        product: SussurroCore
+    info:
+      path: SussurroShare/Info.plist
+      properties:
+        CFBundleDisplayName: Transcribe in Sussurro
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        CFBundleLocalizations:
+          - en
+          - pt-BR
+        NSExtension:
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 1
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.mneves.Sussurro.ios.share
+        CODE_SIGN_ENTITLEMENTS: SussurroShare/SussurroShare.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+
+  SussurroIOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: SussurroIOSTests
+        excludes:
+          - Fixtures
+      - path: SussurroIOSTests/Fixtures
+        buildPhase: resources
+      - path: SussurroKeyboard/KeyboardLayoutEngine.swift
+      - path: Shared/SussurroL10n.swift
+    dependencies:
+      - target: SussurroIOS
+      - package: Sussurro
+        product: SussurroCore
+    info:
+      path: SussurroIOSTests/Info.plist
+      properties:
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.mneves.Sussurro.ios.tests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/SussurroIOS.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SussurroIOS
+        BUNDLE_LOADER: $(TEST_HOST)

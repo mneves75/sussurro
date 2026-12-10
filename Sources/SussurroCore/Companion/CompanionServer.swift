@@ -1,0 +1,517 @@
+#if os(macOS)
+import Foundation
+import Network
+import Security
+import Synchronization
+
+public enum CompanionServerError: Error, LocalizedError, Sendable {
+    case invalidPort
+    case tlsIdentityRequired
+    case failedToStart(String)
+    case payloadTooLarge
+    case badRequest(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidPort: "Invalid companion listener port."
+        case .tlsIdentityRequired: "TLS identity required when enabling encrypted companion mode."
+        case let .failedToStart(msg): "Companion server failed to start: \(msg)"
+        case .payloadTooLarge: "HTTP request payload exceeds maximum allowed size."
+        case let .badRequest(msg): "Invalid HTTP request: \(msg)"
+        }
+    }
+}
+
+/// Opt-in Mac Companion + optional hardened loopback OpenAI-compatible transcription server (off by default).
+/// Advertises `_sussurro._tcp` via Bonjour when enabled and requires one-time pairing secret exchange
+/// followed by per-device Bearer token authentication on `/transcribe`.
+/// When `localOpenAIAPIEnabled` is true, also serves `/v1/health` and `/v1/audio/transcriptions` strictly to
+/// verified loopback requests (`isLoopbackPeer`, `Origin` absent, loopback `Host` header).
+public actor CompanionServer {
+    private let engine: any TranscriptionEngine
+    private let serverName: String
+    private var listener: NWListener?
+    private var activePort: UInt16 = 0
+    private var localOpenAIAPIEnabled = false
+    private var pendingPairingTokens: Set<String> = []
+    private var issuedBearerTokens: Set<String> = []
+    private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionServer")
+
+    public init(
+        engine: any TranscriptionEngine,
+        serverName: String = Host.current().localizedName ?? "Sussurro Mac"
+    ) {
+        self.engine = engine
+        self.serverName = serverName
+    }
+
+    public var isRunning: Bool {
+        listener != nil
+    }
+
+    public var listeningPort: UInt16 {
+        activePort
+    }
+
+    public func issuePairingPayload(
+        host: String = "127.0.0.1",
+        tailscaleHost: String? = nil,
+        certSHA256: String? = nil
+    ) -> CompanionPairingPayload {
+        let secret = CompanionAuth.generateSecretToken()
+        pendingPairingTokens.insert(secret)
+        return CompanionPairingPayload(
+            host: host,
+            port: activePort,
+            tailscaleHost: tailscaleHost,
+            certSHA256: certSHA256,
+            pairingToken: secret,
+            deviceName: serverName
+        )
+    }
+
+    public func authorizeBearerToken(_ token: String) {
+        issuedBearerTokens.insert(token)
+    }
+
+    public func revokeAllTokens() {
+        pendingPairingTokens.removeAll()
+        issuedBearerTokens.removeAll()
+    }
+
+    @discardableResult
+    public func start(
+        port: UInt16 = 0,
+        localhostOnly: Bool = false,
+        advertiseBonjour: Bool = true,
+        tlsIdentity: SecIdentity? = nil,
+        localOpenAIAPIEnabled: Bool = false
+    ) async throws -> UInt16 {
+        stop()
+        self.localOpenAIAPIEnabled = localOpenAIAPIEnabled
+
+        let params: NWParameters
+        if let tlsIdentity {
+            let tlsOpts = NWProtocolTLS.Options()
+            if let secIdentity = sec_identity_create(tlsIdentity) {
+                sec_protocol_options_set_local_identity(tlsOpts.securityProtocolOptions, secIdentity)
+            }
+            params = NWParameters(tls: tlsOpts, tcp: NWProtocolTCP.Options())
+        } else {
+            params = NWParameters.tcp
+        }
+        if localhostOnly {
+            params.requiredInterfaceType = .loopback
+        }
+
+        let newListener: NWListener
+        if port == 0 {
+            newListener = try NWListener(using: params)
+        } else {
+            guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+                throw CompanionServerError.invalidPort
+            }
+            newListener = try NWListener(using: params, on: nwPort)
+        }
+
+        if advertiseBonjour && !localhostOnly {
+            newListener.service = NWListener.Service(name: serverName, type: CompanionAuth.bonjourServiceType)
+        }
+
+        let resumed = Mutex(false)
+        let readyPort: UInt16 = try await withCheckedThrowingContinuation { continuation in
+            newListener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    let shouldResume = resumed.withLock { flag -> Bool in
+                        guard !flag else { return false }
+                        flag = true
+                        return true
+                    }
+                    if shouldResume {
+                        let resolved = newListener.port?.rawValue ?? port
+                        continuation.resume(returning: resolved)
+                    }
+                case let .failed(error):
+                    let shouldResume = resumed.withLock { flag -> Bool in
+                        guard !flag else { return false }
+                        flag = true
+                        return true
+                    }
+                    if shouldResume {
+                        continuation.resume(throwing: CompanionServerError.failedToStart(error.localizedDescription))
+                    }
+                case .cancelled:
+                    let shouldResume = resumed.withLock { flag -> Bool in
+                        guard !flag else { return false }
+                        flag = true
+                        return true
+                    }
+                    if shouldResume {
+                        continuation.resume(throwing: CompanionServerError.failedToStart("Listener cancelled"))
+                    }
+                default:
+                    break
+                }
+            }
+
+            newListener.newConnectionHandler = { [weak self] connection in
+                guard let self else {
+                    connection.cancel()
+                    return
+                }
+                Task {
+                    await self.handleConnection(connection)
+                }
+            }
+
+            newListener.start(queue: queue)
+        }
+
+        self.listener = newListener
+        self.activePort = readyPort
+        return readyPort
+    }
+
+    public func stop() {
+        listener?.cancel()
+        listener = nil
+        activePort = 0
+        localOpenAIAPIEnabled = false
+    }
+
+    private func handleConnection(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        let isLoopbackPeer = Self.isLoopbackEndpoint(connection.endpoint)
+        let readTask = Task {
+            do {
+                let request = try await Self.receiveHTTPRequest(on: connection, maxBytes: 64 * 1024 * 1024)
+                let response = await routeRequest(request, isLoopbackPeer: isLoopbackPeer)
+                try await Self.sendHTTPResponse(response, on: connection)
+            } catch CompanionServerError.payloadTooLarge {
+                try? await Self.sendHTTPResponse((413, "Payload Too Large", "application/json", Self.jsonError("payload_too_large")), on: connection)
+            } catch {
+                try? await Self.sendHTTPResponse((400, "Bad Request", "application/json", Self.jsonError("bad_request")), on: connection)
+            }
+            connection.cancel()
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(15))
+            if !readTask.isCancelled {
+                readTask.cancel()
+                connection.cancel()
+            }
+        }
+    }
+
+    private static func jsonError(_ message: String) -> Data {
+        struct ErrorBody: Encodable { let error: String }
+        return (try? JSONEncoder().encode(ErrorBody(error: message))) ?? Data("{\"error\":\"internal_error\"}".utf8)
+    }
+
+    private static func isLoopbackEndpoint(_ endpoint: NWEndpoint) -> Bool {
+        guard case let .hostPort(host, _) = endpoint else { return false }
+        switch host {
+        case let .ipv4(addr):
+            let raw = addr.rawValue
+            return raw.count == 4 && raw[raw.startIndex] == 127
+        case let .ipv6(addr):
+            let bytes = Array(addr.rawValue)
+            if bytes.count == 16 {
+                let isV6Loopback = bytes[0..<15].allSatisfy { $0 == 0 } && bytes[15] == 1
+                let isMappedV4Loopback = bytes[0..<10].allSatisfy { $0 == 0 } && bytes[10] == 0xff && bytes[11] == 0xff && bytes[12] == 127
+                return isV6Loopback || isMappedV4Loopback
+            }
+            return false
+        case let .name(name, _):
+            let lower = name.lowercased()
+            return lower == "localhost" || lower == "127.0.0.1" || lower == "::1"
+        @unknown default:
+            return false
+        }
+    }
+
+    private func routeRequest(_ req: HTTPRequest, isLoopbackPeer: Bool) async -> (Int, String, String, Data) {
+        let pathOnly = req.path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? req.path
+
+        switch (req.method, pathOnly) {
+        case ("GET", "/health"):
+            let st = await engine.status()
+            let payload = CompanionHealthResponse(status: "ok", serverName: serverName, engineReady: st.isReady)
+            let data = (try? JSONEncoder().encode(payload)) ?? Data()
+            return (200, "OK", "application/json", data)
+
+        case ("POST", "/pair"):
+            guard let pairReq = try? JSONDecoder().decode(CompanionPairRequest.self, from: req.body) else {
+                return (400, "Bad Request", "application/json", Data("{\"error\":\"invalid_pair_request\"}".utf8))
+            }
+            guard let matched = pendingPairingTokens.first(where: { CompanionAuth.constantTimeEquals($0, pairReq.pairingToken) }) else {
+                return (401, "Unauthorized", "application/json", Data("{\"error\":\"invalid_pairing_token\"}".utf8))
+            }
+            // One-time secret: consume immediately so replay fails.
+            pendingPairingTokens.remove(matched)
+            let bearer = CompanionAuth.generateSecretToken()
+            issuedBearerTokens.insert(bearer)
+            let resp = CompanionPairResponse(bearerToken: bearer, serverName: serverName)
+            let data = (try? JSONEncoder().encode(resp)) ?? Data()
+            return (200, "OK", "application/json", data)
+
+        case ("POST", "/transcribe"):
+            guard hasValidBearerAuth(req.headers) else {
+                return (401, "Unauthorized", "application/json", Data("{\"error\":\"unauthorized\"}".utf8))
+            }
+            guard let transReq = try? JSONDecoder().decode(CompanionTranscribeRequest.self, from: req.body),
+                  let samples = transReq.decodedSamples(), !samples.isEmpty else {
+                return (400, "Bad Request", "application/json", Data("{\"error\":\"invalid_audio_payload\"}".utf8))
+            }
+            do {
+                let result = try await engine.transcribe(
+                    samples: samples,
+                    language: transReq.language,
+                    mode: transReq.mode,
+                    timestamps: transReq.timestamps,
+                    quantization: transReq.quantization,
+                    encoder: transReq.encoder
+                )
+                let resp = CompanionTranscribeResponse(result: result, serverName: serverName)
+                let data = try JSONEncoder().encode(resp)
+                return (200, "OK", "application/json", data)
+            } catch {
+                return (500, "Internal Server Error", "application/json", Self.jsonError(error.localizedDescription))
+            }
+
+        case ("GET", "/v1/health"):
+            guard localOpenAIAPIEnabled else {
+                return (404, "Not Found", "application/json", Self.jsonError("not_found"))
+            }
+            if let rejection = authorizeOpenAIRoute(req, isLoopbackPeer: isLoopbackPeer) {
+                return rejection
+            }
+            let st = await engine.status()
+            let payload = CompanionHealthResponse(status: "ok", serverName: serverName, engineReady: st.isReady)
+            let data = (try? JSONEncoder().encode(payload)) ?? Data()
+            return (200, "OK", "application/json", data)
+
+        case ("POST", "/v1/audio/transcriptions"):
+            guard localOpenAIAPIEnabled else {
+                return (404, "Not Found", "application/json", Self.jsonError("not_found"))
+            }
+            if let rejection = authorizeOpenAIRoute(req, isLoopbackPeer: isLoopbackPeer) {
+                return rejection
+            }
+            return await handleOpenAITranscription(req)
+
+        default:
+            return (404, "Not Found", "application/json", Self.jsonError("not_found"))
+        }
+    }
+
+    private func authorizeOpenAIRoute(_ req: HTTPRequest, isLoopbackPeer: Bool) -> (Int, String, String, Data)? {
+        guard isLoopbackPeer else {
+            return (403, "Forbidden", "application/json", Self.jsonError("loopback_only_endpoint"))
+        }
+        if let headerFailure = LocalAPIRequestGuard.validateLoopbackHeaders(
+            host: req.headers["host"],
+            origin: req.headers["origin"],
+            port: activePort
+        ) {
+            return (403, "Forbidden", "application/json", Self.jsonError(headerFailure))
+        }
+        return nil
+    }
+
+    private func hasValidBearerAuth(_ headers: [String: String]) -> Bool {
+        guard let auth = headers["authorization"],
+              auth.lowercased().hasPrefix("bearer ") else {
+            return false
+        }
+        let token = String(auth.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return issuedBearerTokens.contains(where: { CompanionAuth.constantTimeEquals($0, token) })
+    }
+
+    private func handleOpenAITranscription(_ req: HTTPRequest) async -> (Int, String, String, Data) {
+        guard let boundary = LocalAPIRequestGuard.extractMultipartBoundary(from: req.headers["content-type"]) else {
+            return (400, "Bad Request", "application/json", Data("{\"error\":\"multipart_boundary_required\"}".utf8))
+        }
+        let fields = LocalAPIRequestGuard.parseMultipartFormData(body: req.body, boundary: boundary)
+        guard let fileField = fields.first(where: { $0.name == "file" }), !fileField.data.isEmpty else {
+            return (400, "Bad Request", "application/json", Data("{\"error\":\"missing_file_field\"}".utf8))
+        }
+
+        let languageRaw = fields.first(where: { $0.name == "language" })
+            .flatMap { String(data: $0.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let language = languageRaw.flatMap(SupportedLanguage.init(rawValue:)) ?? .auto
+
+        let responseFormat = fields.first(where: { $0.name == "response_format" })
+            .flatMap { String(data: $0.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            ?? "json"
+
+        let ext = sanitizeAudioExtension(from: fileField.filename)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sussurro-api-\(UUID().uuidString).\(ext)")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        do {
+            try fileField.data.write(to: tempURL, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
+
+            let samples = try await AudioFileDecoder.decode16kMonoFloat(url: tempURL)
+            let wantTimestamps = responseFormat == "verbose_json" || responseFormat == "srt" || responseFormat == "vtt"
+            let result = try await engine.transcribe(
+                samples: samples,
+                language: language,
+                mode: .clean,
+                timestamps: wantTimestamps && language.supportsWordTimestamps,
+                quantization: .int4,
+                encoder: .gpu
+            )
+
+            switch responseFormat {
+            case "text":
+                return (200, "OK", "text/plain; charset=utf-8", Data(result.text.utf8))
+            case "srt":
+                let srt = SubtitleFormatter.formatSRT(words: result.words, fallbackText: result.text)
+                return (200, "OK", "text/plain; charset=utf-8", Data(srt.utf8))
+            case "vtt":
+                let vtt = SubtitleFormatter.formatVTT(words: result.words, fallbackText: result.text)
+                return (200, "OK", "text/vtt; charset=utf-8", Data(vtt.utf8))
+            case "verbose_json":
+                struct VerbosePayload: Encodable {
+                    let task: String
+                    let language: String
+                    let duration: Double
+                    let text: String
+                    let words: [TimedWord]
+                }
+                let payload = VerbosePayload(
+                    task: "transcribe",
+                    language: language.rawValue,
+                    duration: result.timing.audioSeconds,
+                    text: result.text,
+                    words: result.words
+                )
+                let data = try JSONEncoder().encode(payload)
+                return (200, "OK", "application/json", data)
+            default:
+                struct SimplePayload: Encodable { let text: String }
+                let data = try JSONEncoder().encode(SimplePayload(text: result.text))
+                return (200, "OK", "application/json", data)
+            }
+        } catch {
+            return (400, "Bad Request", "application/json", Self.jsonError(error.localizedDescription))
+        }
+    }
+
+    private func sanitizeAudioExtension(from filename: String?) -> String {
+        guard let filename else { return "wav" }
+        let ext = (filename as NSString).pathExtension.lowercased()
+        let allowed: Set<String> = ["wav", "m4a", "mp3", "flac", "aiff", "aif", "aac", "mp4", "mov", "caf"]
+        return allowed.contains(ext) ? ext : "wav"
+    }
+
+    private struct HTTPRequest: Sendable {
+        let method: String
+        let path: String
+        let headers: [String: String]
+        let body: Data
+    }
+
+    private static func receiveHTTPRequest(on connection: NWConnection, maxBytes: Int) async throws -> HTTPRequest {
+        let maxHeaderBytes = 64 * 1024
+        var buffer = Data()
+        var headerEndIndex: Int?
+        var expectedBodyLength = 0
+
+        while true {
+            try Task.checkCancellation()
+            let chunk: Data = try await withCheckedThrowingContinuation { continuation in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if let data, !data.isEmpty {
+                        continuation.resume(returning: data)
+                    } else if isComplete {
+                        continuation.resume(returning: Data())
+                    } else {
+                        continuation.resume(throwing: CompanionServerError.failedToStart("Incomplete HTTP read"))
+                    }
+                }
+            }
+            if chunk.isEmpty { break }
+            buffer.append(chunk)
+            if headerEndIndex == nil && buffer.count > maxHeaderBytes {
+                throw CompanionServerError.payloadTooLarge
+            }
+            if buffer.count > maxBytes {
+                throw CompanionServerError.payloadTooLarge
+            }
+
+            if headerEndIndex == nil, let range = buffer.range(of: Data("\r\n\r\n".utf8)) {
+                headerEndIndex = range.upperBound
+                let headerText = String(decoding: buffer[..<range.lowerBound], as: UTF8.self)
+                let lines = headerText.components(separatedBy: "\r\n")
+                for line in lines.dropFirst() {
+                    if let colon = line.firstIndex(of: ":") {
+                        let k = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                        if k == "content-length" {
+                            let v = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                            guard let parsed = Int(v), parsed >= 0 else {
+                                throw CompanionServerError.badRequest("Invalid Content-Length")
+                            }
+                            if parsed > maxBytes || (range.upperBound + parsed) > maxBytes {
+                                throw CompanionServerError.payloadTooLarge
+                            }
+                            expectedBodyLength = parsed
+                        }
+                    }
+                }
+            }
+
+            if let hEnd = headerEndIndex, buffer.count >= hEnd + expectedBodyLength {
+                break
+            }
+        }
+
+        guard let hEnd = headerEndIndex else {
+            throw CompanionServerError.badRequest("Malformed HTTP headers")
+        }
+        let headerText = String(decoding: buffer[..<(hEnd - 4)], as: UTF8.self)
+        let lines = headerText.components(separatedBy: "\r\n")
+        let requestLineParts = (lines.first ?? "").split(separator: " ")
+        guard requestLineParts.count >= 2 else {
+            throw CompanionServerError.badRequest("Malformed request line")
+        }
+        let method = String(requestLineParts[0])
+        let path = String(requestLineParts[1])
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            if let colon = line.firstIndex(of: ":") {
+                let k = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                let v = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                headers[k] = v
+            }
+        }
+        guard buffer.count >= hEnd + expectedBodyLength else {
+            throw CompanionServerError.badRequest("Truncated HTTP body")
+        }
+        let body = buffer[hEnd..<(hEnd + expectedBodyLength)]
+        return HTTPRequest(method: method, path: path, headers: headers, body: Data(body))
+    }
+
+    private static func sendHTTPResponse(_ response: (Int, String, String, Data), on connection: NWConnection) async throws {
+        let (code, reason, contentType, body) = response
+        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        var packet = Data(header.utf8)
+        packet.append(body)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            connection.send(content: packet, completion: .contentProcessed { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            })
+        }
+    }
+}
+#endif

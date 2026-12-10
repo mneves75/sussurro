@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "Teclado Sussurro";
+"NSMicrophoneUsageDescription" = "O Teclado Sussurro captura áudio sob demanda para ditado privado no aparelho.";
+"NSSpeechRecognitionUsageDescription" = "O Teclado Sussurro usa reconhecimento de fala local quando necessário.";

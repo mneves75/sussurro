@@ -1,0 +1,495 @@
+import CoreFoundation
+import Darwin
+import Foundation
+#if canImport(os)
+import os
+#endif
+
+public enum KeyboardDictationState: String, Codable, Sendable {
+    case offline
+    case ready
+    case starting
+    case recording
+    case transcribing
+    case failed
+}
+
+public enum WarmSessionDuration: String, Codable, CaseIterable, Sendable {
+    case off
+    case fiveMinutes
+    case fifteenMinutes
+    case oneHour
+
+    public var seconds: TimeInterval? {
+        switch self {
+        case .off: nil
+        case .fiveMinutes: 5 * 60
+        case .fifteenMinutes: 15 * 60
+        case .oneHour: 60 * 60
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .off: "Off"
+        case .fiveMinutes: "5m"
+        case .fifteenMinutes: "15m"
+        case .oneHour: "1h"
+        }
+    }
+}
+
+public enum KeyboardCommandKind: String, Codable, Sendable {
+    case start
+    case stop
+    case cancel
+}
+
+public struct KeyboardCommand: Codable, Equatable, Sendable {
+    public let id: String
+    public let kind: KeyboardCommandKind
+    public let jobID: String
+    public let language: SupportedLanguage
+    public let mode: TranscriptMode
+    public let sentAt: TimeInterval
+
+    public init(
+        id: String = UUID().uuidString,
+        kind: KeyboardCommandKind,
+        jobID: String,
+        language: SupportedLanguage = .pt,
+        mode: TranscriptMode = .clean,
+        sentAt: TimeInterval = Date().timeIntervalSince1970
+    ) {
+        self.id = id
+        self.kind = kind
+        self.jobID = jobID
+        self.language = language
+        self.mode = mode
+        self.sentAt = sentAt
+    }
+}
+
+public struct KeyboardSnapshot: Codable, Equatable, Sendable {
+    public let state: KeyboardDictationState
+    public let jobID: String?
+    public let transcript: String?
+    public let errorMessage: String?
+    public let updatedAt: TimeInterval
+    public let warmUntil: TimeInterval?
+
+    public init(
+        state: KeyboardDictationState,
+        jobID: String? = nil,
+        transcript: String? = nil,
+        errorMessage: String? = nil,
+        updatedAt: TimeInterval = Date().timeIntervalSince1970,
+        warmUntil: TimeInterval? = nil
+    ) {
+        self.state = state
+        self.jobID = jobID
+        self.transcript = transcript
+        self.errorMessage = errorMessage
+        self.updatedAt = updatedAt
+        self.warmUntil = warmUntil
+    }
+}
+
+public enum KeyboardLaunchRequest: Equatable, Sendable {
+    public static let scheme = "sussurro-dictation"
+    public static let handoffWindowSeconds: TimeInterval = 10.0
+
+    case setup
+    case home
+    case startSession(requestedAt: TimeInterval?)
+    case startRecording(jobID: String, requestedAt: TimeInterval?, language: SupportedLanguage?)
+
+    public init?(url: URL) {
+        guard url.scheme?.lowercased() == Self.scheme,
+              url.host?.lowercased() == "keyboard",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        let query = components.queryItems ?? []
+        func value(_ key: String) -> String? {
+            guard let v = query.first(where: { $0.name == key })?.value, !v.isEmpty else { return nil }
+            return v
+        }
+        let ts = value("ts").flatMap(TimeInterval.init)
+        let lang = value("lang").flatMap(SupportedLanguage.init(rawValue:))
+
+        switch components.path {
+        case "/setup":
+            self = .setup
+        case "/home":
+            self = .home
+        case "/start":
+            self = .startSession(requestedAt: ts)
+        case "/record":
+            guard let jobID = value("job") else { return nil }
+            self = .startRecording(jobID: jobID, requestedAt: ts, language: lang)
+        default:
+            return nil
+        }
+    }
+
+    public func url() -> URL {
+        var components = URLComponents()
+        components.scheme = Self.scheme
+        components.host = "keyboard"
+        switch self {
+        case .setup:
+            components.path = "/setup"
+        case .home:
+            components.path = "/home"
+        case let .startSession(requestedAt):
+            components.path = "/start"
+            if let requestedAt {
+                components.queryItems = [URLQueryItem(name: "ts", value: String(requestedAt))]
+            }
+        case let .startRecording(jobID, requestedAt, language):
+            components.path = "/record"
+            var items = [URLQueryItem(name: "job", value: jobID)]
+            if let requestedAt {
+                items.append(URLQueryItem(name: "ts", value: String(requestedAt)))
+            }
+            if let language {
+                items.append(URLQueryItem(name: "lang", value: language.rawValue))
+            }
+            components.queryItems = items
+        }
+        return components.url!
+    }
+
+    public func isHandoffExpired(at now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        switch self {
+        case .setup, .home:
+            return false
+        case let .startSession(ts), let .startRecording(_, ts, _):
+            guard let ts else { return false }
+            return (now - ts) > Self.handoffWindowSeconds
+        }
+    }
+}
+
+/// Persistent 2-strike Jetsam circuit breaker stored in shared `UserDefaults`.
+public struct LoadGuard: Sendable {
+    public let modelKey: String
+    public let suiteName: String?
+
+    private var defaults: UserDefaults {
+        suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
+
+    private var inFlightKey: String { "loadGuard.\(modelKey).inFlight" }
+    private var consecutiveKillsKey: String { "loadGuard.\(modelKey).kills" }
+
+    public init(modelKey: String, suiteName: String? = CohereCoreMLModelStore.appGroupIdentifier) {
+        self.modelKey = modelKey
+        self.suiteName = suiteName
+    }
+
+    /// Call on process launch before loading any heavy model: if the previous process died mid-load,
+    /// increments the kill counter.
+    public func noteLaunch() {
+        if defaults.bool(forKey: inFlightKey) {
+            let current = defaults.integer(forKey: consecutiveKillsKey)
+            defaults.set(current + 1, forKey: consecutiveKillsKey)
+            defaults.set(false, forKey: inFlightKey)
+        }
+    }
+
+    public var consecutiveKills: Int {
+        defaults.integer(forKey: consecutiveKillsKey)
+    }
+
+    public var isCircuitOpen: Bool {
+        consecutiveKills >= 2
+    }
+
+    public func beginAttempt() {
+        defaults.set(true, forKey: inFlightKey)
+    }
+
+    public func endAttempt(succeeded: Bool) {
+        defaults.set(false, forKey: inFlightKey)
+        if succeeded {
+            defaults.set(0, forKey: consecutiveKillsKey)
+        }
+    }
+
+    public func reset() {
+        defaults.set(false, forKey: inFlightKey)
+        defaults.set(0, forKey: consecutiveKillsKey)
+    }
+}
+
+/// Append-only PCM Write-Ahead Log (WAL) in the App Group so audio survives extension Jetsam kills.
+public struct AudioCaptureWAL: Sendable {
+    public let directory: URL
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    public static func defaultDirectory(appGroupID: String = CohereCoreMLModelStore.appGroupIdentifier) -> URL {
+        #if os(iOS)
+        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
+            return container.appendingPathComponent("CaptureWAL", isDirectory: true)
+        }
+        #endif
+        return FileManager.default.temporaryDirectory.appendingPathComponent("SussurroCaptureWAL", isDirectory: true)
+    }
+
+    public func fileURL(for jobID: String) -> URL? {
+        let sanitized = jobID.replacingOccurrences(of: "/", with: "")
+            .replacingOccurrences(of: "..", with: "")
+        guard !sanitized.isEmpty else { return nil }
+        return directory.appendingPathComponent("\(sanitized).f32", isDirectory: false)
+    }
+
+    public func append(samples: [Float], jobID: String) throws {
+        guard !samples.isEmpty, let url = fileURL(for: jobID) else { return }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+        }
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try samples.withUnsafeBytes { raw in
+            try handle.write(contentsOf: Data(raw))
+        }
+    }
+
+    public func readSamples(jobID: String) throws -> [Float] {
+        guard let url = fileURL(for: jobID),
+              FileManager.default.fileExists(atPath: url.path) else {
+            return []
+        }
+        let data = try Data(contentsOf: url)
+        let count = data.count / MemoryLayout<Float>.size
+        var samples = [Float](repeating: 0, count: count)
+        _ = samples.withUnsafeMutableBytes { data.copyBytes(to: $0, count: count * MemoryLayout<Float>.size) }
+        return samples
+    }
+
+    public func pendingJobIDs() -> [String] {
+        guard let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+            return []
+        }
+        return items
+            .filter { $0.pathExtension == "f32" }
+            .map { $0.deletingPathExtension().lastPathComponent }
+            .sorted()
+    }
+
+    public func discard(jobID: String) {
+        guard let url = fileURL(for: jobID) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
+/// Real Mach kernel memory telemetry for Phase 0 benchmarking & Jetsam budget enforcement.
+public struct MachMemorySample: Codable, Equatable, Sendable {
+    public let physFootprintBytes: UInt64
+    public let internalBytes: UInt64
+    public let compressedBytes: UInt64
+    public let availableBytes: UInt64
+    public let physicalMemoryBytes: UInt64
+    public let sampledAt: Date
+
+    public var estimatedLimitBytes: UInt64 {
+        physFootprintBytes + availableBytes
+    }
+
+    public var footprintMB: Double { Double(physFootprintBytes) / (1024 * 1024) }
+    public var availableMB: Double { Double(availableBytes) / (1024 * 1024) }
+    public var limitMB: Double { Double(estimatedLimitBytes) / (1024 * 1024) }
+}
+
+public enum MachMemoryTelemetry {
+    public static func sample() -> MachMemorySample {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<natural_t>.stride)
+        let kernStatus = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
+            }
+        }
+        let footprint = (kernStatus == KERN_SUCCESS) ? UInt64(info.phys_footprint) : 0
+        let internalBytes = (kernStatus == KERN_SUCCESS) ? UInt64(info.internal) : 0
+        let compressed = (kernStatus == KERN_SUCCESS) ? UInt64(info.compressed) : 0
+        #if os(iOS)
+        let available = UInt64(os_proc_available_memory())
+        #else
+        let available = ProcessInfo.processInfo.physicalMemory
+        #endif
+        return MachMemorySample(
+            physFootprintBytes: footprint,
+            internalBytes: internalBytes,
+            compressedBytes: compressed,
+            availableBytes: available,
+            physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory,
+            sampledAt: Date()
+        )
+    }
+}
+
+/// Shared App Group IPC store for commands, state snapshots, and 30-second post-close delivery.
+public struct KeyboardBridgeStore: Sendable {
+    public static let postCloseDeliveryWindowSeconds: TimeInterval = 30.0
+    public let appGroupID: String
+
+    public init(appGroupID: String = CohereCoreMLModelStore.appGroupIdentifier) {
+        self.appGroupID = appGroupID
+    }
+
+    public var sharedDefaults: UserDefaults? {
+        UserDefaults(suiteName: appGroupID)
+    }
+
+    public func writeCommand(_ command: KeyboardCommand) {
+        guard let defaults = sharedDefaults, let data = try? JSONEncoder().encode(command) else { return }
+        defaults.set(data, forKey: "sussurro.keyboard.command")
+    }
+
+    public func readCommand() -> KeyboardCommand? {
+        guard let defaults = sharedDefaults,
+              let data = defaults.data(forKey: "sussurro.keyboard.command") else { return nil }
+        return try? JSONDecoder().decode(KeyboardCommand.self, from: data)
+    }
+
+    public func writeSnapshot(_ snapshot: KeyboardSnapshot) {
+        guard let defaults = sharedDefaults, let data = try? JSONEncoder().encode(snapshot) else { return }
+        defaults.set(data, forKey: "sussurro.keyboard.snapshot")
+    }
+
+    public func readSnapshot() -> KeyboardSnapshot? {
+        guard let defaults = sharedDefaults,
+              let data = defaults.data(forKey: "sussurro.keyboard.snapshot") else { return nil }
+        return try? JSONDecoder().decode(KeyboardSnapshot.self, from: data)
+    }
+
+    public static func isDeliverable(_ snapshot: KeyboardSnapshot, at now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        guard let text = snapshot.transcript, !text.isEmpty else { return false }
+        return (now - snapshot.updatedAt) <= postCloseDeliveryWindowSeconds
+    }
+
+    public func writePresence(_ report: KeyboardPresenceReport) {
+        guard let defaults = sharedDefaults, let data = try? JSONEncoder().encode(report) else { return }
+        defaults.set(data, forKey: "sussurro.keyboard.presence")
+        postDarwinNotification(Self.presenceChangedNotification)
+    }
+
+    public func readPresence() -> KeyboardPresenceReport? {
+        guard let defaults = sharedDefaults,
+              let data = defaults.data(forKey: "sussurro.keyboard.presence") else { return nil }
+        return try? JSONDecoder().decode(KeyboardPresenceReport.self, from: data)
+    }
+
+    public static let presenceChangedNotification = "dev.mneves.Sussurro.keyboardStateChanged"
+    public static let commandIssuedNotification = "dev.mneves.Sussurro.keyboardCommand"
+    public static let snapshotUpdatedNotification = "dev.mneves.Sussurro.keyboardSnapshot"
+
+    public func postDarwinNotification(_ name: String) {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterPostNotification(center, CFNotificationName(name as CFString), nil, nil, true)
+    }
+}
+
+public enum KeyboardPresentationMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    case full
+    case dictationBar
+
+    public var id: String { rawValue }
+}
+
+public enum KeyboardAutoStart: String, CaseIterable, Codable, Sendable, Identifiable {
+    case never
+    case onSwitch
+    case always
+
+    public var id: String { rawValue }
+}
+
+public enum KeyboardHapticStrength: String, CaseIterable, Codable, Sendable, Identifiable {
+    case off
+    case light
+    case medium
+    case strong
+
+    public var id: String { rawValue }
+}
+
+public enum KeyboardColorTheme: String, CaseIterable, Codable, Sendable, Identifiable {
+    case automatic
+    case black
+    case white
+    case navy
+    case forest
+    case ember
+    case burgundy
+
+    public var id: String { rawValue }
+}
+
+/// Live visibility + Full Access telemetry written by the keyboard extension and read by the host setup monitor.
+public struct KeyboardPresenceReport: Codable, Equatable, Sendable {
+    public let hasFullAccess: Bool
+    public let isVisible: Bool
+    public let updatedAt: TimeInterval
+    public let processStartTime: TimeInterval
+    public let successfulDictationCount: Int
+
+    public init(
+        hasFullAccess: Bool,
+        isVisible: Bool,
+        updatedAt: TimeInterval = Date().timeIntervalSince1970,
+        processStartTime: TimeInterval,
+        successfulDictationCount: Int = 0
+    ) {
+        self.hasFullAccess = hasFullAccess
+        self.isVisible = isVisible
+        self.updatedAt = updatedAt
+        self.processStartTime = processStartTime
+        self.successfulDictationCount = successfulDictationCount
+    }
+}
+
+/// Cross-process iOS/iPadOS keyboard & Hex-inspired formatting preferences persisted in App Group UserDefaults.
+public struct IOSKeyboardPreferences: Codable, Equatable, Sendable {
+    public static let storageKey = "dev.mneves.Sussurro.iosKeyboardPreferences"
+
+    public var presentationMode: KeyboardPresentationMode = .full
+    public var autoStart: KeyboardAutoStart = .onSwitch
+    public var showNumberRow: Bool = false
+    public var autoCapitalization: Bool = true
+    public var keyPopups: Bool = true
+    public var hapticStrength: KeyboardHapticStrength = .light
+    public var showEmojiKey: Bool = true
+    public var recentEmojis: [String] = []
+    public var theme: KeyboardColorTheme = .automatic
+    public var uiLanguageCode: String = "system"
+    public var formatting: DictationFormattingOptions = DictationFormattingOptions()
+    public var warmDuration: WarmSessionDuration = .off
+    public var voiceIsolation: Bool = true
+    public var companionPreferenceRaw: String = "auto"
+    public var onboardingCompleted: Bool = false
+
+    public init() {}
+
+    public static func load(from defaults: UserDefaults) -> IOSKeyboardPreferences {
+        guard let data = defaults.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode(IOSKeyboardPreferences.self, from: data) else {
+            return IOSKeyboardPreferences()
+        }
+        return decoded
+    }
+
+    public func save(to defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: Self.storageKey)
+        }
+    }
+}

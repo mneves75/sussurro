@@ -23,17 +23,90 @@ public enum EngineStatus: Equatable, Sendable {
     }
 }
 
+public enum ModelBundleKind: String, Codable, Equatable, Sendable {
+    case standardFP16
+    case quantized
+    case compact3Bit
+    case full215B
+
+    public var displayLabel: String {
+        switch self {
+        case .standardFP16: "Nano FP16"
+        case .quantized: "Nano Q8/Q4"
+        case .compact3Bit: "Compact 3-bit"
+        case .full215B: "2.15B Full"
+        }
+    }
+}
+
+public struct LoadedEngineInfo: Equatable, Sendable {
+    public let bundleKind: ModelBundleKind
+    public let encoderWeights: String
+    public let decoderPrecisionLabel: String
+    public let gpuProfile: String
+    public let hasWordTimestamps: Bool
+    public let supportsBeamSearch: Bool
+
+    public init(
+        bundleKind: ModelBundleKind,
+        encoderWeights: String,
+        decoderPrecisionLabel: String,
+        gpuProfile: String,
+        hasWordTimestamps: Bool,
+        supportsBeamSearch: Bool
+    ) {
+        self.bundleKind = bundleKind
+        self.encoderWeights = encoderWeights
+        self.decoderPrecisionLabel = decoderPrecisionLabel
+        self.gpuProfile = gpuProfile
+        self.hasWordTimestamps = hasWordTimestamps
+        self.supportsBeamSearch = supportsBeamSearch
+    }
+}
+
 public struct ModelFolderStatus: Equatable, Sendable {
     public let folderURL: URL
     public let hasRequiredWeights: Bool
     public let hasNeuralEngineEncoder: Bool
     public let missingFiles: [String]
+    public let hasWordTimestamps: Bool
+    public let bundleKind: ModelBundleKind
+    public let hasPreQuantizedDecoder: Bool
 
-    public init(folderURL: URL, hasRequiredWeights: Bool, hasNeuralEngineEncoder: Bool, missingFiles: [String]) {
+    public var supportsNeuralEngine: Bool {
+        hasNeuralEngineEncoder && bundleKind != .full215B && bundleKind != .compact3Bit
+    }
+
+    public var supportsDecoderPrecisionSelection: Bool {
+        !hasPreQuantizedDecoder && bundleKind != .compact3Bit
+    }
+
+    public init(
+        folderURL: URL,
+        hasRequiredWeights: Bool,
+        hasNeuralEngineEncoder: Bool,
+        missingFiles: [String],
+        hasWordTimestamps: Bool = true,
+        bundleKind: ModelBundleKind = .standardFP16,
+        hasPreQuantizedDecoder: Bool = false
+    ) {
         self.folderURL = folderURL
         self.hasRequiredWeights = hasRequiredWeights
         self.hasNeuralEngineEncoder = hasNeuralEngineEncoder
         self.missingFiles = missingFiles
+        self.hasWordTimestamps = hasWordTimestamps
+        self.bundleKind = bundleKind
+        self.hasPreQuantizedDecoder = hasPreQuantizedDecoder
+    }
+}
+
+public enum UnsupportedAlignmentError: LocalizedError, Sendable {
+    case unsupported(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .unsupported(reason): reason
+        }
     }
 }
 
@@ -42,6 +115,10 @@ public protocol TranscriptionEngine: Sendable {
     func warmUp(quantization: QuantizationMode, encoder: EncoderPreference) async throws
     func keepWarm() async
     func unload() async
+    func setModelFolder(_ folderURL: URL) async
+    func setBeamSearchEnabled(_ enabled: Bool) async
+    func loadedEngineInfo() async -> LoadedEngineInfo?
+    func align(samples: [Float], text: String, language: SupportedLanguage) async throws -> [TimedWord]
     func transcribe(
         samples: [Float],
         language: SupportedLanguage,
@@ -71,6 +148,13 @@ public protocol TranscriptionEngine: Sendable {
 }
 
 public extension TranscriptionEngine {
+    func setModelFolder(_ folderURL: URL) async {}
+    func setBeamSearchEnabled(_ enabled: Bool) async {}
+    func loadedEngineInfo() async -> LoadedEngineInfo? { nil }
+    func align(samples: [Float], text: String, language: SupportedLanguage) async throws -> [TimedWord] {
+        throw UnsupportedAlignmentError.unsupported("Forced alignment is not supported by this engine.")
+    }
+
     func transcribeStreaming(
         samples: [Float],
         sourceName: String,

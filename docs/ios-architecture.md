@@ -1,0 +1,73 @@
+# Sussurro iOS & iPadOS Architecture
+
+**Status:** Milestone 1 (Phase 0 Falsification Bench + Cross-Platform `SussurroCore` + Formal Spec)
+**Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
+**App Group:** `group.dev.mneves.sussurro`
+**URL Scheme:** `sussurro-dictation://`
+
+---
+
+## 1. Target Topology
+
+| Target | Bundle ID | Role |
+| --- | --- | --- |
+| `SussurroCore` | SwiftPM Library | Cross-platform domain, state machines (`DictationLifecycleMachine`, `PTTStateMachine`, `IOSCaptureHandoffMachine`), `HistoryStore`, `ReplacementDictionary`, `FoundationModelsPolisher`, `SubtitleFormatter`, `CohereCoreMLActor`, `AppleSpeechActor`, `KeyboardBridge`, `MachMemoryTelemetry` |
+| `SussurroMac` (or `#if os(macOS)` inside `SussurroCore`) | SwiftPM | macOS-only `AudioDeviceManager`, `CarbonHotKeyManager`, `ModifierPTTMonitor`, `TextInjector`, `DictationCoordinator`, and Phase 5 `CompanionServer` |
+| `SussurroIOS` | `dev.mneves.Sussurro.ios` | Host app: Liquid Glass Live Studio, History + word-synced playback, File Transcriber, Model Manager, Companion pairing, CloudKit sync, Onboarding, and Phase 0 Hardware Diagnostics |
+| `SussurroKeyboard` | `dev.mneves.Sussurro.ios.keyboard` | Custom Keyboard Extension (`UIInputViewController`): App Review 4.4.1 Full-Access-OFF QWERTY + Voice Bar, `AudioCaptureTransport`, `LoadGuard` + `os_proc_available_memory` gating |
+| `SussurroWidgets` | `dev.mneves.Sussurro.ios.widgets` | ActivityKit Live Activity + Dynamic Island recording HUD, Control Center toggle, Lock Screen widget, Action Button `AppIntents` |
+| `SussurroShare` | `dev.mneves.Sussurro.ios.share` | Share Extension accepting `public.audio` and `public.movie` (WhatsApp, Voice Memos, Files) |
+| `SussurroIOSTests` | XCTest / Swift Testing | Simulator & device tests for `KeyboardBridge`, `IOSCaptureHandoffMachine`, `CohereCoreMLInstaller`, `MachMemoryTelemetry`, and Full-Access-OFF typing |
+
+---
+
+## 2. Protocol-Isolated Transports & Inference Engines
+
+### `AudioCaptureTransport` (quarantines fragile iOS capture hacks)
+1. `WebKitKeyboardCapture` (kill-switchable): hidden `WKWebView` `getUserMedia` inside `SussurroKeyboard` when Full Access is granted and not in Lockdown Mode. Mic opens strictly on user commit and closes immediately on stop.
+2. `DirectAVAudioCapture`: foreground `AVAudioEngine` in `SussurroIOS` using `AVAudioSession` (`.playAndRecord`, `.measurement`, `.allowBluetoothHFP`) activated strictly during active capture and deactivated with `.notifyOthersOnDeactivation` so AirPods return to A2DP.
+3. `WarmHostSessionCapture` (opt-in, defaults to `Off` when in-keyboard capture works): timed host session (`5m` / `15m` / `1h`) with automatic expiry.
+4. `OneShotAppHopCapture`: official compliant fallback (`extensionContext.open(URL("sussurro-dictation://keyboard/start?..."))`) capturing in `SussurroIOS` and returning transcript via App Group (`30s` post-close delivery window).
+
+### `TranscriptionEngine` Routing Matrix
+1. **Mac Companion (`MacCompanionEngine`, Phase 5):** Preferred when paired, reachable via Bonjour `_sussurro._tcp` or Tailscale, and user selects Auto/Companion. Zero keyboard RAM, ~15–30 ms Mac GPU inference + word timestamps.
+2. **In-Keyboard Local ANE (`CohereCoreMLActor`, `.cpuAndNeuralEngine`):** Pre-quantized `int8` Core ML encoder/decoder + `mmap`'d embeddings. Compiled `.mlmodelc` bundles written **only** by `SussurroIOS` into `group.dev.mneves.sussurro` behind an atomic `.complete` SHA-256 marker. Guarded by `os_proc_available_memory()` + 2-strike `LoadGuard` Jetsam circuit breaker.
+3. **Foreground Metal 4 (`CohereMetalActor`, pending Phase 0 device verdict):** `CohereMetal` (`MetalPerformancePrimitives`) in `SussurroIOS` foreground only — never in extensions or backgrounded state — providing full 10 ms word timestamps.
+4. **Zero-RAM Instant Fallback (`AppleSpeechActor`):** iOS 26 `SpeechAnalyzer` (`SpeechTranscriber` / `DictationTranscriber`) whenever Cohere isn't downloaded, memory is tight, or `LoadGuard` trips.
+
+---
+
+## 3. Zero-Vanishing-Audio & Zero-Vanishing-Text
+
+- **Audio WAL:** Captured 16 kHz PCM samples append incrementally to `group.dev.mneves.sussurro/wal/<jobID>.pcm` during recording. If Jetsam kills `SussurroKeyboard` mid-utterance, the next keyboard open or `SussurroIOS` launch recovers the unfinished WAL for transcription instead of losing speech.
+- **Text Persistence First:** `HistoryStore.saveEntries(...)` (in App Group) commits **before** `UITextDocumentProxy.insertText(...)` or pasteboard insertion, enforced by `Specs/IOSCaptureHandoff.tla`.
+
+---
+
+## 4. Zero-Trust Mac Companion & CloudKit Sync (Phases 3–5)
+
+- **Mac Companion:** Opt-in server on macOS (`CompanionServer`, off by default), advertised over Bonjour `_sussurro._tcp` + Tailscale. Pairing QR code encodes host endpoints, pinned self-signed TLS cert SHA-256 fingerprint, and a one-time pairing secret exchanged for a per-device Keychain bearer token. Never unauthenticated.
+- **CloudKit Sync:** `CKSyncEngine` syncing `HistoryEntry` transcripts/metadata and `ReplacementRule` records across macOS, iOS, and iPadOS (`HistoryStore` remains local-first; bulky `.m4a` clips excluded by default).
+
+---
+
+## 5. App Store Compliance Matrix
+
+| Guideline | Requirement | Sussurro Implementation |
+| --- | --- | --- |
+| **4.4.1** | Keyboard must function usefully without Full Access | Full QWERTY typing, punctuation, shift/caps, numbers/symbols, globe key, `UITextChecker` + `UILexicon` run with zero network and zero App Group writes; dictation prompts politely on tap |
+| **2.5.1** | Extensions honor sandbox boundaries | `WebKitKeyboardCapture` is isolated behind `AudioCaptureTransport` with remote/local kill-switch falling back to App-Hop (`OneShotAppHopCapture`) |
+| **2.5.4** | No unjustified `UIBackgroundModes: audio` | No persistent silent audio loop; explicit timed warm session only when user-enabled and visibly active via Live Activity |
+| **5.1.1(iv)** | Pre-permission UI cannot mimic system "Allow" | Pre-permission CTA buttons strictly say **"Continue"** |
+| **Privacy** | `PrivacyInfo.xcprivacy` + `NS*UsageDescription` | Included in app and every extension target; zero tracking, zero analytics SDKs |
+
+---
+
+## 6. 5-Phase Roadmap & Falsifiers
+
+- **Phase 0 (Current Milestone):** Hardware falsification bench on `iMarcus` (`iPhone 18 Pro Max`, iOS 27.3) settling Mach VM ceiling, ANE vs Metal 4 speed/thermals/`pt-BR` WER, `WKWebView` first-PCM latency, and `FoundationModels` co-residency.
+- **Phase 1:** Cross-platform `SussurroCore` + `Specs/IOSCaptureHandoff.tla` (`everystate` verified) + Core ML export pipeline (`Scripts/export_cohere_coreml.py`).
+- **Phase 2:** Multi-engine iOS runtime (`CohereCoreMLActor`, `AppleSpeechActor`, foreground `CohereMetalActor` if Phase 0 wins).
+- **Phase 3:** Full Liquid Glass `SussurroIOS` + `SussurroShare` + `SussurroWidgets` (Live Activity / Action Button).
+- **Phase 4:** Full Hex-inspired daily-driver `SussurroKeyboard` (iPhone + docked/undocked iPadOS) + WAL recovery + `LoadGuard`.
+- **Phase 5:** Zero-trust Mac Companion (`CompanionServer` / `CompanionClient`), CloudKit `CKSyncEngine` sync, and full 14-language + `pt-BR`/`en-US`/code-switch WER gate.
