@@ -27,13 +27,20 @@ struct SettingsView: View {
                 PermissionsSettingsTab(coordinator: coordinator)
             }
         }
-        .frame(width: 610, height: 470)
+        .frame(minWidth: 580, idealWidth: 620, minHeight: 460)
+        .onDisappear {
+            coordinator.flushPendingSettingsSave()
+        }
     }
 }
 
 private struct GeneralSettingsTab: View {
     @Bindable var coordinator: DictationCoordinator
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+
+    private var formattedClipsSize: String {
+        ByteCountFormatter.string(fromByteCount: coordinator.totalClipsBytes, countStyle: .file)
+    }
 
     var body: some View {
         Form {
@@ -73,6 +80,8 @@ private struct GeneralSettingsTab: View {
                 )
 
                 Toggle("Save Audio Clips in History (Enables Word-Synced Replay)", isOn: $coordinator.settings.saveAudioInHistory)
+
+                LabeledContent("Saved Transcripts", value: "\(coordinator.history.count) (\(formattedClipsSize) audio)")
             }
 
             Section("Model Cache") {
@@ -168,7 +177,7 @@ private struct AudioSettingsTab: View {
                             coordinator.startMicTest()
                         }
                     }
-                    WaveformStripView(levels: coordinator.audioLevels)
+                    LiveWaveformStrip(coordinator: coordinator)
                         .frame(width: 82, height: 22)
                 }
             }
@@ -204,10 +213,10 @@ private struct EngineSettingsTab: View {
                 }
 
                 Picker("Encoder Backend", selection: $coordinator.settings.encoderPreference) {
-                    Text("Metal GPU (Default)").tag(EncoderPreference.gpu)
+                    Text("Metal GPU (Default · Word Timestamps)").tag(EncoderPreference.gpu)
                     Text(
                         coordinator.modelFolderStatus.hasNeuralEngineEncoder
-                        ? "Neural Engine (ANE)"
+                        ? "Neural Engine (ANE · Fast, No Word Timestamps)"
                         : "Neural Engine (Export encoder.mlmodelc first)"
                     )
                     .tag(EncoderPreference.neuralEngine)
@@ -246,17 +255,11 @@ private struct DictionarySettingsTab: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 TextField("Heard as (e.g. coerimetal)", text: $newFind)
+                    .onSubmit(addRule)
                 TextField("Replace with (e.g. cohere-metal)", text: $newReplace)
-                Button("Add Rule") {
-                    let findTrimmed = newFind.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !findTrimmed.isEmpty else { return }
-                    coordinator.settings.replacementRules.append(
-                        ReplacementRule(find: findTrimmed, replace: newReplace)
-                    )
-                    newFind = ""
-                    newReplace = ""
-                }
-                .disabled(newFind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .onSubmit(addRule)
+                Button("Add Rule", action: addRule)
+                    .disabled(newFind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
             List {
@@ -289,6 +292,16 @@ private struct DictionarySettingsTab: View {
             }
         }
         .padding(16)
+    }
+
+    private func addRule() {
+        let findTrimmed = newFind.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !findTrimmed.isEmpty else { return }
+        coordinator.settings.replacementRules.append(
+            ReplacementRule(find: findTrimmed, replace: newReplace)
+        )
+        newFind = ""
+        newReplace = ""
     }
 }
 

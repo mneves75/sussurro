@@ -51,11 +51,15 @@ struct TranscribeAudioFileIntent: AppIntent {
         if let existing = file.fileURL {
             fileURL = existing
         } else {
+            let payload = file.data
+            guard Int64(payload.count) <= AudioFileDecoder.defaultMaxInputFileBytes else {
+                throw AudioDecodeError.fileTooLarge(file.filename, AudioFileDecoder.defaultMaxInputFileBytes)
+            }
             let rawExt = URL(fileURLWithPath: file.filename).pathExtension.filter(\.isLetter)
             let ext = rawExt.isEmpty ? "wav" : rawExt
             let tmp = FileManager.default.temporaryDirectory
                 .appendingPathComponent("sussurro-intent-\(UUID().uuidString).\(ext)")
-            try file.data.write(to: tmp)
+            try await Self.writeTempFile(data: payload, to: tmp)
             fileURL = tmp
             tempURL = tmp
         }
@@ -68,6 +72,12 @@ struct TranscribeAudioFileIntent: AppIntent {
 
         let text = try await coordinator.transcribeFileDirect(url: fileURL, language: lang)
         return .result(value: text)
+    }
+
+    @concurrent
+    private static func writeTempFile(data: Data, to url: URL) async throws {
+        try data.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }
 
