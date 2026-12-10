@@ -44,4 +44,24 @@ struct CohereMetalIntegrationTests {
         #expect(result.timing.totalMs < 250.0)
         #expect(result.words.allSatisfy { $0.end >= $0.start })
     }
+
+    @Test func zhAndJaDoNotCrashWhenTimestampsRequested() async throws {
+        let status = CohereMetalActor.inspectModelFolder()
+        try #require(status.hasRequiredWeights, "Exported Cohere Nano model required at \(status.folderURL.path)")
+
+        let actor = CohereMetalActor()
+        let silence = [Float](repeating: 0.001, count: 16_000)
+
+        for lang in [SupportedLanguage.zh, .ja] {
+            let res = try await actor.transcribe(
+                samples: silence,
+                language: lang,
+                mode: .clean,
+                timestamps: true,
+                quantization: .int8,
+                encoder: .gpu
+            )
+            #expect(res.words.isEmpty)
+        }
+    }
 }

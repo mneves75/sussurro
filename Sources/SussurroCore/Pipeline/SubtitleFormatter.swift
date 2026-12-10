@@ -136,4 +136,27 @@ public enum SubtitleFormatter {
         let sep = comma ? "," : "."
         return String(format: "%02d:%02d:%02d%@%03d", h, m, s, sep, ms)
     }
+
+    /// O(log N) binary search for the active word index at `time` seconds inside sorted `words`.
+    public static func activeWordIndex(at time: Double, in words: [TimedWord]) -> Int? {
+        guard !words.isEmpty else { return nil }
+        var low = 0
+        var high = words.count - 1
+        var candidate = -1
+
+        while low <= high {
+            let mid = (low + high) >> 1
+            if words[mid].start <= time {
+                candidate = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+
+        guard candidate >= 0 else { return nil }
+        let word = words[candidate]
+        let effectiveEnd = max(word.end, word.start + 0.08)
+        return time <= effectiveEnd ? candidate : nil
+    }
 }

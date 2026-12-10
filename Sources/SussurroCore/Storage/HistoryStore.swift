@@ -1,9 +1,13 @@
+import Darwin
 import Foundation
 
-public final class HistoryStore: Sendable {
-    public let baseDirectory: URL
-    public let clipsDirectory: URL
+/// Serialized actor managing local transcript history and clip files with strict path containment and private permissions.
+public actor HistoryStore {
+    public nonisolated let baseDirectory: URL
+    public nonisolated let clipsDirectory: URL
     private let historyFileURL: URL
+    private let canonicalClipsPath: String
+    private var knownEntryIDs: Set<UUID> = []
 
     public init(baseDirectory: URL? = nil) {
         let root: URL
@@ -16,45 +20,53 @@ public final class HistoryStore: Sendable {
         self.baseDirectory = root
         self.clipsDirectory = root.appendingPathComponent("clips", isDirectory: true)
         self.historyFileURL = root.appendingPathComponent("history.json")
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: clipsDirectory, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        let dirAttrs: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: dirAttrs)
+        try? fm.createDirectory(at: clipsDirectory, withIntermediateDirectories: true, attributes: dirAttrs)
+        try? fm.setAttributes(dirAttrs, ofItemAtPath: root.path)
+        try? fm.setAttributes(dirAttrs, ofItemAtPath: clipsDirectory.path)
+        let resolvedClips = clipsDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        self.canonicalClipsPath = resolvedClips.hasSuffix("/") ? resolvedClips : resolvedClips + "/"
     }
 
     public func loadEntries() -> [HistoryEntry] {
         guard let data = try? Data(contentsOf: historyFileURL) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([HistoryEntry].self, from: data)) ?? []
+        let entries = (try? decoder.decode([HistoryEntry].self, from: data)) ?? []
+        knownEntryIDs = Set(entries.map(\.id))
+        return entries
     }
 
-    @concurrent
-    public func saveEntriesAsync(_ entries: [HistoryEntry], maxEntries: Int) async {
-        saveEntries(entries, maxEntries: maxEntries)
-    }
-
-    public func saveEntries(_ entries: [HistoryEntry], maxEntries: Int) {
+    public func saveEntries(_ entries: [HistoryEntry], maxEntries: Int) throws {
         let limit = max(1, maxEntries)
         let kept = Array(entries.prefix(limit))
+        knownEntryIDs = Set(kept.map(\.id))
         let dropped = entries.dropFirst(limit)
         for item in dropped {
             removeAudioIfPresent(for: item)
         }
 
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted]
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(kept) {
-            try? data.write(to: historyFileURL, options: .atomic)
-        }
+        let data = try encoder.encode(kept)
+        try data.write(to: historyFileURL, options: .atomic)
+        _ = chmod(historyFileURL.path, 0o600)
+    }
+
+    public func deleteEntryAndSave(_ entry: HistoryEntry, remaining: [HistoryEntry], maxEntries: Int) throws {
+        try saveEntries(remaining, maxEntries: maxEntries)
+        knownEntryIDs.remove(entry.id)
+        removeAudioIfPresent(for: entry)
     }
 
     public func clipURL(for fileName: String?) -> URL? {
-        guard let safeName = sanitizedClipName(fileName) else { return nil }
-        let url = clipsDirectory.appendingPathComponent(safeName)
+        guard let url = containedClipURL(for: fileName) else { return nil }
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    public func newClipDestination(id: UUID, ext: String = "wav") -> (fileName: String, url: URL) {
+    public nonisolated func newClipDestination(id: UUID, ext: String = "wav") -> (fileName: String, url: URL) {
         let cleanExt = ext.filter(\.isLetter)
         let safeExt = cleanExt.isEmpty ? "wav" : cleanExt
         let name = "\(id.uuidString).\(safeExt)"
@@ -62,22 +74,73 @@ public final class HistoryStore: Sendable {
     }
 
     public func removeAudioIfPresent(for entry: HistoryEntry) {
-        guard let safeName = sanitizedClipName(entry.audioFileName) else { return }
-        let url = clipsDirectory.appendingPathComponent(safeName)
+        guard let url = containedClipURL(for: entry.audioFileName) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 
-    public func clearAllAudio() {
-        guard let files = try? FileManager.default.contentsOfDirectory(at: clipsDirectory, includingPropertiesForKeys: nil) else { return }
+    public func clearAllAudio() throws {
+        knownEntryIDs.removeAll()
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: clipsDirectory.path),
+           (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
+            throw NSError(domain: "dev.mneves.Sussurro.HistoryStore", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Refusing to enumerate symlinked clips directory."
+            ])
+        }
+        let files = try FileManager.default.contentsOfDirectory(at: clipsDirectory, includingPropertiesForKeys: nil)
         for url in files {
-            try? FileManager.default.removeItem(at: url)
+            if url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(canonicalClipsPath) {
+                try FileManager.default.removeItem(at: url)
+            }
         }
     }
 
-    private func sanitizedClipName(_ fileName: String?) -> String? {
-        guard let fileName, !fileName.isEmpty else { return nil }
-        let base = URL(fileURLWithPath: fileName).lastPathComponent
-        guard !base.isEmpty, base != ".", base != ".." else { return nil }
-        return base
+    /// Atomically publishes an encoded clip only if its owning `HistoryEntry` is still present in history.
+    @discardableResult
+    public func commitClip(from tempURL: URL, entryID: UUID, fileName: String) -> Bool {
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        guard knownEntryIDs.contains(entryID),
+              let destURL = containedClipURL(for: fileName) else {
+            return false
+        }
+        try? FileManager.default.removeItem(at: destURL)
+        do {
+            try FileManager.default.moveItem(at: tempURL, to: destURL)
+            _ = chmod(destURL.path, 0o600)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func totalClipsBytes() -> Int64 {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: clipsDirectory,
+            includingPropertiesForKeys: [.fileSizeKey]
+        ) else {
+            return 0
+        }
+        return files.reduce(into: Int64(0)) { sum, url in
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            sum += Int64(size)
+        }
+    }
+
+    private func containedClipURL(for fileName: String?) -> URL? {
+        guard let fileName, !fileName.isEmpty,
+              !fileName.contains("/"), !fileName.contains("\\"),
+              fileName != ".", fileName != ".." else {
+            return nil
+        }
+        let candidate = clipsDirectory.appendingPathComponent(fileName)
+        let fm = FileManager.default
+        if let attrs = try? fm.attributesOfItem(atPath: candidate.path),
+           (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
+            return nil
+        }
+        let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
+        guard resolved.path.hasPrefix(canonicalClipsPath) else {
+            return nil
+        }
+        return resolved
     }
 }

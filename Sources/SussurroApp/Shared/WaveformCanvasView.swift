@@ -1,0 +1,37 @@
+import SussurroCore
+import SwiftUI
+
+struct LiveWaveformStrip: View {
+    let coordinator: DictationCoordinator
+
+    var body: some View {
+        WaveformStripView(levels: coordinator.audioLevels)
+    }
+}
+
+struct WaveformStripView: View {
+    let levels: [Float]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Canvas { context, size in
+            let count = max(1, levels.count)
+            let spacing: CGFloat = 3
+            let totalSpacing = spacing * CGFloat(count - 1)
+            let barWidth = max(2.5, (size.width - totalSpacing) / CGFloat(count))
+            let midY = size.height / 2.0
+
+            for index in 0..<count {
+                let raw = CGFloat(min(1.0, max(0.04, levels[index])))
+                let amplitude = reduceMotion ? min(0.75, 0.18 + raw * 0.45) : raw
+                let barHeight = max(4.0, amplitude * size.height)
+                let x = CGFloat(index) * (barWidth + spacing)
+                let rect = CGRect(x: x, y: midY - barHeight / 2.0, width: barWidth, height: barHeight)
+                let path = Path(roundedRect: rect, cornerRadius: barWidth / 2.0)
+                context.fill(path, with: .color(.primary.opacity(0.88)))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Live microphone waveform")
+    }
+}

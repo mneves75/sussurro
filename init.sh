@@ -10,6 +10,12 @@ if [[ ! -f "$HOME/.cache/cohere-metal/nano/weights.bin" ]]; then
   exit 1
 fi
 
+if command -v everystate >/dev/null 2>&1; then
+  echo "==> Model-checking TLA+ specifications..."
+  everystate -workers auto -json Specs/DictationLifecycle.tla
+  everystate -workers auto -json Specs/PTTStateMachine.tla
+fi
+
 echo "==> Running Swift Testing suite..."
 swift test
 

@@ -13,7 +13,7 @@ final class HUDPanelController {
     private let panel: NonActivatingHUDPanel
     private var hostingView: NSHostingView<DictationHUDView>!
     private var isStopped = false
-    private var latestContentSize = CGSize(width: 340, height: 64)
+    private var lastPanelFrame: NSRect = .zero
 
     init(coordinator: DictationCoordinator) {
         self.coordinator = coordinator
@@ -35,13 +35,10 @@ final class HUDPanelController {
         panel.isMovableByWindowBackground = false
         self.panel = panel
 
-        let rootView = DictationHUDView(coordinator: coordinator) { [weak self] size in
+        let rootView = DictationHUDView(coordinator: coordinator) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, !self.isStopped else { return }
-                self.latestContentSize = size
-                if self.coordinator.phase.isHUDVisible {
-                    self.reposition(position: self.coordinator.settings.hudPosition)
-                }
+                guard let self, !self.isStopped, self.coordinator.phase.isHUDVisible else { return }
+                self.reposition(position: self.coordinator.settings.hudPosition)
             }
         }
         let hosting = NSHostingView(rootView: rootView)
@@ -75,7 +72,6 @@ final class HUDPanelController {
             panel.orderOut(nil)
             return
         }
-
         reposition(position: position)
         panel.orderFrontRegardless()
     }
@@ -83,26 +79,32 @@ final class HUDPanelController {
     private func reposition(position: HUDPosition) {
         hostingView.layoutSubtreeIfNeeded()
         let fitting = hostingView.fittingSize
-        let measuredWidth = max(fitting.width, latestContentSize.width)
-        let measuredHeight = max(fitting.height, latestContentSize.height)
-        let width = min(640, max(280, measuredWidth + 24))
-        let height = min(260, max(72, measuredHeight + 20))
+        let width = min(640, max(280, fitting.width + 20))
+        let height = min(260, max(64, fitting.height + 16))
 
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
 
-        if let screen {
-            let vf = screen.visibleFrame
-            let x = vf.midX - (width / 2.0)
-            let y: CGFloat = switch position {
-            case .bottomCenter:
-                vf.minY + 26
-            case .topCenter:
-                vf.maxY - height - 18
-            }
-            panel.setFrame(NSRect(x: round(x), y: round(y), width: round(width), height: round(height)), display: true)
+        guard let screen else { return }
+        let vf = screen.visibleFrame
+        let x = round(vf.midX - (width / 2.0))
+        let y: CGFloat = switch position {
+        case .bottomCenter:
+            round(vf.minY + 26)
+        case .topCenter:
+            round(vf.maxY - height - 18)
         }
+
+        let targetFrame = NSRect(x: x, y: y, width: round(width), height: round(height))
+        let delta = abs(targetFrame.origin.x - lastPanelFrame.origin.x)
+            + abs(targetFrame.origin.y - lastPanelFrame.origin.y)
+            + abs(targetFrame.width - lastPanelFrame.width)
+            + abs(targetFrame.height - lastPanelFrame.height)
+        guard delta >= 1.0 else { return }
+
+        lastPanelFrame = targetFrame
+        panel.setFrame(targetFrame, display: true)
     }
 }

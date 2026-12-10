@@ -118,27 +118,13 @@ public struct PTTStateMachine: Sendable {
 
 @MainActor
 public final class ModifierPTTMonitor {
-    private final class TapBox: @unchecked Sendable {
-        var eventTap: CFMachPort?
-        var runLoopSource: CFRunLoopSource?
-
-        deinit {
-            if let tap = eventTap {
-                CGEvent.tapEnable(tap: tap, enable: false)
-                if let source = runLoopSource {
-                    CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-                }
-                CFMachPortInvalidate(tap)
-            }
-        }
-    }
-
     // IOLLEvent.h device-dependent modifier masks prevent stuck state when left/right modifiers overlap.
     private static let rightOptionMask: UInt64 = 0x0000_0040  // NX_DEVICERALTKEYMASK
     private static let rightCommandMask: UInt64 = 0x0000_0010 // NX_DEVICERCMDKEYMASK
     private static let rightControlMask: UInt64 = 0x0000_2000 // NX_DEVICERCTLKEYMASK
 
-    private let box = TapBox()
+    private var eventTap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
     private var targetKey: ModifierPTTKey = .rightOption
     private var stateMachine = PTTStateMachine()
     private var isModifierPressed = false
@@ -146,7 +132,17 @@ public final class ModifierPTTMonitor {
 
     public init() {}
 
-    public var isActive: Bool { box.eventTap != nil }
+    isolated deinit {
+        if let tap = eventTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            if let source = runLoopSource {
+                CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            }
+            CFMachPortInvalidate(tap)
+        }
+    }
+
+    public var isActive: Bool { eventTap != nil }
 
     public func configure(
         key: ModifierPTTKey,
@@ -182,9 +178,9 @@ public final class ModifierPTTMonitor {
             return
         }
 
-        box.eventTap = tap
+        eventTap = tap
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        box.runLoopSource = source
+        runLoopSource = source
         if let source {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
@@ -197,15 +193,15 @@ public final class ModifierPTTMonitor {
     }
 
     public func stop() {
-        if let tap = box.eventTap {
+        if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
-            if let source = box.runLoopSource {
+            if let source = runLoopSource {
                 CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
             }
             CFMachPortInvalidate(tap)
         }
-        box.eventTap = nil
-        box.runLoopSource = nil
+        eventTap = nil
+        runLoopSource = nil
         onAction = nil
         isModifierPressed = false
         stateMachine.reset()
@@ -215,7 +211,7 @@ public final class ModifierPTTMonitor {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             isModifierPressed = false
             stateMachine.reset()
-            if let tap = box.eventTap {
+            if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
             return

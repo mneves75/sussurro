@@ -6,32 +6,33 @@ import UniformTypeIdentifiers
 @MainActor
 @Observable
 final class AudioPlaybackModel: NSObject, AVAudioPlayerDelegate {
-    private final class TimerBox: @unchecked Sendable {
-        var task: Task<Void, Never>?
-        deinit {
-            task?.cancel()
-        }
-    }
-
     var isPlaying = false
     var currentTime: Double = 0
     var duration: Double = 0
     var activeURL: URL?
+    var activeWordIndex: Int?
 
+    private var words: [TimedWord] = []
     private var player: AVAudioPlayer?
-    private let timerBox = TimerBox()
+    private var timerTask: Task<Void, Never>?
 
-    func load(url: URL?) {
+    isolated deinit {
+        timerTask?.cancel()
+    }
+
+    func load(url: URL?, words: [TimedWord]) {
         stop()
-        activeURL = url
+        self.words = words
         guard let url, let newPlayer = try? AVAudioPlayer(contentsOf: url) else {
             player = nil
+            activeURL = nil
             duration = 0
             return
         }
         newPlayer.delegate = self
         newPlayer.prepareToPlay()
         player = newPlayer
+        activeURL = url
         duration = newPlayer.duration
     }
 
@@ -40,10 +41,11 @@ final class AudioPlaybackModel: NSObject, AVAudioPlayerDelegate {
         if player.isPlaying {
             player.pause()
             isPlaying = false
-            timerBox.task?.cancel()
+            timerTask?.cancel()
         } else {
             if player.currentTime >= player.duration - 0.05 {
                 player.currentTime = 0
+                updateTime(0)
             }
             player.play()
             isPlaying = true
@@ -55,7 +57,7 @@ final class AudioPlaybackModel: NSObject, AVAudioPlayerDelegate {
         guard let player else { return }
         let clamped = max(0, min(seconds, player.duration))
         player.currentTime = clamped
-        currentTime = clamped
+        updateTime(clamped)
         if autoPlay && !player.isPlaying {
             player.play()
             isPlaying = true
@@ -64,29 +66,40 @@ final class AudioPlaybackModel: NSObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
-        timerBox.task?.cancel()
-        timerBox.task = nil
+        timerTask?.cancel()
+        timerTask = nil
         player?.stop()
         player = nil
+        activeURL = nil
         isPlaying = false
         currentTime = 0
+        activeWordIndex = nil
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
-            self?.isPlaying = false
-            self?.timerBox.task?.cancel()
-            self?.currentTime = self?.duration ?? 0
+            guard let self else { return }
+            self.isPlaying = false
+            self.timerTask?.cancel()
+            self.updateTime(self.duration)
+        }
+    }
+
+    private func updateTime(_ seconds: Double) {
+        currentTime = seconds
+        let nextIndex = SubtitleFormatter.activeWordIndex(at: seconds, in: words)
+        if nextIndex != activeWordIndex {
+            activeWordIndex = nextIndex
         }
     }
 
     private func startTimer() {
-        timerBox.task?.cancel()
-        timerBox.task = Task { [weak self] in
+        timerTask?.cancel()
+        timerTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(30))
                 guard !Task.isCancelled, let self, let player = self.player else { break }
-                self.currentTime = player.currentTime
+                self.updateTime(player.currentTime)
                 if !player.isPlaying {
                     self.isPlaying = false
                     break
@@ -104,6 +117,9 @@ struct TranscriptDetailView: View {
     @State private var cachedClipURL: URL?
     @State private var showWordTimeline = true
     @State private var copiedFeedback = false
+    @State private var copyResetTask: Task<Void, Never>?
+    @State private var clipReloadTask: Task<Void, Never>?
+    @State private var exportErrorMessage: String?
 
     var body: some View {
         ScrollView {
@@ -126,8 +142,8 @@ struct TranscriptDetailView: View {
                 if showWordTimeline && !entry.words.isEmpty {
                     WordTimelineFlowView(
                         words: entry.words,
-                        playback: playback,
-                        hasAudio: cachedClipURL != nil
+                        activeWordIndex: playback.activeWordIndex,
+                        onSelectWord: { start in playback.seek(to: start, autoPlay: true) }
                     )
                 } else {
                     Text(entry.finalText)
@@ -155,21 +171,32 @@ struct TranscriptDetailView: View {
             }
             .padding(20)
         }
-        .onAppear {
-            loadClip()
-        }
-        .onChange(of: entry.id) {
+        .task(id: entry.id) {
             copiedFeedback = false
-            loadClip()
+            clipReloadTask?.cancel()
+            await loadClip(for: entry)
+        }
+        .onChange(of: coordinator.lastClipCommittedEntryID) { _, committedID in
+            if committedID == entry.id {
+                let targetEntry = entry
+                clipReloadTask?.cancel()
+                clipReloadTask = Task {
+                    await loadClip(for: targetEntry)
+                }
+            }
         }
         .onDisappear {
+            copyResetTask?.cancel()
+            clipReloadTask?.cancel()
             playback.stop()
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button(copiedFeedback ? "Copied" : "Copy", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc") {
-                    coordinator.copyEntry(entry)
-                    copiedFeedback = true
+                Button {
+                    triggerCopy()
+                } label: {
+                    Label(copiedFeedback ? "Copied" : "Copy", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 Button("Paste", systemImage: "arrow.up.doc") {
                     coordinator.pasteEntry(entry)
@@ -183,30 +210,82 @@ struct TranscriptDetailView: View {
                 }
             }
         }
+        .alert(
+            "Export Failed",
+            isPresented: Binding(
+                get: { exportErrorMessage != nil },
+                set: { if !$0 { exportErrorMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(exportErrorMessage ?? "Unknown error")
+        }
     }
 
-    private func loadClip() {
-        let url = coordinator.clipURL(for: entry)
+    private func triggerCopy() {
+        coordinator.copyEntry(entry)
+        copiedFeedback = true
+        copyResetTask?.cancel()
+        copyResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            copiedFeedback = false
+        }
+    }
+
+    private func loadClip(for targetEntry: HistoryEntry) async {
+        let url = await coordinator.clipURL(for: targetEntry)
+        guard !Task.isCancelled, targetEntry.id == entry.id else { return }
+        if url == cachedClipURL && playback.activeURL == url && url != nil {
+            return
+        }
         cachedClipURL = url
-        playback.load(url: url)
+        playback.load(url: url, words: targetEntry.words)
     }
 
     private var metricsHeader: some View {
-        HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    summaryPills
+                    Spacer()
+                    Text(entry.createdAt, format: .dateTime.month().day().hour().minute())
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    summaryPills
+                    Text(entry.createdAt, format: .dateTime.month().day().hour().minute())
+                }
+            }
+            Text(
+                String(
+                    format: "mel %.0f ms · enc %.0f ms · dec %.0f ms · align %.0f ms · %d tokens",
+                    entry.timing.melMs,
+                    entry.timing.encoderMs,
+                    entry.timing.decoderMs,
+                    entry.timing.alignMs,
+                    entry.timing.tokenCount
+                )
+            )
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(.tertiary)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var summaryPills: some View {
+        HStack(spacing: 8) {
             Label(entry.sourceName, systemImage: entry.sourceName == "Microphone" ? "mic.fill" : "doc.audio")
             Text("·")
             Text(entry.language.displayName)
             Text("·")
             Text(entry.quantization.shortLabel)
             Text("·")
-            Text(String(format: "%.1fs audio in %.0f ms (%.0fx RT)", entry.timing.audioSeconds, entry.timing.totalMs, entry.timing.rtfx))
+            Text(String(format: "%.1fs in %.0f ms (%.0fx RT)", entry.timing.audioSeconds, entry.timing.totalMs, entry.timing.rtfx))
                 .monospacedDigit()
-            Spacer()
-            Text(entry.createdAt, format: .dateTime.month().day().hour().minute())
-                .foregroundStyle(.secondary)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
     }
 
     private func exportEntry(format: SubtitleExportFormat) {
@@ -216,7 +295,11 @@ struct TranscriptDetailView: View {
         NSApp.activate()
         if panel.runModal() == .OK, let url = panel.url {
             let content = SubtitleFormatter.exportString(entry: entry, format: format)
-            try? content.write(to: url, atomically: true, encoding: .utf8)
+            do {
+                try content.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                exportErrorMessage = error.localizedDescription
+            }
         }
     }
 }
@@ -235,6 +318,7 @@ private struct PlaybackControlsBar: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
+            .keyboardShortcut(.space, modifiers: [])
 
             Slider(
                 value: Binding(
@@ -247,6 +331,7 @@ private struct PlaybackControlsBar: View {
             Text("\(formatShort(playback.currentTime)) / \(formatShort(playback.duration))")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+                .frame(minWidth: 82, alignment: .trailing)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -262,15 +347,15 @@ private struct PlaybackControlsBar: View {
 
 private struct WordTimelineFlowView: View {
     let words: [TimedWord]
-    let playback: AudioPlaybackModel
-    let hasAudio: Bool
+    let activeWordIndex: Int?
+    let onSelectWord: (Double) -> Void
 
     var body: some View {
         FlowWrapLayout(horizontalSpacing: 5, verticalSpacing: 7) {
-            ForEach(words) { word in
-                let isActive = hasAudio && playback.currentTime >= word.start && playback.currentTime <= max(word.end, word.start + 0.08)
+            ForEach(Array(words.enumerated()), id: \.element.id) { index, word in
+                let isActive = activeWordIndex == index
                 Button {
-                    playback.seek(to: word.start, autoPlay: true)
+                    onSelectWord(word.start)
                 } label: {
                     Text(word.text)
                         .font(.body)

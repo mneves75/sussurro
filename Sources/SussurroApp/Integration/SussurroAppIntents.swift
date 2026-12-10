@@ -7,6 +7,7 @@ struct ToggleDictationIntent: AppIntent {
     static let title: LocalizedStringResource = "Toggle Dictation"
     static let description = IntentDescription("Start or stop voice dictation with Sussurro.")
     static let supportedModes: IntentModes = [.background]
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -21,12 +22,18 @@ struct PasteLastTranscriptIntent: AppIntent {
     static let title: LocalizedStringResource = "Paste Last Transcript"
     static let description = IntentDescription("Paste the most recent Sussurro transcript into the active app.")
     static let supportedModes: IntentModes = [.background]
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
     @MainActor
-    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         let coordinator = AppRuntime.shared.coordinator
-        coordinator.pasteLast()
-        return .result(value: coordinator.history.first?.finalText ?? "")
+        _ = await coordinator.pasteLastAsync()
+        let status = if case let .result(_, outcome) = coordinator.phase {
+            outcome.badgeText
+        } else {
+            "No transcript available."
+        }
+        return .result(dialog: IntentDialog(stringLiteral: status))
     }
 }
 
@@ -34,6 +41,7 @@ struct TranscribeAudioFileIntent: AppIntent {
     static let title: LocalizedStringResource = "Transcribe Audio File"
     static let description = IntentDescription("Transcribe an audio or video file locally using Cohere Transcribe 2.0 Nano.")
     static let supportedModes: IntentModes = [.background]
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
     @Parameter(title: "Audio File")
     var file: IntentFile
@@ -51,11 +59,15 @@ struct TranscribeAudioFileIntent: AppIntent {
         if let existing = file.fileURL {
             fileURL = existing
         } else {
+            let payload = file.data
+            guard Int64(payload.count) <= AudioFileDecoder.defaultMaxInputFileBytes else {
+                throw AudioDecodeError.fileTooLarge(file.filename, AudioFileDecoder.defaultMaxInputFileBytes)
+            }
             let rawExt = URL(fileURLWithPath: file.filename).pathExtension.filter(\.isLetter)
             let ext = rawExt.isEmpty ? "wav" : rawExt
             let tmp = FileManager.default.temporaryDirectory
                 .appendingPathComponent("sussurro-intent-\(UUID().uuidString).\(ext)")
-            try file.data.write(to: tmp)
+            try await Self.writeTempFile(data: payload, to: tmp)
             fileURL = tmp
             tempURL = tmp
         }
@@ -68,6 +80,12 @@ struct TranscribeAudioFileIntent: AppIntent {
 
         let text = try await coordinator.transcribeFileDirect(url: fileURL, language: lang)
         return .result(value: text)
+    }
+
+    @concurrent
+    private static func writeTempFile(data: Data, to url: URL) async throws {
+        try data.write(to: url, options: .atomic)
+        _ = chmod(url.path, 0o600)
     }
 }
 

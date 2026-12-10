@@ -1,6 +1,5 @@
 import SussurroCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct MenuBarPopoverView: View {
     let coordinator: DictationCoordinator
@@ -8,6 +7,7 @@ struct MenuBarPopoverView: View {
     let openSettingsWindow: () -> Void
 
     @State private var copiedEntryID: UUID?
+    @State private var copyResetTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -19,88 +19,118 @@ struct MenuBarPopoverView: View {
             footerActions
         }
         .padding(14)
-        .frame(width: 356)
+        .frame(width: 364)
+        .onDisappear {
+            copyResetTask?.cancel()
+        }
+    }
+
+    private var statusColor: Color {
+        switch coordinator.engineStatus {
+        case .ready: .green
+        case .loading, .unloaded: .orange
+        case .missingModel, .failed: .red
+        }
     }
 
     private var headerSection: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text("Sussurro")
                     .font(.headline)
-                Text(coordinator.engineStatus.label)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                    Text(coordinator.engineStatus.label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
 
             Spacer()
 
-            if coordinator.phase.isRecording {
+            if case .missingModel = coordinator.engineStatus {
+                Button("Settings") {
+                    openSettingsWindow()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else if coordinator.phase.isRecording {
                 Button("Stop", systemImage: "stop.fill") {
                     coordinator.stopRecording()
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .controlSize(.small)
             } else {
                 Button("Dictate", systemImage: "mic.fill") {
                     coordinator.startRecording(handsFree: true)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .disabled(coordinator.phase.isBusy)
             }
         }
     }
 
     private var quickControlsSection: some View {
-        GlassEffectContainer(spacing: 8) {
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Picker("Language", selection: languageBinding) {
-                        Text("PT").tag(SupportedLanguage.pt)
-                        Text("EN").tag(SupportedLanguage.en)
-                        Text("Auto").tag(SupportedLanguage.auto)
-                        if ![SupportedLanguage.pt, .en, .auto].contains(coordinator.settings.language) {
-                            Text(coordinator.settings.language.shortBadge).tag(coordinator.settings.language)
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Picker("Language", selection: languageBinding) {
+                    Text("PT").tag(SupportedLanguage.pt)
+                    Text("EN").tag(SupportedLanguage.en)
+                    Text("Auto").tag(SupportedLanguage.auto)
+                    if ![SupportedLanguage.pt, .en, .auto].contains(coordinator.settings.language) {
+                        Text(coordinator.settings.language.shortBadge).tag(coordinator.settings.language)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                Picker("Mode", selection: modeBinding) {
+                    Text("Clean").tag(TranscriptMode.clean)
+                    Text("Verbatim").tag(TranscriptMode.verbatim)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 146)
+            }
+
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(PolishMode.allCases) { mode in
+                        Button(mode.displayName) {
+                            coordinator.settings.polishMode = mode
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-
-                    Picker("Mode", selection: modeBinding) {
-                        Text("Clean").tag(TranscriptMode.clean)
-                        Text("Verbatim").tag(TranscriptMode.verbatim)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                } label: {
+                    Label(
+                        "Polish: \(coordinator.settings.polishMode.displayName)",
+                        systemImage: "sparkles"
+                    )
+                    .font(.caption)
+                    .lineLimit(1)
                 }
+                .menuStyle(.button)
+                .controlSize(.small)
+                .disabled(!coordinator.foundationModelsAvailability.isAvailable && coordinator.settings.polishMode == .off)
 
-                HStack(spacing: 8) {
-                    Menu {
-                        ForEach(PolishMode.allCases) { mode in
-                            Button(mode.displayName) {
-                                coordinator.settings.polishMode = mode
-                            }
-                        }
-                    } label: {
-                        Label(
-                            "Polish: \(coordinator.settings.polishMode.displayName)",
-                            systemImage: "sparkles"
-                        )
-                        .font(.caption)
-                    }
-                    .buttonStyle(.glass)
-                    .disabled(!coordinator.foundationModelsAvailability.isAvailable && coordinator.settings.polishMode == .off)
+                Spacer()
 
-                    Spacer()
-
-                    Button(coordinator.settings.quantization.shortLabel) {
-                        coordinator.settings.quantization =
-                            coordinator.settings.quantization == .int8 ? .int4 : .int8
-                    }
-                    .buttonStyle(.glass)
-                    .font(.caption.monospaced())
-                    .help("Toggle 8-bit (max PT-BR accuracy) vs 4-bit (max speed)")
+                Button {
+                    coordinator.settings.quantization =
+                        coordinator.settings.quantization == .int8 ? .int4 : .int8
+                } label: {
+                    Text(coordinator.settings.quantization.shortLabel)
+                        .font(.caption.monospaced().weight(.semibold))
+                        .frame(minWidth: 38)
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Toggle 8-bit (max PT-BR accuracy) vs 4-bit (max speed)")
             }
         }
     }
@@ -118,6 +148,7 @@ struct MenuBarPopoverView: View {
                     }
                     .buttonStyle(.link)
                     .font(.caption)
+                    .disabled(coordinator.phase.isBusy)
                 }
             }
 
@@ -136,48 +167,56 @@ struct MenuBarPopoverView: View {
 
     private func recentRow(_ entry: HistoryEntry) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.finalText)
-                    .font(.callout)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 6) {
-                    Text(entry.language.shortBadge)
-                    Text("·")
-                    Text(String(format: "%.0f ms", entry.timing.totalMs))
-                    Text("·")
-                    Text(entry.createdAt, style: .time)
+            Button {
+                coordinator.selectedHistoryID = entry.id
+                openHistoryWindow()
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.finalText)
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 6) {
+                        Text(entry.language.shortBadge)
+                        Text("·")
+                        Text(String(format: "%.0f ms", entry.timing.totalMs))
+                        Text("·")
+                        Text(entry.createdAt, style: .time)
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
                 }
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 6)
+                .contentShape(.rect)
             }
+            .buttonStyle(.plain)
 
-            Button(
-                copiedEntryID == entry.id ? "Copied" : "Copy",
-                systemImage: copiedEntryID == entry.id ? "checkmark" : "doc.on.doc"
-            ) {
-                coordinator.copyEntry(entry)
-                copiedEntryID = entry.id
+            Button {
+                triggerCopy(entry)
+            } label: {
+                Image(systemName: copiedEntryID == entry.id ? "checkmark" : "doc.on.doc")
+                    .frame(width: 18, height: 18)
+                    .contentTransition(.symbolEffect(.replace))
             }
-            .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
+            .accessibilityLabel(copiedEntryID == entry.id ? "Copied" : "Copy transcript")
             .help("Copy transcript")
-        }
-        .padding(.vertical, 4)
-        .contentShape(.rect)
-        .onTapGesture {
-            coordinator.selectedHistoryID = entry.id
-            openHistoryWindow()
         }
     }
 
     private var footerActions: some View {
         HStack {
             Button("Transcribe File…", systemImage: "waveform.badge.plus") {
-                pickAudioFile()
+                if let url = AudioFilePicker.pickMediaFile() {
+                    coordinator.transcribeFile(url: url)
+                }
             }
             .buttonStyle(.borderless)
             .font(.caption)
+            .disabled(coordinator.phase.isBusy)
 
             Spacer()
 
@@ -203,6 +242,19 @@ struct MenuBarPopoverView: View {
         }
     }
 
+    private func triggerCopy(_ entry: HistoryEntry) {
+        coordinator.copyEntry(entry)
+        copiedEntryID = entry.id
+        copyResetTask?.cancel()
+        copyResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            if copiedEntryID == entry.id {
+                copiedEntryID = nil
+            }
+        }
+    }
+
     private var languageBinding: Binding<SupportedLanguage> {
         Binding(
             get: { coordinator.settings.language },
@@ -215,17 +267,5 @@ struct MenuBarPopoverView: View {
             get: { coordinator.settings.transcriptMode },
             set: { coordinator.settings.transcriptMode = $0 }
         )
-    }
-
-    private func pickAudioFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.audio, .mpeg4Movie, .quickTimeMovie]
-        NSApp.activate()
-        if panel.runModal() == .OK, let url = panel.url {
-            coordinator.transcribeFile(url: url)
-        }
     }
 }
