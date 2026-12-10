@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const scheme = localStorage.getItem("color-scheme") ?? "light dark";
+      if (scheme === "light" || scheme === "dark" || scheme === "light dark") {
+        document.querySelector('meta[name="color-scheme"]').content = scheme;
+      }
+    } catch {}
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sussurro · Ditado e transcrição offline para macOS</title>
+  <meta name="description" content="App de código aberto para macOS 26+ em Apple Silicon. Dite em qualquer app e transcreva arquivos longos 100% offline, com o Cohere Transcribe 2.0 Nano rodando dentro do próprio app via BradleyFarquharson/cohere-metal.">
+  <meta name="theme-color" content="#fdfdff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0d13" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://mneves75.github.io/sussurro/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Sussurro">
+  <meta property="og:url" content="https://mneves75.github.io/sussurro/">
+  <meta property="og:title" content="Sussurro · Offline dictation &amp; transcription for macOS">
+  <meta property="og:description" content="100% offline macOS 26+ dictation and audio transcription powered in-process by Cohere Transcribe 2.0 Nano via cohere-metal on Apple Silicon (~20–35 ms, zero Python, MIT).">
+  <meta property="og:image" content="https://mneves75.github.io/sussurro/assets/og-card.png">
+  <meta property="og:image:secure_url" content="https://mneves75.github.io/sussurro/assets/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Sussurro — Offline macOS 26+ dictation and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal on Apple Silicon">
+  <meta property="og:locale" content="pt_BR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:creator" content="@mneves75">
+  <meta name="twitter:title" content="Sussurro · Offline dictation &amp; transcription for macOS">
+  <meta name="twitter:description" content="100% offline macOS 26+ dictation and audio transcription powered in-process by Cohere Transcribe 2.0 Nano via cohere-metal on Apple Silicon (~20–35 ms, zero Python, MIT).">
+  <meta name="twitter:image" content="https://mneves75.github.io/sussurro/assets/og-card.png">
+  <meta name="twitter:image:alt" content="Sussurro — Offline macOS 26+ dictation and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal on Apple Silicon">
+  <link rel="icon" type="image/png" href="./assets/icon.png">
+  <link rel="apple-touch-icon" href="./assets/icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="ui.skip">Pular para o conteúdo</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Sussurro">
+        <img src="./assets/icon.png" alt="" width="28" height="28">
+        <span>Sussurro</span>
+      </a>
+      <nav class="site-nav" aria-label="Principal" data-i18n-attr="aria-label:ui.navLabel">
+        <a href="#product" data-i18n="nav.product">Produto</a>
+        <a href="#architecture" data-i18n="nav.architecture">Arquitetura</a>
+        <a href="#triggers" data-i18n="nav.triggers">Atalhos</a>
+        <a href="#install" data-i18n="nav.install">Instalar</a>
+      </nav>
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Idioma" data-i18n-attr="aria-label:ui.langLabel">
+          <button type="button" data-lang="pt-BR" aria-pressed="true" lang="pt-BR">PT-BR</button>
+          <button type="button" data-lang="en-US" aria-pressed="false" lang="en-US">EN-US</button>
+        </div>
+        <button class="icon-btn theme-toggle" type="button" id="theme-toggle" aria-label="Alternar tema claro ou escuro" title="Alternar tema claro ou escuro">
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a8.5 8.5 0 1 0 11.1 11.1Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span class="theme-dot" aria-hidden="true"></span>
+        </button>
+        <a class="icon-btn" href="https://github.com/mneves75/sussurro" aria-label="GitHub">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 1.8a10.2 10.2 0 0 0-3.2 19.9c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.6 1 1.6 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.3-.3-4.7-1.1-4.7-5 0-1.1.4-2 1-2.7-.1-.3-.5-1.3.1-2.7 0 0 .9-.3 2.8 1a9.6 9.6 0 0 1 5.1 0c1.9-1.3 2.8-1 2.8-1 .6 1.4.2 2.4.1 2.7.7.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.7 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10.2 10.2 0 0 0 12 1.8Z"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="container hero-inner">
+        <img class="hero-icon" src="./assets/icon.png" alt="Ícone do Sussurro" width="112" height="112" data-i18n-attr="alt:hero.iconAlt">
+        <h1 data-i18n="hero.title">Ditado que não sai do seu Mac.</h1>
+        <p class="lead" data-i18n="hero.lead">O Sussurro transcreve sua voz e seus arquivos de áudio 100% offline no macOS 26+ com Apple Silicon. O <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano" target="_blank" rel="noopener noreferrer">Cohere Transcribe 2.0 Nano</a> roda dentro do próprio app na GPU via <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer">BradleyFarquharson/cohere-metal</a>, sem Python em tempo de execução.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#install" data-i18n="hero.ctaInstall">Começar a instalar</a>
+          <a class="btn btn-secondary" href="https://github.com/mneves75/sussurro" data-i18n="hero.ctaGithub">Ver no GitHub</a>
+        </div>
+        <ul class="fact-row">
+          <li>macOS 26+</li>
+          <li>Apple Silicon</li>
+          <li data-i18n="hero.factLicense">Licença MIT</li>
+          <li data-i18n="hero.factLangs">pt-BR e mais 13 idiomas</li>
+        </ul>
+        <p class="credit-row" data-i18n="hero.credits">Motor Metal: <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer">BradleyFarquharson/cohere-metal</a> · Modelo: <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano" target="_blank" rel="noopener noreferrer">Cohere Transcribe 2.0 Nano</a></p>
+      </div>
+    </section>
+
+    <section class="product" id="product" aria-labelledby="product-title">
+      <div class="container">
+        <h2 id="product-title" class="section-title reveal" data-i18n="product.title">Do atalho ao texto colado, sem sair da máquina.</h2>
+
+        <figure class="frame-figure reveal">
+          <div class="app-frame" id="app-frame">
+            <div class="frame-titlebar">
+              <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="frame-title">Sussurro</span>
+              <div class="frame-tabs" role="tablist" aria-label="Demonstração do Sussurro" data-i18n-attr="aria-label:demo.tablist">
+                <button type="button" role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true" data-i18n="demo.tabLive">Ditado Ao Vivo</button>
+                <button type="button" role="tab" id="tab-file" aria-controls="panel-file" aria-selected="false" data-i18n="demo.tabFile">Streaming de Arquivos</button>
+                <button type="button" role="tab" id="tab-reader" aria-controls="panel-reader" aria-selected="false" data-i18n="demo.tabReader">Segmentos &amp; Karaoke</button>
+              </div>
+            </div>
+
+            <div class="frame-body">
+              <!-- Live dictation -->
+              <div class="panel" role="tabpanel" id="panel-live" aria-labelledby="tab-live" tabindex="0">
+                <div class="stage stage-desktop">
+                  <div class="doc-window">
+                    <div class="doc-bar"><span class="traffic small" aria-hidden="true"><i></i><i></i><i></i></span><span data-i18n="live.docTitle">Notas</span></div>
+                    <div class="doc-body">
+                      <p data-i18n="live.docP1">Pauta da reunião de quinta</p>
+                      <p data-i18n="live.docP2">Revisar o protótipo com o time de design e fechar o escopo da próxima versão.</p>
+                      <p><span class="dictated" id="dictated" data-i18n="live.dictated">Lembrar de enviar o resumo para todo mundo até sexta à tarde.</span><span class="caret" aria-hidden="true"></span></p>
+                    </div>
+                  </div>
+
+                  <div class="safe-badge" id="safe-badge">
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5 2.5 3.6v4c0 3.3 2.3 5.9 5.5 6.9 3.2-1 5.5-3.6 5.5-6.9v-4L8 1.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m5.6 8 1.7 1.7 3.2-3.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span data-i18n="live.badge">Zero-Vanishing-Text: salvo antes de colar</span>
+                    <span class="badge-metric num" data-i18n="live.badgeMetric">~23,5 ms · 218,8× RT</span>
+                  </div>
+
+                  <div class="hud" id="hud" data-state="listening">
+                    <span class="hud-rec" aria-hidden="true"></span>
+                    <span class="wave" aria-hidden="true"><i style="--h:.35;--d:0s"></i><i style="--h:.6;--d:-.3s"></i><i style="--h:.85;--d:-.7s"></i><i style="--h:.5;--d:-.2s"></i><i style="--h:1;--d:-.9s"></i><i style="--h:.7;--d:-.5s"></i><i style="--h:.9;--d:-.1s"></i><i style="--h:.45;--d:-.8s"></i><i style="--h:.75;--d:-.4s"></i><i style="--h:.55;--d:-.6s"></i><i style="--h:.4;--d:-1s"></i><i style="--h:.25;--d:-.35s"></i></span>
+                    <span class="hud-text num" id="hud-text">0:04</span>
+                    <span class="hud-meta">PT · INT4</span>
+                  </div>
+                </div>
+                <div class="panel-note">
+                  <p data-i18n="live.note">Segure o <kbd>Right ⌥</kbd> (ou use <kbd>⌥ Space</kbd>) e fale. Ao soltar, o texto é salvo no histórico antes de ser colado no app em foco, então nada se perde se a colagem falhar.</p>
+                  <button type="button" class="hold-btn" id="hold-btn" hidden>
+                    <span data-i18n="live.hold">Segure para ditar</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- File streaming -->
+              <div class="panel" role="tabpanel" id="panel-file" aria-labelledby="tab-file" tabindex="0">
+                <div class="stage stage-studio">
+                  <div class="studio-toolbar" aria-hidden="true">
+                    <span class="seg"><b>PT-BR</b><span>EN</span><span>Auto</span></span>
+                    <span class="seg"><b data-i18n="file.int4">INT4 Rápido</b><span data-i18n="file.int8">INT8 Máximo</span></span>
+                  </div>
+                  <div class="stream-card">
+                    <div class="stream-head">
+                      <div class="file-chip">
+                        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 1.5h5l3 3v10H4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.5 11V7.2l3.2-.7v3.8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+                        <span data-i18n="file.name">reuniao-semanal.m4a</span>
+                        <span class="muted num">1:35:12</span>
+                      </div>
+                      <span class="stream-status" id="stream-status" data-i18n="file.statusRunning">Transcrevendo…</span>
+                    </div>
+                    <div class="progress" aria-hidden="true"><span class="progress-fill" id="progress-fill"></span></div>
+                    <dl class="stream-stats">
+                      <div><dt data-i18n="file.statProgress">Progresso</dt><dd class="num" id="stat-pct">42%</dd></div>
+                      <div><dt data-i18n="file.statAudio">Áudio processado</dt><dd class="num" id="stat-audio">40:00</dd></div>
+                      <div><dt data-i18n="file.statSpeed">Velocidade</dt><dd class="num" id="stat-speed">119× RT</dd></div>
+                      <div><dt data-i18n="file.statEta">Restante</dt><dd class="num" id="stat-eta">~0:28</dd></div>
+                    </dl>
+                    <div class="stream-actions">
+                      <button type="button" class="btn-small" id="stream-btn" hidden data-i18n="file.cancel">Cancelar</button>
+                    </div>
+                  </div>
+                  <div class="live-text">
+                    <h3 data-i18n="file.liveTitle">Transcrição em Tempo Real</h3>
+                    <p class="chunks" id="chunks">
+                      <span data-i18n="file.c1">Bom dia, pessoal. Antes de tudo, obrigado por entrarem mais cedo hoje.</span>
+                      <span data-i18n="file.c2">A primeira pauta é o lançamento: o build de teste saiu ontem à noite e não tivemos nenhum relato grave até agora.</span>
+                      <span data-i18n="file.c3">O suporte recebeu três dúvidas sobre permissões de microfone, e já estamos ajustando o texto da tela de boas-vindas.</span>
+                      <span data-i18n="file.c4">Na parte de conteúdo, a revisão das legendas do vídeo fica com a Júlia até quarta.</span>
+                      <span data-i18n="file.c5">Sobre orçamento, a proposta é manter o mesmo valor do trimestre passado e rever em fevereiro.</span>
+                      <span data-i18n="file.c6">Alguém tem alguma objeção? Se não, seguimos assim e registramos a decisão na ata.</span>
+                      <span data-i18n="file.c7">Último ponto: a pesquisa com clientes começa na segunda, com oito entrevistas marcadas.</span>
+                      <span data-i18n="file.c8">É isso por hoje. Obrigado a todos e boa semana.</span>
+                    </p>
+                  </div>
+                </div>
+                <div class="panel-note">
+                  <p data-i18n="file.note">Arraste arquivos <code>.wav</code>, <code>.m4a</code>, <code>.mp3</code>, <code>.flac</code>, <code>.aiff</code>, <code>.mp4</code> ou <code>.mov</code>. Gravações acima de 30 s são divididas nas pausas, e o texto chega bloco a bloco, com progresso, velocidade, previsão de término e cancelamento.</p>
+                </div>
+              </div>
+
+              <!-- Word-synced reader -->
+              <div class="panel" role="tabpanel" id="panel-reader" aria-labelledby="tab-reader" tabindex="0">
+                <div class="stage stage-reader">
+                  <div class="reader-head">
+                    <div class="file-chip">
+                      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 1.5h5l3 3v10H4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.5 11V7.2l3.2-.7v3.8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+                      <span data-i18n="reader.name">pauta-produto.m4a</span>
+                    </div>
+                    <div class="mode-switch" role="group" aria-label="Modo de leitura" data-i18n-attr="aria-label:reader.modeLabel">
+                      <button type="button" data-mode="segments" aria-pressed="true" data-i18n="reader.modeSegments">Segmentos</button>
+                      <button type="button" data-mode="text" aria-pressed="false" data-i18n="reader.modeText">Texto</button>
+                      <button type="button" data-mode="words" aria-pressed="false" data-i18n="reader.modeWords">Palavras</button>
+                    </div>
+                  </div>
+                  <div class="player">
+                    <button type="button" class="play-btn" id="play-btn" aria-label="Reproduzir" data-i18n-attr="aria-label:reader.play">
+                      <svg class="i-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z" fill="currentColor"/></svg>
+                      <svg class="i-pause" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" fill="currentColor"/></svg>
+                    </button>
+                    <span class="time num" id="time-now">00:00</span>
+                    <input class="scrubber" id="scrubber" type="range" min="0" max="480" step="1" value="0" aria-label="Posição da reprodução" data-i18n-attr="aria-label:reader.scrub">
+                    <span class="time num">00:48</span>
+                  </div>
+                  <ol class="segments" id="segments" data-mode="segments">
+                    <li class="segment" data-start="0"><button type="button" class="seg-time num">[00:00]</button><span class="seg-text" data-i18n="reader.s1">Bom dia. Vamos começar pela revisão da semana.</span></li>
+                    <li class="segment" data-start="6"><button type="button" class="seg-time num">[00:06]</button><span class="seg-text" data-i18n="reader.s2">O protótipo novo ficou pronto na sexta e já está com o time de design.</span></li>
+                    <li class="segment" data-start="13"><button type="button" class="seg-time num">[00:13]</button><span class="seg-text" data-i18n="reader.s3">Ainda falta ajustar o contraste no modo escuro antes do teste com usuários.</span></li>
+                    <li class="segment" data-start="21"><button type="button" class="seg-time num">[00:21]</button><span class="seg-text" data-i18n="reader.s4">Quem puder, deixa os comentários no documento até quarta-feira.</span></li>
+                    <li class="segment" data-start="28"><button type="button" class="seg-time num">[00:28]</button><span class="seg-text" data-i18n="reader.s5">Na quinta a gente decide o que entra na próxima versão.</span></li>
+                    <li class="segment" data-start="35"><button type="button" class="seg-time num">[00:35]</button><span class="seg-text" data-i18n="reader.s6">Alguma pergunta antes de passarmos para os números do mês?</span></li>
+                    <li class="segment" data-start="42"><button type="button" class="seg-time num">[00:42]</button><span class="seg-text" data-i18n="reader.s7">Então seguimos. Obrigado, pessoal.</span></li>
+                  </ol>
+                  <div class="export-row">
+                    <span class="muted" data-i18n="reader.export">Exportar</span>
+                    <span class="chip">.txt</span><span class="chip">.srt</span><span class="chip">.vtt</span><span class="chip">.json</span>
+                  </div>
+                </div>
+                <div class="panel-note">
+                  <p data-i18n="reader.note">Cada trecho tem seu horário. Clique em um segmento para ir até ele, acompanhe palavra por palavra com timestamps de 10 ms e exporte em <code>.txt</code>, <code>.srt</code>, <code>.vtt</code> ou <code>.json</code>.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <figcaption data-i18n="demo.caption">Demonstração interativa da interface. Os números do painel de arquivos são simulados.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="architecture" id="architecture" aria-labelledby="arch-title">
+      <div class="container">
+        <h2 id="arch-title" class="section-title reveal" data-i18n="arch.title">Rápido, verificado e privado por padrão.</h2>
+
+        <div class="pillars">
+          <article class="pillar reveal">
+            <div class="pillar-metric">
+              <p class="metric num" data-i18n="arch.p1Metric">23,47 ms</p>
+              <p class="metric-label" data-i18n="arch.p1Label">de ponta a ponta em pt-BR, 218,8× o tempo real</p>
+            </div>
+            <div class="pillar-body">
+              <h3 data-i18n="arch.p1Title">Inferência Metal no próprio processo</h3>
+              <p data-i18n="arch.p1Text">O <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> é vinculado direto ao app e isolado em <code>actor CohereMetalActor</code>. Os 871 MB de pesos ficam mapeados em memória uma única vez, e o <code>keepWarm()</code> só mantém a GPU aquecida enquanto você grava.</p>
+              <p class="detail" data-i18n="arch.p1Detail">Benchmark de build Release. Decodificador INT4 por padrão, com troca em um clique para INT8 ou para o Neural Engine (ANE).</p>
+            </div>
+          </article>
+
+          <article class="pillar reveal">
+            <div class="pillar-metric">
+              <div class="metric-pair">
+                <p><span class="metric num" data-i18n="arch.p2MetricA">1.029</span><span class="metric-label" data-i18n="arch.p2LabelA">estados do ciclo de ditado</span></p>
+                <p><span class="metric num" data-i18n="arch.p2MetricB">4.718</span><span class="metric-label" data-i18n="arch.p2LabelB">estados do push-to-talk</span></p>
+              </div>
+            </div>
+            <div class="pillar-body">
+              <h3 data-i18n="arch.p2Title">Máquinas de estado verificadas formalmente</h3>
+              <p data-i18n="arch.p2Text">O ciclo de ditado e o push-to-talk são especificações TLA+ em <code>Specs/</code>, checadas com o <code>everystate</code>. O <code>everystate conform</code> compara rastros reais das máquinas em Swift com o modelo, dentro do <code>swift test</code>. A checagem já encontrou e eliminou uma condição de corrida entre <code>RequestEngineReload</code> e <code>StartRecording</code>.</p>
+              <p class="detail" data-i18n="arch.p2Detail">Swift 6.4 com concorrência estrita e zero <code>@unchecked Sendable</code> em <code>Sources/</code>.</p>
+            </div>
+          </article>
+
+          <article class="pillar reveal">
+            <div class="pillar-metric">
+              <p class="metric num">0o600</p>
+              <p class="metric-label" data-i18n="arch.p3Label">permissão dos arquivos do histórico</p>
+            </div>
+            <div class="pillar-body">
+              <h3 data-i18n="arch.p3Title">Privacidade e segurança</h3>
+              <p data-i18n="arch.p3Text">O reconhecimento de voz é 100% offline. O histórico fica em um <code>actor</code>, com pastas <code>0o700</code>, arquivos <code>0o600</code> (incluindo <code>words/</code> e <code>clips/</code>) e rejeição de symlinks. A colagem detecta <code>IsSecureEventInputEnabled()</code> e só restaura sua área de transferência se ela não tiver mudado. Arquivos de mídia abrem com <code>AVAssetReferenceRestrictions.forbidAll</code> e limites de tamanho e duração.</p>
+              <p class="detail" data-i18n="arch.p3Detail">O polimento com Apple Intelligence é opcional, roda no dispositivo e isola o texto em tags <code>&lt;transcript&gt;</code>.</p>
+            </div>
+          </article>
+
+          <article class="pillar reveal">
+            <div class="pillar-metric">
+              <p class="metric num" data-i18n="arch.p4Metric">−90,3%</p>
+              <p class="metric-label" data-i18n="arch.p4Label">no tamanho dos clipes, comparado a WAV 16-bit</p>
+            </div>
+            <div class="pillar-body">
+              <h3 data-i18n="arch.p4Title">Cuidado com áudio e bateria</h3>
+              <p data-i18n="arch.p4Text">O <code>AVAudioEngine</code> só abre durante a gravação ou o teste de microfone, e o microfone fica fixado pelo UID do CoreAudio, o que mantém os AirPods em A2DP estéreo de alta qualidade. Os clipes são salvos em <code>.m4a</code> AAC de 32 kbps, fora do caminho crítico da colagem.</p>
+              <p class="detail" data-i18n="arch.p4Detail">Medição de nível com <code>Accelerate</code> (vDSP). Nenhuma GPU aquecida em repouso.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="triggers" id="triggers" aria-labelledby="triggers-title">
+      <div class="container">
+        <h2 id="triggers-title" class="section-title reveal" data-i18n="trig.title">Dite de onde estiver.</h2>
+        <div class="table-wrap reveal">
+          <table class="trigger-table">
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="trig.colTrigger">Gatilho</th>
+                <th scope="col" data-i18n="trig.colAction">Ação</th>
+                <th scope="col" data-i18n="trig.colPerm">Permissão</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row" data-i18n="trig.r1">Segurar <kbd>Right ⌥</kbd></th>
+                <td data-i18n="trig.r1Action">Push-to-talk. Cancela sozinho se você combinar com outra tecla.</td>
+                <td data-i18n="trig.permAx">Acessibilidade</td>
+              </tr>
+              <tr>
+                <th scope="row" data-i18n="trig.r2">Toque duplo no <kbd>Right ⌥</kbd></th>
+                <td data-i18n="trig.r2Action">Modo mãos livres. Toque de novo para parar.</td>
+                <td data-i18n="trig.permAx">Acessibilidade</td>
+              </tr>
+              <tr>
+                <th scope="row"><kbd>⌥ Space</kbd></th>
+                <td data-i18n="trig.r3Action">Liga e desliga o ditado com um atalho global Carbon.</td>
+                <td data-i18n="trig.permNone">Nenhuma</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>sussurro://toggle</code> <code>start</code> <code>stop</code> <code>cancel</code></th>
+                <td data-i18n="trig.r4Action">Automação por URL, por exemplo <code>open -g sussurro://toggle</code>.</td>
+                <td data-i18n="trig.permNone">Nenhuma</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>sussurro://history</code> <code>settings</code></th>
+                <td data-i18n="trig.r5Action">Abre direto as janelas do Sussurro.</td>
+                <td data-i18n="trig.permNone">Nenhuma</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>sussurro://paste-last</code></th>
+                <td data-i18n="trig.r6Action">Cola de novo a última transcrição. Desativado por padrão nos Ajustes.</td>
+                <td data-i18n="trig.permOptIn">Opt-in + Acessibilidade</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="table-note reveal" data-i18n="trig.note">O <kbd>Right ⌥</kbd> é o padrão; também dá para usar Fn/Globe, <kbd>Right ⌘</kbd> ou <kbd>Right ⌃</kbd>. No app Atalhos, o Sussurro oferece as App Intents <code>Toggle Dictation</code>, <code>Paste Last Transcript</code> e <code>Transcribe Audio File</code>.</p>
+      </div>
+    </section>
+
+    <section class="install" id="install" aria-labelledby="install-title">
+      <div class="container install-grid">
+        <div class="install-intro reveal">
+          <h2 id="install-title" class="section-title" data-i18n="inst.title">Compile e instale.</h2>
+          <p class="lead-small" data-i18n="inst.lead">O Sussurro é distribuído como código-fonte. Um único script compila, assina e instala o app em <code>/Applications</code>.</p>
+          <dl class="reqs">
+            <div><dt data-i18n="inst.reqSystem">Sistema</dt><dd data-i18n="inst.reqSystemVal">macOS 26 ou mais recente, Apple Silicon</dd></div>
+            <div><dt data-i18n="inst.reqTools">Ferramentas</dt><dd data-i18n="inst.reqToolsVal">Xcode 26/27 ou mais recente</dd></div>
+            <div><dt data-i18n="inst.reqModel">Modelo</dt><dd data-i18n="inst.reqModelVal">Exportação única com Python: baixa cerca de 0,9 GB do Hugging Face e grava 871 MB em <code>~/.cache/cohere-metal/nano</code></dd></div>
+            <div><dt data-i18n="inst.reqLicense">Licença</dt><dd data-i18n="inst.reqLicenseVal">MIT. Pesos do modelo sob Apache 2.0, da Cohere Labs.</dd></div>
+          </dl>
+        </div>
+
+        <ol class="steps">
+          <li class="step reveal">
+            <h3 data-i18n="inst.s1Title">Clone os dois repositórios lado a lado</h3>
+            <p data-i18n="inst.s1Text">O Sussurro usa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> como pasta irmã, fixado no commit <code>ead347d</code>.</p>
+            <div class="code-block">
+              <pre id="cmd-clone"><code>git clone https://github.com/BradleyFarquharson/cohere-metal.git
+git -C cohere-metal checkout ead347dba237d2b63b3f515e109785ab054b5522
+git clone https://github.com/mneves75/sussurro.git</code></pre>
+              <button type="button" class="copy-btn" data-copy="cmd-clone" hidden>Copiar</button>
+            </div>
+          </li>
+          <li class="step reveal">
+            <h3 data-i18n="inst.s2Title">Exporte o modelo uma vez</h3>
+            <p data-i18n="inst.s2Text">O Python só é usado aqui. Em tempo de execução, o app não depende dele.</p>
+            <div class="code-block">
+              <pre id="cmd-export"><code>cd cohere-metal
+python3 -m venv .venv &amp;&amp; .venv/bin/pip install -r tools/requirements.txt
+.venv/bin/python tools/export.py</code></pre>
+              <button type="button" class="copy-btn" data-copy="cmd-export" hidden>Copiar</button>
+            </div>
+          </li>
+          <li class="step reveal">
+            <h3 data-i18n="inst.s3Title">Compile, assine e instale</h3>
+            <p data-i18n="inst.s3Text">Builds Release são assinados com Developer ID e Hardened Runtime. Antes, defina <code>APP_IDENTITY</code> em <code>version.env</code> com a sua identidade de assinatura. Para rodar os testes, use <code>swift test</code>.</p>
+            <div class="code-block">
+              <pre id="cmd-build"><code>cd ../sussurro
+INSTALL_APPS=1 ./Scripts/package_app.sh release</code></pre>
+              <button type="button" class="copy-btn" data-copy="cmd-build" hidden>Copiar</button>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p class="footer-brand"><img src="./assets/icon.png" alt="" width="20" height="20"> <span data-i18n="footer.license">Sussurro · Licença MIT</span></p>
+      <ul class="footer-links">
+        <li><a href="https://github.com/mneves75/sussurro" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+        <li><a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer" data-i18n="footer.cohereMetal">Motor Metal: BradleyFarquharson/cohere-metal</a></li>
+        <li><a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano" target="_blank" rel="noopener noreferrer" data-i18n="footer.cohereModel">Modelo: Cohere Transcribe 2.0 Nano</a></li>
+      </ul>
+    </div>
+  </footer>
+
+  <p class="sr-only" id="live-region" aria-live="polite"></p>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# Sussurro — Agent Guidelines
+
+## Architecture & Boundaries
+- **Package layout:** Swift 6.4 / SwiftPM (`swift-tools-version: 6.2`, `macOS("26.0")` minimum) linking local `../cohere-metal` (`CohereMetal`).
+- **`SussurroCore`:** Pure headless Swift library (`Models`, `Engine` incl. `AudioChunker`, `Audio`, `Pipeline`, `Injection`, `Storage` incl. `words/` sidecars, `Hotkeys`). Keep UI imports (`SwiftUI`) out of `SussurroCore`.
+- **`SussurroApp`:** Thin macOS 26/27 Liquid Glass UI (`MenuBarExtra`, non-activating `NSPanel` HUD, **Live Studio**, History window with virtualized segment/word playback, Settings, `AppIntents`).
+
+## Hard Invariants
+1. **Strict Concurrency:** Never add `@unchecked Sendable` anywhere in `Sources/` (use `Synchronization.Mutex`, Swift 6.4 `isolated deinit`, or actors); isolate `CohereMetal.Engine` exclusively inside `actor CohereMetalActor` and serialize local history I/O inside `actor HistoryStore`. Offload file decode/encode with `@concurrent`.
+2. **Formal Lifecycle State Machines:** Keep `Specs/DictationLifecycle.tla` and `Specs/PTTStateMachine.tla` aligned with `DictationLifecycleMachine` and `PTTStateMachine`; verify with `everystate` and `everystate conform` on any lifecycle change.
+3. **Liquid Glass HIG (macOS 26/27):**
+   - Apply `.glassEffect()` / `GlassEffectContainer` ONLY to floating HUD capsules and control/toolbar chrome — never on `ScrollView` content or `List` rows, and never nest `.buttonStyle(.glass)` inside `.glassEffect()`.
+   - Never wrap SwiftUI `.glassEffect()` inside AppKit `NSGlassEffectView`.
+   - Always honor `accessibilityReduceTransparency` and `accessibilityReduceMotion`.
+4. **SwiftUI 27 `@State` macro:** Never provide an inline initial value on `@State` and reassign it inside `init()`.
+5. **Audio / AirPods safety:** Open `AVAudioEngine` strictly on demand during active recording/mic test; never leave an input session open while idle.
+6. **Zero-Vanishing-Text:** `await historyStore.saveEntries(...)` BEFORE calling `TextInjector.inject(...)`; audio clips write asynchronously as `.m4a` (32 kbps AAC) off the paste critical path.
+7. **Signing & Bundling:** Always build/install via `./Scripts/package_app.sh release` so `cohere-metal_CohereMetal.bundle` is copied to `Contents/Resources/` and signed with Developer ID + Hardened Runtime (`com.apple.security.device.audio-input`).
+
+## Verification Gates
+- Run `swift test` after code changes (`Tests/SussurroCoreTests/` covers complexity > 5, regexes, security boundaries, TLA+ trace conformance, randomized state-machine properties, and real `pt-BR` / `zh` / `ja` `CohereMetal` inference).
+- Model-check `Specs/*.tla` via `everystate -workers auto Specs/DictationLifecycle.tla` and `Specs/PTTStateMachine.tla`.
+- Verify packaged app signature: `codesign --verify --deep --strict --verbose=2 /Applications/Sussurro.app`.

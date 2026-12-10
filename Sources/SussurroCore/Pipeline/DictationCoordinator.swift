@@ -1,0 +1,969 @@
+import AppKit
+import AVFoundation
+import Foundation
+import Observation
+
+public enum DictationPhase: Equatable, Sendable {
+    case idle
+    case loadingModel
+    case recording(handsFree: Bool, startedAt: Date, livePreview: String?)
+    case transcribing(TranscriptionProgress)
+    case polishing
+    case result(HistoryEntry, PasteOutcome)
+    case error(String)
+
+    public var isHUDVisible: Bool {
+        if case .idle = self { return false }
+        return true
+    }
+
+    public var isRecording: Bool {
+        if case .recording = self { return true }
+        return false
+    }
+
+    public var isBusy: Bool {
+        switch self {
+        case .loadingModel, .recording, .transcribing, .polishing: true
+        case .idle, .result, .error: false
+        }
+    }
+
+    public var activeProgress: TranscriptionProgress? {
+        if case let .transcribing(progress) = self { return progress }
+        return nil
+    }
+}
+
+public enum AppNavigationRoute: Equatable, Sendable {
+    case history
+    case settings
+}
+
+@MainActor
+@Observable
+public final class DictationCoordinator {
+    public var phase: DictationPhase = .idle
+    public var audioLevels: [Float] = Array(repeating: 0.05, count: 12)
+    public var engineStatus: EngineStatus = .unloaded
+    public var modelFolderStatus: ModelFolderStatus
+    public var foundationModelsAvailability: FoundationModelsAvailability
+    public var inputDevices: [AudioInputDevice] = []
+    public var history: [HistoryEntry] = []
+    public var totalClipsBytes: Int64 = 0
+    public var settings: AppSettings {
+        didSet {
+            handleSettingsChanged(from: oldValue, to: settings)
+            scheduleSettingsSave()
+        }
+    }
+
+    public var micAuthorized: Bool = false
+    public var accessibilityTrusted: Bool = false
+    public var pttMonitorActive: Bool = false
+    public var carbonHotKeyActive: Bool = false
+    public var isTestingMic: Bool = false
+    public var selectedHistoryID: UUID?
+    public var showingLiveStudio: Bool = true
+    public var lastClipCommittedEntryID: UUID?
+
+    public var onRequestOpenRoute: ((AppNavigationRoute) -> Void)?
+
+    private let engine: any TranscriptionEngine
+    private let captureEngine: AudioCaptureEngine
+    private let historyStore: HistoryStore
+    private let hotKeyManager = CarbonHotKeyManager()
+    private let pttMonitor = ModifierPTTMonitor()
+
+    private var lifecycle = DictationLifecycleMachine()
+    private var keepWarmTask: Task<Void, Never>?
+    private var livePreviewTask: Task<Void, Never>?
+    private var activeTranscriptionTask: Task<Void, Never>?
+    private var hudDismissTask: Task<Void, Never>?
+    private var idleUnloadTask: Task<Void, Never>?
+    private var reloadTask: Task<Void, Never>?
+    private var settingsSaveTask: Task<Void, Never>?
+    private var historyLoadTask: Task<Void, Never>?
+    private var recordingTargetPID: pid_t?
+    private var isDirectTranscribing = false
+    private var cachedCues: [String: NSSound] = [:]
+    private var lastURLCommandTime: ContinuousClock.Instant?
+    private var hasBootstrapped = false
+
+    public init(
+        engine: (any TranscriptionEngine)? = nil,
+        captureEngine: AudioCaptureEngine = AudioCaptureEngine(),
+        historyStore: HistoryStore = HistoryStore(),
+        settings: AppSettings = AppSettings.load()
+    ) {
+        self.engine = engine ?? CohereMetalActor()
+        self.captureEngine = captureEngine
+        self.historyStore = historyStore
+        self.settings = settings
+        self.modelFolderStatus = CohereMetalActor.inspectModelFolder()
+        self.foundationModelsAvailability = FoundationModelsPolisher.availability()
+    }
+
+    public func bootstrap() {
+        guard !hasBootstrapped else { return }
+        hasBootstrapped = true
+
+        refreshDevices()
+        refreshPermissions()
+        configureTriggers()
+
+        historyLoadTask = Task { [weak self] in
+            guard let self else { return }
+            let loaded = await self.historyStore.loadEntries()
+            let bytes = await self.historyStore.totalClipsBytes()
+            if self.history.isEmpty {
+                self.history = loaded
+            } else {
+                let existingIDs = Set(self.history.map(\.id))
+                let merged = self.history + loaded.filter { !existingIDs.contains($0.id) }
+                self.history = Array(merged.prefix(self.settings.maxHistoryEntries))
+            }
+            self.totalClipsBytes = bytes
+            if self.selectedHistoryID == nil {
+                self.selectedHistoryID = self.history.first?.id
+            }
+        }
+
+        Task { [weak self] in
+            await self?.warmUpEngine()
+        }
+    }
+
+    public func warmUpEngine() async {
+        modelFolderStatus = CohereMetalActor.inspectModelFolder()
+        guard modelFolderStatus.hasRequiredWeights else {
+            engineStatus = .missingModel(path: modelFolderStatus.folderURL.path)
+            return
+        }
+        engineStatus = .loading
+        do {
+            try await engine.warmUp(quantization: settings.quantization, encoder: settings.encoderPreference)
+            engineStatus = await engine.status()
+            _ = lifecycle.send(.completeEngineReload)
+        } catch {
+            engineStatus = await engine.status()
+        }
+    }
+
+    public func reloadEngine() {
+        let effects = lifecycle.send(.requestEngineReload)
+        guard effects.contains(.reloadEngine) else { return }
+        performEngineReload()
+    }
+
+    public func refreshDevices() {
+        inputDevices = AudioDeviceManager.listInputDevices()
+    }
+
+    public func refreshPermissions() {
+        micAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        accessibilityTrusted = TextInjector.isAccessibilityTrusted()
+        foundationModelsAvailability = FoundationModelsPolisher.availability()
+        configureTriggers()
+    }
+
+    public func requestMicrophoneAccess() async -> Bool {
+        let granted = await AVCaptureDevice.requestAccess(for: .audio)
+        micAuthorized = granted
+        return granted
+    }
+
+    public func requestAccessibilityAccess() {
+        TextInjector.requestAccessibilityPrompt()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.refreshPermissions()
+        }
+    }
+
+    public func configureTriggers() {
+        if settings.carbonHotKeyEnabled {
+            carbonHotKeyActive = hotKeyManager.register(keyCode: settings.carbonKeyCode, modifiers: settings.carbonModifiers) { [weak self] in
+                self?.toggleRecording()
+            }
+        } else {
+            hotKeyManager.unregister()
+            carbonHotKeyActive = false
+        }
+
+        pttMonitor.configure(
+            key: settings.modifierPTTKey,
+            doubleTapHandsFree: settings.doubleTapHandsFree
+        ) { [weak self] action in
+            self?.handlePTTAction(action)
+        }
+        pttMonitorActive = pttMonitor.isActive
+    }
+
+    public func toggleRecording() {
+        if phase.isRecording {
+            stopRecording()
+        } else {
+            startRecording(handsFree: true)
+        }
+    }
+
+    public func startRecording(handsFree: Bool) {
+        if isTestingMic {
+            stopMicTest()
+        }
+        guard !phase.isBusy, !lifecycle.state.phase.isBusy else { return }
+        hudDismissTask?.cancel()
+        idleUnloadTask?.cancel()
+
+        let auth = AVCaptureDevice.authorizationStatus(for: .audio)
+        if auth == .notDetermined {
+            Task { [weak self] in
+                guard let self else { return }
+                let granted = await self.requestMicrophoneAccess()
+                if granted {
+                    self.startRecording(handsFree: handsFree)
+                } else {
+                    self.showTransientError("Microphone permission is required.")
+                }
+            }
+            return
+        }
+        guard auth == .authorized else {
+            showTransientError("Enable Microphone access for Sussurro in System Settings.")
+            return
+        }
+
+        let effects = lifecycle.send(.startRecording)
+        guard effects.contains(.startCapture) else { return }
+        if effects.contains(.cancelReloadTask) {
+            reloadTask?.cancel()
+            reloadTask = nil
+        }
+
+        do {
+            try captureEngine.start(pinnedDeviceUID: settings.pinnedInputDeviceUID) { [weak self] levels in
+                Task { @MainActor [weak self] in
+                    self?.audioLevels = levels
+                }
+            }
+            playCue(named: "Tink")
+            recordingTargetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            phase = .recording(handsFree: handsFree, startedAt: Date(), livePreview: nil)
+            startKeepWarmLoop()
+            if settings.livePreviewEnabled {
+                startLivePreviewLoop(handsFree: handsFree)
+            }
+        } catch {
+            _ = lifecycle.send(.cancelRecording)
+            showTransientError(error.localizedDescription)
+        }
+    }
+
+    public func stopRecording() {
+        guard case .recording = phase else { return }
+        stopRecordingLoops()
+        let captured = captureEngine.stop()
+        let targetPID = recordingTargetPID
+        recordingTargetPID = nil
+        audioLevels = Array(repeating: 0.05, count: 12)
+        playCue(named: "Pop")
+        pttMonitor.resetState()
+
+        guard captured.durationSeconds >= 0.25, captured.peakLevel >= 0.0025 else {
+            let effects = lifecycle.send(.stopRecordingSilent)
+            phase = .idle
+            applyPostIdleEffects(effects)
+            return
+        }
+
+        let effects = lifecycle.send(.stopRecordingSpeech)
+        guard effects.contains(.runTranscription(generation: lifecycle.state.generation)) else { return }
+        let gen = lifecycle.state.generation
+        let initialProgress = TranscriptionProgress(
+            sourceName: "Microphone",
+            stage: .transcribing,
+            startedAt: Date(),
+            completedChunks: 0,
+            totalChunks: 1,
+            processedAudioSeconds: 0,
+            totalAudioSeconds: captured.durationSeconds,
+            decodeFraction: 1.0
+        )
+        phase = .transcribing(initialProgress)
+
+        activeTranscriptionTask?.cancel()
+        activeTranscriptionTask = Task { [weak self] in
+            await self?.finalizeTranscription(
+                samples: captured.samples,
+                sourceName: "Microphone",
+                sourceFileURL: nil,
+                shouldPaste: true,
+                targetAppPID: targetPID,
+                saveAudioSamples: self?.settings.saveAudioInHistory == true ? captured.samples : nil,
+                generation: gen
+            )
+        }
+    }
+
+    public func cancelTranscription() {
+        switch phase {
+        case .transcribing, .polishing:
+            break
+        default:
+            return
+        }
+        activeTranscriptionTask?.cancel()
+        activeTranscriptionTask = nil
+        let effects = lifecycle.send(.cancelTranscription)
+        phase = .idle
+        applyPostIdleEffects(effects)
+    }
+
+    public func showLiveStudio() {
+        showingLiveStudio = true
+        onRequestOpenRoute?(.history)
+    }
+
+    public func loadWords(for entry: HistoryEntry) async -> [TimedWord] {
+        if !entry.words.isEmpty {
+            return entry.words
+        }
+        return await historyStore.loadWords(for: entry.id)
+    }
+
+    public func cancelRecording() {
+        guard phase.isRecording else { return }
+        stopRecordingLoops()
+        captureEngine.cancel()
+        recordingTargetPID = nil
+        audioLevels = Array(repeating: 0.05, count: 12)
+        pttMonitor.resetState()
+        let effects = lifecycle.send(.cancelRecording)
+        phase = .idle
+        applyPostIdleEffects(effects)
+    }
+
+    public func startMicTest() {
+        guard !phase.isBusy, !isTestingMic else { return }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        let effects = lifecycle.send(.startMicTest)
+        guard effects.contains(.startCapture) else { return }
+        do {
+            try captureEngine.start(pinnedDeviceUID: settings.pinnedInputDeviceUID) { [weak self] levels in
+                Task { @MainActor [weak self] in
+                    self?.audioLevels = levels
+                }
+            }
+            isTestingMic = true
+        } catch {
+            _ = lifecycle.send(.stopMicTest)
+            isTestingMic = false
+        }
+    }
+
+    public func stopMicTest() {
+        guard isTestingMic else { return }
+        _ = lifecycle.send(.stopMicTest)
+        captureEngine.cancel()
+        audioLevels = Array(repeating: 0.05, count: 12)
+        isTestingMic = false
+    }
+
+    public func pasteLast() {
+        guard !phase.isBusy else { return }
+        if history.isEmpty, let historyLoadTask {
+            Task { [weak self] in
+                await historyLoadTask.value
+                self?.pasteLastLoaded()
+            }
+            return
+        }
+        pasteLastLoaded()
+    }
+
+    public func pasteLastAsync() async -> String {
+        if let historyLoadTask {
+            await historyLoadTask.value
+        } else if history.isEmpty {
+            let loaded = await historyStore.loadEntries()
+            history = loaded
+            totalClipsBytes = await historyStore.totalClipsBytes()
+            if selectedHistoryID == nil { selectedHistoryID = loaded.first?.id }
+        }
+        pasteLastLoaded()
+        return history.first?.finalText ?? ""
+    }
+
+    private func pasteLastLoaded() {
+        guard !phase.isBusy else { return }
+        guard let latest = history.first else {
+            showTransientError("No transcripts in history yet.")
+            return
+        }
+        let outcome = TextInjector.inject(
+            latest.finalText,
+            autoPaste: settings.autoPasteEnabled,
+            restoreDelayMs: settings.restoreClipboardDelayMs
+        )
+        phase = .result(latest, outcome)
+        scheduleHUDDismiss(after: .seconds(1.8))
+    }
+
+    public func pasteEntry(_ entry: HistoryEntry) {
+        guard !phase.isBusy else { return }
+        let outcome = TextInjector.inject(
+            entry.finalText,
+            autoPaste: true,
+            restoreDelayMs: settings.restoreClipboardDelayMs
+        )
+        phase = .result(entry, outcome)
+        scheduleHUDDismiss(after: .seconds(1.8))
+    }
+
+    public func copyEntry(_ entry: HistoryEntry) {
+        ClipboardManager.writeText(entry.finalText, transient: false)
+    }
+
+    public func transcribeFile(url: URL) {
+        if isTestingMic { stopMicTest() }
+        let effects = lifecycle.send(.startFileTranscribe)
+        guard effects.contains(.runTranscription(generation: lifecycle.state.generation)) else { return }
+        if effects.contains(.cancelReloadTask) {
+            reloadTask?.cancel()
+            reloadTask = nil
+        }
+
+        hudDismissTask?.cancel()
+        idleUnloadTask?.cancel()
+        let gen = lifecycle.state.generation
+        let sourceName = url.lastPathComponent
+        let startedAt = Date()
+        showingLiveStudio = true
+        phase = .transcribing(TranscriptionProgress(
+            sourceName: sourceName,
+            stage: .decoding,
+            startedAt: startedAt,
+            decodeFraction: 0.02
+        ))
+        onRequestOpenRoute?(.history)
+
+        activeTranscriptionTask?.cancel()
+        activeTranscriptionTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url) { [weak self] fraction in
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              gen == self.lifecycle.state.generation,
+                              case .transcribing = self.phase else { return }
+                        self.phase = .transcribing(TranscriptionProgress(
+                            sourceName: sourceName,
+                            stage: .decoding,
+                            startedAt: startedAt,
+                            decodeFraction: fraction
+                        ))
+                    }
+                }
+                try Task.checkCancellation()
+                await self.finalizeTranscription(
+                    samples: samples,
+                    sourceName: sourceName,
+                    sourceFileURL: url,
+                    shouldPaste: false,
+                    targetAppPID: nil,
+                    saveAudioSamples: self.settings.saveAudioInHistory ? samples : nil,
+                    generation: gen
+                )
+                if gen == self.lifecycle.state.generation {
+                    self.onRequestOpenRoute?(.history)
+                }
+            } catch is CancellationError {
+                guard gen == self.lifecycle.state.generation else { return }
+                let cancelEffects = self.lifecycle.send(.cancelTranscription)
+                self.phase = .idle
+                self.applyPostIdleEffects(cancelEffects)
+            } catch {
+                guard gen == self.lifecycle.state.generation else { return }
+                let errEffects = self.lifecycle.send(.finishTranscribeError(generation: gen))
+                self.showTransientError(error.localizedDescription)
+                self.applyPostIdleEffects(errEffects)
+            }
+        }
+    }
+
+    public func transcribeFileDirect(url: URL, language: SupportedLanguage) async throws -> String {
+        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDirectTranscribing else {
+            throw AudioCaptureError.alreadyRecording
+        }
+        isDirectTranscribing = true
+        defer { isDirectTranscribing = false }
+        let result = try await engine.transcribeFile(
+            url: url,
+            language: language,
+            mode: settings.transcriptMode,
+            timestamps: false,
+            quantization: settings.quantization,
+            encoder: settings.encoderPreference
+        )
+        engineStatus = await engine.status()
+        return ReplacementDictionary.apply(result.text, rules: settings.replacementRules)
+    }
+
+    public func clipURL(for entry: HistoryEntry) async -> URL? {
+        await historyStore.clipURL(for: entry.audioFileName)
+    }
+
+    public func deleteHistoryEntry(_ id: UUID) {
+        guard let idx = history.firstIndex(where: { $0.id == id }) else { return }
+        let removed = history.remove(at: idx)
+        let snapshot = history
+        let maxEntries = settings.maxHistoryEntries
+        if selectedHistoryID == id {
+            selectedHistoryID = history.first?.id
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.historyStore.deleteEntryAndSave(removed, remaining: snapshot, maxEntries: maxEntries)
+                self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+            } catch {
+                self.history = await self.historyStore.loadEntries()
+                self.showTransientError("Failed to delete history entry: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    public func clearHistory() {
+        history.removeAll()
+        selectedHistoryID = nil
+        totalClipsBytes = 0
+        let maxEntries = settings.maxHistoryEntries
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.historyStore.clearAllAudio()
+                try await self.historyStore.saveEntries([], maxEntries: maxEntries)
+            } catch {
+                self.history = await self.historyStore.loadEntries()
+                self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+                self.showTransientError("Failed to clear history: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Validates and routes incoming `sussurro://` URLs as untrusted IPC input.
+    public func handleIncomingURL(_ url: URL) {
+        guard let command = SussurroURLParser.parse(url) else { return }
+
+        if command == .toggle || command == .start || command == .pasteLast {
+            let now = ContinuousClock.now
+            if let last = lastURLCommandTime, now - last < .milliseconds(150) {
+                return
+            }
+            lastURLCommandTime = now
+        }
+
+        switch command {
+        case .toggle:
+            guard settings.urlAutomationEnabled else { return }
+            toggleRecording()
+        case .start:
+            guard settings.urlAutomationEnabled else { return }
+            startRecording(handsFree: true)
+        case .stop:
+            guard settings.urlAutomationEnabled else { return }
+            stopRecording()
+        case .cancel:
+            guard settings.urlAutomationEnabled else { return }
+            cancelRecording()
+        case .pasteLast:
+            guard settings.urlAutomationEnabled, settings.allowURLPasteLast else { return }
+            pasteLast()
+        case .history:
+            onRequestOpenRoute?(.history)
+        case .settings:
+            onRequestOpenRoute?(.settings)
+        case .hudDemo:
+            let allowDemo: Bool = {
+                #if DEBUG
+                return true
+                #else
+                return ProcessInfo.processInfo.environment["SUSSURRO_ALLOW_HUD_DEMO"] == "1"
+                #endif
+            }()
+            guard allowDemo else { return }
+            showVisualDemoHUD()
+        }
+    }
+
+    public func showVisualDemoHUD() {
+        guard !phase.isBusy else { return }
+        hudDismissTask?.cancel()
+        audioLevels = [0.22, 0.48, 0.72, 0.90, 0.65, 0.84, 0.56, 0.78, 0.94, 0.61, 0.39, 0.25]
+        phase = .recording(
+            handsFree: true,
+            startedAt: Date().addingTimeInterval(-6.4),
+            livePreview: settings.livePreviewEnabled
+                ? "Testando o Sussurro em português do Brasil com Liquid Glass."
+                : nil
+        )
+    }
+
+    public func dismissHUD() {
+        hudDismissTask?.cancel()
+        if !phase.isRecording {
+            _ = lifecycle.send(.dismissHUD)
+            phase = .idle
+        }
+    }
+
+    public func flushPendingSettingsSave() {
+        settingsSaveTask?.cancel()
+        settingsSaveTask = nil
+        settings.save()
+    }
+
+    // MARK: - Private pipeline
+
+    private func handlePTTAction(_ action: PTTAction) {
+        switch action {
+        case .none:
+            break
+        case .startPTT:
+            startRecording(handsFree: false)
+        case .stopPTT, .stopHandsFree:
+            stopRecording()
+        case .cancelPTT:
+            cancelRecording()
+        case .startHandsFree:
+            startRecording(handsFree: true)
+        }
+    }
+
+    private func finalizeTranscription(
+        samples: [Float],
+        sourceName: String,
+        sourceFileURL: URL?,
+        shouldPaste: Bool,
+        targetAppPID: pid_t?,
+        saveAudioSamples: [Float]?,
+        generation: UInt64
+    ) async {
+        let language = settings.language
+        let mode = settings.transcriptMode
+        let quantization = settings.quantization
+        let encoder = settings.encoderPreference
+        let polishMode = settings.polishMode
+        let timestampsEnabled = settings.wordTimestampsEnabled
+        let rules = settings.replacementRules
+        let totalAudioSec = Double(samples.count) / 16_000.0
+
+        phase = .transcribing(TranscriptionProgress(
+            sourceName: sourceName,
+            stage: .transcribing,
+            startedAt: Date(),
+            completedChunks: 0,
+            totalChunks: max(1, Int((totalAudioSec / 30.0).rounded(.up))),
+            processedAudioSeconds: 0,
+            totalAudioSeconds: totalAudioSec,
+            decodeFraction: 1.0
+        ))
+        do {
+            let result = try await engine.transcribeStreaming(
+                samples: samples,
+                sourceName: sourceName,
+                language: language,
+                mode: mode,
+                timestamps: timestampsEnabled,
+                quantization: quantization,
+                encoder: encoder
+            ) { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          generation == self.lifecycle.state.generation,
+                          case .transcribing = self.phase else { return }
+                    self.phase = .transcribing(progress)
+                }
+            }
+            engineStatus = await engine.status()
+            try Task.checkCancellation()
+            guard generation == lifecycle.state.generation else { return }
+
+            let replaced = ReplacementDictionary.apply(result.text, rules: rules)
+            let finalText: String
+            let didPolish = polishMode != .off && FoundationModelsPolisher.availability().isAvailable
+            if didPolish {
+                _ = lifecycle.send(.finishTranscribeToPolish(generation: generation))
+                phase = .polishing
+                let polished = await FoundationModelsPolisher.polish(replaced, mode: polishMode, language: language)
+                try Task.checkCancellation()
+                guard generation == lifecycle.state.generation else { return }
+                finalText = ReplacementDictionary.apply(polished, rules: rules)
+            } else {
+                finalText = replaced
+            }
+
+            let entryID = UUID()
+            let canFastCopy = sourceFileURL.flatMap { Self.canFastImportAudio($0) } == true
+            let clipDest: (fileName: String, url: URL)?
+            if saveAudioSamples != nil && !(saveAudioSamples?.isEmpty ?? true) {
+                if canFastCopy, let ext = sourceFileURL?.pathExtension.lowercased(), !ext.isEmpty {
+                    clipDest = historyStore.newClipDestination(id: entryID, ext: ext)
+                } else {
+                    clipDest = historyStore.newClipDestination(id: entryID, ext: "m4a")
+                }
+            } else {
+                clipDest = nil
+            }
+
+            let entry = HistoryEntry(
+                id: entryID,
+                createdAt: Date(),
+                rawText: result.text,
+                finalText: finalText,
+                language: language,
+                mode: mode,
+                polishMode: polishMode,
+                quantization: quantization,
+                sourceName: sourceName,
+                audioFileName: clipDest?.fileName,
+                words: [],
+                wordCount: result.words.count,
+                timing: result.timing
+            )
+
+            // Persist-before-paste invariant: commit sidecar words & HistoryEntry BEFORE TextInjector.inject.
+            if !result.words.isEmpty {
+                try? await historyStore.saveWords(result.words, for: entryID)
+            }
+            history.insert(entry, at: 0)
+            if history.count > settings.maxHistoryEntries {
+                let overflow = history.dropFirst(settings.maxHistoryEntries)
+                for item in overflow {
+                    await historyStore.removeAudioIfPresent(for: item)
+                    await historyStore.removeWordsIfPresent(for: item.id)
+                }
+                history = Array(history.prefix(settings.maxHistoryEntries))
+            }
+            let snapshot = history
+            let maxEntries = settings.maxHistoryEntries
+            do {
+                try await historyStore.saveEntries(snapshot, maxEntries: maxEntries)
+            } catch {
+                // If history disk save fails, fall back to copying text and transition lifecycle cleanly out of busy state.
+                ClipboardManager.writeText(finalText, transient: false)
+                let errEffects = lifecycle.send(.finishTranscribeError(generation: generation))
+                showTransientError("Failed to save history (\(error.localizedDescription)); copied transcript to clipboard.")
+                applyPostIdleEffects(errEffects)
+                return
+            }
+
+            // Copy compatible source file directly (~2 ms) or encode compact M4A clip off the critical path.
+            if let saveAudioSamples, let clipDest {
+                let fileName = clipDest.fileName
+                let tempClipURL = historyStore.clipsDirectory.appendingPathComponent(".tmp-\(entryID.uuidString).m4a")
+                Task { [weak self] in
+                    guard let self else { return }
+                    if canFastCopy, let sourceFileURL,
+                       await self.historyStore.importExistingAudioClip(from: sourceFileURL, entryID: entryID) != nil {
+                        self.lastClipCommittedEntryID = entryID
+                        self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+                        return
+                    }
+                    do {
+                        try await AudioCaptureEngine.writeCompressedClipAsync(samples: saveAudioSamples, to: tempClipURL)
+                        if await self.historyStore.commitClip(from: tempClipURL, entryID: entryID, fileName: fileName) {
+                            self.lastClipCommittedEntryID = entryID
+                            self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+                        }
+                    } catch {
+                        try? FileManager.default.removeItem(at: tempClipURL)
+                    }
+                }
+            }
+
+            selectedHistoryID = entry.id
+            showingLiveStudio = false
+
+            let outcome: PasteOutcome = shouldPaste
+                ? TextInjector.inject(
+                    finalText,
+                    autoPaste: settings.autoPasteEnabled,
+                    restoreDelayMs: settings.restoreClipboardDelayMs,
+                    expectedAppPID: targetAppPID
+                )
+                : .copiedOnly
+
+            guard generation == lifecycle.state.generation else { return }
+            let finishEvent: DictationLifecycleMachine.Event = didPolish
+                ? .finishPolish(generation: generation)
+                : .finishTranscribeDirect(generation: generation)
+            let effects = lifecycle.send(finishEvent)
+            activeTranscriptionTask = nil
+            phase = .result(entry, outcome)
+            scheduleHUDDismiss(after: .seconds(1.8))
+            applyPostIdleEffects(effects)
+            scheduleIdleUnloadIfConfigured()
+        } catch is CancellationError {
+            guard generation == lifecycle.state.generation else { return }
+            let effects = lifecycle.send(.cancelTranscription)
+            activeTranscriptionTask = nil
+            phase = .idle
+            applyPostIdleEffects(effects)
+            scheduleIdleUnloadIfConfigured()
+        } catch {
+            engineStatus = await engine.status()
+            guard generation == lifecycle.state.generation else { return }
+            let effects = lifecycle.send(.finishTranscribeError(generation: generation))
+            activeTranscriptionTask = nil
+            showTransientError(error.localizedDescription)
+            applyPostIdleEffects(effects)
+            scheduleIdleUnloadIfConfigured()
+        }
+    }
+
+    private static func canFastImportAudio(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let ext = url.pathExtension.lowercased()
+        let allowed: Set<String> = ["m4a", "mp3", "wav", "aiff", "aif", "aac", "flac", "caf"]
+        guard allowed.contains(ext) else { return false }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        guard let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              let size = values.fileSize else { return false }
+        return size > 0 && Int64(size) <= 64 * 1024 * 1024
+    }
+
+    private func applyPostIdleEffects(_ effects: [DictationLifecycleMachine.Effect]) {
+        if effects.contains(.reloadEngine) || lifecycle.send(.runDeferredReload).contains(.reloadEngine) {
+            performEngineReload()
+        }
+    }
+
+    private func performEngineReload() {
+        reloadTask?.cancel()
+        reloadTask = Task { [weak self] in
+            guard let self else { return }
+            await self.engine.unload()
+            guard !Task.isCancelled else { return }
+            await self.warmUpEngine()
+        }
+    }
+
+    private func startKeepWarmLoop() {
+        keepWarmTask?.cancel()
+        keepWarmTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let self, self.phase.isRecording else { break }
+                await self.engine.keepWarm()
+            }
+        }
+    }
+
+    private func startLivePreviewLoop(handsFree: Bool) {
+        livePreviewTask?.cancel()
+        let gen = lifecycle.state.generation
+        livePreviewTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(650))
+                guard !Task.isCancelled,
+                      let self,
+                      gen == self.lifecycle.state.generation,
+                      case let .recording(hf, startedAt, _) = self.phase else { break }
+                let snapshot = self.captureEngine.snapshotSamples()
+                guard snapshot.count >= 7_200 else { continue }
+                _ = self.lifecycle.send(.launchLivePreview)
+                let previewRes = try? await self.engine.transcribe(
+                    samples: snapshot,
+                    language: self.settings.language,
+                    mode: self.settings.transcriptMode,
+                    timestamps: false,
+                    quantization: self.settings.quantization,
+                    encoder: self.settings.encoderPreference
+                )
+                _ = self.lifecycle.send(.finishLivePreview(generation: gen))
+                if let raw = previewRes?.text, !raw.isEmpty,
+                   gen == self.lifecycle.state.generation,
+                   self.phase.isRecording {
+                    let clean = ReplacementDictionary.apply(raw, rules: self.settings.replacementRules)
+                    self.phase = .recording(handsFree: hf, startedAt: startedAt, livePreview: clean)
+                }
+            }
+        }
+    }
+
+    private func stopRecordingLoops() {
+        keepWarmTask?.cancel()
+        keepWarmTask = nil
+        livePreviewTask?.cancel()
+        livePreviewTask = nil
+    }
+
+    private func scheduleHUDDismiss(after duration: Duration) {
+        hudDismissTask?.cancel()
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, let self, !self.phase.isRecording else { return }
+            _ = self.lifecycle.send(.dismissHUD)
+            self.phase = .idle
+        }
+    }
+
+    private func scheduleIdleUnloadIfConfigured() {
+        idleUnloadTask?.cancel()
+        let minutes = settings.idleUnloadMinutes
+        guard minutes > 0 else { return }
+        idleUnloadTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(minutes * 60))
+            guard !Task.isCancelled, let self, !self.phase.isBusy else { return }
+            await self.engine.unload()
+            self.engineStatus = await self.engine.status()
+        }
+    }
+
+    private func showTransientError(_ message: String) {
+        phase = .error(message)
+        scheduleHUDDismiss(after: .seconds(3.2))
+    }
+
+    private func playCue(named soundName: String) {
+        guard settings.audioCuesEnabled else { return }
+        let sound: NSSound?
+        if let cached = cachedCues[soundName] {
+            sound = cached
+        } else if let loaded = NSSound(named: NSSound.Name(soundName)) {
+            loaded.volume = 0.25
+            cachedCues[soundName] = loaded
+            sound = loaded
+        } else {
+            sound = nil
+        }
+        sound?.stop()
+        sound?.play()
+    }
+
+    private func scheduleSettingsSave() {
+        settingsSaveTask?.cancel()
+        let snapshot = settings
+        settingsSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, self != nil else { return }
+            snapshot.save()
+        }
+    }
+
+    private func handleSettingsChanged(from old: AppSettings, to new: AppSettings) {
+        if old.modifierPTTKey != new.modifierPTTKey ||
+            old.doubleTapHandsFree != new.doubleTapHandsFree ||
+            old.carbonHotKeyEnabled != new.carbonHotKeyEnabled ||
+            old.carbonKeyCode != new.carbonKeyCode ||
+            old.carbonModifiers != new.carbonModifiers {
+            configureTriggers()
+        }
+        if old.quantization != new.quantization || old.encoderPreference != new.encoderPreference {
+            reloadEngine()
+        }
+    }
+}

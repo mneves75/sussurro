@@ -1,0 +1,709 @@
+"use strict";
+
+(() => {
+  const root = document.documentElement;
+  root.classList.add("js");
+
+  /* ------------------------------------------------------------------ */
+  /* i18n: pt-BR is the source text in index.html; en-US lives here.     */
+  /* ------------------------------------------------------------------ */
+
+  const EN = {
+    "meta.title": "Sussurro · Offline dictation and transcription for macOS",
+    "meta.desc": "Open-source app for macOS 26+ on Apple Silicon. Dictate into any app and transcribe long files 100% offline, with Cohere Transcribe 2.0 Nano running inside the app via BradleyFarquharson/cohere-metal.",
+    "ui.skip": "Skip to content",
+    "ui.navLabel": "Main",
+    "ui.langLabel": "Language",
+    "nav.product": "Product",
+    "nav.architecture": "Architecture",
+    "nav.triggers": "Shortcuts",
+    "nav.install": "Install",
+    "hero.iconAlt": "Sussurro icon",
+    "hero.title": "Dictation that never leaves your Mac.",
+    "hero.lead": "Sussurro transcribes your voice and your audio files 100% offline on macOS 26+ with Apple Silicon. <a href=\"https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano\" target=\"_blank\" rel=\"noopener noreferrer\">Cohere Transcribe 2.0 Nano</a> runs inside the app itself on the GPU through <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\">BradleyFarquharson/cohere-metal</a>, with zero Python at runtime.",
+    "hero.ctaInstall": "Get started",
+    "hero.ctaGithub": "View on GitHub",
+    "hero.factLicense": "MIT License",
+    "hero.factLangs": "pt-BR plus 13 more languages",
+    "hero.credits": "Powered by <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\">BradleyFarquharson/cohere-metal</a> · Model: <a href=\"https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano\" target=\"_blank\" rel=\"noopener noreferrer\">Cohere Transcribe 2.0 Nano</a>",
+    "product.title": "From shortcut to pasted text, without leaving your machine.",
+    "demo.tablist": "Sussurro demo",
+    "demo.tabLive": "Live Dictation",
+    "demo.tabFile": "File Streaming",
+    "demo.tabReader": "Word-Synced Reader",
+    "demo.caption": "Interactive interface demo. Numbers in the file panel are simulated.",
+    "live.docTitle": "Notes",
+    "live.docP1": "Thursday meeting agenda",
+    "live.docP2": "Review the prototype with the design team and lock the scope for the next release.",
+    "live.dictated": "Remember to send everyone the summary by Friday afternoon.",
+    "live.badge": "Zero-Vanishing-Text: saved before paste",
+    "live.badgeMetric": "~23.5 ms · 218.8× RT",
+    "live.note": "Hold <kbd>Right ⌥</kbd> (or press <kbd>⌥ Space</kbd>) and speak. When you let go, the text is saved to history before it's pasted into the focused app, so nothing is lost if the paste fails.",
+    "live.hold": "Hold to dictate",
+    "file.int4": "INT4 Fast",
+    "file.int8": "INT8 Max",
+    "file.name": "weekly-meeting.m4a",
+    "file.statusRunning": "Transcribing…",
+    "file.statProgress": "Progress",
+    "file.statAudio": "Audio processed",
+    "file.statSpeed": "Speed",
+    "file.statEta": "Remaining",
+    "file.cancel": "Cancel",
+    "file.liveTitle": "Live Transcript",
+    "file.c1": "Morning, everyone. First of all, thanks for joining a bit early today.",
+    "file.c2": "First up is the launch: the test build went out last night and we haven't had any serious reports so far.",
+    "file.c3": "Support got three questions about microphone permissions, and we're already rewording the welcome screen.",
+    "file.c4": "On the content side, Julia is reviewing the video captions through Wednesday.",
+    "file.c5": "On budget, the proposal is to keep last quarter's number and revisit it in February.",
+    "file.c6": "Any objections? If not, we'll go ahead and note the decision in the minutes.",
+    "file.c7": "Last item: customer research kicks off on Monday, with eight interviews booked.",
+    "file.c8": "That's it for today. Thanks, everyone, and have a good week.",
+    "file.note": "Drop in <code>.wav</code>, <code>.m4a</code>, <code>.mp3</code>, <code>.flac</code>, <code>.aiff</code>, <code>.mp4</code> or <code>.mov</code> files. Recordings over 30 s are split at quiet pauses, and the text streams in chunk by chunk, with progress, speed, ETA and cancel.",
+    "reader.name": "product-sync.m4a",
+    "reader.modeLabel": "Reading mode",
+    "reader.modeSegments": "Segments",
+    "reader.modeText": "Text",
+    "reader.modeWords": "Words",
+    "reader.play": "Play",
+    "reader.scrub": "Playback position",
+    "reader.s1": "Morning. Let's start with a quick review of the week.",
+    "reader.s2": "The new prototype was ready on Friday and it's already with the design team.",
+    "reader.s3": "We still need to fix the contrast in dark mode before user testing.",
+    "reader.s4": "If you can, please leave your comments in the doc by Wednesday.",
+    "reader.s5": "On Thursday we'll decide what makes it into the next release.",
+    "reader.s6": "Any questions before we move on to this month's numbers?",
+    "reader.s7": "Alright, let's keep going. Thanks, everyone.",
+    "reader.export": "Export",
+    "reader.note": "Every segment is timestamped. Click one to jump there, follow along word by word with 10 ms timestamps, and export to <code>.txt</code>, <code>.srt</code>, <code>.vtt</code> or <code>.json</code>.",
+    "arch.title": "Fast, verified and private by default.",
+    "arch.p1Metric": "23.47 ms",
+    "arch.p1Label": "end to end on pt-BR, 218.8× real time",
+    "arch.p1Title": "In-process Metal inference",
+    "arch.p1Text": "<a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> links straight into the app, isolated inside <code>actor CohereMetalActor</code>. The 871 MB of weights are memory-mapped once, and <code>keepWarm()</code> keeps the GPU warm only while you're recording.",
+    "arch.p1Detail": "Release build benchmark. INT4 decoder by default, with one-click switching to INT8 or to the Neural Engine (ANE).",
+    "arch.p2MetricA": "1,029",
+    "arch.p2LabelA": "dictation lifecycle states",
+    "arch.p2MetricB": "4,718",
+    "arch.p2LabelB": "push-to-talk states",
+    "arch.p2Title": "Formally verified state machines",
+    "arch.p2Text": "The dictation lifecycle and push-to-talk are TLA+ specs in <code>Specs/</code>, model-checked with <code>everystate</code>. <code>everystate conform</code> checks real traces from the Swift state machines against the model, inside <code>swift test</code>. Model checking has already caught and fixed a race between <code>RequestEngineReload</code> and <code>StartRecording</code>.",
+    "arch.p2Detail": "Swift 6.4 strict concurrency, with zero <code>@unchecked Sendable</code> in <code>Sources/</code>.",
+    "arch.p3Label": "permissions on history files",
+    "arch.p3Title": "Privacy and security",
+    "arch.p3Text": "Speech recognition is 100% offline. History lives in an <code>actor</code>, with <code>0o700</code> folders, <code>0o600</code> files (including <code>words/</code> and <code>clips/</code>) and symlink rejection. Pasting checks <code>IsSecureEventInputEnabled()</code> and only restores your clipboard if it hasn't changed. Media files open with <code>AVAssetReferenceRestrictions.forbidAll</code> plus size and duration caps.",
+    "arch.p3Detail": "Apple Intelligence polish is opt-in, runs on device, and isolates the text inside <code>&lt;transcript&gt;</code> tags.",
+    "arch.p4Metric": "−90.3%",
+    "arch.p4Label": "clip size compared to 16-bit WAV",
+    "arch.p4Title": "Audio and battery care",
+    "arch.p4Text": "<code>AVAudioEngine</code> only opens while you record or test the mic, and the input is pinned by its CoreAudio UID, which keeps AirPods in high-quality A2DP stereo. Clips are saved as 32 kbps AAC <code>.m4a</code>, off the paste critical path.",
+    "arch.p4Detail": "Level metering on <code>Accelerate</code> (vDSP). No warm GPU while idle.",
+    "trig.title": "Dictate from anywhere.",
+    "trig.colTrigger": "Trigger",
+    "trig.colAction": "Action",
+    "trig.colPerm": "Permission",
+    "trig.r1": "Hold <kbd>Right ⌥</kbd>",
+    "trig.r1Action": "Push-to-talk. Cancels itself if you chord it with another key.",
+    "trig.permAx": "Accessibility",
+    "trig.r2": "Double-tap <kbd>Right ⌥</kbd>",
+    "trig.r2Action": "Hands-free mode. Tap again to stop.",
+    "trig.r3Action": "Toggles dictation with a global Carbon hotkey.",
+    "trig.permNone": "None",
+    "trig.r4Action": "URL automation, for example <code>open -g sussurro://toggle</code>.",
+    "trig.r5Action": "Opens Sussurro's windows directly.",
+    "trig.r6Action": "Pastes the last transcript again. Off by default in Settings.",
+    "trig.permOptIn": "Opt-in + Accessibility",
+    "trig.note": "<kbd>Right ⌥</kbd> is the default; Fn/Globe, <kbd>Right ⌘</kbd> and <kbd>Right ⌃</kbd> work too. In the Shortcuts app, Sussurro provides the <code>Toggle Dictation</code>, <code>Paste Last Transcript</code> and <code>Transcribe Audio File</code> App Intents.",
+    "inst.title": "Build and install.",
+    "inst.lead": "Sussurro ships as source code. A single script builds, signs and installs the app into <code>/Applications</code>.",
+    "inst.reqSystem": "System",
+    "inst.reqSystemVal": "macOS 26 or later, Apple Silicon",
+    "inst.reqTools": "Tools",
+    "inst.reqToolsVal": "Xcode 26/27 or later",
+    "inst.reqModel": "Model",
+    "inst.reqModelVal": "One-time export with Python: downloads about 0.9 GB from Hugging Face and writes 871 MB to <code>~/.cache/cohere-metal/nano</code>",
+    "inst.reqLicense": "License",
+    "inst.reqLicenseVal": "MIT. Model weights under Apache 2.0, from Cohere Labs.",
+    "inst.s1Title": "Clone both repositories side by side",
+    "inst.s1Text": "Sussurro uses <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> as a sibling folder, pinned to commit <code>ead347d</code>.",
+    "inst.s2Title": "Export the model once",
+    "inst.s2Text": "This is the only step that uses Python. The app doesn't depend on it at runtime.",
+    "inst.s3Title": "Build, sign and install",
+    "inst.s3Text": "Release builds are signed with Developer ID and Hardened Runtime. First set <code>APP_IDENTITY</code> in <code>version.env</code> to your own signing identity. To run the tests, use <code>swift test</code>.",
+    "footer.license": "Sussurro · MIT License",
+    "footer.cohereMetal": "Powered by BradleyFarquharson/cohere-metal",
+    "footer.cohereModel": "Model: Cohere Transcribe 2.0 Nano",
+  };
+
+  const UI = {
+    "pt-BR": {
+      themeToDark: "Mudar para o tema escuro",
+      themeToLight: "Mudar para o tema claro",
+      themeSystem: "Voltar ao tema do sistema",
+      copy: "Copiar",
+      copied: "Copiado",
+      copyFail: "Use ⌘C",
+      copiedAnnounce: "Comandos copiados",
+      statusRunning: "Transcrevendo…",
+      statusDone: "Concluído",
+      statusCancelled: "Cancelado",
+      cancel: "Cancelar",
+      restart: "Recomeçar",
+      play: "Reproduzir",
+      pause: "Pausar",
+      hudTranscribing: "Transcrevendo…",
+      hudPasted: "✓ Colado · 23,5 ms",
+      hudCancelled: "Cancelado",
+      announcePasted: "Texto salvo no histórico e colado",
+    },
+    "en-US": {
+      themeToDark: "Switch to dark theme",
+      themeToLight: "Switch to light theme",
+      themeSystem: "Use system theme",
+      copy: "Copy",
+      copied: "Copied",
+      copyFail: "Press ⌘C",
+      copiedAnnounce: "Commands copied",
+      statusRunning: "Transcribing…",
+      statusDone: "Done",
+      statusCancelled: "Cancelled",
+      cancel: "Cancel",
+      restart: "Restart",
+      play: "Play",
+      pause: "Pause",
+      hudTranscribing: "Transcribing…",
+      hudPasted: "✓ Pasted · 23.5 ms",
+      hudCancelled: "Cancelled",
+      announcePasted: "Text saved to history and pasted",
+    },
+  };
+
+  const LANG_KEY = "sussurro-lang";
+  const descMeta = document.querySelector('meta[name="description"]');
+  const liveRegion = document.getElementById("live-region");
+
+  const attrPairs = (el) =>
+    el.dataset.i18nAttr.split(";").map((pair) => pair.split(":").map((s) => s.trim()));
+
+  // Capture pt-BR originals from the markup so the Portuguese copy has one source.
+  const PT = { "meta.title": document.title, "meta.desc": descMeta.content };
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    PT[el.dataset.i18n] ??= el.innerHTML;
+  });
+  document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
+    for (const [attr, key] of attrPairs(el)) PT[key] ??= el.getAttribute(attr);
+  });
+
+  const DICT = { "pt-BR": PT, "en-US": EN };
+  let lang = "pt-BR";
+  const t = (key) => DICT[lang][key] ?? PT[key];
+  const ui = (key) => UI[lang][key];
+
+  const announce = (msg) => {
+    liveRegion.textContent = "";
+    requestAnimationFrame(() => (liveRegion.textContent = msg));
+  };
+
+  function detectLang() {
+    try {
+      const saved = localStorage.getItem(LANG_KEY);
+      if (saved && saved in DICT) return saved;
+    } catch {}
+    return (navigator.language || "").toLowerCase().startsWith("pt") ? "pt-BR" : "en-US";
+  }
+
+  function applyLang(next, persist) {
+    lang = next in DICT ? next : "pt-BR";
+    root.lang = lang;
+    document.title = t("meta.title");
+    descMeta.content = t("meta.desc");
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      const value = t(el.dataset.i18n);
+      if (el.innerHTML !== value) el.innerHTML = value;
+    });
+    document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
+      for (const [attr, key] of attrPairs(el)) el.setAttribute(attr, t(key));
+    });
+    document.querySelectorAll("[data-lang]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.lang === lang));
+    });
+    if (persist) {
+      try {
+        localStorage.setItem(LANG_KEY, lang);
+      } catch {}
+    }
+    reader.rebuildWords();
+    refreshDynamic();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Theme: system default vs. explicit override of the rendered scheme. */
+  /* ------------------------------------------------------------------ */
+
+  const THEME_KEY = "color-scheme";
+  const schemeMeta = document.querySelector('meta[name="color-scheme"]');
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
+  const themeBtn = document.getElementById("theme-toggle");
+
+  const override = () => (schemeMeta.content === "light" || schemeMeta.content === "dark" ? schemeMeta.content : null);
+  const systemScheme = () => (prefersDark.matches ? "dark" : "light");
+  const renderedScheme = () => override() ?? systemScheme();
+
+  function readStoredScheme() {
+    try {
+      const v = localStorage.getItem(THEME_KEY);
+      return v === "light" || v === "dark" ? v : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function setScheme(value) {
+    schemeMeta.content = value ?? "light dark";
+    updateThemeLabel();
+  }
+
+  function updateThemeLabel() {
+    const current = override();
+    let label;
+    if (current && current !== systemScheme()) label = ui("themeSystem");
+    else label = renderedScheme() === "dark" ? ui("themeToLight") : ui("themeToDark");
+    themeBtn.setAttribute("aria-label", label);
+    themeBtn.title = label;
+  }
+
+  themeBtn.addEventListener("click", () => {
+    const current = override();
+    if (current && current !== systemScheme()) {
+      // Back to system default: drop the stored override.
+      try {
+        localStorage.removeItem(THEME_KEY);
+      } catch {}
+      setScheme(null);
+      return;
+    }
+    const next = renderedScheme() === "dark" ? "light" : "dark";
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {}
+    setScheme(next);
+  });
+
+  // The OS preference changing never clears a stored override; it only refreshes the label.
+  prefersDark.addEventListener("change", updateThemeLabel);
+
+  window.addEventListener("storage", (event) => {
+    if (event.key === THEME_KEY || event.key === null) setScheme(readStoredScheme());
+    if (event.key === LANG_KEY && event.newValue && event.newValue in DICT) applyLang(event.newValue, false);
+  });
+
+  /* ------------------------------------------------------------------ */
+  /* Demo frame: tabs + visibility gating.                                */
+  /* ------------------------------------------------------------------ */
+
+  const frame = document.getElementById("app-frame");
+  const tabs = [...document.querySelectorAll('.frame-tabs [role="tab"]')];
+  const panels = tabs.map((tab) => document.getElementById(tab.getAttribute("aria-controls")));
+  let activePanel = panels[0].id;
+  let frameVisible = false;
+
+  const demoLive = () => frameVisible && !document.hidden;
+
+  function activateTab(index, focus) {
+    tabs.forEach((tab, i) => {
+      const selected = i === index;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      panels[i].classList.toggle("is-inactive", !selected);
+    });
+    activePanel = panels[index].id;
+    if (focus) tabs[index].focus();
+    syncDemos();
+  }
+
+  tabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => activateTab(i, false));
+    tab.addEventListener("keydown", (event) => {
+      const last = tabs.length - 1;
+      const target = {
+        ArrowRight: i === last ? 0 : i + 1,
+        ArrowLeft: i === 0 ? last : i - 1,
+        Home: 0,
+        End: last,
+      }[event.key];
+      if (target === undefined) return;
+      event.preventDefault();
+      activateTab(target, true);
+    });
+  });
+
+  /* ------------------------------------------------------------------ */
+  /* Live dictation: hold-to-talk with Zero-Vanishing-Text reveal.        */
+  /* ------------------------------------------------------------------ */
+
+  const live = (() => {
+    const hud = document.getElementById("hud");
+    const hudText = document.getElementById("hud-text");
+    const holdBtn = document.getElementById("hold-btn");
+    const dictated = document.getElementById("dictated");
+    let textKey = null; // null = show elapsed timer
+    let startedAt = 0;
+    let ticker = 0;
+    let settle = 0;
+    let holdSource = null;
+
+    const clock = (ms) => {
+      const s = Math.floor(ms / 1000);
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    };
+
+    function setState(state, key) {
+      hud.dataset.state = state;
+      textKey = key;
+      render();
+    }
+
+    function render() {
+      if (textKey) hudText.textContent = ui(textKey);
+      else if (hud.dataset.state === "recording") hudText.textContent = clock(performance.now() - startedAt);
+    }
+
+    function start(source) {
+      if (holdSource || hud.dataset.state === "transcribing") return;
+      holdSource = source;
+      clearTimeout(settle);
+      holdBtn.setAttribute("aria-pressed", "true");
+      dictated.classList.add("is-pending");
+      dictated.classList.remove("is-fresh");
+      startedAt = performance.now();
+      setState("recording", null);
+      ticker = setInterval(render, 200);
+    }
+
+    function finish(cancelled) {
+      if (!holdSource) return;
+      holdSource = null;
+      clearInterval(ticker);
+      holdBtn.setAttribute("aria-pressed", "false");
+      if (cancelled) {
+        dictated.classList.remove("is-pending");
+        setState("listening", "hudCancelled");
+        return;
+      }
+      setState("transcribing", "hudTranscribing");
+      settle = setTimeout(() => {
+        // History is persisted first in the real app; the paste follows.
+        dictated.classList.remove("is-pending");
+        dictated.classList.add("is-fresh");
+        setState("done", "hudPasted");
+        announce(ui("announcePasted"));
+        settle = setTimeout(() => dictated.classList.remove("is-fresh"), 1800);
+      }, 450);
+    }
+
+    holdBtn.hidden = false;
+    holdBtn.setAttribute("aria-pressed", "false");
+
+    holdBtn.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      holdBtn.setPointerCapture(event.pointerId);
+      start("pointer");
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      holdBtn.addEventListener(type, () => holdSource === "pointer" && finish(false));
+    }
+    holdBtn.addEventListener("contextmenu", (event) => event.preventDefault());
+    holdBtn.addEventListener("keydown", (event) => {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      if (!event.repeat) start("button-key");
+    });
+    holdBtn.addEventListener("keyup", (event) => {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      if (holdSource === "button-key") finish(false);
+    });
+
+    // Real Right Option push-to-talk while the panel is on screen; chording cancels, like the app.
+    document.addEventListener("keydown", (event) => {
+      if (holdSource === "alt" && event.code !== "AltRight") {
+        finish(true);
+        return;
+      }
+      if (event.code === "AltRight" && !event.repeat && activePanel === "panel-live" && demoLive()) {
+        start("alt");
+      }
+    });
+    document.addEventListener("keyup", (event) => {
+      if (event.code === "AltRight" && holdSource === "alt") finish(false);
+    });
+    window.addEventListener("blur", () => holdSource && finish(true));
+
+    return { render, stop: () => holdSource && finish(true) };
+  })();
+
+  /* ------------------------------------------------------------------ */
+  /* File streaming: simulated chunk-by-chunk progress.                   */
+  /* ------------------------------------------------------------------ */
+
+  const stream = (() => {
+    const TOTAL_SECONDS = 95 * 60 + 12;
+    const DEMO_SECONDS = 48;
+    const TICK_MS = 250;
+    const status = document.getElementById("stream-status");
+    const btn = document.getElementById("stream-btn");
+    const fill = document.getElementById("progress-fill");
+    const pct = document.getElementById("stat-pct");
+    const audio = document.getElementById("stat-audio");
+    const speed = document.getElementById("stat-speed");
+    const eta = document.getElementById("stat-eta");
+    const chunks = [...document.querySelectorAll("#chunks > span")];
+    let progress = 0;
+    let state = "running";
+    let timer = 0;
+
+    const clock = (total) => {
+      const s = Math.max(0, Math.round(total));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const sec = String(s % 60).padStart(2, "0");
+      return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+    };
+
+    function render() {
+      const fmt = new Intl.NumberFormat(lang, { maximumFractionDigits: 0 });
+      fill.style.transform = `scaleX(${progress})`;
+      pct.textContent = `${Math.floor(progress * 100)}%`;
+      audio.textContent = clock(progress * TOTAL_SECONDS);
+      speed.textContent = `${fmt.format(TOTAL_SECONDS / DEMO_SECONDS)}× RT`;
+      eta.textContent = state === "done" ? "0:00" : `~${clock((1 - progress) * DEMO_SECONDS)}`;
+      status.dataset.state = state;
+      status.textContent = ui(
+        { running: "statusRunning", done: "statusDone", cancelled: "statusCancelled" }[state],
+      );
+      btn.textContent = ui(state === "running" ? "cancel" : "restart");
+
+      const visible = state === "done" ? chunks.length : progress === 0 ? 0 : Math.min(chunks.length, Math.ceil(progress * chunks.length));
+      chunks.forEach((chunk, i) => {
+        chunk.classList.toggle("is-pending", i >= visible);
+        chunk.classList.toggle("is-new", state === "running" && i === visible - 1);
+      });
+    }
+
+    function tick() {
+      progress = Math.min(1, progress + TICK_MS / 1000 / DEMO_SECONDS);
+      if (progress >= 1) {
+        state = "done";
+        pause();
+      }
+      render();
+    }
+
+    function pause() {
+      clearInterval(timer);
+      timer = 0;
+    }
+
+    function sync() {
+      const shouldRun = state === "running" && activePanel === "panel-file" && demoLive();
+      if (shouldRun && !timer) timer = setInterval(tick, TICK_MS);
+      if (!shouldRun) pause();
+    }
+
+    btn.hidden = false;
+    btn.removeAttribute("data-i18n");
+    status.removeAttribute("data-i18n");
+    btn.addEventListener("click", () => {
+      if (state === "running") {
+        state = "cancelled";
+        pause();
+      } else {
+        state = "running";
+        progress = 0;
+      }
+      render();
+      sync();
+    });
+
+    return { render, sync };
+  })();
+
+  /* ------------------------------------------------------------------ */
+  /* Word-synced reader: segments, scrubber, karaoke words, modes.        */
+  /* ------------------------------------------------------------------ */
+
+  const reader = (() => {
+    const DURATION = 48;
+    const list = document.getElementById("segments");
+    const segments = [...list.querySelectorAll(".segment")];
+    const scrubber = document.getElementById("scrubber");
+    const timeNow = document.getElementById("time-now");
+    const playBtn = document.getElementById("play-btn");
+    const modeButtons = [...document.querySelectorAll(".mode-switch [data-mode]")];
+    let words = []; // { el, start, end }
+    let position = 0;
+    let playing = false;
+    let lastFrame = 0;
+    let raf = 0;
+
+    const starts = segments.map((seg) => Number(seg.dataset.start));
+
+    function rebuildWords() {
+      words = [];
+      segments.forEach((seg, i) => {
+        const textEl = seg.querySelector(".seg-text");
+        const tokens = textEl.textContent.trim().split(/\s+/);
+        const segStart = starts[i];
+        const segEnd = (starts[i + 1] ?? DURATION) - 0.4;
+        const step = (segEnd - segStart) / tokens.length;
+        textEl.textContent = "";
+        tokens.forEach((token, j) => {
+          const span = document.createElement("span");
+          span.className = "w";
+          span.textContent = token;
+          if (j) textEl.append(" ");
+          textEl.append(span);
+          words.push({ el: span, start: segStart + j * step, end: segStart + (j + 1) * step });
+        });
+      });
+      render();
+    }
+
+    function render() {
+      const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+      timeNow.textContent = fmt(position);
+      scrubber.value = String(Math.round(position * 10));
+      let active = 0;
+      starts.forEach((start, i) => {
+        if (position >= start) active = i;
+      });
+      segments.forEach((seg, i) => seg.classList.toggle("is-active", i === active));
+      const started = position > 0 || playing;
+      for (const w of words) {
+        w.el.classList.toggle("is-spoken", started && w.start <= position);
+        w.el.classList.toggle("is-current", started && position >= w.start && position < w.end);
+      }
+    }
+
+    function frameStep(now) {
+      position = Math.min(DURATION, position + (now - lastFrame) / 1000);
+      lastFrame = now;
+      render();
+      if (position >= DURATION) {
+        setPlaying(false);
+        return;
+      }
+      raf = requestAnimationFrame(frameStep);
+    }
+
+    function setPlaying(next) {
+      playing = next;
+      cancelAnimationFrame(raf);
+      if (playing) {
+        if (position >= DURATION) position = 0;
+        lastFrame = performance.now();
+        raf = requestAnimationFrame(frameStep);
+      }
+      playBtn.dataset.playing = String(playing);
+      playBtn.setAttribute("aria-label", ui(playing ? "pause" : "play"));
+      render();
+    }
+
+    playBtn.removeAttribute("data-i18n-attr");
+    playBtn.addEventListener("click", () => setPlaying(!playing));
+    scrubber.addEventListener("input", () => {
+      position = Number(scrubber.value) / 10;
+      render();
+    });
+    segments.forEach((seg, i) => {
+      seg.querySelector(".seg-time").addEventListener("click", () => {
+        position = starts[i];
+        if (playing) lastFrame = performance.now();
+        render();
+      });
+    });
+    modeButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        list.dataset.mode = btn.dataset.mode;
+        modeButtons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+      });
+    });
+
+    return {
+      rebuildWords,
+      refresh: () => playBtn.setAttribute("aria-label", ui(playing ? "pause" : "play")),
+      pause: () => playing && setPlaying(false),
+    };
+  })();
+
+  /* ------------------------------------------------------------------ */
+  /* Copy buttons                                                         */
+  /* ------------------------------------------------------------------ */
+
+  const copyButtons = [...document.querySelectorAll(".copy-btn")];
+  copyButtons.forEach((btn) => {
+    btn.hidden = false;
+    let reset = 0;
+    btn.addEventListener("click", async () => {
+      const source = document.getElementById(btn.dataset.copy);
+      clearTimeout(reset);
+      try {
+        await navigator.clipboard.writeText(source.textContent);
+        btn.dataset.copied = "true";
+        btn.textContent = ui("copied");
+        announce(ui("copiedAnnounce"));
+      } catch {
+        // Clipboard API unavailable (insecure context or denied): select for manual copy.
+        const range = document.createRange();
+        range.selectNodeContents(source);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        btn.textContent = ui("copyFail");
+      }
+      reset = setTimeout(() => {
+        delete btn.dataset.copied;
+        btn.textContent = ui("copy");
+      }, 1800);
+    });
+  });
+
+  /* ------------------------------------------------------------------ */
+  /* Wiring                                                               */
+  /* ------------------------------------------------------------------ */
+
+  function refreshDynamic() {
+    updateThemeLabel();
+    live.render();
+    stream.render();
+    reader.refresh();
+    copyButtons.forEach((btn) => {
+      if (!btn.dataset.copied) btn.textContent = ui("copy");
+    });
+  }
+
+  function syncDemos() {
+    stream.sync();
+    if (activePanel !== "panel-reader" || !demoLive()) reader.pause();
+    if (activePanel !== "panel-live") live.stop();
+  }
+
+  document.querySelectorAll("[data-lang]").forEach((btn) => {
+    btn.addEventListener("click", () => applyLang(btn.dataset.lang, true));
+  });
+
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(
+      ([entry]) => {
+        frameVisible = entry.isIntersecting;
+        syncDemos();
+      },
+      { threshold: 0.25 },
+    ).observe(frame);
+  } else {
+    frameVisible = true;
+  }
+  document.addEventListener("visibilitychange", syncDemos);
+
+  activateTab(0, false);
+  applyLang(detectLang(), false);
+})();
