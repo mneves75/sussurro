@@ -6,20 +6,38 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: macos-26
     steps:
-      - name: Checkout repository
+      - name: Checkout Sussurro
         uses: actions/checkout@v4
+        with:
+          path: sussurro
 
       - name: Checkout sibling cohere-metal dependency
         uses: actions/checkout@v4
         with:
           repository: BradleyFarquharson/cohere-metal
+          ref: ead347d
           path: cohere-metal
 
-      - name: Verify Swift package layout
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            sussurro/.build
+          key: spm-${{ runner.os }}-${{ hashFiles('sussurro/Package.swift') }}-ead347d
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Build and run deterministic Swift tests
+        working-directory: sussurro
         run: |
           swift --version
-          swift package dump-package > /dev/null
+          swift build
+          swift test --skip CohereMetalIntegrationTests

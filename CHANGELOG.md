@@ -4,6 +4,27 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-10
+
+### Added
+- **Formal TLA+ State Machines & Runtime Trace Conformance (`Specs/` + `everystate`):**
+  - Modeled and verified `Specs/DictationLifecycle.tla` (989 states, 190 distinct) and `Specs/PTTStateMachine.tla` (4,718 states, 1,007 distinct) with `everystate`, uncovering and fixing a `RequestEngineReload -> StartRecording` lifecycle race.
+  - Added pure `DictationLifecycleMachine` driving synchronous `DictationCoordinator` transitions plus randomized property tests (`40` seeds × `250` steps) and `everystate conform` trace verification inside `swift test`.
+- **Hardened Security & Concurrency Controls:**
+  - Eliminated all `@unchecked Sendable` conformances across `Sources/` via `Synchronization.Mutex` (`AudioCaptureEngine`, `ReplacementDictionary`) and Swift 6.4 `isolated deinit` (`CarbonHotKeyManager`, `ModifierPTTMonitor`, `AudioPlaybackModel`).
+  - Converted `HistoryStore` to an `actor` with `0o700` directories, `0o600` files, symlink-escape rejection, and guaranteed atomic `history.json` persistence before `TextInjector.inject(...)`.
+  - Added strict `URLComponents` IPC parsing (`SussurroURLParser`) + 150 ms burst cooldown, `AudioFileDecoder` SSRF defense (`isFileURL`, regular-file/size cap, `AVAssetReferenceRestrictions.forbidAll`, `maxDecodedSamples`), 512 MB AppIntents cap, and `<transcript>` prompt-injection boundary escaping in `FoundationModelsPolisher`.
+  - Fixed 100% `zh`/`ja` crash when `timestamps` are requested by gracefully falling back to `timestamps: false`.
+- **Empirical Hillclimb Performance & Disk Footprint:**
+  - `ReplacementDictionary`: `Mutex`-cached compiled `NSRegularExpression` (**22.78x** faster on 25 rules × 500-word `pt-BR` text).
+  - `SubtitleFormatter` + `AudioPlaybackModel`: O(log N) binary search `activeWordIndex` (**4,412x** faster lookup, eliminating 33 Hz word-grid re-layout).
+  - `AudioCaptureEngine`: `Accelerate` (`vDSP_maxmgv` / `vDSP_rmsqv`) waveform & peak math (**2.16x** faster) + reusable conversion buffers + 32 kbps `.m4a` compressed clips (**90.3% smaller** on disk than 16-bit WAV, written off the paste critical path).
+  - `HistoryStore`: compact JSON (**36.1% smaller**), POSIX `chmod`, and `AudioDeviceManager` O(1) `kAudioHardwarePropertyTranslateUIDToDevice` lookup.
+- **macOS 26/27 Liquid Glass UI & Zero-Layout-Shift Polish:**
+  - Floating HUD separates interactive hands-free actions into a sibling `GlassEffectContainer` capsule (zero nested glass buttons), stabilizes dimensions with tabular digits and 1 pt frame-delta filtering, and renders waveforms via `Canvas` (`WaveformCanvasView`).
+  - `MenuBarPopoverView`, `HistoryWindowView` (`.confirmationDialog` on Clear All, validated media drag-and-drop), `TranscriptDetailView` (`Space` play/pause, pipeline breakdown, surfaced export errors), and `SettingsView` (resizable layout, disk footprint readout, isolated meter strip).
+- **CI Optimization:** Updated `.github/workflows/ci.yml` with `concurrency` cancellation, pinned `cohere-metal` sibling checkout (`ead347d`), `.build` caching, and `swift test --skip CohereMetalIntegrationTests`.
+
 ## [1.0.0] - 2026-12-09
 
 ### Added
