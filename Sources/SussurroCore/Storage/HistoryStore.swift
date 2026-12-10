@@ -56,9 +56,9 @@ public actor HistoryStore {
     }
 
     public func deleteEntryAndSave(_ entry: HistoryEntry, remaining: [HistoryEntry], maxEntries: Int) throws {
+        try saveEntries(remaining, maxEntries: maxEntries)
         knownEntryIDs.remove(entry.id)
         removeAudioIfPresent(for: entry)
-        try saveEntries(remaining, maxEntries: maxEntries)
     }
 
     public func clipURL(for fileName: String?) -> URL? {

@@ -196,7 +196,7 @@ public struct DictationLifecycleMachine: Sendable {
             return [.persistHistoryAndPaste(generation: gen), .scheduleHUDDismiss]
 
         case let .finishTranscribeError(gen):
-            guard gen == state.generation, state.phase == .transcribing else { return [] }
+            guard gen == state.generation, state.phase == .transcribing || state.phase == .polishing else { return [] }
             state.phase = .error
             return [.scheduleHUDDismiss]
 

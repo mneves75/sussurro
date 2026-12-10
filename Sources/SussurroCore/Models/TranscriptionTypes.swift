@@ -319,6 +319,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var idleUnloadMinutes: Int = 0 // 0 = keep loaded in memory
     public var urlAutomationEnabled: Bool = false
     public var allowURLPasteLast: Bool = false
+    public var settingsVersion: Int = 2
     public var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
 
     public static let defaultStarterRules: [ReplacementRule] = [
@@ -327,6 +328,43 @@ public struct AppSettings: Codable, Hashable, Sendable {
     ]
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings()
+        language = try c.decodeIfPresent(SupportedLanguage.self, forKey: .language) ?? d.language
+        transcriptMode = try c.decodeIfPresent(TranscriptMode.self, forKey: .transcriptMode) ?? d.transcriptMode
+        quantization = try c.decodeIfPresent(QuantizationMode.self, forKey: .quantization) ?? d.quantization
+        encoderPreference = try c.decodeIfPresent(EncoderPreference.self, forKey: .encoderPreference) ?? d.encoderPreference
+        polishMode = try c.decodeIfPresent(PolishMode.self, forKey: .polishMode) ?? d.polishMode
+        modifierPTTKey = try c.decodeIfPresent(ModifierPTTKey.self, forKey: .modifierPTTKey) ?? d.modifierPTTKey
+        doubleTapHandsFree = try c.decodeIfPresent(Bool.self, forKey: .doubleTapHandsFree) ?? d.doubleTapHandsFree
+        carbonHotKeyEnabled = try c.decodeIfPresent(Bool.self, forKey: .carbonHotKeyEnabled) ?? d.carbonHotKeyEnabled
+        carbonKeyCode = try c.decodeIfPresent(UInt32.self, forKey: .carbonKeyCode) ?? d.carbonKeyCode
+        carbonModifiers = try c.decodeIfPresent(UInt32.self, forKey: .carbonModifiers) ?? d.carbonModifiers
+        pinnedInputDeviceUID = try c.decodeIfPresent(String?.self, forKey: .pinnedInputDeviceUID) ?? d.pinnedInputDeviceUID
+        hudPosition = try c.decodeIfPresent(HUDPosition.self, forKey: .hudPosition) ?? d.hudPosition
+        livePreviewEnabled = try c.decodeIfPresent(Bool.self, forKey: .livePreviewEnabled) ?? d.livePreviewEnabled
+        audioCuesEnabled = try c.decodeIfPresent(Bool.self, forKey: .audioCuesEnabled) ?? d.audioCuesEnabled
+        autoPasteEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoPasteEnabled) ?? d.autoPasteEnabled
+        restoreClipboardDelayMs = try c.decodeIfPresent(Int.self, forKey: .restoreClipboardDelayMs) ?? d.restoreClipboardDelayMs
+        saveAudioInHistory = try c.decodeIfPresent(Bool.self, forKey: .saveAudioInHistory) ?? d.saveAudioInHistory
+        maxHistoryEntries = try c.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? d.maxHistoryEntries
+        idleUnloadMinutes = try c.decodeIfPresent(Int.self, forKey: .idleUnloadMinutes) ?? d.idleUnloadMinutes
+        replacementRules = try c.decodeIfPresent([ReplacementRule].self, forKey: .replacementRules) ?? d.replacementRules
+
+        let decodedVersion = try c.decodeIfPresent(Int.self, forKey: .settingsVersion) ?? 1
+        if decodedVersion < 2 {
+            // Migrate v1.0 settings safely: require explicit user opt-in before enabling URL recording/paste triggers.
+            urlAutomationEnabled = false
+            allowURLPasteLast = false
+            settingsVersion = 2
+        } else {
+            urlAutomationEnabled = try c.decodeIfPresent(Bool.self, forKey: .urlAutomationEnabled) ?? false
+            allowURLPasteLast = try c.decodeIfPresent(Bool.self, forKey: .allowURLPasteLast) ?? false
+            settingsVersion = decodedVersion
+        }
+    }
 
     public static func load(from defaults: UserDefaults = .standard) -> AppSettings {
         guard let data = defaults.data(forKey: "dev.mneves.Sussurro.settings"),

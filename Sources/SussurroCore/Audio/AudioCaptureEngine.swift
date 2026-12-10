@@ -218,7 +218,6 @@ public final class AudioCaptureEngine: Sendable {
         s.reusableInBuffer = AVAudioPCMBuffer(pcmFormat: hwFormat, frameCapacity: 4096)
         s.reusableOutBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: cap)
 
-        inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] buffer, _ in
             guard let self, let chunk = Self.extractSendableChunk(buffer) else { return }
             self.processTapChunk(chunk)
@@ -226,19 +225,29 @@ public final class AudioCaptureEngine: Sendable {
     }
 
     private func handleConfigurationChange() {
-        let detached: (AVAudioEngine?, NSObjectProtocol?) = state.withLock { s in
-            guard s.isCapturing, let eng = s.engine else { return (nil, nil) }
+        // Pause tap callbacks and extract engine reference outside the lock before calling removeTap (prevents tap-drain deadlock).
+        let engineToReconfigure = state.withLock { s -> AVAudioEngine? in
+            guard s.isCapturing, let eng = s.engine else { return nil }
+            s.isCapturing = false
+            return eng
+        }
+        guard let eng = engineToReconfigure else { return }
+        eng.inputNode.removeTap(onBus: 0)
+
+        let detachedOnFailure: (AVAudioEngine?, NSObjectProtocol?) = state.withLock { s in
+            guard s.engine === eng else { return (nil, nil) }
             do {
                 try installTapAndConfigureLocked(&s, on: eng)
                 if !eng.isRunning {
                     try eng.start()
                 }
+                s.isCapturing = true
                 return (nil, nil)
             } catch {
                 return Self.detachSessionLocked(&s)
             }
         }
-        Self.stopDetachedEngine(detached.0, observer: detached.1)
+        Self.stopDetachedEngine(detachedOnFailure.0, observer: detachedOnFailure.1)
     }
 
     private static func extractSendableChunk(_ src: AVAudioPCMBuffer) -> SendableTapChunk? {

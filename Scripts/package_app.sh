@@ -24,8 +24,9 @@ fi
 EXPECTED_COHERE_METAL_SHA="ead347dba237d2b63b3f515e109785ab054b5522"
 if [[ "$CONF" == "release" && "${ALLOW_UNPINNED_COHERE:-0}" != "1" ]]; then
   ACTUAL_COHERE_SHA=$(git -C "$ROOT/../cohere-metal" rev-parse HEAD 2>/dev/null || echo "")
-  if [[ "$ACTUAL_COHERE_SHA" != "$EXPECTED_COHERE_METAL_SHA" ]]; then
-    echo "ERROR: ../cohere-metal HEAD ($ACTUAL_COHERE_SHA) != expected pinned SHA ($EXPECTED_COHERE_METAL_SHA). Set ALLOW_UNPINNED_COHERE=1 to override." >&2
+  COHERE_DIRTY=$(git -C "$ROOT/../cohere-metal" status --porcelain 2>/dev/null || echo "dirty")
+  if [[ "$ACTUAL_COHERE_SHA" != "$EXPECTED_COHERE_METAL_SHA" || -n "$COHERE_DIRTY" ]]; then
+    echo "ERROR: ../cohere-metal must be clean at pinned SHA $EXPECTED_COHERE_METAL_SHA (got '$ACTUAL_COHERE_SHA'). Set ALLOW_UNPINNED_COHERE=1 to override." >&2
     exit 1
   fi
 fi
@@ -184,7 +185,7 @@ xattr -cr "$APP"
 find "$APP" -name '._*' -delete
 
 APP_ENTITLEMENTS="$ROOT/Resources/Sussurro.entitlements"
-if [[ "$CONF" == "release" && ( "$SIGNING_MODE" == "adhoc" || -z "$APP_IDENTITY" ) && "${ALLOW_ADHOC_RELEASE:-0}" != "1" ]]; then
+if [[ "$CONF" == "release" && ( "$SIGNING_MODE" == "adhoc" || -z "$APP_IDENTITY" || "$APP_IDENTITY" == "-" ) && "${ALLOW_ADHOC_RELEASE:-0}" != "1" ]]; then
   echo "ERROR: Release packaging requires Developer ID signing (APP_IDENTITY); adhoc signing is blocked unless ALLOW_ADHOC_RELEASE=1." >&2
   exit 1
 fi
@@ -206,6 +207,10 @@ codesign "${CODESIGN_ARGS[@]}" \
   "$APP"
 
 codesign --verify --deep --strict --verbose=2 "$APP"
+if [[ "$CONF" == "release" && "${ALLOW_ADHOC_RELEASE:-0}" != "1" ]]; then
+  CODESIGN_INFO=$(codesign -dv --verbose=4 "$APP" 2>&1)
+  grep -q "Authority=Developer ID Application" <<<"$CODESIGN_INFO"
+fi
 echo "Created and signed $APP"
 
 if [[ "$INSTALL_APPS" == "1" ]]; then

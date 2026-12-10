@@ -23,15 +23,16 @@ final class AudioPlaybackModel: NSObject, AVAudioPlayerDelegate {
     func load(url: URL?, words: [TimedWord]) {
         stop()
         self.words = words
-        activeURL = url
         guard let url, let newPlayer = try? AVAudioPlayer(contentsOf: url) else {
             player = nil
+            activeURL = nil
             duration = 0
             return
         }
         newPlayer.delegate = self
         newPlayer.prepareToPlay()
         player = newPlayer
+        activeURL = url
         duration = newPlayer.duration
     }
 
@@ -69,6 +70,7 @@ final class AudioPlaybackModel: NSObject, AVAudioPlayerDelegate {
         timerTask = nil
         player?.stop()
         player = nil
+        activeURL = nil
         isPlaying = false
         currentTime = 0
         activeWordIndex = nil
@@ -116,6 +118,7 @@ struct TranscriptDetailView: View {
     @State private var showWordTimeline = true
     @State private var copiedFeedback = false
     @State private var copyResetTask: Task<Void, Never>?
+    @State private var clipReloadTask: Task<Void, Never>?
     @State private var exportErrorMessage: String?
 
     var body: some View {
@@ -170,15 +173,21 @@ struct TranscriptDetailView: View {
         }
         .task(id: entry.id) {
             copiedFeedback = false
-            await loadClip()
+            clipReloadTask?.cancel()
+            await loadClip(for: entry)
         }
         .onChange(of: coordinator.lastClipCommittedEntryID) { _, committedID in
             if committedID == entry.id {
-                Task { await loadClip() }
+                let targetEntry = entry
+                clipReloadTask?.cancel()
+                clipReloadTask = Task {
+                    await loadClip(for: targetEntry)
+                }
             }
         }
         .onDisappear {
             copyResetTask?.cancel()
+            clipReloadTask?.cancel()
             playback.stop()
         }
         .toolbar {
@@ -225,15 +234,14 @@ struct TranscriptDetailView: View {
         }
     }
 
-    private func loadClip() async {
-        let targetID = entry.id
-        let url = await coordinator.clipURL(for: entry)
-        guard !Task.isCancelled, targetID == entry.id else { return }
-        if url == cachedClipURL && playback.activeURL == url {
+    private func loadClip(for targetEntry: HistoryEntry) async {
+        let url = await coordinator.clipURL(for: targetEntry)
+        guard !Task.isCancelled, targetEntry.id == entry.id else { return }
+        if url == cachedClipURL && playback.activeURL == url && url != nil {
             return
         }
         cachedClipURL = url
-        playback.load(url: url, words: entry.words)
+        playback.load(url: url, words: targetEntry.words)
     }
 
     private var metricsHeader: some View {

@@ -33,19 +33,20 @@ public enum TextInjector {
         _ text: String,
         autoPaste: Bool,
         restoreDelayMs: Int,
-        expectedAppPID: pid_t? = nil
+        expectedAppPID: pid_t? = nil,
+        pasteboard: NSPasteboard = .general
     ) -> PasteOutcome {
         guard !text.isEmpty else { return .copiedOnly }
 
         if !autoPaste {
             clearPendingRestoreState()
-            ClipboardManager.writeText(text, transient: false)
+            ClipboardManager.writeText(text, transient: false, to: pasteboard)
             return .copiedOnly
         }
 
         if isSecureInputActive() {
             clearPendingRestoreState()
-            ClipboardManager.writeText(text, transient: false)
+            ClipboardManager.writeText(text, transient: false, to: pasteboard)
             return .copiedSecureInput
         }
 
@@ -53,37 +54,37 @@ public enum TextInjector {
            let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
            frontmostPID != expectedAppPID {
             clearPendingRestoreState()
-            ClipboardManager.writeText(text, transient: false)
+            ClipboardManager.writeText(text, transient: false, to: pasteboard)
             return .copiedFocusChanged
         }
 
         guard isAccessibilityTrusted() else {
             clearPendingRestoreState()
-            ClipboardManager.writeText(text, transient: false)
+            ClipboardManager.writeText(text, transient: false, to: pasteboard)
             return .copiedNoAccessibility
         }
 
         let snapshot: ClipboardSnapshot
         if let activeOriginalSnapshot,
            let activeTransientChangeCount,
-           NSPasteboard.general.changeCount == activeTransientChangeCount {
+           pasteboard.changeCount == activeTransientChangeCount {
             // Preserve the user's pre-dictation clipboard if an overlapping paste fires before restore completes.
             pendingRestoreTask?.cancel()
             snapshot = activeOriginalSnapshot
         } else {
-            guard let captured = ClipboardManager.captureSnapshotIfWithinBudget() else {
+            guard let captured = ClipboardManager.captureSnapshotIfWithinBudget(from: pasteboard) else {
                 return .failed("Clipboard > 25 MB preserved; saved in History")
             }
             snapshot = captured
         }
 
-        let writtenChangeCount = ClipboardManager.writeText(text, transient: true)
+        let writtenChangeCount = ClipboardManager.writeText(text, transient: true, to: pasteboard)
         activeOriginalSnapshot = snapshot
         activeTransientChangeCount = writtenChangeCount
 
         guard postCommandV() else {
             clearPendingRestoreState()
-            ClipboardManager.writeText(text, transient: false)
+            ClipboardManager.writeText(text, transient: false, to: pasteboard)
             return .failed("CGEvent synthesis failed")
         }
 
@@ -92,7 +93,7 @@ public enum TextInjector {
         pendingRestoreTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(delay))
             guard !Task.isCancelled else { return }
-            ClipboardManager.restore(snapshot, ifChangeCountMatches: writtenChangeCount)
+            ClipboardManager.restore(snapshot, ifChangeCountMatches: writtenChangeCount, to: pasteboard)
             if activeTransientChangeCount == writtenChangeCount {
                 activeOriginalSnapshot = nil
                 activeTransientChangeCount = nil

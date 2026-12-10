@@ -134,7 +134,7 @@ FinishTranscribeDirect ==
                    generation, livePreviewInFlight>>
 
 FinishTranscribeError ==
-    /\ phase = "transcribing"
+    /\ phase \in {"transcribing", "polishing"}
     /\ phase' = "error"
     /\ UNCHANGED <<micTestActive, captureActive, engineState, pendingReload,
                    generation, historyPersisted, pasted, livePreviewInFlight>>

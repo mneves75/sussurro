@@ -148,17 +148,26 @@ struct SecurityHardeningTests {
         #expect(ClipboardManager.captureSnapshotIfWithinBudget(from: pb, maxBytes: 4096) != nil)
     }
 
-    @Test @MainActor func defaultSettingsDisableURLAutomationAndRejectSymlinkedClipsClear() async throws {
+    @Test @MainActor func defaultSettingsAndV1MigrationDisableURLAutomationAndIsolateClipboard() async throws {
         let defaults = AppSettings()
         #expect(!defaults.urlAutomationEnabled)
         #expect(!defaults.allowURLPasteLast)
 
-        let coordinator = DictationCoordinator(settings: defaults)
-        coordinator.handleIncomingURL(URL(string: "sussurro://start")!)
-        #expect(!coordinator.phase.isBusy)
+        // Legacy v1.0 settings JSON with urlAutomationEnabled: true must migrate to disabled until explicit v2 opt-in
+        let legacyJSON = Data(#"{"urlAutomationEnabled":true,"allowURLPasteLast":true}"#.utf8)
+        let migrated = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        #expect(!migrated.urlAutomationEnabled)
+        #expect(!migrated.allowURLPasteLast)
+        #expect(migrated.settingsVersion == 2)
 
-        // Verify TextInjector refuses synthetic paste when frontmost PID differs from expected target
-        let outcome = TextInjector.inject("test", autoPaste: true, restoreDelayMs: 200, expectedAppPID: -999_999)
+        let coordinator = DictationCoordinator(settings: defaults)
+        coordinator.handleIncomingURL(URL(string: "sussurro://paste-last")!)
+        #expect(coordinator.phase == .idle)
+
+        // Verify TextInjector refuses synthetic paste when frontmost PID differs using an isolated pasteboard
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        let outcome = TextInjector.inject("test", autoPaste: true, restoreDelayMs: 200, expectedAppPID: -999_999, pasteboard: pb)
         #expect(outcome == .copiedFocusChanged || outcome == .copiedSecureInput)
 
         // Verify clearAllAudio refuses a symlinked clips directory

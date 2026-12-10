@@ -78,6 +78,7 @@ public final class DictationCoordinator {
     private var settingsSaveTask: Task<Void, Never>?
     private var historyLoadTask: Task<Void, Never>?
     private var recordingTargetPID: pid_t?
+    private var isDirectTranscribing = false
     private var cachedCues: [String: NSSound] = [:]
     private var lastURLCommandTime: ContinuousClock.Instant?
     private var hasBootstrapped = false
@@ -339,6 +340,11 @@ public final class DictationCoordinator {
     public func pasteLastAsync() async -> String {
         if let historyLoadTask {
             await historyLoadTask.value
+        } else if history.isEmpty {
+            let loaded = await historyStore.loadEntries()
+            history = loaded
+            totalClipsBytes = await historyStore.totalClipsBytes()
+            if selectedHistoryID == nil { selectedHistoryID = loaded.first?.id }
         }
         pasteLastLoaded()
         return history.first?.finalText ?? ""
@@ -414,9 +420,11 @@ public final class DictationCoordinator {
     }
 
     public func transcribeFileDirect(url: URL, language: SupportedLanguage) async throws -> String {
-        guard !phase.isBusy, !lifecycle.state.phase.isBusy else {
+        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDirectTranscribing else {
             throw AudioCaptureError.alreadyRecording
         }
+        isDirectTranscribing = true
+        defer { isDirectTranscribing = false }
         let result = try await engine.transcribeFile(
             url: url,
             language: language,
@@ -637,8 +645,9 @@ public final class DictationCoordinator {
             } catch {
                 // If history disk save fails, fall back to copying text and transition lifecycle cleanly out of busy state.
                 ClipboardManager.writeText(finalText, transient: false)
-                _ = lifecycle.send(.finishTranscribeError(generation: generation))
+                let errEffects = lifecycle.send(.finishTranscribeError(generation: generation))
                 showTransientError("Failed to save history (\(error.localizedDescription)); copied transcript to clipboard.")
+                applyPostIdleEffects(errEffects)
                 return
             }
 
