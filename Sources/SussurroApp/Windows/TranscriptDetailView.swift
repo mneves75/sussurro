@@ -109,79 +109,207 @@ final class AudioPlaybackModel: NSObject, AVAudioPlayerDelegate {
     }
 }
 
+private enum TranscriptViewMode: String, CaseIterable, Identifiable {
+    case segments
+    case plain
+    case words
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .segments: "Segmentos"
+        case .plain: "Texto"
+        case .words: "Palavras"
+        }
+    }
+}
+
+private struct TimedSegment: Identifiable {
+    let id: Int
+    let start: Double
+    let end: Double
+    let text: String
+    let wordRange: Range<Int>
+}
+
+private struct WordChunkGroup: Identifiable {
+    let id: Int
+    let baseIndex: Int
+    let words: [TimedWord]
+}
+
 struct TranscriptDetailView: View {
     let entry: HistoryEntry
     let coordinator: DictationCoordinator
 
     @State private var playback = AudioPlaybackModel()
+    @State private var loadedWords: [TimedWord] = []
+    @State private var cachedSegments: [TimedSegment] = []
+    @State private var cachedWordGroups: [WordChunkGroup] = []
+    @State private var isLoadingWords = false
     @State private var cachedClipURL: URL?
-    @State private var showWordTimeline = true
+    @State private var viewMode: TranscriptViewMode = .segments
+    @State private var inlineSearch = ""
     @State private var copiedFeedback = false
     @State private var copyResetTask: Task<Void, Never>?
     @State private var clipReloadTask: Task<Void, Never>?
     @State private var exportErrorMessage: String?
 
+    private var filteredSegments: [TimedSegment] {
+        let query = inlineSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return cachedSegments }
+        return cachedSegments.filter { $0.text.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var activeSegmentID: Int? {
+        guard let activeIdx = playback.activeWordIndex else { return nil }
+        return cachedSegments.first(where: { $0.wordRange.contains(activeIdx) })?.id
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                metricsHeader
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    metricsHeader
 
-                if cachedClipURL != nil {
-                    PlaybackControlsBar(playback: playback)
-                }
-
-                if !entry.words.isEmpty {
-                    Picker("View Mode", selection: $showWordTimeline) {
-                        Text("Word-Synced Transcript").tag(true)
-                        Text("Plain Text").tag(false)
+                    if cachedClipURL != nil {
+                        PlaybackControlsBar(playback: playback)
                     }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 320)
-                }
 
-                if showWordTimeline && !entry.words.isEmpty {
-                    WordTimelineFlowView(
-                        words: entry.words,
-                        activeWordIndex: playback.activeWordIndex,
-                        onSelectWord: { start in playback.seek(to: start, autoPlay: true) }
-                    )
-                } else {
-                    Text(entry.finalText)
-                        .font(.body)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
-                }
+                    if !loadedWords.isEmpty {
+                        HStack(spacing: 12) {
+                            Picker("Modo de visualização", selection: $viewMode) {
+                                ForEach(TranscriptViewMode.allCases) { mode in
+                                    Text(mode.label).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(maxWidth: 280)
 
-                if entry.rawText != entry.finalText {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Raw Acoustic Output (Before Dictionary / AI Polish)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text(entry.rawText)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                            if viewMode == .segments {
+                                TextField("Filtrar trechos…", text: $inlineSearch)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(maxWidth: 240)
+                            }
+                        }
+                    }
+
+                    if isLoadingWords && loadedWords.isEmpty && entry.wordCount > 0 {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Carregando \(entry.wordCount) palavras sincronizadas…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 8)
+                    }
+
+                    if viewMode == .segments, !filteredSegments.isEmpty {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(filteredSegments) { segment in
+                                let isActive = activeSegmentID == segment.id
+                                Button {
+                                    playback.seek(to: segment.start, autoPlay: true)
+                                } label: {
+                                    HStack(alignment: .top, spacing: 12) {
+                                        Text(formatTimestamp(segment.start))
+                                            .font(.caption.monospacedDigit().weight(.medium))
+                                            .foregroundStyle(isActive ? Color.accentColor : .secondary)
+                                            .frame(width: 54, alignment: .leading)
+                                        Text(segment.text)
+                                            .font(.body)
+                                            .foregroundStyle(.primary)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
+                                    .background(
+                                        isActive ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04),
+                                        in: .rect(cornerRadius: 10)
+                                    )
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .id(segment.id)
+                            }
+                        }
+                    } else if viewMode == .words, !cachedWordGroups.isEmpty {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            ForEach(cachedWordGroups) { group in
+                                FlowWrapLayout(horizontalSpacing: 5, verticalSpacing: 6) {
+                                    ForEach(Array(group.words.enumerated()), id: \.offset) { offset, word in
+                                        let globalIdx = group.baseIndex + offset
+                                        let isActive = playback.activeWordIndex == globalIdx
+                                        Button {
+                                            playback.seek(to: word.start, autoPlay: true)
+                                        } label: {
+                                            Text(word.text)
+                                                .font(.body)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 3)
+                                                .background(
+                                                    isActive ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.05),
+                                                    in: .rect(cornerRadius: 6)
+                                                )
+                                                .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help(String(format: "%.2fs – %.2fs", word.start, word.end))
+                                    }
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.quaternary.opacity(0.2), in: .rect(cornerRadius: 10))
+                            }
+                        }
+                    } else {
+                        Text(entry.finalText)
+                            .font(.body)
                             .textSelection(.enabled)
-                            .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary.opacity(0.2), in: .rect(cornerRadius: 10))
+                            .padding(14)
+                            .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
                     }
+
+                    if entry.rawText != entry.finalText {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Saída Acústica Bruta (Antes do Dicionário / Polimento)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Text(entry.rawText)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.quaternary.opacity(0.2), in: .rect(cornerRadius: 10))
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .onChange(of: activeSegmentID) { _, newSeg in
+                if let newSeg, playback.isPlaying, viewMode == .segments {
+                    proxy.scrollTo(newSeg, anchor: .center)
                 }
             }
-            .padding(20)
         }
         .task(id: entry.id) {
             copiedFeedback = false
+            inlineSearch = ""
             clipReloadTask?.cancel()
-            await loadClip(for: entry)
+            await loadEntryResources(for: entry)
         }
         .onChange(of: coordinator.lastClipCommittedEntryID) { _, committedID in
             if committedID == entry.id {
                 let targetEntry = entry
                 clipReloadTask?.cancel()
                 clipReloadTask = Task {
-                    await loadClip(for: targetEntry)
+                    await loadClipOnly(for: targetEntry)
                 }
             }
         }
@@ -195,13 +323,13 @@ struct TranscriptDetailView: View {
                 Button {
                     triggerCopy()
                 } label: {
-                    Label(copiedFeedback ? "Copied" : "Copy", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
+                    Label(copiedFeedback ? "Copiado" : "Copiar", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
                         .contentTransition(.symbolEffect(.replace))
                 }
-                Button("Paste", systemImage: "arrow.up.doc") {
+                Button("Colar", systemImage: "arrow.up.doc") {
                     coordinator.pasteEntry(entry)
                 }
-                Menu("Export", systemImage: "square.and.arrow.up") {
+                Menu("Exportar", systemImage: "square.and.arrow.up") {
                     ForEach(SubtitleExportFormat.allCases) { format in
                         Button(format.displayName) {
                             exportEntry(format: format)
@@ -211,7 +339,7 @@ struct TranscriptDetailView: View {
             }
         }
         .alert(
-            "Export Failed",
+            "Falha na Exportação",
             isPresented: Binding(
                 get: { exportErrorMessage != nil },
                 set: { if !$0 { exportErrorMessage = nil } }
@@ -219,7 +347,7 @@ struct TranscriptDetailView: View {
         ) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(exportErrorMessage ?? "Unknown error")
+            Text(exportErrorMessage ?? "Erro desconhecido")
         }
     }
 
@@ -234,14 +362,80 @@ struct TranscriptDetailView: View {
         }
     }
 
-    private func loadClip(for targetEntry: HistoryEntry) async {
+    private func loadEntryResources(for targetEntry: HistoryEntry) async {
+        isLoadingWords = true
+        async let clipTask = coordinator.clipURL(for: targetEntry)
+        async let wordsTask = coordinator.loadWords(for: targetEntry)
+        let (url, words) = await (clipTask, wordsTask)
+        guard !Task.isCancelled, targetEntry.id == entry.id else { return }
+
+        loadedWords = words
+        cachedSegments = Self.buildSegments(from: words)
+        cachedWordGroups = Self.buildWordGroups(from: words)
+        isLoadingWords = false
+
+        cachedClipURL = url
+        playback.load(url: url, words: words)
+    }
+
+    private func loadClipOnly(for targetEntry: HistoryEntry) async {
         let url = await coordinator.clipURL(for: targetEntry)
         guard !Task.isCancelled, targetEntry.id == entry.id else { return }
         if url == cachedClipURL && playback.activeURL == url && url != nil {
             return
         }
         cachedClipURL = url
-        playback.load(url: url, words: targetEntry.words)
+        playback.load(url: url, words: loadedWords)
+    }
+
+    private static func buildSegments(from words: [TimedWord]) -> [TimedSegment] {
+        guard !words.isEmpty else { return [] }
+        var segments: [TimedSegment] = []
+        var bucket: [TimedWord] = []
+        var startIdx = 0
+        var charCount = 0
+
+        func flush(endIdxExclusive: Int) {
+            guard let first = bucket.first, let last = bucket.last else { return }
+            segments.append(TimedSegment(
+                id: segments.count,
+                start: max(0, first.start),
+                end: max(first.start, last.end),
+                text: bucket.map(\.text).joined(separator: " "),
+                wordRange: startIdx..<endIdxExclusive
+            ))
+            bucket.removeAll(keepingCapacity: true)
+            charCount = 0
+        }
+
+        for (idx, word) in words.enumerated() {
+            if let prev = bucket.last, let first = bucket.first {
+                let gap = word.start - prev.end
+                let dur = word.end - first.start
+                let chars = charCount + 1 + word.text.count
+                if gap > 0.9 || dur > 12.0 || chars > 180 {
+                    flush(endIdxExclusive: idx)
+                    startIdx = idx
+                }
+            }
+            bucket.append(word)
+            charCount += (bucket.count == 1 ? 0 : 1) + word.text.count
+        }
+        flush(endIdxExclusive: words.count)
+        return segments
+    }
+
+    private static func buildWordGroups(from words: [TimedWord], chunkSize: Int = 30) -> [WordChunkGroup] {
+        guard !words.isEmpty else { return [] }
+        var groups: [WordChunkGroup] = []
+        groups.reserveCapacity((words.count / chunkSize) + 1)
+        var i = 0
+        while i < words.count {
+            let end = min(i + chunkSize, words.count)
+            groups.append(WordChunkGroup(id: groups.count, baseIndex: i, words: Array(words[i..<end])))
+            i = end
+        }
+        return groups
     }
 
     private var metricsHeader: some View {
@@ -259,12 +453,13 @@ struct TranscriptDetailView: View {
             }
             Text(
                 String(
-                    format: "mel %.0f ms · enc %.0f ms · dec %.0f ms · align %.0f ms · %d tokens",
+                    format: "mel %.0f ms · enc %.0f ms · dec %.0f ms · align %.0f ms · %d tokens · %d palavras",
                     entry.timing.melMs,
                     entry.timing.encoderMs,
                     entry.timing.decoderMs,
                     entry.timing.alignMs,
-                    entry.timing.tokenCount
+                    entry.timing.tokenCount,
+                    max(entry.wordCount, loadedWords.count)
                 )
             )
             .font(.caption2.monospacedDigit())
@@ -283,18 +478,44 @@ struct TranscriptDetailView: View {
             Text("·")
             Text(entry.quantization.shortLabel)
             Text("·")
-            Text(String(format: "%.1fs in %.0f ms (%.0fx RT)", entry.timing.audioSeconds, entry.timing.totalMs, entry.timing.rtfx))
+            Text(String(format: "%.1fs em %.0f ms (%.0fx RT)", entry.timing.audioSeconds, entry.timing.totalMs, entry.timing.rtfx))
                 .monospacedDigit()
         }
+    }
+
+    private func formatTimestamp(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded(.down)))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%d:%02d", m, s)
     }
 
     private func exportEntry(format: SubtitleExportFormat) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: format.fileExtension) ?? .plainText]
         panel.nameFieldStringValue = "sussurro-transcript.\(format.fileExtension)"
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url {
-            let content = SubtitleFormatter.exportString(entry: entry, format: format)
+            let exportableEntry = HistoryEntry(
+                id: entry.id,
+                createdAt: entry.createdAt,
+                rawText: entry.rawText,
+                finalText: entry.finalText,
+                language: entry.language,
+                mode: entry.mode,
+                polishMode: entry.polishMode,
+                quantization: entry.quantization,
+                sourceName: entry.sourceName,
+                audioFileName: entry.audioFileName,
+                words: loadedWords.isEmpty ? entry.words : loadedWords,
+                wordCount: max(entry.wordCount, loadedWords.count),
+                timing: entry.timing
+            )
+            let content = SubtitleFormatter.exportString(entry: exportableEntry, format: format)
             do {
                 try content.write(to: url, atomically: true, encoding: .utf8)
             } catch {
@@ -310,7 +531,7 @@ private struct PlaybackControlsBar: View {
     var body: some View {
         HStack(spacing: 12) {
             Button(
-                playback.isPlaying ? "Pause" : "Play",
+                playback.isPlaying ? "Pausar" : "Reproduzir",
                 systemImage: playback.isPlaying ? "pause.fill" : "play.fill"
             ) {
                 playback.togglePlayPause()
@@ -331,7 +552,7 @@ private struct PlaybackControlsBar: View {
             Text("\(formatShort(playback.currentTime)) / \(formatShort(playback.duration))")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .frame(minWidth: 82, alignment: .trailing)
+                .frame(minWidth: 94, alignment: .trailing)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -341,39 +562,13 @@ private struct PlaybackControlsBar: View {
 
     private func formatShort(_ seconds: Double) -> String {
         let s = max(0, Int(seconds.rounded(.down)))
-        return String(format: "%d:%02d", s / 60, s % 60)
-    }
-}
-
-private struct WordTimelineFlowView: View {
-    let words: [TimedWord]
-    let activeWordIndex: Int?
-    let onSelectWord: (Double) -> Void
-
-    var body: some View {
-        FlowWrapLayout(horizontalSpacing: 5, verticalSpacing: 7) {
-            ForEach(Array(words.enumerated()), id: \.element.id) { index, word in
-                let isActive = activeWordIndex == index
-                Button {
-                    onSelectWord(word.start)
-                } label: {
-                    Text(word.text)
-                        .font(.body)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(
-                            isActive ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.05),
-                            in: .rect(cornerRadius: 6)
-                        )
-                        .foregroundStyle(isActive ? Color.accentColor : Color.primary)
-                }
-                .buttonStyle(.plain)
-                .help(String(format: "%.2fs – %.2fs", word.start, word.end))
-            }
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        let sec = s % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, sec)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.25), in: .rect(cornerRadius: 12))
+        return String(format: "%d:%02d", m, sec)
     }
 }
 

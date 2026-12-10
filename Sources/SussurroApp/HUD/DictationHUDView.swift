@@ -69,14 +69,14 @@ struct DictationHUDView: View {
                 }
             }
 
-        case let .transcribing(sourceName):
-            statusCapsule(
-                icon: "waveform.badge.magnifyingglass",
-                tint: .indigo,
-                title: sourceName == "Microphone" ? "Transcribing…" : "Transcribing \(sourceName)…",
-                showSpinner: true
-            )
-            .glassEffectID("hud-main", in: glassNamespace)
+        case let .transcribing(progress):
+            HStack(spacing: 10) {
+                transcribingProgressCapsule(progress: progress)
+                    .glassEffectID("hud-main", in: glassNamespace)
+
+                transcribingActionsCapsule
+                    .glassEffectID("hud-actions", in: glassNamespace)
+            }
 
         case .polishing:
             statusCapsule(
@@ -149,6 +149,67 @@ struct DictationHUDView: View {
             .foregroundStyle(.secondary)
             .frame(width: 26, height: 26)
             .help("Cancel dictation")
+        }
+        .frame(minHeight: 40)
+        .padding(.horizontal, 10)
+        .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: nil, interactive: true, in: .capsule)
+    }
+
+    private func transcribingProgressCapsule(progress: TranscriptionProgress) -> some View {
+        let pct = Int((progress.fractionCompleted * 100.0).rounded())
+        let etaText = progress.estimatedRemainingSeconds.map { sec -> String in
+            let s = max(1, Int(sec.rounded()))
+            return s >= 60 ? String(format: "%dm%02ds", s / 60, s % 60) : "\(s)s"
+        }
+
+        return HStack(spacing: 10) {
+            ProgressView(value: progress.fractionCompleted, total: 1.0)
+                .progressViewStyle(.linear)
+                .frame(width: 72)
+
+            Text(progress.sourceName == "Microphone" ? "Transcrevendo…" : "\(pct)%")
+                .font(.callout.monospacedDigit().weight(.medium))
+                .frame(minWidth: progress.sourceName == "Microphone" ? nil : 38, alignment: .trailing)
+
+            if progress.speedRTFX > 0 {
+                Text(String(format: "%.0fx", progress.speedRTFX))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            if let etaText {
+                Text("~\(etaText)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(minHeight: 40)
+        .padding(.horizontal, 14)
+        .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: Color.indigo.opacity(0.14), interactive: false, in: .capsule)
+    }
+
+    private var transcribingActionsCapsule: some View {
+        HStack(spacing: 6) {
+            Button("Abrir Estúdio", systemImage: "macwindow") {
+                coordinator.showLiveStudio()
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .foregroundStyle(.primary)
+            .frame(width: 26, height: 26)
+            .help("Abrir janela de acompanhamento ao vivo")
+
+            Divider()
+                .frame(height: 16)
+
+            Button("Cancelar Transcrição", systemImage: "xmark") {
+                coordinator.cancelTranscription()
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .foregroundStyle(.red)
+            .frame(width: 26, height: 26)
+            .help("Cancelar transcrição")
         }
         .frame(minHeight: 40)
         .padding(.horizontal, 10)

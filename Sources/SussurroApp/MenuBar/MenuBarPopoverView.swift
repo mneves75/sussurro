@@ -12,6 +12,9 @@ struct MenuBarPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             headerSection
+            if let progress = coordinator.phase.activeProgress {
+                liveProgressBanner(progress)
+            }
             quickControlsSection
             Divider()
             recentTranscriptsSection
@@ -220,7 +223,8 @@ struct MenuBarPopoverView: View {
 
             Spacer()
 
-            Button("History", systemImage: "clock.arrow.circlepath") {
+            Button("Estúdio", systemImage: "sparkles.rectangle.stack") {
+                coordinator.showingLiveStudio = true
                 openHistoryWindow()
             }
             .buttonStyle(.borderless)
@@ -240,6 +244,43 @@ struct MenuBarPopoverView: View {
             .font(.caption)
             .help("Quit Sussurro")
         }
+    }
+
+    private func liveProgressBanner(_ progress: TranscriptionProgress) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(progress.sourceName)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Spacer()
+                Text(String(format: "%.0f%%", progress.fractionCompleted * 100.0))
+                    .font(.caption.monospacedDigit().weight(.semibold))
+            }
+
+            ProgressView(value: progress.fractionCompleted, total: 1.0)
+                .progressViewStyle(.linear)
+
+            HStack {
+                Text(progress.stage.displayLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Abrir Estúdio") {
+                    coordinator.showLiveStudio()
+                }
+                .buttonStyle(.link)
+                .font(.caption2)
+
+                Button("Cancelar") {
+                    coordinator.cancelTranscription()
+                }
+                .buttonStyle(.link)
+                .tint(.red)
+                .font(.caption2)
+            }
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 10))
     }
 
     private func triggerCopy(_ entry: HistoryEntry) {

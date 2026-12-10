@@ -58,4 +58,61 @@ public protocol TranscriptionEngine: Sendable {
         quantization: QuantizationMode,
         encoder: EncoderPreference
     ) async throws -> TranscriptionResult
+    func transcribeStreaming(
+        samples: [Float],
+        sourceName: String,
+        language: SupportedLanguage,
+        mode: TranscriptMode,
+        timestamps: Bool,
+        quantization: QuantizationMode,
+        encoder: EncoderPreference,
+        onProgress: @escaping @Sendable (TranscriptionProgress) -> Void
+    ) async throws -> TranscriptionResult
+}
+
+public extension TranscriptionEngine {
+    func transcribeStreaming(
+        samples: [Float],
+        sourceName: String,
+        language: SupportedLanguage,
+        mode: TranscriptMode,
+        timestamps: Bool,
+        quantization: QuantizationMode,
+        encoder: EncoderPreference,
+        onProgress: @escaping @Sendable (TranscriptionProgress) -> Void
+    ) async throws -> TranscriptionResult {
+        let totalSec = Double(samples.count) / 16_000.0
+        let startedAt = Date()
+        onProgress(TranscriptionProgress(
+            sourceName: sourceName,
+            stage: .transcribing,
+            startedAt: startedAt,
+            completedChunks: 0,
+            totalChunks: 1,
+            processedAudioSeconds: 0,
+            totalAudioSeconds: totalSec,
+            decodeFraction: 1.0
+        ))
+        let result = try await transcribe(
+            samples: samples,
+            language: language,
+            mode: mode,
+            timestamps: timestamps,
+            quantization: quantization,
+            encoder: encoder
+        )
+        onProgress(TranscriptionProgress(
+            sourceName: sourceName,
+            stage: .transcribing,
+            startedAt: startedAt,
+            completedChunks: 1,
+            totalChunks: 1,
+            processedAudioSeconds: totalSec,
+            totalAudioSeconds: totalSec,
+            elapsedInferenceSeconds: result.timing.totalMs / 1000.0,
+            decodeFraction: 1.0,
+            partialText: result.text
+        ))
+        return result
+    }
 }

@@ -1,13 +1,19 @@
 import Darwin
 import Foundation
 
-/// Serialized actor managing local transcript history and clip files with strict path containment and private permissions.
+/// Serialized actor managing local transcript history, audio clips, and per-entry word timestamp sidecars.
 public actor HistoryStore {
     public nonisolated let baseDirectory: URL
     public nonisolated let clipsDirectory: URL
+    public nonisolated let wordsDirectory: URL
     private let historyFileURL: URL
     private let canonicalClipsPath: String
+    private let canonicalWordsPath: String
     private var knownEntryIDs: Set<UUID> = []
+
+    private static let fastImportExtensions: Set<String> = [
+        "m4a", "mp3", "wav", "aiff", "aif", "aac", "flac", "caf"
+    ]
 
     public init(baseDirectory: URL? = nil) {
         let root: URL
@@ -19,15 +25,20 @@ public actor HistoryStore {
         }
         self.baseDirectory = root
         self.clipsDirectory = root.appendingPathComponent("clips", isDirectory: true)
+        self.wordsDirectory = root.appendingPathComponent("words", isDirectory: true)
         self.historyFileURL = root.appendingPathComponent("history.json")
         let fm = FileManager.default
         let dirAttrs: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
         try? fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: dirAttrs)
         try? fm.createDirectory(at: clipsDirectory, withIntermediateDirectories: true, attributes: dirAttrs)
+        try? fm.createDirectory(at: wordsDirectory, withIntermediateDirectories: true, attributes: dirAttrs)
         try? fm.setAttributes(dirAttrs, ofItemAtPath: root.path)
         try? fm.setAttributes(dirAttrs, ofItemAtPath: clipsDirectory.path)
+        try? fm.setAttributes(dirAttrs, ofItemAtPath: wordsDirectory.path)
         let resolvedClips = clipsDirectory.resolvingSymlinksInPath().standardizedFileURL.path
         self.canonicalClipsPath = resolvedClips.hasSuffix("/") ? resolvedClips : resolvedClips + "/"
+        let resolvedWords = wordsDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        self.canonicalWordsPath = resolvedWords.hasSuffix("/") ? resolvedWords : resolvedWords + "/"
     }
 
     public func loadEntries() -> [HistoryEntry] {
@@ -36,6 +47,16 @@ public actor HistoryStore {
         decoder.dateDecodingStrategy = .iso8601
         let entries = (try? decoder.decode([HistoryEntry].self, from: data)) ?? []
         knownEntryIDs = Set(entries.map(\.id))
+
+        // Transparently migrate legacy inline `words` into per-entry sidecars so future saves stay < 1 ms.
+        if entries.contains(where: { !$0.words.isEmpty }) {
+            for entry in entries where !entry.words.isEmpty {
+                try? saveWords(entry.words, for: entry.id)
+            }
+            let compacted = entries.map { $0.strippingInlineWords() }
+            try? writeCompactHistoryFile(compacted)
+            return compacted
+        }
         return entries
     }
 
@@ -46,19 +67,40 @@ public actor HistoryStore {
         let dropped = entries.dropFirst(limit)
         for item in dropped {
             removeAudioIfPresent(for: item)
+            removeWordsIfPresent(for: item.id)
         }
 
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(kept)
-        try data.write(to: historyFileURL, options: .atomic)
-        _ = chmod(historyFileURL.path, 0o600)
+        for item in kept where !item.words.isEmpty {
+            try saveWords(item.words, for: item.id)
+        }
+        try writeCompactHistoryFile(kept.map { $0.strippingInlineWords() })
     }
 
     public func deleteEntryAndSave(_ entry: HistoryEntry, remaining: [HistoryEntry], maxEntries: Int) throws {
         try saveEntries(remaining, maxEntries: maxEntries)
         knownEntryIDs.remove(entry.id)
         removeAudioIfPresent(for: entry)
+        removeWordsIfPresent(for: entry.id)
+    }
+
+    public func saveWords(_ words: [TimedWord], for entryID: UUID) throws {
+        guard let url = containedWordsURL(for: entryID) else { return }
+        if words.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        let encoder = JSONEncoder()
+        let data = try encoder.encode(words)
+        try data.write(to: url, options: .atomic)
+        _ = chmod(url.path, 0o600)
+    }
+
+    public func loadWords(for entryID: UUID) -> [TimedWord] {
+        guard let url = containedWordsURL(for: entryID),
+              let data = try? Data(contentsOf: url) else {
+            return []
+        }
+        return (try? JSONDecoder().decode([TimedWord].self, from: data)) ?? []
     }
 
     public func clipURL(for fileName: String?) -> URL? {
@@ -67,7 +109,7 @@ public actor HistoryStore {
     }
 
     public nonisolated func newClipDestination(id: UUID, ext: String = "wav") -> (fileName: String, url: URL) {
-        let cleanExt = ext.filter(\.isLetter)
+        let cleanExt = ext.filter { $0.isLetter || $0.isNumber }.lowercased()
         let safeExt = cleanExt.isEmpty ? "wav" : cleanExt
         let name = "\(id.uuidString).\(safeExt)"
         return (name, clipsDirectory.appendingPathComponent(name))
@@ -75,6 +117,11 @@ public actor HistoryStore {
 
     public func removeAudioIfPresent(for entry: HistoryEntry) {
         guard let url = containedClipURL(for: entry.audioFileName) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    public func removeWordsIfPresent(for entryID: UUID) {
+        guard let url = containedWordsURL(for: entryID) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 
@@ -90,6 +137,14 @@ public actor HistoryStore {
         for url in files {
             if url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(canonicalClipsPath) {
                 try FileManager.default.removeItem(at: url)
+            }
+        }
+
+        if let wordAttrs = try? FileManager.default.attributesOfItem(atPath: wordsDirectory.path),
+           (wordAttrs[.type] as? FileAttributeType) != .typeSymbolicLink,
+           let wordFiles = try? FileManager.default.contentsOfDirectory(at: wordsDirectory, includingPropertiesForKeys: nil) {
+            for url in wordFiles where url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(canonicalWordsPath) {
+                try? FileManager.default.removeItem(at: url)
             }
         }
     }
@@ -112,6 +167,48 @@ public actor HistoryStore {
         }
     }
 
+    /// Fast-copies compatible local audio files directly into the clips vault to skip minute-long PCM re-encoding.
+    @discardableResult
+    public func importExistingAudioClip(
+        from sourceURL: URL,
+        entryID: UUID,
+        maxCopyBytes: Int64 = 64 * 1024 * 1024
+    ) -> String? {
+        guard knownEntryIDs.contains(entryID), sourceURL.isFileURL else {
+            return nil
+        }
+        let resolvedSource = sourceURL.resolvingSymlinksInPath().standardizedFileURL
+        guard let values = try? resolvedSource.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true else {
+            return nil
+        }
+        let size = Int64(values.fileSize ?? 0)
+        guard size > 0, size <= maxCopyBytes else {
+            return nil
+        }
+        let ext = resolvedSource.pathExtension.lowercased()
+        guard Self.fastImportExtensions.contains(ext) else {
+            return nil
+        }
+
+        let dest = newClipDestination(id: entryID, ext: ext)
+        guard let safeDest = containedClipURL(for: dest.fileName) else {
+            return nil
+        }
+        if resolvedSource.path == safeDest.path {
+            return dest.fileName
+        }
+
+        try? FileManager.default.removeItem(at: safeDest)
+        do {
+            try FileManager.default.copyItem(at: resolvedSource, to: safeDest)
+            _ = chmod(safeDest.path, 0o600)
+            return dest.fileName
+        } catch {
+            return nil
+        }
+    }
+
     public func totalClipsBytes() -> Int64 {
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: clipsDirectory,
@@ -125,20 +222,36 @@ public actor HistoryStore {
         }
     }
 
+    private func writeCompactHistoryFile(_ entries: [HistoryEntry]) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(entries)
+        try data.write(to: historyFileURL, options: .atomic)
+        _ = chmod(historyFileURL.path, 0o600)
+    }
+
     private func containedClipURL(for fileName: String?) -> URL? {
+        containedURL(fileName: fileName, in: clipsDirectory, canonicalPrefix: canonicalClipsPath)
+    }
+
+    private func containedWordsURL(for entryID: UUID) -> URL? {
+        containedURL(fileName: "\(entryID.uuidString).json", in: wordsDirectory, canonicalPrefix: canonicalWordsPath)
+    }
+
+    private func containedURL(fileName: String?, in directory: URL, canonicalPrefix: String) -> URL? {
         guard let fileName, !fileName.isEmpty,
               !fileName.contains("/"), !fileName.contains("\\"),
               fileName != ".", fileName != ".." else {
             return nil
         }
-        let candidate = clipsDirectory.appendingPathComponent(fileName)
+        let candidate = directory.appendingPathComponent(fileName)
         let fm = FileManager.default
         if let attrs = try? fm.attributesOfItem(atPath: candidate.path),
            (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
             return nil
         }
         let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
-        guard resolved.path.hasPrefix(canonicalClipsPath) else {
+        guard resolved.path.hasPrefix(canonicalPrefix) else {
             return nil
         }
         return resolved

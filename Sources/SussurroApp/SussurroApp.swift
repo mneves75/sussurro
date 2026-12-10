@@ -19,22 +19,32 @@ struct SussurroApp: App {
             )
             .onAppear(perform: registerOpenHandlers)
         } label: {
-            Image(systemName: coordinator.phase.isRecording ? "waveform.circle.fill" : "waveform")
+            Image(systemName: menuBarIconName)
                 .symbolRenderingMode(.hierarchical)
                 .task {
                     registerOpenHandlers()
+                    AppRuntime.shared.openStudioOnLaunchIfNeeded()
                 }
         }
         .menuBarExtraStyle(.window)
 
-        Window("Sussurro History", id: "history") {
-            HistoryWindowView(coordinator: coordinator)
-                .frame(minWidth: 740, minHeight: 480)
+        Window("Sussurro", id: "history") {
+            HistoryWindowView(coordinator: coordinator, openSettingsWindow: openSettingsView)
+                .frame(minWidth: 820, minHeight: 540)
+                .onAppear(perform: registerOpenHandlers)
         }
-        .defaultSize(width: 860, height: 560)
+        .defaultSize(width: 1060, height: 680)
 
         Settings {
             SettingsView(coordinator: coordinator)
+        }
+    }
+
+    private var menuBarIconName: String {
+        switch coordinator.phase {
+        case .recording: "waveform.circle.fill"
+        case .transcribing, .polishing, .loadingModel: "waveform.badge.magnifyingglass"
+        default: "waveform"
         }
     }
 
@@ -44,12 +54,12 @@ struct SussurroApp: App {
     }
 
     private func openHistory() {
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         openWindow(id: "history")
     }
 
     private func openSettingsView() {
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         openSettings()
     }
 }

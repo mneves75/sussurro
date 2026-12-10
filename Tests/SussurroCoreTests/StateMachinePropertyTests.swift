@@ -35,7 +35,7 @@ struct StateMachinePropertyTests {
                 let useCurrentGen = rng.nextInt(5) != 0
                 let targetGen = useCurrentGen ? gen : staleGen
 
-                let roll = rng.nextInt(17)
+                let roll = rng.nextInt(18)
                 let event: DictationLifecycleMachine.Event = switch roll {
                 case 0: .startRecording
                 case 1: .stopRecordingSilent
@@ -53,6 +53,7 @@ struct StateMachinePropertyTests {
                 case 13: .requestEngineReload
                 case 14: .completeEngineReload
                 case 15: .runDeferredReload
+                case 16: .cancelTranscription
                 default: .dismissHUD
                 }
 
@@ -163,6 +164,8 @@ struct StateMachinePropertyTests {
         step("CompleteEngineReload", .completeEngineReload)
         step("StartMicTest", .startMicTest)
         step("StopMicTest", .stopMicTest)
+        step("StartFileTranscribe", .startFileTranscribe)
+        step("CancelTranscription", .cancelTranscription)
         step("StartFileTranscribe", .startFileTranscribe)
         step("FinishTranscribeDirect", .finishTranscribeDirect(generation: machine.state.generation))
 

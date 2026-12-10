@@ -4,6 +4,24 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-10
+
+### Added
+- **Live Streaming Transcription & Studio Monitor (`LiveStudioView`):**
+  - Automatically opens and focuses the redesigned **Sussurro Studio** window (`1060×680`, pt-BR) on app launch, Dock/Finder reopen (`applicationShouldHandleReopen`), and immediately when dropping or selecting audio/video files.
+  - Added `AudioChunker` (`Accelerate` `vDSP_svesq` / `vDSP_maxmgv`) and `CohereMetalActor.transcribeStreaming(...)` to split >30s recordings on low-energy pauses, skip silent windows, accumulate global word timestamps, and stream partial transcript text chunk-by-chunk with live `%`, processed audio duration, `× RT` speed, ETA, and an interactive **Cancelar** button (`CancelTranscription` in `DictationLifecycle.tla` / `DictationLifecycleMachine`).
+  - Upgraded `AudioFileDecoder` with throttled decode progress reporting and cooperative `Task.checkCancellation()`.
+- **Virtualized 12,000+ Word Reader (`TranscriptDetailView`) & Sidecar Storage (`HistoryStore`):**
+  - Replaced the eager multi-thousand-button `FlowWrapLayout` on long transcripts with three fast modes defaulting to **`Segmentos`** (virtualized `LazyVStack` timestamped cue cards with inline search and active-segment tracking), **`Texto`**, and chunked lazy **`Palavras`**.
+  - Moved per-entry `words` arrays out of `history.json` into symlink-safe `words/<entryID>.json` sidecar files (`0o600`), automatically migrating legacy inline arrays on load.
+  - Added `HistoryStore.importExistingAudioClip(...)` to fast-copy compatible local audio files (`.m4a`, `.mp3`, `.wav`, `.aiff`, `.aac`, `.flac`, `.caf` <= 64 MB) instead of re-encoding 95-minute PCM buffers.
+- **Interactive HUD & Menu Bar Progress (`DictationHUDView`, `MenuBarPopoverView`):**
+  - Floating HUD shows linear transcription progress, `%`, speed (`× RT`), ETA, and a sibling interactive capsule with **Abrir Estúdio** and **Cancelar**.
+
+### Changed & Fixed
+- **Fixed `.ma` Clip Extension Bug:** Preserved alphanumeric digits in `HistoryStore.newClipDestination` so `.m4a` clips are saved cleanly as `.m4a`.
+- **Faster Defaults:** Updated default `AppSettings.quantization` to `.int4` for significantly faster long-file decoding with 1-click toggle back to `.int8` in Studio, MenuBar, and Settings, plus a new `wordTimestampsEnabled` toggle.
+
 ## [1.1.0] - 2026-12-10
 
 ### Added

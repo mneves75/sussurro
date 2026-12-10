@@ -2,8 +2,8 @@
 
 ## Architecture & Boundaries
 - **Package layout:** Swift 6.4 / SwiftPM (`swift-tools-version: 6.2`, `macOS("26.0")` minimum) linking local `../cohere-metal` (`CohereMetal`).
-- **`SussurroCore`:** Pure headless Swift library (`Models`, `Engine`, `Audio`, `Pipeline`, `Injection`, `Storage`, `Hotkeys`). Keep UI imports (`SwiftUI`) out of `SussurroCore`.
-- **`SussurroApp`:** Thin macOS 26/27 Liquid Glass UI (`MenuBarExtra`, non-activating `NSPanel` HUD, History window with word-synced playback, Settings, `AppIntents`).
+- **`SussurroCore`:** Pure headless Swift library (`Models`, `Engine` incl. `AudioChunker`, `Audio`, `Pipeline`, `Injection`, `Storage` incl. `words/` sidecars, `Hotkeys`). Keep UI imports (`SwiftUI`) out of `SussurroCore`.
+- **`SussurroApp`:** Thin macOS 26/27 Liquid Glass UI (`MenuBarExtra`, non-activating `NSPanel` HUD, **Live Studio**, History window with virtualized segment/word playback, Settings, `AppIntents`).
 
 ## Hard Invariants
 1. **Strict Concurrency:** Never add `@unchecked Sendable` anywhere in `Sources/` (use `Synchronization.Mutex`, Swift 6.4 `isolated deinit`, or actors); isolate `CohereMetal.Engine` exclusively inside `actor CohereMetalActor` and serialize local history I/O inside `actor HistoryStore`. Offload file decode/encode with `@concurrent`.

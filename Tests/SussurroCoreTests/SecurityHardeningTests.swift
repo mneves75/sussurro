@@ -191,4 +191,67 @@ struct SecurityHardeningTests {
         }
         #expect(FileManager.default.fileExists(atPath: outsideDir.appendingPathComponent("keep.wav").path))
     }
+
+    @Test func historyStorePreservesM4AExtensionMigratesInlineWordsAndFastCopiesClips() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sussurro-v12-store-\(UUID().uuidString)", isDirectory: true)
+        let externalAudio = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sussurro-src-\(UUID().uuidString).wav")
+        defer {
+            try? FileManager.default.removeItem(at: base)
+            try? FileManager.default.removeItem(at: externalAudio)
+        }
+
+        let store = HistoryStore(baseDirectory: base)
+        let clipDest = store.newClipDestination(id: UUID(), ext: "m4a")
+        #expect(clipDest.fileName.hasSuffix(".m4a"))
+
+        // Seed legacy history.json with inline words and verify loadEntries migrates them into words/<id>.json
+        let legacyID = UUID()
+        let legacyWords = [
+            TimedWord(text: "Olá", start: 0.1, end: 0.35),
+            TimedWord(text: "Sussurro", start: 0.4, end: 0.9),
+        ]
+        let legacyEntry = HistoryEntry(
+            id: legacyID,
+            rawText: "Olá Sussurro",
+            finalText: "Olá Sussurro",
+            language: .pt,
+            mode: .clean,
+            polishMode: .off,
+            quantization: .int4,
+            sourceName: "test.m4a",
+            audioFileName: nil,
+            words: legacyWords,
+            timing: TimingMetrics(audioSeconds: 1.0, melMs: 1, encoderMs: 2, decoderMs: 3, alignMs: 1, totalMs: 7, tokenCount: 4)
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode([legacyEntry]).write(to: base.appendingPathComponent("history.json"), options: .atomic)
+
+        let loaded = await store.loadEntries()
+        #expect(loaded.count == 1)
+        #expect(loaded[0].words.isEmpty)
+        #expect(loaded[0].wordCount == 2)
+        let migratedWords = await store.loadWords(for: legacyID)
+        #expect(migratedWords.count == 2)
+        #expect(migratedWords[1].text == "Sussurro")
+
+        // Verify compacted history.json stays lean without inline word objects
+        let rawHistory = try String(contentsOf: base.appendingPathComponent("history.json"), encoding: .utf8)
+        #expect(!rawHistory.contains("\"start\":0.1"))
+
+        // Verify fast clip copy keeps 0o600 permissions and rejects over-cap files
+        try AudioCaptureEngine.writeWAV(samples: [Float](repeating: 0.02, count: 1600), to: externalAudio)
+        let fastName = await store.importExistingAudioClip(from: externalAudio, entryID: legacyID)
+        #expect(fastName == "\(legacyID.uuidString).wav")
+        if let clipURL = await store.clipURL(for: fastName) {
+            let attrs = try FileManager.default.attributesOfItem(atPath: clipURL.path)
+            let posix = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+            #expect(posix == 0o600)
+        } else {
+            Issue.record("Expected fast-copied clip URL to exist")
+        }
+        #expect(await store.importExistingAudioClip(from: externalAudio, entryID: legacyID, maxCopyBytes: 128) == nil)
+    }
 }

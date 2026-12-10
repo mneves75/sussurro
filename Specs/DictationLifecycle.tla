@@ -194,6 +194,14 @@ DismissHUD ==
     /\ UNCHANGED <<micTestActive, captureActive, engineState, pendingReload,
                    generation, livePreviewInFlight>>
 
+CancelTranscription ==
+    /\ phase \in {"transcribing", "polishing"}
+    /\ generation < MaxGeneration
+    /\ phase' = "idle"
+    /\ generation' = generation + 1
+    /\ UNCHANGED <<micTestActive, captureActive, engineState, pendingReload,
+                   historyPersisted, pasted, livePreviewInFlight>>
+
 StaleCallbackIgnored ==
     /\ UNCHANGED vars
 
@@ -208,6 +216,7 @@ Next ==
     \/ FinishTranscribeToPolish
     \/ FinishTranscribeDirect
     \/ FinishTranscribeError
+    \/ CancelTranscription
     \/ FinishPolish
     \/ StartMicTest
     \/ StopMicTest

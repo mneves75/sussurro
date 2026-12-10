@@ -29,19 +29,22 @@ public enum AudioFileDecoder {
     public static func decode16kMonoFloat(
         url: URL,
         maxInputFileBytes: Int64 = defaultMaxInputFileBytes,
-        maxDecodedSamples: Int = defaultMaxDecodedSamples
+        maxDecodedSamples: Int = defaultMaxDecodedSamples,
+        onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> [Float] {
         let canonicalURL = try validateLocalInputFile(url: url, maxBytes: maxInputFileBytes)
         do {
-            return try decodeWithAVAudioFile(url: canonicalURL, maxDecodedSamples: maxDecodedSamples)
+            return try decodeWithAVAudioFile(url: canonicalURL, maxDecodedSamples: maxDecodedSamples, onProgress: onProgress)
         } catch let error as AudioDecodeError {
             if case .audioTooLong = error { throw error }
             if case .fileTooLarge = error { throw error }
             if case .invalidURL = error { throw error }
-            return try await decodeWithAssetReader(url: canonicalURL, maxDecodedSamples: maxDecodedSamples)
+            return try await decodeWithAssetReader(url: canonicalURL, maxDecodedSamples: maxDecodedSamples, onProgress: onProgress)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             // Fallback for container formats like .mp4 / .mov where AVAudioFile may not open directly
-            return try await decodeWithAssetReader(url: canonicalURL, maxDecodedSamples: maxDecodedSamples)
+            return try await decodeWithAssetReader(url: canonicalURL, maxDecodedSamples: maxDecodedSamples, onProgress: onProgress)
         }
     }
 
@@ -61,7 +64,11 @@ public enum AudioFileDecoder {
         return resolved
     }
 
-    private static func decodeWithAVAudioFile(url: URL, maxDecodedSamples: Int) throws -> [Float] {
+    private static func decodeWithAVAudioFile(
+        url: URL,
+        maxDecodedSamples: Int,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
         guard let target = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
@@ -89,9 +96,11 @@ public enum AudioFileDecoder {
 
         var samples: [Float] = []
         samples.reserveCapacity(max(estimated, 1024))
+        var lastReported = -0.05
 
         var finished = false
         while true {
+            try Task.checkCancellation()
             outBuffer.frameLength = 0
             var readError: NSError?
             let status = converter.convert(to: outBuffer, error: &readError) { _, outStatus in
@@ -122,17 +131,29 @@ public enum AudioFileDecoder {
                     throw AudioDecodeError.audioTooLong(url.lastPathComponent)
                 }
                 samples.append(contentsOf: UnsafeBufferPointer(start: ptr, count: count))
+                if let onProgress, estimated > 0 {
+                    let fraction = min(1.0, Double(samples.count) / Double(estimated))
+                    if fraction - lastReported >= 0.02 || fraction >= 1.0 {
+                        lastReported = fraction
+                        onProgress(fraction)
+                    }
+                }
             }
             if status == .endOfStream || status == .error { break }
         }
 
+        onProgress?(1.0)
         guard !samples.isEmpty else {
             throw AudioDecodeError.emptyAudio(url.lastPathComponent)
         }
         return samples
     }
 
-    private static func decodeWithAssetReader(url: URL, maxDecodedSamples: Int) async throws -> [Float] {
+    private static func decodeWithAssetReader(
+        url: URL,
+        maxDecodedSamples: Int,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) async throws -> [Float] {
         // Forbid external/remote/reference tracks so disguised manifests cannot trigger SSRF or local file leaks.
         let asset = AVURLAsset(
             url: url,
@@ -172,12 +193,21 @@ public enum AudioFileDecoder {
         }
 
         var samples: [Float] = []
+        let estimatedSamples: Int
         if duration.isNumeric && duration.seconds > 0 {
-            samples.reserveCapacity(min(maxDecodedSamples, Int(duration.seconds * 16_000.0) + 512))
+            estimatedSamples = Int(duration.seconds * 16_000.0)
+            samples.reserveCapacity(min(maxDecodedSamples, estimatedSamples + 512))
+        } else {
+            estimatedSamples = 0
         }
         var scratchChunk: [Float] = []
+        var lastReported = -0.05
 
         while reader.status == .reading {
+            if Task.isCancelled {
+                reader.cancelReading()
+                throw CancellationError()
+            }
             guard let sampleBuffer = output.copyNextSampleBuffer() else { break }
             do {
                 try appendSampleBuffer(
@@ -187,6 +217,13 @@ public enum AudioFileDecoder {
                     maxDecodedSamples: maxDecodedSamples,
                     fileName: url.lastPathComponent
                 )
+                if let onProgress, estimatedSamples > 0 {
+                    let fraction = min(1.0, Double(samples.count) / Double(estimatedSamples))
+                    if fraction - lastReported >= 0.02 || fraction >= 1.0 {
+                        lastReported = fraction
+                        onProgress(fraction)
+                    }
+                }
             } catch {
                 reader.cancelReading()
                 throw error
@@ -195,6 +232,7 @@ public enum AudioFileDecoder {
         if reader.status == .failed {
             throw reader.error ?? AudioDecodeError.unreadableTrack(url.lastPathComponent)
         }
+        onProgress?(1.0)
         guard !samples.isEmpty else {
             throw AudioDecodeError.emptyAudio(url.lastPathComponent)
         }

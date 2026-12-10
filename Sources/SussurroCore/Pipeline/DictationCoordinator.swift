@@ -7,7 +7,7 @@ public enum DictationPhase: Equatable, Sendable {
     case idle
     case loadingModel
     case recording(handsFree: Bool, startedAt: Date, livePreview: String?)
-    case transcribing(sourceName: String)
+    case transcribing(TranscriptionProgress)
     case polishing
     case result(HistoryEntry, PasteOutcome)
     case error(String)
@@ -27,6 +27,11 @@ public enum DictationPhase: Equatable, Sendable {
         case .loadingModel, .recording, .transcribing, .polishing: true
         case .idle, .result, .error: false
         }
+    }
+
+    public var activeProgress: TranscriptionProgress? {
+        if case let .transcribing(progress) = self { return progress }
+        return nil
     }
 }
 
@@ -59,6 +64,7 @@ public final class DictationCoordinator {
     public var carbonHotKeyActive: Bool = false
     public var isTestingMic: Bool = false
     public var selectedHistoryID: UUID?
+    public var showingLiveStudio: Bool = true
     public var lastClipCommittedEntryID: UUID?
 
     public var onRequestOpenRoute: ((AppNavigationRoute) -> Void)?
@@ -72,6 +78,7 @@ public final class DictationCoordinator {
     private var lifecycle = DictationLifecycleMachine()
     private var keepWarmTask: Task<Void, Never>?
     private var livePreviewTask: Task<Void, Never>?
+    private var activeTranscriptionTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
     private var idleUnloadTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
@@ -273,18 +280,56 @@ public final class DictationCoordinator {
         let effects = lifecycle.send(.stopRecordingSpeech)
         guard effects.contains(.runTranscription(generation: lifecycle.state.generation)) else { return }
         let gen = lifecycle.state.generation
-        phase = .transcribing(sourceName: "Microphone")
+        let initialProgress = TranscriptionProgress(
+            sourceName: "Microphone",
+            stage: .transcribing,
+            startedAt: Date(),
+            completedChunks: 0,
+            totalChunks: 1,
+            processedAudioSeconds: 0,
+            totalAudioSeconds: captured.durationSeconds,
+            decodeFraction: 1.0
+        )
+        phase = .transcribing(initialProgress)
 
-        Task { [weak self] in
+        activeTranscriptionTask?.cancel()
+        activeTranscriptionTask = Task { [weak self] in
             await self?.finalizeTranscription(
                 samples: captured.samples,
                 sourceName: "Microphone",
+                sourceFileURL: nil,
                 shouldPaste: true,
                 targetAppPID: targetPID,
                 saveAudioSamples: self?.settings.saveAudioInHistory == true ? captured.samples : nil,
                 generation: gen
             )
         }
+    }
+
+    public func cancelTranscription() {
+        switch phase {
+        case .transcribing, .polishing:
+            break
+        default:
+            return
+        }
+        activeTranscriptionTask?.cancel()
+        activeTranscriptionTask = nil
+        let effects = lifecycle.send(.cancelTranscription)
+        phase = .idle
+        applyPostIdleEffects(effects)
+    }
+
+    public func showLiveStudio() {
+        showingLiveStudio = true
+        onRequestOpenRoute?(.history)
+    }
+
+    public func loadWords(for entry: HistoryEntry) async -> [TimedWord] {
+        if !entry.words.isEmpty {
+            return entry.words
+        }
+        return await historyStore.loadWords(for: entry.id)
     }
 
     public func cancelRecording() {
@@ -393,15 +438,38 @@ public final class DictationCoordinator {
         idleUnloadTask?.cancel()
         let gen = lifecycle.state.generation
         let sourceName = url.lastPathComponent
-        phase = .transcribing(sourceName: sourceName)
+        let startedAt = Date()
+        showingLiveStudio = true
+        phase = .transcribing(TranscriptionProgress(
+            sourceName: sourceName,
+            stage: .decoding,
+            startedAt: startedAt,
+            decodeFraction: 0.02
+        ))
+        onRequestOpenRoute?(.history)
 
-        Task { [weak self] in
+        activeTranscriptionTask?.cancel()
+        activeTranscriptionTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url)
+                let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url) { [weak self] fraction in
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              gen == self.lifecycle.state.generation,
+                              case .transcribing = self.phase else { return }
+                        self.phase = .transcribing(TranscriptionProgress(
+                            sourceName: sourceName,
+                            stage: .decoding,
+                            startedAt: startedAt,
+                            decodeFraction: fraction
+                        ))
+                    }
+                }
+                try Task.checkCancellation()
                 await self.finalizeTranscription(
                     samples: samples,
                     sourceName: sourceName,
+                    sourceFileURL: url,
                     shouldPaste: false,
                     targetAppPID: nil,
                     saveAudioSamples: self.settings.saveAudioInHistory ? samples : nil,
@@ -410,6 +478,11 @@ public final class DictationCoordinator {
                 if gen == self.lifecycle.state.generation {
                     self.onRequestOpenRoute?(.history)
                 }
+            } catch is CancellationError {
+                guard gen == self.lifecycle.state.generation else { return }
+                let cancelEffects = self.lifecycle.send(.cancelTranscription)
+                self.phase = .idle
+                self.applyPostIdleEffects(cancelEffects)
             } catch {
                 guard gen == self.lifecycle.state.generation else { return }
                 let errEffects = self.lifecycle.send(.finishTranscribeError(generation: gen))
@@ -571,6 +644,7 @@ public final class DictationCoordinator {
     private func finalizeTranscription(
         samples: [Float],
         sourceName: String,
+        sourceFileURL: URL?,
         shouldPaste: Bool,
         targetAppPID: pid_t?,
         saveAudioSamples: [Float]?,
@@ -581,19 +655,39 @@ public final class DictationCoordinator {
         let quantization = settings.quantization
         let encoder = settings.encoderPreference
         let polishMode = settings.polishMode
+        let timestampsEnabled = settings.wordTimestampsEnabled
         let rules = settings.replacementRules
+        let totalAudioSec = Double(samples.count) / 16_000.0
 
-        phase = .transcribing(sourceName: sourceName)
+        phase = .transcribing(TranscriptionProgress(
+            sourceName: sourceName,
+            stage: .transcribing,
+            startedAt: Date(),
+            completedChunks: 0,
+            totalChunks: max(1, Int((totalAudioSec / 30.0).rounded(.up))),
+            processedAudioSeconds: 0,
+            totalAudioSeconds: totalAudioSec,
+            decodeFraction: 1.0
+        ))
         do {
-            let result = try await engine.transcribe(
+            let result = try await engine.transcribeStreaming(
                 samples: samples,
+                sourceName: sourceName,
                 language: language,
                 mode: mode,
-                timestamps: true,
+                timestamps: timestampsEnabled,
                 quantization: quantization,
                 encoder: encoder
-            )
+            ) { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          generation == self.lifecycle.state.generation,
+                          case .transcribing = self.phase else { return }
+                    self.phase = .transcribing(progress)
+                }
+            }
             engineStatus = await engine.status()
+            try Task.checkCancellation()
             guard generation == lifecycle.state.generation else { return }
 
             let replaced = ReplacementDictionary.apply(result.text, rules: rules)
@@ -603,6 +697,7 @@ public final class DictationCoordinator {
                 _ = lifecycle.send(.finishTranscribeToPolish(generation: generation))
                 phase = .polishing
                 let polished = await FoundationModelsPolisher.polish(replaced, mode: polishMode, language: language)
+                try Task.checkCancellation()
                 guard generation == lifecycle.state.generation else { return }
                 finalText = ReplacementDictionary.apply(polished, rules: rules)
             } else {
@@ -610,9 +705,17 @@ public final class DictationCoordinator {
             }
 
             let entryID = UUID()
-            let clipDest = (saveAudioSamples != nil && !(saveAudioSamples?.isEmpty ?? true))
-                ? historyStore.newClipDestination(id: entryID, ext: "m4a")
-                : nil
+            let canFastCopy = sourceFileURL.flatMap { Self.canFastImportAudio($0) } == true
+            let clipDest: (fileName: String, url: URL)?
+            if saveAudioSamples != nil && !(saveAudioSamples?.isEmpty ?? true) {
+                if canFastCopy, let ext = sourceFileURL?.pathExtension.lowercased(), !ext.isEmpty {
+                    clipDest = historyStore.newClipDestination(id: entryID, ext: ext)
+                } else {
+                    clipDest = historyStore.newClipDestination(id: entryID, ext: "m4a")
+                }
+            } else {
+                clipDest = nil
+            }
 
             let entry = HistoryEntry(
                 id: entryID,
@@ -625,16 +728,21 @@ public final class DictationCoordinator {
                 quantization: quantization,
                 sourceName: sourceName,
                 audioFileName: clipDest?.fileName,
-                words: result.words,
+                words: [],
+                wordCount: result.words.count,
                 timing: result.timing
             )
 
-            // Persist-before-paste invariant: commit HistoryEntry to HistoryStore BEFORE TextInjector.inject.
+            // Persist-before-paste invariant: commit sidecar words & HistoryEntry BEFORE TextInjector.inject.
+            if !result.words.isEmpty {
+                try? await historyStore.saveWords(result.words, for: entryID)
+            }
             history.insert(entry, at: 0)
             if history.count > settings.maxHistoryEntries {
                 let overflow = history.dropFirst(settings.maxHistoryEntries)
                 for item in overflow {
                     await historyStore.removeAudioIfPresent(for: item)
+                    await historyStore.removeWordsIfPresent(for: item.id)
                 }
                 history = Array(history.prefix(settings.maxHistoryEntries))
             }
@@ -651,12 +759,18 @@ public final class DictationCoordinator {
                 return
             }
 
-            // Write compact M4A clip to a temp file and commit atomically via HistoryStore only if entry still exists.
+            // Copy compatible source file directly (~2 ms) or encode compact M4A clip off the critical path.
             if let saveAudioSamples, let clipDest {
-                let tempClipURL = historyStore.clipsDirectory.appendingPathComponent(".tmp-\(entryID.uuidString).m4a")
                 let fileName = clipDest.fileName
+                let tempClipURL = historyStore.clipsDirectory.appendingPathComponent(".tmp-\(entryID.uuidString).m4a")
                 Task { [weak self] in
                     guard let self else { return }
+                    if canFastCopy, let sourceFileURL,
+                       await self.historyStore.importExistingAudioClip(from: sourceFileURL, entryID: entryID) != nil {
+                        self.lastClipCommittedEntryID = entryID
+                        self.totalClipsBytes = await self.historyStore.totalClipsBytes()
+                        return
+                    }
                     do {
                         try await AudioCaptureEngine.writeCompressedClipAsync(samples: saveAudioSamples, to: tempClipURL)
                         if await self.historyStore.commitClip(from: tempClipURL, entryID: entryID, fileName: fileName) {
@@ -670,6 +784,7 @@ public final class DictationCoordinator {
             }
 
             selectedHistoryID = entry.id
+            showingLiveStudio = false
 
             let outcome: PasteOutcome = shouldPaste
                 ? TextInjector.inject(
@@ -685,18 +800,39 @@ public final class DictationCoordinator {
                 ? .finishPolish(generation: generation)
                 : .finishTranscribeDirect(generation: generation)
             let effects = lifecycle.send(finishEvent)
+            activeTranscriptionTask = nil
             phase = .result(entry, outcome)
             scheduleHUDDismiss(after: .seconds(1.8))
+            applyPostIdleEffects(effects)
+            scheduleIdleUnloadIfConfigured()
+        } catch is CancellationError {
+            guard generation == lifecycle.state.generation else { return }
+            let effects = lifecycle.send(.cancelTranscription)
+            activeTranscriptionTask = nil
+            phase = .idle
             applyPostIdleEffects(effects)
             scheduleIdleUnloadIfConfigured()
         } catch {
             engineStatus = await engine.status()
             guard generation == lifecycle.state.generation else { return }
             let effects = lifecycle.send(.finishTranscribeError(generation: generation))
+            activeTranscriptionTask = nil
             showTransientError(error.localizedDescription)
             applyPostIdleEffects(effects)
             scheduleIdleUnloadIfConfigured()
         }
+    }
+
+    private static func canFastImportAudio(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let ext = url.pathExtension.lowercased()
+        let allowed: Set<String> = ["m4a", "mp3", "wav", "aiff", "aif", "aac", "flac", "caf"]
+        guard allowed.contains(ext) else { return false }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        guard let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              let size = values.fileSize else { return false }
+        return size > 0 && Int64(size) <= 64 * 1024 * 1024
     }
 
     private func applyPostIdleEffects(_ effects: [DictationLifecycleMachine.Effect]) {

@@ -232,6 +232,107 @@ public struct ReplacementRule: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+public enum TranscriptionStage: String, Codable, Equatable, Sendable {
+    case loadingModel
+    case decoding
+    case transcribing
+    case polishing
+    case saving
+
+    public var displayLabel: String {
+        switch self {
+        case .loadingModel: "Aquecendo motor Metal"
+        case .decoding: "Decodificando áudio"
+        case .transcribing: "Transcrevendo"
+        case .polishing: "Polindo com Apple Intelligence"
+        case .saving: "Salvando no histórico"
+        }
+    }
+}
+
+public struct TranscriptionProgress: Equatable, Sendable {
+    public var sourceName: String
+    public var stage: TranscriptionStage
+    public var startedAt: Date
+    public var completedChunks: Int
+    public var totalChunks: Int
+    public var processedAudioSeconds: Double
+    public var totalAudioSeconds: Double
+    public var elapsedInferenceSeconds: Double
+    public var decodeFraction: Double
+    public var partialText: String
+
+    public init(
+        sourceName: String,
+        stage: TranscriptionStage,
+        startedAt: Date = Date(),
+        completedChunks: Int = 0,
+        totalChunks: Int = 0,
+        processedAudioSeconds: Double = 0,
+        totalAudioSeconds: Double = 0,
+        elapsedInferenceSeconds: Double = 0,
+        decodeFraction: Double = 0,
+        partialText: String = ""
+    ) {
+        self.sourceName = sourceName
+        self.stage = stage
+        self.startedAt = startedAt
+        self.completedChunks = completedChunks
+        self.totalChunks = totalChunks
+        self.processedAudioSeconds = processedAudioSeconds
+        self.totalAudioSeconds = totalAudioSeconds
+        self.elapsedInferenceSeconds = elapsedInferenceSeconds
+        self.decodeFraction = decodeFraction
+        self.partialText = partialText
+    }
+
+    public var fractionCompleted: Double {
+        switch stage {
+        case .loadingModel:
+            return 0.03
+        case .decoding:
+            return min(0.18, max(0.02, decodeFraction * 0.18))
+        case .transcribing:
+            let inferFraction: Double
+            if totalAudioSeconds > 0 {
+                inferFraction = min(1.0, max(0.0, processedAudioSeconds / totalAudioSeconds))
+            } else if totalChunks > 0 {
+                inferFraction = min(1.0, max(0.0, Double(completedChunks) / Double(totalChunks)))
+            } else {
+                inferFraction = 0.0
+            }
+            return min(0.95, 0.18 + inferFraction * 0.77)
+        case .polishing:
+            return 0.96
+        case .saving:
+            return 0.99
+        }
+    }
+
+    public var speedRTFX: Double {
+        guard elapsedInferenceSeconds > 0.01, processedAudioSeconds > 0 else { return 0 }
+        return processedAudioSeconds / elapsedInferenceSeconds
+    }
+
+    public var estimatedRemainingSeconds: Double? {
+        guard stage == .transcribing,
+              elapsedInferenceSeconds >= 0.1,
+              processedAudioSeconds > 0,
+              totalAudioSeconds > processedAudioSeconds else {
+            return nil
+        }
+        let remainingAudio = totalAudioSeconds - processedAudioSeconds
+        let rate = processedAudioSeconds / elapsedInferenceSeconds
+        guard rate > 0.1 else { return nil }
+        return remainingAudio / rate
+    }
+
+    public var wordCount: Int {
+        guard !partialText.isEmpty else { return 0 }
+        return partialText.split(whereSeparator: \.isWhitespace).count
+    }
+}
+
 public struct HistoryEntry: Codable, Hashable, Sendable, Identifiable {
     public let id: UUID
     public let createdAt: Date
@@ -244,6 +345,7 @@ public struct HistoryEntry: Codable, Hashable, Sendable, Identifiable {
     public let sourceName: String
     public let audioFileName: String?
     public let words: [TimedWord]
+    public let wordCount: Int
     public let timing: TimingMetrics
 
     public init(
@@ -258,6 +360,7 @@ public struct HistoryEntry: Codable, Hashable, Sendable, Identifiable {
         sourceName: String,
         audioFileName: String? = nil,
         words: [TimedWord],
+        wordCount: Int? = nil,
         timing: TimingMetrics
     ) {
         self.id = id
@@ -271,7 +374,45 @@ public struct HistoryEntry: Codable, Hashable, Sendable, Identifiable {
         self.sourceName = sourceName
         self.audioFileName = audioFileName
         self.words = words
+        self.wordCount = wordCount ?? words.count
         self.timing = timing
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        rawText = try c.decode(String.self, forKey: .rawText)
+        finalText = try c.decode(String.self, forKey: .finalText)
+        language = try c.decode(SupportedLanguage.self, forKey: .language)
+        mode = try c.decode(TranscriptMode.self, forKey: .mode)
+        polishMode = try c.decode(PolishMode.self, forKey: .polishMode)
+        quantization = try c.decode(QuantizationMode.self, forKey: .quantization)
+        sourceName = try c.decode(String.self, forKey: .sourceName)
+        audioFileName = try c.decodeIfPresent(String.self, forKey: .audioFileName)
+        let decodedWords = try c.decodeIfPresent([TimedWord].self, forKey: .words) ?? []
+        words = decodedWords
+        wordCount = try c.decodeIfPresent(Int.self, forKey: .wordCount) ?? decodedWords.count
+        timing = try c.decode(TimingMetrics.self, forKey: .timing)
+    }
+
+    /// Returns a compact copy without inline word arrays so `history.json` stays small while preserving `wordCount`.
+    public func strippingInlineWords() -> HistoryEntry {
+        HistoryEntry(
+            id: id,
+            createdAt: createdAt,
+            rawText: rawText,
+            finalText: finalText,
+            language: language,
+            mode: mode,
+            polishMode: polishMode,
+            quantization: quantization,
+            sourceName: sourceName,
+            audioFileName: audioFileName,
+            words: [],
+            wordCount: max(wordCount, words.count),
+            timing: timing
+        )
     }
 }
 
@@ -298,9 +439,10 @@ public enum PasteOutcome: Equatable, Sendable {
 public struct AppSettings: Codable, Hashable, Sendable {
     public var language: SupportedLanguage = .pt
     public var transcriptMode: TranscriptMode = .clean
-    public var quantization: QuantizationMode = .int8
+    public var quantization: QuantizationMode = .int4
     public var encoderPreference: EncoderPreference = .gpu
     public var polishMode: PolishMode = .off
+    public var wordTimestampsEnabled: Bool = true
 
     public var modifierPTTKey: ModifierPTTKey = .rightOption
     public var doubleTapHandsFree: Bool = true
@@ -337,6 +479,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         quantization = try c.decodeIfPresent(QuantizationMode.self, forKey: .quantization) ?? d.quantization
         encoderPreference = try c.decodeIfPresent(EncoderPreference.self, forKey: .encoderPreference) ?? d.encoderPreference
         polishMode = try c.decodeIfPresent(PolishMode.self, forKey: .polishMode) ?? d.polishMode
+        wordTimestampsEnabled = try c.decodeIfPresent(Bool.self, forKey: .wordTimestampsEnabled) ?? d.wordTimestampsEnabled
         modifierPTTKey = try c.decodeIfPresent(ModifierPTTKey.self, forKey: .modifierPTTKey) ?? d.modifierPTTKey
         doubleTapHandsFree = try c.decodeIfPresent(Bool.self, forKey: .doubleTapHandsFree) ?? d.doubleTapHandsFree
         carbonHotKeyEnabled = try c.decodeIfPresent(Bool.self, forKey: .carbonHotKeyEnabled) ?? d.carbonHotKeyEnabled

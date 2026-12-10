@@ -1,7 +1,7 @@
 {
   "project": "Sussurro",
-  "version": "1.1.0",
-  "build": 3,
+  "version": "1.2.0",
+  "build": 4,
   "status": "verified",
   "suites": [
     { "name": "ReplacementDictionaryTests", "tests": 2, "passed": 2, "gate": "cccc + regex cache" },
@@ -9,25 +9,23 @@
     { "name": "PTTStateMachineTests", "tests": 3, "passed": 3, "gate": "cccc cog=8" },
     { "name": "ClipboardSnapshotTests", "tests": 1, "passed": 1, "gate": "cccc cog=13" },
     { "name": "FoundationModelsChunkingTests", "tests": 1, "passed": 1, "gate": "cccc cog=16" },
-    { "name": "SecurityHardeningTests", "tests": 7, "passed": 7, "gate": "SSRF/caps/URL-opt-in/permissions/prompt-injection/M4A/clipboard-budget/focus-pin" },
+    { "name": "SecurityHardeningTests", "tests": 8, "passed": 8, "gate": "SSRF/caps/URL-opt-in/permissions/prompt-injection/M4A/sidecar/clipboard" },
+    { "name": "StreamingTranscriptionTests", "tests": 2, "passed": 2, "gate": "AudioChunker + live cancelTranscription" },
     { "name": "StateMachinePropertyTests", "tests": 4, "passed": 4, "gate": "randomized invariants + everystate conform" },
-    { "name": "CohereMetalIntegrationTests", "tests": 2, "passed": 2, "gate": "live pt-BR Metal E2E + zh/ja guard" }
+    { "name": "CohereMetalIntegrationTests", "tests": 3, "passed": 3, "gate": "live pt-BR Metal E2E + INT4 multi-chunk streaming + zh/ja guard" }
   ],
   "totals": {
-    "suites": 8,
-    "tests": 23,
-    "passed": 23,
+    "suites": 9,
+    "tests": 27,
+    "passed": 27,
     "failed": 0,
-    "durationSeconds": 2.0
+    "durationSeconds": 6.42
   },
   "gates": {
     "zero_unchecked_sendable": "passed (0 occurrences in Sources/)",
-    "everystate_tla_lifecycle": "passed (989 generated, 190 distinct, depth 11)",
+    "everystate_tla_lifecycle": "passed (1029 generated, 190 distinct, depth 11)",
     "everystate_tla_ptt": "passed (4718 generated, 1007 distinct, depth 13)",
-    "swift_test": "passed (21/21)",
-    "cccc_complexity": "passed (526 functions across 27 files, cognitive sum=648)",
-    "codesign_strict": "passed (Developer ID Application: Marcus Neves (Q96FUTC5G8), runtime=0x10000)",
-    "spctl_assess": "accepted (source=Developer ID)",
+    "swift_test": "passed (27/27)",
     "appintents_metadata": "extracted (Metadata.appintents)"
   }
 }

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct HistoryWindowView: View {
     @Bindable var coordinator: DictationCoordinator
+    let openSettingsWindow: () -> Void
 
     @State private var searchText = ""
     @State private var isDropTargeted = false
@@ -27,25 +28,43 @@ struct HistoryWindowView: View {
         return filteredEntries.first
     }
 
+    private var sidebarSelectionBinding: Binding<UUID?> {
+        Binding(
+            get: { coordinator.showingLiveStudio ? nil : coordinator.selectedHistoryID },
+            set: { newID in
+                if let newID {
+                    coordinator.showingLiveStudio = false
+                    coordinator.selectedHistoryID = newID
+                }
+            }
+        )
+    }
+
     var body: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
+                liveStudioSidebarButton
+                    .padding(.horizontal, 10)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+
                 dropZoneBanner
-                    .padding(10)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
 
                 if filteredEntries.isEmpty {
                     ContentUnavailableView(
-                        searchText.isEmpty ? "No Transcripts Yet" : "No Matches",
+                        searchText.isEmpty ? "Nenhuma Transcrição" : "Sem Resultados",
                         systemImage: searchText.isEmpty ? "mic.slash" : "magnifyingglass",
                         description: Text(
                             searchText.isEmpty
-                            ? "Hold \(coordinator.settings.modifierPTTKey.displayName) or drop an audio file above."
-                            : "No transcripts match \"\(searchText)\"."
+                            ? "Use o Estúdio Ao Vivo ou solte um arquivo acima."
+                            : "Nenhuma transcrição corresponde a \"\(searchText)\"."
                         )
                     )
                     .frame(maxHeight: .infinity)
                 } else {
-                    List(filteredEntries, selection: $coordinator.selectedHistoryID) { entry in
+                    List(filteredEntries, selection: sidebarSelectionBinding) { entry in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(entry.finalText)
                                 .font(.callout)
@@ -57,7 +76,7 @@ struct HistoryWindowView: View {
                                 Text(entry.sourceName)
                                     .lineLimit(1)
                                 Spacer()
-                                Text(String(format: "%.0f ms", entry.timing.totalMs))
+                                Text("\(formatDurationShort(entry.timing.audioSeconds)) · \(String(format: "%.0fx", entry.timing.rtfx))")
                                     .monospacedDigit()
                             }
                             .font(.caption2.monospacedDigit())
@@ -66,31 +85,34 @@ struct HistoryWindowView: View {
                         .padding(.vertical, 3)
                         .tag(entry.id)
                         .contextMenu {
-                            Button("Copy") { coordinator.copyEntry(entry) }
-                            Button("Paste into Active App") { coordinator.pasteEntry(entry) }
+                            Button("Copiar") { coordinator.copyEntry(entry) }
+                            Button("Colar no App Ativo") { coordinator.pasteEntry(entry) }
                             Divider()
-                            Button("Delete", role: .destructive) { coordinator.deleteHistoryEntry(entry.id) }
+                            Button("Apagar", role: .destructive) { coordinator.deleteHistoryEntry(entry.id) }
                         }
                     }
                 }
             }
-            .searchable(text: $searchText, prompt: "Search transcripts")
-            .navigationSplitViewColumnWidth(min: 250, ideal: 300, max: 370)
+            .searchable(text: $searchText, prompt: "Buscar no histórico")
+            .navigationSplitViewColumnWidth(min: 260, ideal: 310, max: 390)
         } detail: {
-            if let entry = selectedEntry {
-                TranscriptDetailView(entry: entry, coordinator: coordinator)
-            } else {
-                ContentUnavailableView(
-                    "No Transcript Selected",
-                    systemImage: "waveform",
-                    description: Text("Dictate with \(coordinator.settings.modifierPTTKey.displayName) or drop an audio/video file to transcribe.")
+            if coordinator.phase.isBusy || coordinator.showingLiveStudio || selectedEntry == nil {
+                LiveStudioView(
+                    coordinator: coordinator,
+                    openSettingsWindow: openSettingsWindow,
+                    onSelectHistoryEntry: { entry in
+                        coordinator.selectedHistoryID = entry.id
+                        coordinator.showingLiveStudio = false
+                    }
                 )
+            } else if let entry = selectedEntry {
+                TranscriptDetailView(entry: entry, coordinator: coordinator)
             }
         }
-        .navigationTitle("Sussurro History")
+        .navigationTitle("Sussurro")
         .toolbar {
             ToolbarItem(placement: .automatic) {
-                Button("Transcribe File…", systemImage: "waveform.badge.plus") {
+                Button("Transcrever Arquivo…", systemImage: "waveform.badge.plus") {
                     if let url = AudioFilePicker.pickMediaFile() {
                         coordinator.transcribeFile(url: url)
                     }
@@ -100,28 +122,76 @@ struct HistoryWindowView: View {
             if !coordinator.history.isEmpty {
                 ToolbarSpacer(.fixed)
                 ToolbarItem(placement: .automatic) {
-                    Button("Clear All", systemImage: "trash", role: .destructive) {
+                    Button("Limpar Tudo", systemImage: "trash", role: .destructive) {
                         showClearConfirmation = true
                     }
                 }
             }
         }
         .confirmationDialog(
-            "Clear all transcript history?",
+            "Apagar todo o histórico de transcrições?",
             isPresented: $showClearConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Clear All Transcripts & Audio", role: .destructive) {
+            Button("Apagar Transcrições e Áudios", role: .destructive) {
                 coordinator.clearHistory()
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("This permanently deletes \(coordinator.history.count) transcripts and saved audio clips from disk.")
+            Text("Isso remove permanentemente \(coordinator.history.count) transcrições e clipes salvos em disco.")
         }
-        .alert("Unsupported File", isPresented: $invalidDropAlert) {
+        .alert("Arquivo não suportado", isPresented: $invalidDropAlert) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Drop a local audio or video file (.wav, .m4a, .mp3, .flac, .aiff, .mp4, .mov).")
+            Text("Solte um arquivo local de áudio ou vídeo (.m4a, .wav, .mp3, .flac, .aiff, .mp4, .mov).")
+        }
+    }
+
+    private var liveStudioSidebarButton: some View {
+        let isActive = coordinator.phase.isBusy || coordinator.showingLiveStudio
+        return Button {
+            coordinator.showingLiveStudio = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: coordinator.phase.isBusy ? "waveform.circle.fill" : "sparkles.rectangle.stack")
+                    .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Estúdio Ao Vivo")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(studioSidebarSubtitle)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                isActive ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05),
+                in: .rect(cornerRadius: 10)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(isActive ? Color.accentColor.opacity(0.45) : .clear, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var studioSidebarSubtitle: String {
+        switch coordinator.phase {
+        case let .transcribing(progress):
+            return String(format: "%.0f%% · %@", progress.fractionCompleted * 100.0, progress.stage.displayLabel)
+        case .recording:
+            return "Gravando agora…"
+        case .polishing:
+            return "Polindo com Apple Intelligence…"
+        case .loadingModel:
+            return "Aquecendo Metal…"
+        default:
+            return coordinator.engineStatus.label
         }
     }
 
@@ -133,11 +203,11 @@ struct HistoryWindowView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.doc")
-                Text("Drop audio/video or click to transcribe")
+                Text("Solte áudio/vídeo ou clique aqui")
                     .font(.caption)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .padding(.vertical, 9)
             .background(
                 isDropTargeted ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05),
                 in: .rect(cornerRadius: 10)
@@ -166,5 +236,16 @@ struct HistoryWindowView: View {
             }
             return true
         }
+    }
+
+    private func formatDurationShort(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds.rounded()))
+        if s >= 3600 {
+            return String(format: "%dh%02dm", s / 3600, (s % 3600) / 60)
+        }
+        if s >= 60 {
+            return String(format: "%dm%02ds", s / 60, s % 60)
+        }
+        return "\(s)s"
     }
 }

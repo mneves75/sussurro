@@ -118,6 +118,167 @@ public actor CohereMetalActor: TranscriptionEngine {
         }
     }
 
+    public func transcribeStreaming(
+        samples: [Float],
+        sourceName: String,
+        language: SupportedLanguage,
+        mode: TranscriptMode,
+        timestamps: Bool,
+        quantization: QuantizationMode,
+        encoder: EncoderPreference,
+        onProgress: @escaping @Sendable (TranscriptionProgress) -> Void
+    ) async throws -> TranscriptionResult {
+        guard !samples.isEmpty else {
+            throw CohereActorError.emptyAudio
+        }
+
+        let chunks = AudioChunker.split(samples: samples)
+        let totalAudioSeconds = Double(samples.count) / 16_000.0
+        let startedAt = Date()
+
+        if chunks.count <= 1 {
+            onProgress(TranscriptionProgress(
+                sourceName: sourceName,
+                stage: .transcribing,
+                startedAt: startedAt,
+                completedChunks: 0,
+                totalChunks: 1,
+                processedAudioSeconds: 0,
+                totalAudioSeconds: totalAudioSeconds,
+                decodeFraction: 1.0
+            ))
+            try Task.checkCancellation()
+            let single = try await transcribe(
+                samples: samples,
+                language: language,
+                mode: mode,
+                timestamps: timestamps,
+                quantization: quantization,
+                encoder: encoder
+            )
+            onProgress(TranscriptionProgress(
+                sourceName: sourceName,
+                stage: .transcribing,
+                startedAt: startedAt,
+                completedChunks: 1,
+                totalChunks: 1,
+                processedAudioSeconds: totalAudioSeconds,
+                totalAudioSeconds: totalAudioSeconds,
+                elapsedInferenceSeconds: single.timing.totalMs / 1000.0,
+                decodeFraction: 1.0,
+                partialText: single.text
+            ))
+            return single
+        }
+
+        let loaded = try ensureEngine(quantization: quantization, encoder: encoder)
+        isInferencing = true
+        defer { isInferencing = false }
+
+        let cohereMode: CohereMetal.Engine.Mode = (mode == .verbatim) ? .verbatim : .clean
+        let resolvedBackend = activeEncoder ?? encoder
+        let effectiveTimestamps = timestamps && language.supportsWordTimestamps && resolvedBackend != .neuralEngine
+        let separator = (language == .zh || language == .ja) ? "" : " "
+
+        onProgress(TranscriptionProgress(
+            sourceName: sourceName,
+            stage: .transcribing,
+            startedAt: startedAt,
+            completedChunks: 0,
+            totalChunks: chunks.count,
+            processedAudioSeconds: 0,
+            totalAudioSeconds: totalAudioSeconds,
+            decodeFraction: 1.0
+        ))
+
+        var textParts: [String] = []
+        var allWords: [TimedWord] = []
+        var alignErrors: [String] = []
+        var processedAudioSeconds = 0.0
+        var melMs = 0.0
+        var encoderMs = 0.0
+        var decoderMs = 0.0
+        var alignMs = 0.0
+        var totalMs = 0.0
+        var tokenCount = 0
+        let wallStart = ContinuousClock.now
+
+        for chunk in chunks {
+            try Task.checkCancellation()
+            let slice = samples[chunk.range]
+            if !AudioChunker.isSilent(slice) {
+                let chunkArray = Array(slice)
+                if effectiveTimestamps {
+                    let transcript = try loaded.transcribe(chunkArray, mode: cohereMode, language: language.rawValue, timestamps: true)
+                    if !transcript.text.isEmpty {
+                        textParts.append(transcript.text)
+                    }
+                    allWords.append(contentsOf: transcript.words.map {
+                        TimedWord(
+                            text: $0.text,
+                            start: chunk.startSeconds + $0.start,
+                            end: chunk.startSeconds + $0.end
+                        )
+                    })
+                    if let alignErr = transcript.alignmentError, !alignErr.isEmpty {
+                        alignErrors.append(alignErr)
+                    }
+                    melMs += transcript.timing.mel * 1000.0
+                    encoderMs += transcript.timing.encoder * 1000.0
+                    decoderMs += transcript.timing.decoder * 1000.0
+                    alignMs += transcript.alignSeconds * 1000.0
+                    totalMs += (transcript.timing.total + transcript.alignSeconds) * 1000.0
+                    tokenCount += transcript.timing.tokens
+                } else {
+                    let (chunkText, rawTiming) = try loaded.transcribe(chunkArray, mode: cohereMode, language: language.rawValue)
+                    if !chunkText.isEmpty {
+                        textParts.append(chunkText)
+                    }
+                    melMs += rawTiming.mel * 1000.0
+                    encoderMs += rawTiming.encoder * 1000.0
+                    decoderMs += rawTiming.decoder * 1000.0
+                    totalMs += rawTiming.total * 1000.0
+                    tokenCount += rawTiming.tokens
+                }
+            }
+
+            processedAudioSeconds += chunk.durationSeconds
+            let wallElapsed = ContinuousClock.now - wallStart
+            let elapsedSeconds = Double(wallElapsed.components.seconds)
+                + Double(wallElapsed.components.attoseconds) / 1e18
+
+            onProgress(TranscriptionProgress(
+                sourceName: sourceName,
+                stage: .transcribing,
+                startedAt: startedAt,
+                completedChunks: chunk.index + 1,
+                totalChunks: chunks.count,
+                processedAudioSeconds: processedAudioSeconds,
+                totalAudioSeconds: totalAudioSeconds,
+                elapsedInferenceSeconds: elapsedSeconds,
+                decodeFraction: 1.0,
+                partialText: textParts.joined(separator: separator)
+            ))
+            await Task.yield()
+        }
+
+        let timing = TimingMetrics(
+            audioSeconds: totalAudioSeconds,
+            melMs: melMs,
+            encoderMs: encoderMs,
+            decoderMs: decoderMs,
+            alignMs: alignMs,
+            totalMs: totalMs,
+            tokenCount: tokenCount
+        )
+        return TranscriptionResult(
+            text: textParts.joined(separator: separator),
+            words: allWords,
+            timing: timing,
+            alignmentError: alignErrors.isEmpty ? nil : alignErrors.joined(separator: " ")
+        )
+    }
+
     public func transcribeFile(
         url: URL,
         language: SupportedLanguage,

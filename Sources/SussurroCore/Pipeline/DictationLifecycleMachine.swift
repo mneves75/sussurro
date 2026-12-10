@@ -80,6 +80,7 @@ public struct DictationLifecycleMachine: Sendable {
         case stopRecordingSilent
         case stopRecordingSpeech
         case cancelRecording
+        case cancelTranscription
         case startFileTranscribe
         case launchLivePreview
         case finishLivePreview(generation: UInt64)
@@ -101,6 +102,7 @@ public struct DictationLifecycleMachine: Sendable {
         case startCapture
         case stopCapture
         case cancelCapture
+        case cancelTranscription
         case runLivePreview(generation: UInt64)
         case runTranscription(generation: UInt64)
         case runPolish(generation: UInt64)
@@ -157,6 +159,12 @@ public struct DictationLifecycleMachine: Sendable {
             state.livePreviewInFlight = false
             state.generation &+= 1
             return [.cancelLivePreviewAndKeepWarm, .cancelCapture]
+
+        case .cancelTranscription:
+            guard state.phase == .transcribing || state.phase == .polishing else { return [] }
+            state.phase = .idle
+            state.generation &+= 1
+            return [.cancelTranscription]
 
         case .startFileTranscribe:
             guard !state.phase.isBusy, !state.micTestActive else { return [] }

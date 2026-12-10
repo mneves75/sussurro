@@ -212,6 +212,8 @@ private struct EngineSettingsTab: View {
                     }
                 }
 
+                Toggle("Word-Level Timestamps (Karaoke & Subtitles)", isOn: $coordinator.settings.wordTimestampsEnabled)
+
                 Picker("Encoder Backend", selection: $coordinator.settings.encoderPreference) {
                     Text("Metal GPU (Default · Word Timestamps)").tag(EncoderPreference.gpu)
                     Text(

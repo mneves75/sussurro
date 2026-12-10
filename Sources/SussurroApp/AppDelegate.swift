@@ -7,8 +7,16 @@ final class AppRuntime {
     let coordinator = DictationCoordinator()
     var openHistoryHandler: (() -> Void)?
     var openSettingsHandler: (() -> Void)?
+    private var didAutoOpenStudio = false
 
     private init() {}
+
+    func openStudioOnLaunchIfNeeded() {
+        guard !didAutoOpenStudio else { return }
+        didAutoOpenStudio = true
+        coordinator.showingLiveStudio = true
+        openHistoryHandler?()
+    }
 }
 
 @MainActor
@@ -32,6 +40,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         coordinator.bootstrap()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        AppRuntime.shared.openHistoryHandler?()
+        return true
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
