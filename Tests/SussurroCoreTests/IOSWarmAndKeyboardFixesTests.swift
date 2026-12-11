@@ -79,4 +79,22 @@ struct IOSWarmAndKeyboardFixesTests {
             #expect(!allowed(kind: kind))
         }
     }
+
+    /// Any app can open `sussurro-dictation://keyboard/record?job=…`; only our keyboard's fresh handoff may start the mic.
+    @Test func recordingURLStartsOnlyForAFreshSingleUseKeyboardHandoff() throws {
+        let suite = "sussurro.tests.handoff.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let bridge = KeyboardBridgeStore(appGroupID: suite)
+        let t0: TimeInterval = 1_000_000
+
+        #expect(!bridge.consumeRecordingHandoff(jobID: "job-1", now: t0))
+
+        bridge.issueRecordingHandoff(jobID: "job-1", at: t0)
+        #expect(!bridge.consumeRecordingHandoff(jobID: "forged", now: t0 + 1))
+        #expect(bridge.consumeRecordingHandoff(jobID: "job-1", now: t0 + 1))
+        #expect(!bridge.consumeRecordingHandoff(jobID: "job-1", now: t0 + 2))
+
+        bridge.issueRecordingHandoff(jobID: "job-2", at: t0)
+        #expect(!bridge.consumeRecordingHandoff(jobID: "job-2", now: t0 + 10.5))
+    }
 }

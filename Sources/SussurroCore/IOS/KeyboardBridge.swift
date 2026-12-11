@@ -95,6 +95,16 @@ public struct KeyboardSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+public struct KeyboardRecordingHandoff: Codable, Equatable, Sendable {
+    public let jobID: String
+    public let issuedAt: TimeInterval
+
+    public init(jobID: String, issuedAt: TimeInterval) {
+        self.jobID = jobID
+        self.issuedAt = issuedAt
+    }
+}
+
 public enum KeyboardLaunchRequest: Equatable, Sendable {
     public static let scheme = "sussurro-dictation"
     public static let handoffWindowSeconds: TimeInterval = 10.0
@@ -159,16 +169,6 @@ public enum KeyboardLaunchRequest: Equatable, Sendable {
             components.queryItems = items
         }
         return components.url!
-    }
-
-    public func isHandoffExpired(at now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
-        switch self {
-        case .setup, .home:
-            return false
-        case let .startSession(ts), let .startRecording(_, ts, _):
-            guard let ts else { return false }
-            return (now - ts) > Self.handoffWindowSeconds
-        }
     }
 }
 
@@ -364,6 +364,31 @@ public struct KeyboardBridgeStore: Sendable {
         guard let defaults = sharedDefaults, let data = try? JSONEncoder().encode(snapshot) else { return }
         defaults.set(data, forKey: "sussurro.keyboard.snapshot")
     }
+
+    /// The keyboard records the job it is about to hand off before opening the app URL. The app starts recording
+    /// only for a matching, fresh, single-use handoff, so another app opening `/record` cannot turn the mic on.
+    public func issueRecordingHandoff(jobID: String, at now: TimeInterval = Date().timeIntervalSince1970) {
+        guard let defaults = sharedDefaults,
+              let data = try? JSONEncoder().encode(KeyboardRecordingHandoff(jobID: jobID, issuedAt: now)) else { return }
+        defaults.set(data, forKey: Self.recordingHandoffKey)
+    }
+
+    public func consumeRecordingHandoff(jobID: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        guard let defaults = sharedDefaults else { return false }
+        let pending = defaults.data(forKey: Self.recordingHandoffKey)
+            .flatMap { try? JSONDecoder().decode(KeyboardRecordingHandoff.self, from: $0) }
+        guard Self.handoffMatches(pending, jobID: jobID, now: now) else { return false }
+        defaults.removeObject(forKey: Self.recordingHandoffKey)
+        return true
+    }
+
+    public static func handoffMatches(_ pending: KeyboardRecordingHandoff?, jobID: String, now: TimeInterval) -> Bool {
+        guard let pending, !jobID.isEmpty, pending.jobID == jobID else { return false }
+        let age = now - pending.issuedAt
+        return age >= -1 && age <= KeyboardLaunchRequest.handoffWindowSeconds
+    }
+
+    static let recordingHandoffKey = "sussurro.keyboard.recordingHandoff"
 
     public func readSnapshot() -> KeyboardSnapshot? {
         guard let defaults = sharedDefaults,

@@ -27,7 +27,7 @@
 1. `WebKitKeyboardCapture` (kill-switchable): hidden `WKWebView` `getUserMedia` inside `SussurroKeyboard` when Full Access is granted and not in Lockdown Mode. Mic opens strictly on user commit and closes immediately on stop.
 2. `DirectAVAudioCapture`: foreground `AVAudioEngine` in `SussurroIOS` using `AVAudioSession` (`.playAndRecord`, `.measurement`, `.allowBluetoothHFP`) activated strictly during active capture and deactivated with `.notifyOthersOnDeactivation` so AirPods return to A2DP.
 3. `WarmHostSessionCapture` (opt-in, defaults to `Off` when in-keyboard capture works): timed host session (`5m` / `15m` / `1h`) with automatic expiry.
-4. `OneShotAppHopCapture`: official compliant fallback (`extensionContext.open(URL("sussurro-dictation://keyboard/start?..."))`) capturing in `SussurroIOS` and returning transcript via App Group (`30s` post-close delivery window).
+4. `OneShotAppHopCapture`: official compliant fallback (`sussurro-dictation://keyboard/record?job=…`, honoured only for a fresh single-use handoff the keyboard wrote to the App Group first; `/start` merely opens the app) capturing in `SussurroIOS` and returning transcript via App Group (`30s` post-close delivery window).
 
 ### `TranscriptionEngine` Routing Matrix
 1. **Mac Companion (`MacCompanionEngine`, Phase 5):** Preferred when paired, reachable via Bonjour `_sussurro._tcp` or Tailscale, and user selects Auto/Companion. Zero keyboard RAM, ~15–30 ms Mac GPU inference + word timestamps.

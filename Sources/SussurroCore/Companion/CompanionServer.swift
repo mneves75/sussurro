@@ -10,6 +10,7 @@ public enum CompanionServerError: Error, LocalizedError, Sendable {
     case failedToStart(String)
     case payloadTooLarge
     case badRequest(String)
+    case unauthorized
 
     public var errorDescription: String? {
         switch self {
@@ -18,6 +19,7 @@ public enum CompanionServerError: Error, LocalizedError, Sendable {
         case let .failedToStart(msg): "Companion server failed to start: \(msg)"
         case .payloadTooLarge: "HTTP request payload exceeds maximum allowed size."
         case let .badRequest(msg): "Invalid HTTP request: \(msg)"
+        case .unauthorized: "HTTP request is not authorized."
         }
     }
 }
@@ -183,9 +185,30 @@ public actor CompanionServer {
         localOpenAIAPIEnabled = false
     }
 
+    /// Bodies larger than this are read only after the headers already authorize the route.
+    static let maxUnauthenticatedBodyBytes = 64 * 1024
+    static let maxAuthenticatedBodyBytes = 64 * 1024 * 1024
+    /// Bounds aggregate buffering: at most this many requests are being received or served at once.
+    static let maxConcurrentConnections = 8
+    private var openConnections = 0
+
     private func handleConnection(_ connection: NWConnection) {
+        guard openConnections < Self.maxConcurrentConnections else {
+            connection.cancel()
+            return
+        }
+        openConnections += 1
         connection.start(queue: queue)
         let isLoopbackPeer = Self.isLoopbackEndpoint(connection.endpoint)
+        let bearerTokens = issuedBearerTokens
+        let localAPIEnabled = localOpenAIAPIEnabled
+        let port = activePort
+        let bodyLimit: @Sendable (String, [String: String]) -> Int = { path, headers in
+            Self.allowedBodyBytes(
+                path: path, headers: headers, bearerTokens: bearerTokens,
+                isLoopbackPeer: isLoopbackPeer, localAPIEnabled: localAPIEnabled, port: port
+            )
+        }
         // The watchdog bounds only request receipt (slowloris / idle peers). Once the request is fully read it is
         // disarmed, so a long transcription is answered instead of being cut off mid-inference.
         let receiveTimeout = requestReceiveTimeout
@@ -197,9 +220,10 @@ public actor CompanionServer {
             defer {
                 watchdog.cancel()
                 connection.cancel()
+                self.openConnections -= 1
             }
             do {
-                let request = try await Self.receiveHTTPRequest(on: connection, maxBytes: 64 * 1024 * 1024)
+                let request = try await Self.receiveHTTPRequest(on: connection, bodyLimit: bodyLimit)
                 watchdog.cancel()
                 let response = await routeRequest(request, isLoopbackPeer: isLoopbackPeer)
                 // A peer that stops reading must not pin the connection: bound delivery separately.
@@ -209,6 +233,8 @@ public actor CompanionServer {
                 }
                 defer { sendWatchdog.cancel() }
                 try await Self.sendHTTPResponse(response, on: connection)
+            } catch CompanionServerError.unauthorized {
+                try? await Self.sendHTTPResponse((401, "Unauthorized", "application/json", Self.jsonError("unauthorized")), on: connection)
             } catch CompanionServerError.payloadTooLarge {
                 try? await Self.sendHTTPResponse((413, "Payload Too Large", "application/json", Self.jsonError("payload_too_large")), on: connection)
             } catch {
@@ -357,12 +383,37 @@ public actor CompanionServer {
     }
 
     private func hasValidBearerAuth(_ headers: [String: String]) -> Bool {
+        Self.bearerMatches(headers, tokens: issuedBearerTokens)
+    }
+
+    private static func bearerMatches(_ headers: [String: String], tokens: Set<String>) -> Bool {
         guard let auth = headers["authorization"],
               auth.lowercased().hasPrefix("bearer ") else {
             return false
         }
         let token = String(auth.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return issuedBearerTokens.contains(where: { CompanionAuth.constantTimeEquals($0, token) })
+        return tokens.contains(where: { CompanionAuth.constantTimeEquals($0, token) })
+    }
+
+    /// Decided from the headers alone, before any body byte is buffered: only an authorized audio route may send
+    /// a large body; everything else (pairing, health, unauthenticated peers) is capped at 64 KiB.
+    static func allowedBodyBytes(
+        path: String, headers: [String: String], bearerTokens: Set<String>,
+        isLoopbackPeer: Bool, localAPIEnabled: Bool, port: UInt16
+    ) -> Int {
+        let pathOnly = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? path
+        switch pathOnly {
+        case "/transcribe", "/transcribe-bin":
+            if bearerMatches(headers, tokens: bearerTokens) { return maxAuthenticatedBodyBytes }
+        case "/v1/audio/transcriptions":
+            let headersOK = LocalAPIRequestGuard.validateLoopbackHeaders(
+                host: headers["host"], origin: headers["origin"], port: port
+            ) == nil
+            if localAPIEnabled, isLoopbackPeer, headersOK { return maxAuthenticatedBodyBytes }
+        default:
+            break
+        }
+        return maxUnauthenticatedBodyBytes
     }
 
     private func handleOpenAITranscription(_ req: HTTPRequest) async -> (Int, String, String, Data) {
@@ -452,8 +503,12 @@ public actor CompanionServer {
         let body: Data
     }
 
-    private static func receiveHTTPRequest(on connection: NWConnection, maxBytes: Int) async throws -> HTTPRequest {
+    private static func receiveHTTPRequest(
+        on connection: NWConnection,
+        bodyLimit: @Sendable (String, [String: String]) -> Int
+    ) async throws -> HTTPRequest {
         let maxHeaderBytes = 64 * 1024
+        var maxBytes = maxHeaderBytes + maxAuthenticatedBodyBytes
         var buffer = Data()
         var headerEndIndex: Int?
         var expectedBodyLength = 0
@@ -510,6 +565,21 @@ public actor CompanionServer {
                         }
                     }
                 }
+                let path = (lines.first ?? "").split(separator: " ").dropFirst().first.map(String.init) ?? ""
+                var headers: [String: String] = [:]
+                for line in lines.dropFirst() {
+                    guard let colon = line.firstIndex(of: ":") else { continue }
+                    headers[line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()] =
+                        line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                }
+                let limit = bodyLimit(path, headers)
+                if expectedBodyLength > limit {
+                    // Refused from the headers alone: an unauthorized peer never gets to make us buffer its body.
+                    throw limit < maxAuthenticatedBodyBytes && path.hasPrefix("/transcribe")
+                        ? CompanionServerError.unauthorized
+                        : CompanionServerError.payloadTooLarge
+                }
+                maxBytes = range.upperBound + limit
             }
 
             if let hEnd = headerEndIndex, buffer.count >= hEnd + expectedBodyLength {

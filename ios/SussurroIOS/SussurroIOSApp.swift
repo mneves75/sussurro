@@ -909,13 +909,15 @@ final class AppModel {
             showSwipeBackCue = false
             Task { await processSharedInbox() }
         case .startSession:
-            setWarmDuration(warmDuration == .off ? .fifteenMinutes : warmDuration)
-            showSwipeBackCue = true
+            // Any app can open this URL: it only brings Sussurro forward. Warm mode (an open mic) is enabled in-app.
+            showSwipeBackCue = false
         case let .startRecording(jobID, _, language):
             if let language {
                 selectedLanguage = language
             }
-            if req.isHandoffExpired() {
+            // Only a fresh, single-use handoff written by our keyboard may start the mic; a bare URL from another app
+            // (or a replayed one) is refused.
+            if !bridge.consumeRecordingHandoff(jobID: jobID) {
                 handoffBanner = uiLanguage.resolvedIsPortuguese
                     ? "Tempo de transição expirado (>10s)."
                     : "Handoff timed out (>10s)."

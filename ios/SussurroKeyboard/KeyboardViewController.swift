@@ -1665,6 +1665,7 @@ final class KeyboardViewController: UIInputViewController {
             requestedAt: Date().timeIntervalSince1970,
             language: appSettings.language
         )
+        bridge.issueRecordingHandoff(jobID: jobID)
         openContainingApp(request: req)
     }
 
@@ -2009,6 +2010,8 @@ extension KeyboardViewController: SussurroStripViewDelegate {
     }
 
     func strip(_ strip: SussurroStripView, didRequestLearn word: String) {
+        // Same field policy as passive learning: a long-press in a password/OTP/email field never persists the token.
+        guard canLearnTypedWords else { return }
         learnedWordsStore.learnExplicitly(word)
         triggerHaptic()
         if learnedWordsStore.contains(word) {

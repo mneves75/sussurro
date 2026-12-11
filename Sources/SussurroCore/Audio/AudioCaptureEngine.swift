@@ -122,14 +122,12 @@ public final class AudioCaptureEngine: Sendable {
         onFirstPCM: (@Sendable () -> Void)? = nil,
         onLevels: @escaping @Sendable ([Float]) -> Void
     ) throws {
-        enum StartOutcome {
-            case started
-            case failed(any Error, AVAudioEngine?, NSObjectProtocol?)
-        }
-
-        let outcome = state.withLock { s -> StartOutcome in
+        // A tuple, not an enum payload: Swift 6.3 cannot prove an engine bound from an enum pattern is disconnected.
+        var startError: (any Error)?
+        let detachedOnFailure: (AVAudioEngine?, NSObjectProtocol?) = state.withLock { s in
             guard !s.isCapturing else {
-                return .failed(AudioCaptureError.alreadyRecording, nil, nil)
+                startError = AudioCaptureError.alreadyRecording
+                return (nil, nil)
             }
 
             let newEngine = AVAudioEngine()
@@ -198,19 +196,18 @@ public final class AudioCaptureEngine: Sendable {
 
                 try newEngine.start()
                 s.isCapturing = true
-                return .started
+                return (nil, nil)
             } catch {
+                startError = error
                 let detached = Self.detachSessionLocked(&s)
                 s.samples.removeAll(keepingCapacity: false)
                 s.peakLevel = 0
-                return .failed(error, detached.0, detached.1)
+                return detached
             }
         }
 
-        if case let .failed(error, engine, observer) = outcome {
-            scheduleRetirement(engine: engine, observer: observer)
-            throw error
-        }
+        scheduleRetirement(engine: detachedOnFailure.0, observer: detachedOnFailure.1)
+        if let startError { throw startError }
     }
 
     /// Drops every buffered sample and the peak level without touching the running engine.

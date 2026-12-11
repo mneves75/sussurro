@@ -393,12 +393,31 @@ struct CompanionAndSyncTests {
         #expect(await Self.rawStatusLine(port: port, request: wellFormed).hasPrefix("HTTP/1.1 200"))
     }
 
-    private static func rawStatusLine(port: UInt16, request: String) async -> String {
+    @Test func companionRefusesLargeBodiesBeforeAuthorizationWithoutBufferingThem() async throws {
+        let server = CompanionServer(engine: StubCompanionEngine(), serverName: "TestMac")
+        let port = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        defer { Task { await server.stop() } }
+        await server.authorizeBearerToken("paired-token")
+
+        // Only headers are sent: an unpaired peer announcing a 10 MiB body is refused at once, not after buffering it.
+        let unpaired = "POST /transcribe-bin HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10485760\r\n\r\n"
+        #expect(await Self.rawStatusLine(port: port, request: unpaired).hasPrefix("HTTP/1.1 401"))
+        let wrongToken = "POST /transcribe HTTP/1.1\r\nAuthorization: Bearer nope\r\nContent-Length: 10485760\r\n\r\n"
+        #expect(await Self.rawStatusLine(port: port, request: wrongToken).hasPrefix("HTTP/1.1 401"))
+        // A small unauthenticated body is still read and routed (pairing needs it).
+        let pair = "POST /pair HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"
+        #expect(await Self.rawStatusLine(port: port, request: pair).hasPrefix("HTTP/1.1 400"))
+        // A paired peer may still announce a large body: the server keeps waiting for it instead of refusing.
+        let paired = "POST /transcribe-bin HTTP/1.1\r\nAuthorization: Bearer paired-token\r\nContent-Length: 10485760\r\n\r\n"
+        #expect(await Self.rawStatusLine(port: port, request: paired, receiveTimeoutSeconds: 1) == "no response")
+    }
+
+    private static func rawStatusLine(port: UInt16, request: String, receiveTimeoutSeconds: Int = 5) async -> String {
         await Task.detached {
             let fd = socket(AF_INET, SOCK_STREAM, 0)
             guard fd >= 0 else { return "socket failed" }
             defer { close(fd) }
-            var timeout = timeval(tv_sec: 5, tv_usec: 0)
+            var timeout = timeval(tv_sec: receiveTimeoutSeconds, tv_usec: 0)
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
             var addr = sockaddr_in()
             addr.sin_family = sa_family_t(AF_INET)
