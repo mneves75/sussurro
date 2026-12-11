@@ -292,8 +292,10 @@ final class AppModel {
 
     /// 500 ms at 16 kHz.
     private static let warmIdlePreRollSamples = 8_000
-    /// Keyboard capture is capped at 90 s; past expiry plus this grace an unanswered capture is an orphan.
-    private static let warmOrphanGraceSeconds: TimeInterval = 120
+    /// A warm keyboard dictation still open after 5 min has no Stop/Cancel coming (keyboard dismissed or killed
+    /// mid-dictation): cancel it so the mic cannot stay open indefinitely.
+    private static let warmOrphanAfterSeconds: TimeInterval = 300
+    private var warmRecordingStartedAt: Date?
     /// Bumped by `stopWarmSession`; a warm start suspended in `prepareForNextCapture` aborts if it changed.
     private var warmStartGeneration = 0
 
@@ -349,11 +351,13 @@ final class AppModel {
                     break
                 }
                 // A capture nobody stops (keyboard dismissed mid-dictation) is cancelled after a bounded grace.
-                if self.isRecording, end.timeIntervalSinceNow < -Self.warmOrphanGraceSeconds {
+                if self.isRecording, let started = self.warmRecordingStartedAt,
+                   -started.timeIntervalSinceNow > Self.warmOrphanAfterSeconds {
                     self.warmMachine.apply(.keyboardCancel)
                     self.captureEngine.discardBufferedSamples()
                     self.isRecording = false
                     self.warmRecordingJobID = nil
+                    self.warmRecordingStartedAt = nil
                     await self.endLiveActivity()
                     self.stopWarmSession()
                     break
@@ -395,6 +399,7 @@ final class AppModel {
             captureEngine.setIdleRetentionLimit(min(Self.warmIdlePreRollSamples, lagSamples))
             captureEngine.setIdleRetentionLimit(nil)
             warmRecordingJobID = command.jobID
+            warmRecordingStartedAt = Date()
             isRecording = true
             statusText = L10n.recordingForKeyboardStatus(uiLanguage)
             bridge.writeSnapshot(KeyboardSnapshot(
