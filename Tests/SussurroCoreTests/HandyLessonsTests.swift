@@ -322,6 +322,41 @@ struct HandyLessonsTests {
         #expect(!fired, "Return was posted into a different frontmost app: \(submitted)")
     }
 
+    /// "Paste Last" has no expected PID: the app that was frontmost when ⌘V was posted is the submit target.
+    @Test @MainActor func textInjectorAutoSubmitWithoutExpectedPIDStillRequiresSameFrontmostApp() async {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        pb.clearContents()
+        pb.setString("old", forType: .string)
+
+        final class Frontmost { var pid: pid_t = 55 }
+        let frontmost = Frontmost()
+        var submitted: [AutoSubmitKey] = []
+        let outcome = TextInjector.inject(
+            "Paste last",
+            autoPaste: true,
+            restoreDelayMs: 120,
+            expectedAppPID: nil,
+            autoSubmitKey: .returnKey,
+            pasteboard: pb,
+            isAccessibilityTrusted: { true },
+            isSecureInputActive: { false },
+            frontmostPIDProvider: { frontmost.pid },
+            assessTarget: { _ in .editable(role: "AXTextArea") },
+            directInserter: { _, _ in .ineligible(reason: "excluded_bundle_com.apple.Terminal") },
+            postPasteEvent: { _ in true },
+            postSubmitEvent: { key in
+                submitted.append(key)
+                return true
+            }
+        )
+        #expect(outcome == .pasted)
+        frontmost.pid = 99
+        #expect(pb.string(forType: .string) == "Paste last")
+        let fired = await Self.waitUntil(timeout: .milliseconds(1_200)) { !submitted.isEmpty }
+        #expect(!fired, "Return was posted into a different frontmost app: \(submitted)")
+    }
+
     /// Bounded poll instead of one fixed sleep: under the full parallel suite the injected
     /// submit task can be descheduled past a tight wall-clock window, which flaked CI.
     @MainActor

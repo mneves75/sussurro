@@ -52,7 +52,6 @@ struct IOSWarmAndKeyboardFixesTests {
 
     @Test func ordinaryProseFieldMayLearn() {
         #expect(allowed())
-        #expect(allowed(contentType: "name"))
         #expect(allowed(contentType: ""))
     }
 
@@ -62,10 +61,12 @@ struct IOSWarmAndKeyboardFixesTests {
         #expect(!allowed(spellCheckingDisabled: true))
     }
 
+    /// UIKit raw values are HTML-autocomplete style (`new-password`, `one-time-code`, `email`, `cc-number`,
+    /// `tel`), not the Swift identifiers; any declared content type must disable learning.
     @Test(arguments: [
-        "username", "password", "newPassword", "oneTimeCode", "emailAddress", "URL",
-        "creditCardNumber", "creditCardSecurityCode", "creditCardExpiration", "telephoneNumber",
-        "postalCode", "fullStreetAddress"
+        "username", "password", "new-password", "one-time-code", "email", "url",
+        "cc-number", "cc-csc", "cc-exp", "tel", "postal-code", "street-address", "bday",
+        "newPassword", "oneTimeCode", "name", "some-future-type"
     ])
     func sensitiveContentTypesNeverLearn(contentType: String) {
         #expect(!allowed(contentType: contentType))

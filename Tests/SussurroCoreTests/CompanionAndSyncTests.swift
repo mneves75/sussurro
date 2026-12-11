@@ -364,6 +364,21 @@ struct CompanionAndSyncTests {
         #expect(CloudSyncMerger.merge(local: deviceA, remote: afterReAdd).personalVocabulary.contains("iMarcus"))
     }
 
+    /// The CloudKit payload must decode with the same date strategy it was encoded with; otherwise every sync
+    /// silently treats the remote snapshot as absent and overwrites it with the local one.
+    @Test func cloudPayloadRoundTripsThroughTheSyncCodec() throws {
+        let t = Date(timeIntervalSince1970: 1_700_000_000)
+        let snapshot = SyncSnapshot(
+            personalVocabulary: ["Sussurro"],
+            vocabularyTombstones: ["imarcus": t],
+            vocabularyAddedAt: ["sussurro": t],
+            updatedAt: t
+        )
+        let decoded = try SyncSnapshot.decodeCloudPayload(SyncSnapshot.encodeCloudPayload(snapshot))
+        #expect(decoded == snapshot)
+        #expect(throws: (any Error).self) { try SyncSnapshot.decodeCloudPayload(Data("not json".utf8)) }
+    }
+
     /// Ambiguous request framing (duplicate Content-Length, Transfer-Encoding) is refused with 400.
     @Test func companionRejectsAmbiguousHTTPFraming() async throws {
         let server = CompanionServer(engine: StubCompanionEngine(), serverName: "TestMac")

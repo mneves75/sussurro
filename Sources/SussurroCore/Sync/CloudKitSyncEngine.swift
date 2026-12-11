@@ -55,6 +55,22 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+extension SyncSnapshot {
+    /// The single codec for the CloudKit `payload` field. Writer and reader must share the date strategy:
+    /// a mismatch makes every remote snapshot undecodable, so each sync would overwrite it with local state.
+    public static func encodeCloudPayload(_ snapshot: SyncSnapshot) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(snapshot)
+    }
+
+    public static func decodeCloudPayload(_ data: Data) throws -> SyncSnapshot {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(SyncSnapshot.self, from: data)
+    }
+}
+
 /// Deterministic conflict-free LWW + tombstone merge engine for `HistoryEntry` metadata/transcripts
 /// and `ReplacementRule` records across Mac, iPhone, and iPadOS.
 public enum CloudSyncMerger {
@@ -218,17 +234,16 @@ public actor SussurroCloudSyncActor {
             let existingRecord: CKRecord?
             do {
                 existingRecord = try await db.record(for: Self.snapshotRecordID)
-                if let payloadData = existingRecord?["payload"] as? Data,
-                   let remote = try? JSONDecoder().decode(SyncSnapshot.self, from: payloadData) {
-                    merged = CloudSyncMerger.merge(local: local, remote: remote)
-                }
             } catch let ckError as CKError where ckError.code == .unknownItem {
                 existingRecord = nil
             }
+            if let payloadData = existingRecord?["payload"] as? Data {
+                // An undecodable remote payload aborts the sync (caught below) instead of being overwritten.
+                let remote = try SyncSnapshot.decodeCloudPayload(payloadData)
+                merged = CloudSyncMerger.merge(local: local, remote: remote)
+            }
 
             let record = existingRecord ?? CKRecord(recordType: Self.recordType, recordID: Self.snapshotRecordID)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
             let compactMerged = SyncSnapshot(
                 entries: merged.entries.map { $0.strippingInlineWords() },
                 entryTombstones: merged.entryTombstones,
@@ -239,7 +254,7 @@ public actor SussurroCloudSyncActor {
                 vocabularyAddedAt: merged.vocabularyAddedAt,
                 updatedAt: merged.updatedAt
             )
-            record["payload"] = try encoder.encode(compactMerged) as CKRecordValue
+            record["payload"] = try SyncSnapshot.encodeCloudPayload(compactMerged) as CKRecordValue
             record["updatedAt"] = merged.updatedAt as CKRecordValue
             _ = try await db.save(record)
 

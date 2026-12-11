@@ -23,6 +23,34 @@ struct SussurroIOSTests {
         #expect(KeyboardLaunchRequest(url: req.url()) == req)
     }
 
+    /// Uses the real UIKit constants: their raw values (`new-password`, `one-time-code`, `email`, `cc-number`, …)
+    /// are not the Swift identifiers, which a string denylist once got wrong.
+    @Test func keyboardNeverLearnsWordsInSensitiveUIKitContentTypes() {
+        let sensitive: [UITextContentType] = [
+            .username, .password, .newPassword, .oneTimeCode, .emailAddress, .URL, .telephoneNumber,
+            .creditCardNumber, .creditCardSecurityCode, .creditCardExpiration, .postalCode,
+            .fullStreetAddress, .streetAddressLine1, .addressCity, .birthdate, .cellularEID,
+            .shipmentTrackingNumber, .flightNumber
+        ]
+        for type in sensitive {
+            let allowed = KeyboardLearningPolicy.shouldLearnTypedWords(
+                autocorrectEnabled: true,
+                isSecureTextEntry: false,
+                textContentType: type.rawValue,
+                keyboardKind: .standard,
+                spellCheckingDisabled: false
+            )
+            #expect(!allowed, "learned words in a \(type.rawValue) field")
+        }
+        #expect(KeyboardLearningPolicy.shouldLearnTypedWords(
+            autocorrectEnabled: true,
+            isSecureTextEntry: false,
+            textContentType: nil,
+            keyboardKind: .standard,
+            spellCheckingDisabled: false
+        ))
+    }
+
     @Test func machMemorySampleReturnsValidFootprint() {
         let mem = MachMemoryTelemetry.sample()
         #expect(mem.physFootprintBytes > 0)

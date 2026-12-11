@@ -183,6 +183,8 @@ public enum TextInjector {
         slots[slotKey, default: PasteboardSlot()].transientChangeCount = writtenChangeCount
 
         let pasteKeyCode = PasteKeyCodeResolver.currentKeyCode()
+        // Without an expected PID ("Paste Last"), the app frontmost at ⌘V time is the only valid submit target.
+        let submitTargetPID = expectedAppPID ?? frontmostPIDProvider()
         receipt.markInjectionStarted()
         guard postPasteEvent(pasteKeyCode) else {
             clearPendingTasksAndSnapshot(slotKey)
@@ -202,7 +204,7 @@ public enum TextInjector {
                 try? await Task.sleep(for: .milliseconds(postReadGraceMs))
                 guard !Task.isCancelled else { return }
                 // Revalidate focus after the wait: a Cmd-Tab in this window must not send Return to another app.
-                let stillOnTarget = expectedAppPID == nil || frontmostPIDProvider() == expectedAppPID
+                let stillOnTarget = submitTargetPID != nil && frontmostPIDProvider() == submitTargetPID
                 if autoSubmitKey != .off, stillOnTarget {
                     _ = postSubmitEvent(autoSubmitKey)
                 }
