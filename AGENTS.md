@@ -7,19 +7,20 @@
 - **`ios/`:** Cross-platform iOS/iPadOS 26 host app, `SussurroKeyboard`, `SussurroWidgets`, and `SussurroShare` targets sharing `SussurroCore`.
 
 ## Hard Invariants
-1. **Strict Concurrency:** Never add `@unchecked Sendable` anywhere in `Sources/` (use `Synchronization.Mutex`, Swift 6.4 `isolated deinit`, `sending`, or actors); isolate `CohereMetal.Engine` exclusively inside `actor CohereMetalActor` and serialize local history I/O inside `actor HistoryStore`. Offload file decode/encode with `@concurrent` and engine teardown via `AudioEngineRetirementDrain`.
+1. **Strict Concurrency:** Never add `@unchecked Sendable` anywhere in `Sources/` or `ios/` (use `Synchronization.Mutex`, Swift 6.4 `isolated deinit`, `sending`, or actors); isolate `CohereMetal.Engine` exclusively inside `actor CohereMetalActor` and serialize local history I/O inside `actor HistoryStore`. Offload file decode/encode with `@concurrent` and engine teardown via `AudioEngineRetirementDrain`.
 2. **Formal Lifecycle State Machines:** Keep `Specs/DictationLifecycle.tla`, `Specs/PTTStateMachine.tla`, `Specs/IOSCaptureHandoff.tla`, `Specs/KeyboardInteraction.tla`, and `Specs/WarmSession.tla` aligned with `DictationLifecycleMachine`, `PTTStateMachine`, `IOSCaptureHandoffMachine`, `KeyboardInteractionMachine`, and `WarmSessionMachine`; verify with `everystate` and `everystate conform` on any lifecycle change.
 3. **Liquid Glass HIG (macOS 26/27):**
    - Apply `.glassEffect()` / `GlassEffectContainer` ONLY to floating HUD capsules and control/toolbar chrome — never on `ScrollView` content or `List` rows, and never nest `.buttonStyle(.glass)` inside `.glassEffect()`.
    - Never wrap SwiftUI `.glassEffect()` inside AppKit `NSGlassEffectView`.
    - Always honor `accessibilityReduceTransparency` and `accessibilityReduceMotion`.
 4. **SwiftUI 27 `@State` macro:** Never provide an inline initial value on `@State` and reassign it inside `init()`.
-5. **Audio / AirPods safety:** Open `AVAudioEngine` strictly on demand during active recording/mic test; never leave an input session open while idle. On iOS the retirement drain deactivates the shared `AVAudioSession` off-main, so every capture start must `await captureEngine.prepareForNextCapture()` first or the next dictation records silence.
+5. **Audio / AirPods safety:** Open `AVAudioEngine` strictly on demand during active recording/mic test; never leave an input session open while idle. On iOS the retirement drain deactivates the shared `AVAudioSession` off-main, so every capture start must `await captureEngine.prepareForNextCapture()` first or the next dictation records silence. The only exception to "closed while idle" is the opt-in iOS warm session: while idle it retains at most a 500 ms pre-roll (`setIdleRetentionLimit`) and must `discardBufferedSamples()` when a dictation starts or is cancelled.
 6. **Zero-Vanishing-Text:** `await historyStore.saveEntries(...)` BEFORE calling `TextInjector.inject(...)`; audio clips write asynchronously as `.m4a` (32 kbps AAC) off the paste critical path. Pending restore/submit work in `TextInjector` is keyed per `NSPasteboard.name`; never reintroduce process-global pending task state.
 7. **Signing & Bundling:** Always build/install via `./Scripts/package_app.sh release` so `cohere-metal_CohereMetal.bundle` is copied to `Contents/Resources/` and signed with Developer ID + Hardened Runtime (`com.apple.security.device.audio-input`).
 
 ## Verification Gates
 - Run `swift test` after code changes (`Tests/SussurroCoreTests/` covers all-format audio conversion, layout-aware paste injection, dictionary protection & auto-learning, Companion & loopback OpenAI API security, complexity > 5, TLA+ trace conformance, randomized state-machine properties, and real `pt-BR` / `zh` / `ja` `CohereMetal` inference).
-- Model-check `Specs/*.tla` via `everystate -workers auto Specs/DictationLifecycle.tla`, `Specs/PTTStateMachine.tla`, and `Specs/IOSCaptureHandoff.tla`.
-- Confirm zero `@unchecked Sendable` in `Sources/`: `rg -n '@unchecked Sendable' Sources/`.
+- Model-check all five specs: `for s in Specs/*.tla; do everystate -workers auto "$s"; done` (`DictationLifecycle`, `PTTStateMachine`, `IOSCaptureHandoff`, `KeyboardInteraction`, `WarmSession`); `swift test` runs `everystate conform` on each machine's trace.
+- Confirm zero `@unchecked Sendable` (not even in comments; CI greps both trees): `rg -n '@unchecked Sendable' Sources/ ios/`.
+- iOS: `xcodegen generate --spec ios/project.yml` (no `project.pbxproj` drift), then `xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro'`.
 - Verify packaged app signature: `codesign --verify --deep --strict --verbose=2 /Applications/Sussurro.app`.

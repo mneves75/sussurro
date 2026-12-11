@@ -19,6 +19,7 @@ Sussurro incorporates or adapts ideas, code, and model artifacts from the follow
 - **FullKeyboard UI architecture:** The iOS 26/27 keyboard extension UI in `ios/SussurroKeyboard/` (transparent `UIInputView` Liquid Glass platter, single CoreGraphics multi-touch key plane with rollover typing, key callout magnifier, slide diacritics, spacebar trackpad, backspace repeat/word swipe, 3-slot predictive strip with autocorrect highlight and long-press learning, and the recording drawer) follows Hex's FullKeyboard architecture, reimplemented in Swift 6 strict concurrency.
 - **Liquid Glass palette calibration & `KeyboardMetrics`:** Keycap/pressed/callout colors (`SussurroKeyboardPalette`) and the Apple-calibrated key geometry (key corner radius, side insets, gaps, row gaps, key heights, strip height for iPhone portrait/landscape and iPad docked/floating) in `SussurroKeyboardLayout.swift` are adapted from Hex.
 - **`LearnedWordsStore`:** Bounded learned-words dictionary and multi-session auto-learning model.
+- **`ContainingAppOpener`:** Opening the containing app from the keyboard extension via the responder chain and `openURL:options:completionHandler:` (`ios/SussurroKeyboard/ContainingAppOpener.swift`), adapted from Hex's `HEXKeyboard/ContainingAppOpener.swift`.
 
 ## Keyboard Live (`Zapotichnyi06/Keyboard-Live`)
 - **Source:** https://github.com/Zapotichnyi06/Keyboard-Live
