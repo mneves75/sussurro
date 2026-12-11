@@ -23,3 +23,26 @@
 | `en_us_sample` (5.19s, warm) | **`31.5 ms` (`164.9x` RTF, `11` timed words)** | `779.8 ms` | _pending_ |
 | `code_switch_sample` (6.82s, warm) | **`35.3 ms` (`193.0x` RTF, `16` timed words)** | `111.2 ms` | _pending_ |
 | AirPods Pro HFP First-PCM (ms) | _pending manual voice test_ | _pending_ | _pending_ |
+
+## Keyboard Crash Fix, Liquid Glass Icon, HIG Audit & Hillclimb Results (2026-12-10)
+- **Keyboard `SIGTRAP` Root Cause & Fix:**
+  - Pulled `SussurroKeyboard-2026-12-10-152529.ips` from `iMarcus`: `EXC_BREAKPOINT` (`SIGTRAP`) at `_dispatch_assert_queue_fail` in `KeyboardViewController.loadLexiconAsync()` because UIKit's `requestSupplementaryLexicon(completion:)` executes its callback on an XPC background queue while Swift 6 inferred `@MainActor` isolation on the trailing closure.
+  - Fixed `ios/SussurroKeyboard/KeyboardViewController.swift` (`loadLexiconAsync`) and `ios/SussurroShare/ShareViewController.swift` (`loadFileRepresentation`) by explicitly annotating `@Sendable` closures and hopping back to `@MainActor` via `Task { @MainActor [weak self] in ... }`.
+  - Added deterministic extension height (`keyboardHeightConstraint`, priority `999`: `266pt`/`310pt` full, `112pt` bar, `+44pt` docked iPad) and explicit `44pt` key rows / `36pt` fixed `voiceBar` height.
+- **Native iOS 26+ Liquid Glass Icon:**
+  - Added Xcode 27 `ios/SussurroIOS/AppIcon.icon/` (`icon.json` with `display-p3` fill, dark `fill-specializations`, `specular: true`, `Assets/WaveBars.svg`, `Assets/CenterPulse.svg`) + wired `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` and `ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES` in `ios/project.yml` (`Assets.car` verified via `xcrun assetutil --info`).
+- **`hig-doctor` Audit & Zero-Layout-Shift Changelog:**
+  - `npx -y hig-doctor ios/ --stdout`: **`46 -> 25` concerns** (`132 -> 152` good patterns; **0 SwiftUI view concerns** remaining — remaining 25 are AppKit/UIKit theme constants in `KeyboardLayoutEngine.swift` and offscreen `1x1` `WKWebView` in `WebKitKeyboardCapture.swift`).
+  - `npx -y hig-doctor Sources/SussurroApp/ --stdout`: **`11 -> 6` concerns** (`190 -> 195` good patterns).
+  - **Zero-layout-shift fixes:** Fixed `28pt` reserved `WaveformStripIOSView` slot (`0.25` idle opacity) and `56pt` fixed Hero Dictate button + always-populated single-line status in `HexHomeIOSView.swift`; `.monospacedDigit()` on live timers/counters (`HexHomeIOSView.swift`, `HistoryIOSView.swift`, `ModelManagerIOSView.swift`, `Phase0DiagnosticsView.swift`, `SussurroWidgets.swift`, `HistoryWindowView.swift`, `LiveStudioView.swift`); reserved `44pt` audio player slot in `TranscriptDetailIOSView.swift`; `>=44pt` hit targets and VoiceOver labels across iOS/macOS views.
+- **Formal TLA+ State Machines & Property Regression Suite:**
+  - Added `Specs/KeyboardInteraction.tla`/`.cfg` (`KeyboardInteractionMachine`) and `Specs/WarmSession.tla`/`.cfg` (`WarmSessionMachine`) alongside `DictationLifecycle.tla`, `PTTStateMachine.tla`, and `IOSCaptureHandoff.tla`.
+  - Fixed trailing-signature idempotence and lowercase preservation in `DictationStyleFormatter.format`, verified with `Tests/SussurroCoreTests/BugRegressionPropertyTests.swift` (`1,000`-step randomized property loops + `everystate conform -trace`).
+- **Hillclimb Ledger:**
+
+| Iter | Hypothesis | Metric | Before | After | Delta | Verdict | Summary |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `iter1` | `companion_bin` | `companion_bin_bytes` (10s @ 16 kHz) | `856851` | `98965` | **`-88.45%`** | `keep` | `CompanionBinaryCodec` (`SRB1` Int16 LE + LZFSE) over `/transcribe-bin` with `/transcribe` 404 fallback |
+| `iter2` | `formatter_static_regex` | `formatter_200_ms` (200 calls) | `53.680` | `14.407` | **`-73.16%`** (`3.73x`) | `keep` | Hoisted 31 `NSRegularExpression` instances in `DictationStyleFormatter` to `private static let` + preserved signature case |
+| `iter3` | `ci_workflow` | `ci_steps_eliminated` | `dup_build + uncached_brew` | `0_dup + cached_brew + 5x_tla` | `cached` | `keep` | Aligned `cohere-metal` ref `03ee5b8c`, cached Homebrew `everystate`, removed duplicate `swift build`, added `Sendable` + 5x TLA+ checks |
+| `iter4` | `loc_audit` | `swift_loc` (`Sources/` + `ios/`) | `19705` | `19905` | `+1.02%` | `keep` | Audited `Sources/` + `ios/` (`19905` LOC); net `+200` LOC covers binary codec, explicit FSMs, and property/Hillclimb suites without dead bloat |

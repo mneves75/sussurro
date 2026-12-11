@@ -268,6 +268,11 @@ public enum L10n {
             ? "Toque aqui e mude para o teclado 🌐 Sussurro para testar ou confirmar o Acesso Completo"
             : "Tap here and switch to the 🌐 Sussurro keyboard to test or confirm Full Access"
     }
+    public static func testKeyboardReadyPrompt(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese
+            ? "Toque aqui para testar o teclado 🌐 Sussurro"
+            : "Tap here to test the 🌐 Sussurro keyboard"
+    }
     public static func yourTurnTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Sua vez de testar" : "Your Turn"
     }
@@ -283,6 +288,56 @@ public enum L10n {
         l.resolvedIsPortuguese
             ? "Ainda não confirmado — abra o teclado Sussurro no campo abaixo"
             : "Not confirmed yet — switch to Sussurro in the field below"
+    }
+
+    // MARK: - Live Dictation Pill
+    public static func liveDictationA11yLabel(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Ditado ao vivo" : "Live dictation"
+    }
+    public static func liveRefiningA11yValue(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Refinando com Apple Intelligence" : "Refining with Apple Intelligence"
+    }
+
+    // MARK: - Personal Vocabulary & Learned Words
+    public static func personalVocabularyTitle(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Dicionário Pessoal" : "Personal Vocabulary"
+    }
+    public static func personalVocabularyPlaceholder(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Nome, sigla ou termo técnico" : "Name, acronym or technical term"
+    }
+    public static func personalVocabularyAdd(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Adicionar" : "Add"
+    }
+    public static func personalVocabularyFooter(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese
+            ? "Ajuda o reconhecimento a grafar nomes, siglas e termos técnicos exatamente como você escreve."
+            : "Helps recognition spell names, acronyms and technical terms exactly the way you write them."
+    }
+    public static func removeVocabularyWord(_ l: AppUILanguage, word: String) -> String {
+        l.resolvedIsPortuguese ? "Remover \(word)" : "Remove \(word)"
+    }
+    public static func learnedWordsTitle(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Palavras aprendidas no teclado" : "Keyboard learned words"
+    }
+    public static func learnedWordsCountA11y(_ l: AppUILanguage, count: Int) -> String {
+        if l.resolvedIsPortuguese {
+            return count == 1 ? "1 palavra aprendida" : "\(count) palavras aprendidas"
+        }
+        return count == 1 ? "1 learned word" : "\(count) learned words"
+    }
+    public static func clearLearnedWords(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Limpar aprendidas" : "Clear learned"
+    }
+    public static func clearLearnedWordsConfirmTitle(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Limpar palavras aprendidas?" : "Clear learned words?"
+    }
+    public static func clearLearnedWordsConfirmMessage(_ l: AppUILanguage, count: Int) -> String {
+        l.resolvedIsPortuguese
+            ? "O teclado vai esquecer \(learnedWordsCountA11y(l, count: count)). Esta ação não pode ser desfeita."
+            : "The keyboard will forget \(learnedWordsCountA11y(l, count: count)). This can't be undone."
+    }
+    public static func textReplacementsTitle(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Substituições de Texto" : "Text Replacements"
     }
 
     // MARK: - Keyboard Extension Strings

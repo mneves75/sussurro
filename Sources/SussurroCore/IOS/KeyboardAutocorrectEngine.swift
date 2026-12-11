@@ -1,0 +1,499 @@
+import Foundation
+
+/// Represents one slot in the 3-slot predictive bar (inspired by Hex / Apple iOS 26/27).
+public struct KeyboardSuggestion: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// Left slot ("typed") allowing one tap to keep verbatim and learn the word.
+        case keepLiteral
+        /// Center slot: best replacement or completion; `autoReplace == true` triggers on Space.
+        case primary(autoReplace: Bool)
+        /// Right slot: runner-up completion or guess.
+        case secondary
+        /// Next-word prediction offered after Space; explicit tap only.
+        case nextWord
+        /// Revert chip shown immediately after tapping Backspace on an autocorrected word.
+        case revert
+    }
+
+    public let displayText: String
+    public let replacement: String
+    public let kind: Kind
+
+    public init(displayText: String, replacement: String, kind: Kind) {
+        self.displayText = displayText
+        self.replacement = replacement
+        self.kind = kind
+    }
+
+    public var willAutoReplace: Bool {
+        if case let .primary(autoReplace) = kind {
+            return autoReplace
+        }
+        return false
+    }
+}
+
+/// Abstract spell/completion provider so UIKit `UITextChecker` and fast deterministic unit-test doubles share one engine.
+public protocol KeyboardSpellChecking: Sendable {
+    func isWordValid(_ word: String, language: String) -> Bool
+    func guesses(forWord word: String, language: String) -> [String]
+    func completions(forPartialWord partial: String, language: String) -> [String]
+}
+
+public struct LastAutocorrection: Equatable, Sendable {
+    public let originalWord: String
+    public let correctedWord: String
+    public let trailingText: String
+
+    public init(originalWord: String, correctedWord: String, trailingText: String) {
+        self.originalWord = originalWord
+        self.correctedWord = correctedWord
+        self.trailingText = trailingText
+    }
+}
+
+/// Bilingual (`pt-BR` + `en-US`) on-device suggestions, autocomplete, custom dictionary expansion,
+/// and cautious Space autocorrect engine with one-Backspace undo.
+public struct KeyboardAutocorrectEngine: Sendable {
+    public static let ptBRLocale = "pt_BR"
+    public static let enUSLocale = "en_US"
+
+    private static let portugueseDiacritics: [String: String] = [
+        "nao": "não",
+        "voce": "você",
+        "voces": "vocês",
+        "tambem": "também",
+        "entao": "então",
+        "ja": "já",
+        "so": "só",
+        "ate": "até",
+        "eh": "é",
+        "esta": "está",
+        "estao": "estão",
+        "sao": "são",
+        "sera": "será",
+        "serao": "serão",
+        "horario": "horário",
+        "codigo": "código",
+        "configuracao": "configuração",
+        "transcricao": "transcrição",
+        "aplicacao": "aplicação",
+        "atencao": "atenção",
+        "solucao": "solução",
+        "versao": "versão",
+        "reuniao": "reunião",
+        "decisao": "decisão",
+        "opiniao": "opinião",
+        "informacao": "informação",
+        "disponivel": "disponível",
+        "possivel": "possível",
+        "impossivel": "impossível",
+        "facil": "fácil",
+        "dificil": "difícil",
+        "rapido": "rápido",
+        "publico": "público",
+        "proximo": "próximo",
+        "ultimo": "último",
+        "unico": "único",
+        "sabado": "sábado",
+        "terca": "terça",
+        "amanha": "amanhã",
+        "irmao": "irmão",
+        "irmoes": "irmãos",
+        "coracao": "coração",
+        "comecar": "começar",
+        "preco": "preço",
+        "servico": "serviço",
+        "almoco": "almoço",
+        "abraco": "abraço",
+        "otimo": "ótimo",
+        "numero": "número",
+        "paulo": "Paulo",
+        "marcus": "Marcus",
+    ]
+
+    private static let englishContractions: [String: String] = [
+        "im": "I'm",
+        "ive": "I've",
+        "id": "I'd",
+        "ill": "I'll",
+        "dont": "don't",
+        "cant": "can't",
+        "wont": "won't",
+        "didnt": "didn't",
+        "doesnt": "doesn't",
+        "isnt": "isn't",
+        "arent": "aren't",
+        "wasnt": "wasn't",
+        "werent": "weren't",
+        "havent": "haven't",
+        "hasnt": "hasn't",
+        "hadnt": "hadn't",
+        "wouldnt": "wouldn't",
+        "couldnt": "couldn't",
+        "shouldnt": "shouldn't",
+        "thats": "that's",
+        "theres": "there's",
+        "theyre": "they're",
+        "youre": "you're",
+        "youve": "you've",
+        "youll": "you'll",
+        "hes": "he's",
+        "shes": "she's",
+        "weve": "we've",
+        "well": "well",
+        "lets": "let's",
+    ]
+
+    private static let commonNextWordsPT: [String] = ["que", "para", "com", "não", "está"]
+    private static let commonNextWordsEN: [String] = ["the", "to", "for", "and", "with"]
+
+    /// Normalized QWERTY unit coordinates `(x, y)` used to score physical key-slip distance.
+    private static let qwertyPositions: [Character: (Double, Double)] = {
+        let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+        let rowOffsets = [0.0, 0.35, 0.85]
+        var map: [Character: (Double, Double)] = [:]
+        for (rowIdx, row) in rows.enumerated() {
+            for (colIdx, ch) in row.enumerated() {
+                map[ch] = (Double(colIdx) + rowOffsets[rowIdx], Double(rowIdx))
+            }
+        }
+        return map
+    }()
+
+    public var isAutocorrectEnabled: Bool
+
+    public init(isAutocorrectEnabled: Bool = true) {
+        self.isAutocorrectEnabled = isAutocorrectEnabled
+    }
+
+    public func currentWordPrefix(in contextBefore: String?) -> String {
+        guard let contextBefore, !contextBefore.isEmpty else { return "" }
+        var chars: [Character] = []
+        for ch in contextBefore.reversed() {
+            if ch.isLetter || ch.isNumber || ch == "'" || ch == "-" {
+                chars.append(ch)
+            } else {
+                break
+            }
+        }
+        return String(chars.reversed())
+    }
+
+    /// Evaluates 3 strip suggestions for the word currently being typed before the cursor,
+    /// uniting Custom Dictionary (`ReplacementRule` + `personalVocabulary` + `UILexicon`),
+    /// learned words, and simultaneous bilingual `pt-BR` / `en-US` spellchecking.
+    public func suggestions(
+        contextBefore: String?,
+        primaryLanguage: SupportedLanguage,
+        checker: any KeyboardSpellChecking,
+        learnedWords: [String],
+        personalVocabulary: [String],
+        replacementRules: [ReplacementRule],
+        lexiconTerms: [String],
+        pendingRevert: LastAutocorrection? = nil
+    ) -> [KeyboardSuggestion] {
+        let token = currentWordPrefix(in: contextBefore)
+        if token.isEmpty {
+            if let pendingRevert {
+                return [
+                    KeyboardSuggestion(
+                        displayText: "“\(pendingRevert.originalWord)”",
+                        replacement: pendingRevert.originalWord,
+                        kind: .revert
+                    )
+                ]
+            }
+            return nextWordSuggestions(primaryLanguage: primaryLanguage, lexiconTerms: lexiconTerms, personalVocabulary: personalVocabulary)
+        }
+
+        let lower = token.lowercased()
+        let isURLOrCode = !ProtectedSpanScanner.protectedRanges(in: token).isEmpty
+        let isCustomTerm = isCustomProtectedTerm(
+            token,
+            learnedWords: learnedWords,
+            personalVocabulary: personalVocabulary,
+            lexiconTerms: lexiconTerms
+        )
+
+        // 1. Explicit Custom Dictionary / ReplacementRule expansion (exact match -> autoReplace on Space)
+        if !isURLOrCode,
+           let exactRule = replacementRules.first(where: { $0.isEnabled && $0.find.lowercased() == lower && $0.replace != token }) {
+            return [
+                KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral),
+                KeyboardSuggestion(displayText: exactRule.replace, replacement: exactRule.replace, kind: .primary(autoReplace: isAutocorrectEnabled)),
+                KeyboardSuggestion(displayText: exactRule.find, replacement: exactRule.find, kind: .secondary),
+            ]
+        }
+
+        // Prefix matches from custom vocabulary, learned words, lexicon, and rule keys
+        let customPool = deduplicatedPreservingOrder(
+            replacementRules.filter(\.isEnabled).map(\.replace)
+                + personalVocabulary
+                + learnedWords
+                + lexiconTerms
+        )
+        let customPrefixMatches = customPool.filter {
+            $0.lowercased().hasPrefix(lower) && $0.lowercased() != lower
+        }
+
+        // Guard against system dictionaries that accept every garbage string (e.g. broken simulator locale)
+        let primaryCode = localeCode(for: primaryLanguage)
+        let partnerCode = partnerLocaleCode(for: primaryLanguage)
+        let primaryHealthy = !checker.isWordValid("qzxjvkq", language: primaryCode)
+        let partnerHealthy = partnerCode.map { !checker.isWordValid("qzxjvkq", language: $0) } ?? false
+
+        if isURLOrCode || isCustomTerm {
+            var slots: [KeyboardSuggestion] = [
+                KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral)
+            ]
+            if let first = customPrefixMatches.first {
+                slots.append(KeyboardSuggestion(displayText: first, replacement: first, kind: .primary(autoReplace: false)))
+            }
+            if customPrefixMatches.count > 1 {
+                slots.append(KeyboardSuggestion(displayText: customPrefixMatches[1], replacement: customPrefixMatches[1], kind: .secondary))
+            }
+            return slots
+        }
+
+        // 2. Deterministic PT diacritics & EN contractions (works even with Caps Lock like NAO -> NÃO)
+        if let deterministic = deterministicCorrection(for: token, primaryLanguage: primaryLanguage) {
+            let completions = collectCompletions(prefix: token, customMatches: customPrefixMatches, primaryCode: primaryCode, partnerCode: partnerCode, checker: checker, primaryHealthy: primaryHealthy, partnerHealthy: partnerHealthy)
+            let secondary = completions.first(where: { $0.lowercased() != deterministic.lowercased() })
+            var out: [KeyboardSuggestion] = [
+                KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral),
+                KeyboardSuggestion(displayText: deterministic, replacement: deterministic, kind: .primary(autoReplace: isAutocorrectEnabled)),
+            ]
+            if let secondary {
+                out.append(KeyboardSuggestion(displayText: secondary, replacement: secondary, kind: .secondary))
+            }
+            return out
+        }
+
+        // 3. Bilingual validity check & acronym/inner-cap protection
+        let validInPrimary = primaryHealthy && checker.isWordValid(token, language: primaryCode)
+        let validInPartner = partnerHealthy && (partnerCode.map { checker.isWordValid(token, language: $0) } ?? false)
+        let completions = collectCompletions(prefix: token, customMatches: customPrefixMatches, primaryCode: primaryCode, partnerCode: partnerCode, checker: checker, primaryHealthy: primaryHealthy, partnerHealthy: partnerHealthy)
+
+        if validInPrimary || validInPartner || hasInnerCapitalizationOrAcronym(token) || token.count < 2 {
+            var slots: [KeyboardSuggestion] = [
+                KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral)
+            ]
+            if let first = completions.first {
+                slots.append(KeyboardSuggestion(displayText: first, replacement: first, kind: .primary(autoReplace: false)))
+            }
+            if completions.count > 1 {
+                slots.append(KeyboardSuggestion(displayText: completions[1], replacement: completions[1], kind: .secondary))
+            }
+            return slots
+        }
+
+        // 4. Rank spellchecker guesses from both active locales using QWERTY proximity + edit distance
+        var rawGuesses: [String] = []
+        if primaryHealthy {
+            rawGuesses.append(contentsOf: checker.guesses(forWord: token, language: primaryCode))
+        }
+        if let partnerCode, partnerHealthy {
+            rawGuesses.append(contentsOf: checker.guesses(forWord: token, language: partnerCode))
+        }
+        let rankedGuesses = rankCandidates(
+            deduplicatedPreservingOrder(rawGuesses).filter { $0.lowercased() != lower },
+            forTyped: token
+        )
+
+        if let bestGuess = rankedGuesses.first {
+            let matchedCaseGuess = applyCaseShape(bestGuess, matching: token)
+            let autoReplace = isAutocorrectEnabled
+                && token.count >= 3
+                && isCloseKeyboardTypo(typed: token, candidate: matchedCaseGuess)
+            var slots: [KeyboardSuggestion] = [
+                KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral),
+                KeyboardSuggestion(displayText: matchedCaseGuess, replacement: matchedCaseGuess, kind: .primary(autoReplace: autoReplace)),
+            ]
+            if let runnerUp = (rankedGuesses.dropFirst().first ?? completions.first) {
+                slots.append(KeyboardSuggestion(displayText: runnerUp, replacement: runnerUp, kind: .secondary))
+            }
+            return slots
+        }
+
+        var fallback: [KeyboardSuggestion] = [
+            KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral)
+        ]
+        if let first = completions.first {
+            fallback.append(KeyboardSuggestion(displayText: first, replacement: first, kind: .primary(autoReplace: false)))
+        }
+        if completions.count > 1 {
+            fallback.append(KeyboardSuggestion(displayText: completions[1], replacement: completions[1], kind: .secondary))
+        }
+        return fallback
+    }
+
+    private func nextWordSuggestions(
+        primaryLanguage: SupportedLanguage,
+        lexiconTerms: [String],
+        personalVocabulary: [String]
+    ) -> [KeyboardSuggestion] {
+        let base = primaryLanguage == .en ? Self.commonNextWordsEN : Self.commonNextWordsPT
+        let pool = deduplicatedPreservingOrder(personalVocabulary + lexiconTerms + base)
+        return pool.prefix(3).map {
+            KeyboardSuggestion(displayText: $0, replacement: $0, kind: .nextWord)
+        }
+    }
+
+    private func collectCompletions(
+        prefix: String,
+        customMatches: [String],
+        primaryCode: String,
+        partnerCode: String?,
+        checker: any KeyboardSpellChecking,
+        primaryHealthy: Bool,
+        partnerHealthy: Bool
+    ) -> [String] {
+        var candidates = customMatches
+        if primaryHealthy {
+            candidates.append(contentsOf: checker.completions(forPartialWord: prefix, language: primaryCode))
+        }
+        if let partnerCode, partnerHealthy {
+            candidates.append(contentsOf: checker.completions(forPartialWord: prefix, language: partnerCode))
+        }
+        let lower = prefix.lowercased()
+        return deduplicatedPreservingOrder(candidates).filter { $0.lowercased() != lower }
+    }
+
+    private func deterministicCorrection(for token: String, primaryLanguage: SupportedLanguage) -> String? {
+        let lower = token.lowercased()
+        if primaryLanguage != .en, let pt = Self.portugueseDiacritics[lower] {
+            return applyCaseShape(pt, matching: token)
+        }
+        if let en = Self.englishContractions[lower] {
+            if lower == "im" && token == "im" { return "I'm" }
+            if lower == "well" { return nil }
+            return applyCaseShape(en, matching: token)
+        }
+        return nil
+    }
+
+    private func isCustomProtectedTerm(
+        _ token: String,
+        learnedWords: [String],
+        personalVocabulary: [String],
+        lexiconTerms: [String]
+    ) -> Bool {
+        let lower = token.lowercased()
+        return learnedWords.contains(where: { $0.lowercased() == lower })
+            || personalVocabulary.contains(where: { $0.lowercased() == lower })
+            || lexiconTerms.contains(where: { $0.lowercased() == lower })
+    }
+
+    private func hasInnerCapitalizationOrAcronym(_ token: String) -> Bool {
+        guard token.count >= 2 else { return false }
+        let scalars = Array(token)
+        if scalars.allSatisfy(\.isUppercase) { return true }
+        return scalars.dropFirst().contains(where: \.isUppercase)
+    }
+
+    private func localeCode(for language: SupportedLanguage) -> String {
+        switch language {
+        case .en: Self.enUSLocale
+        case .pt, .auto: Self.ptBRLocale
+        default: Self.ptBRLocale
+        }
+    }
+
+    private func partnerLocaleCode(for language: SupportedLanguage) -> String? {
+        switch language {
+        case .en: Self.ptBRLocale
+        default: Self.enUSLocale
+        }
+    }
+
+    private func rankCandidates(_ candidates: [String], forTyped typed: String) -> [String] {
+        let lowerTyped = typed.lowercased()
+        return candidates.sorted { a, b in
+            typoCost(from: lowerTyped, to: a.lowercased()) < typoCost(from: lowerTyped, to: b.lowercased())
+        }
+    }
+
+    private func isCloseKeyboardTypo(typed: String, candidate: String) -> Bool {
+        let lowerA = typed.lowercased()
+        let lowerB = candidate.lowercased()
+        guard lowerA.first == lowerB.first || abs(lowerA.count - lowerB.count) <= 1 else {
+            return false
+        }
+        return typoCost(from: lowerA, to: lowerB) <= 2.35
+    }
+
+    /// Weighted Damerau/Levenshtein distance where physical QWERTY neighbor substitutions cost < 0.75 instead of 1.0.
+    private func typoCost(from source: String, to target: String) -> Double {
+        let a = Array(source)
+        let b = Array(target)
+        let n = a.count
+        let m = b.count
+        if n == 0 { return Double(m) }
+        if m == 0 { return Double(n) }
+
+        var dp = Array(repeating: Array(repeating: 0.0, count: m + 1), count: n + 1)
+        for i in 0...n { dp[i][0] = Double(i) }
+        for j in 0...m { dp[0][j] = Double(j) }
+
+        for i in 1...n {
+            for j in 1...m {
+                let subCost: Double
+                if a[i - 1] == b[j - 1] {
+                    subCost = 0.0
+                } else {
+                    subCost = substitutionCost(a[i - 1], b[j - 1])
+                }
+                var best = min(
+                    dp[i - 1][j] + 1.0,
+                    dp[i][j - 1] + 1.0,
+                    dp[i - 1][j - 1] + subCost
+                )
+                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
+                    best = min(best, dp[i - 2][j - 2] + 0.65)
+                }
+                dp[i][j] = best
+            }
+        }
+        return dp[n][m]
+    }
+
+    private func substitutionCost(_ c1: Character, _ c2: Character) -> Double {
+        if String(c1).folding(options: .diacriticInsensitive, locale: nil) == String(c2).folding(options: .diacriticInsensitive, locale: nil) {
+            return 0.15
+        }
+        guard let p1 = Self.qwertyPositions[c1], let p2 = Self.qwertyPositions[c2] else {
+            return 1.0
+        }
+        let dx = p1.0 - p2.0
+        let dy = p1.1 - p2.1
+        let dist = (dx * dx + dy * dy).squareRoot()
+        if dist <= 1.25 { return 0.55 }
+        if dist <= 2.1 { return 0.8 }
+        return 1.0
+    }
+
+    private func applyCaseShape(_ replacement: String, matching source: String) -> String {
+        guard !source.isEmpty else { return replacement }
+        if source.count > 1, source.allSatisfy(\.isUppercase) {
+            return replacement.uppercased()
+        }
+        if let first = source.first, first.isUppercase, let rFirst = replacement.first {
+            return String(rFirst).uppercased() + replacement.dropFirst()
+        }
+        return replacement
+    }
+
+    private func deduplicatedPreservingOrder(_ items: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for item in items {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if seen.insert(trimmed.lowercased()).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+}

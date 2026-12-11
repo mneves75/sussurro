@@ -61,6 +61,8 @@ final class AppModel {
     var warmRemainingSeconds: Int = 0
     var iCloudSyncEnabled: Bool = false
     var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
+    var personalVocabulary: [String] = []
+    var learnedWordsCount: Int = 0
     var pairedCompanion: CompanionPairingRecord?
     var cloudSyncStatus: CloudSyncStatus = .disabled
 
@@ -73,7 +75,11 @@ final class AppModel {
     var bundledModelSizeMB: Int?
 
     var isRecording = false
+    /// True from the moment a capture start is requested until the engine is running or the attempt failed; closes the window opened by `await prepareForNextCapture()`.
+    private var isStartingCapture = false
     var isTranscribing = false
+    var isLiveAFMRefining = false
+    var livePreviewTranscript: LivePreviewTranscript?
     var audioLevels: [Float] = Array(repeating: 0.05, count: 14)
     var lastTranscript = ""
     var statusText = ""
@@ -93,12 +99,20 @@ final class AppModel {
     private let metalActor = CohereMetalActor(folderURL: CohereMetalActor.bestAvailableModelFolder().folderURL)
     private let coreMLActor = CohereCoreMLActor()
     private let appleSpeechActor = AppleSpeechActor()
+    private let learnedWordsStore = LearnedWordsStore()
+    private let liveAFMRefiner = FoundationModelsLiveRefiner()
+    private var livePreviewTask: Task<Void, Never>?
+    private var liveAFMTask: Task<Void, Never>?
+    private var livePreviewStabilizer = LivePreviewStabilizer()
+    private var lastAFMInput: String = ""
+    private var lastAFMOutput: String = ""
     private var activeActivityID: String?
     private var activeKeyboardJobID: String?
     private var lastBecameActiveAt: TimeInterval = Date().timeIntervalSince1970
     private var warmSessionEndDate: Date?
     private var warmSessionTask: Task<Void, Never>?
     private var warmRecordingJobID: String?
+    private var warmMachine = WarmSessionMachine()
     private var lastProcessedCommandID: String?
     private var setupPollTask: Task<Void, Never>?
 
@@ -132,6 +146,8 @@ final class AppModel {
         self.selectedMode = savedSettings.transcriptMode
         self.polishMode = savedSettings.polishMode
         self.replacementRules = savedSettings.replacementRules
+        self.personalVocabulary = savedSettings.personalVocabulary
+        self.learnedWordsCount = learnedWordsStore.count
         self.iCloudSyncEnabled = savedSettings.iCloudSyncEnabled
 
         let prefs = IOSKeyboardPreferences.load(from: defaults)
@@ -186,6 +202,7 @@ final class AppModel {
         s.transcriptMode = selectedMode
         s.polishMode = polishMode
         s.replacementRules = replacementRules
+        s.personalVocabulary = personalVocabulary
         s.iCloudSyncEnabled = iCloudSyncEnabled
         s.save(to: defaults)
 
@@ -221,13 +238,10 @@ final class AppModel {
 
     func refreshSetupStatus() {
         micGranted = AVAudioApplication.shared.recordPermission == .granted
-        keyboardAdded = UITextInputMode.activeInputModes.contains { mode in
-            let desc = String(describing: mode)
-            return desc.localizedCaseInsensitiveContains("dev.mneves.Sussurro.ios.keyboard")
-                || desc.localizedCaseInsensitiveContains("Sussurro")
-        }
+        warmMachine.apply(.updateMicAuthorization(micGranted))
 
-        if let report = bridge.readPresence() {
+        let presence = bridge.readPresence()
+        if let report = presence {
             if report.hasFullAccess {
                 fullAccessConfirmed = true
                 fullAccessKnownOff = false
@@ -237,6 +251,15 @@ final class AppModel {
             }
         }
 
+        let appleKeyboards = UserDefaults.standard.stringArray(forKey: "AppleKeyboards") ?? []
+        let activeDescriptions = UITextInputMode.activeInputModes.map { String(describing: $0) }
+        keyboardAdded = KeyboardSetupStatus.isKeyboardAdded(
+            appleKeyboards: appleKeyboards,
+            activeInputModeDescriptions: activeDescriptions,
+            presence: presence,
+            fullAccessConfirmed: fullAccessConfirmed
+        )
+
         let metalStatus = CohereMetalActor.bestAvailableModelFolder()
         bundledModelReady = metalStatus.hasRequiredWeights
         if let bytes = CohereMetalActor.bundledModelSizeBytes() {
@@ -244,6 +267,9 @@ final class AppModel {
         } else {
             bundledModelSizeMB = nil
         }
+
+        learnedWordsStore.reload()
+        learnedWordsCount = learnedWordsStore.count
 
         if !keyboardAdded {
             lastBecameActiveAt = Date().timeIntervalSince1970
@@ -258,14 +284,37 @@ final class AppModel {
         if newDuration == .off {
             stopWarmSession()
         } else {
-            startWarmSessionIfAuthorized(duration: newDuration)
+            Task { @MainActor in
+                await startWarmSessionIfAuthorized(duration: newDuration)
+            }
         }
     }
 
-    func startWarmSessionIfAuthorized(duration: WarmSessionDuration) {
+    /// 500 ms at 16 kHz.
+    private static let warmIdlePreRollSamples = 8_000
+    /// A warm keyboard dictation still open after 5 min has no Stop/Cancel coming (keyboard dismissed or killed
+    /// mid-dictation): cancel it so the mic cannot stay open indefinitely.
+    private static let warmOrphanAfterSeconds: TimeInterval = 300
+    private var warmRecordingStartedAt: Date?
+    /// Bumped by `stopWarmSession`; a warm start suspended in `prepareForNextCapture` aborts if it changed.
+    private var warmStartGeneration = 0
+
+    func startWarmSessionIfAuthorized(duration: WarmSessionDuration) async {
         refreshSetupStatus()
         guard micGranted, let seconds = duration.seconds else { return }
+        guard !isStartingCapture, !isRecording else { return }
+        isStartingCapture = true
+        defer { isStartingCapture = false }
         stopWarmSession()
+        let generation = warmStartGeneration
+        warmMachine.apply(.enableWarm)
+
+        // The previous capture's retirement deactivates the shared AVAudioSession off-main;
+        // activating a new engine before it finishes left the input node silent (dictation
+        // worked once per process). Always drain pending retirements before starting again.
+        await captureEngine.prepareForNextCapture()
+        // Warm was turned off (or restarted) while we were suspended: never open the mic for it.
+        guard generation == warmStartGeneration, warmDuration != .off else { return }
 
         do {
             try captureEngine.start(pinnedDeviceUID: nil) { [weak self] bands in
@@ -280,6 +329,8 @@ final class AppModel {
             statusText = error.localizedDescription
             return
         }
+        // Idle warm audio is ambient: keep only a short rolling pre-roll so it can never be transcribed later.
+        captureEngine.setIdleRetentionLimit(Self.warmIdlePreRollSamples)
 
         let deadline = Date().addingTimeInterval(seconds)
         warmSessionEndDate = deadline
@@ -294,11 +345,24 @@ final class AppModel {
             while !Task.isCancelled {
                 guard let self, let end = self.warmSessionEndDate else { break }
                 let remaining = Int(end.timeIntervalSinceNow.rounded(.down))
-                if remaining <= 0 {
+                // Expiry never strands a keyboard dictation: keep polling until its Stop/Cancel arrives.
+                if remaining <= 0, !self.isRecording {
                     self.stopWarmSession()
                     break
                 }
-                self.warmRemainingSeconds = remaining
+                // A capture nobody stops (keyboard dismissed mid-dictation) is cancelled after a bounded grace.
+                if self.isRecording, let started = self.warmRecordingStartedAt,
+                   -started.timeIntervalSinceNow > Self.warmOrphanAfterSeconds {
+                    self.warmMachine.apply(.keyboardCancel)
+                    self.captureEngine.discardBufferedSamples()
+                    self.isRecording = false
+                    self.warmRecordingJobID = nil
+                    self.warmRecordingStartedAt = nil
+                    await self.endLiveActivity()
+                    self.stopWarmSession()
+                    break
+                }
+                self.warmRemainingSeconds = max(0, remaining)
                 if let cmd = self.bridge.readCommand(), cmd.id != self.lastProcessedCommandID {
                     self.lastProcessedCommandID = cmd.id
                     await self.handleWarmKeyboardCommand(cmd)
@@ -309,6 +373,8 @@ final class AppModel {
     }
 
     func stopWarmSession() {
+        warmStartGeneration &+= 1
+        warmMachine.apply(.disableOrExpireWarm)
         warmSessionTask?.cancel()
         warmSessionTask = nil
         warmSessionEndDate = nil
@@ -326,7 +392,14 @@ final class AppModel {
     private func handleWarmKeyboardCommand(_ command: KeyboardCommand) async {
         switch command.kind {
         case .start:
+            warmMachine.apply(.keyboardStart)
+            // The keyboard started recording at `sentAt`; this poll sees it up to ~150 ms later. Keep only the audio
+            // since `sentAt` (bounded by the pre-roll) so the first syllable survives and idle audio does not.
+            let lagSamples = Int(max(0, Date().timeIntervalSince1970 - command.sentAt) * 16_000)
+            captureEngine.setIdleRetentionLimit(min(Self.warmIdlePreRollSamples, lagSamples))
+            captureEngine.setIdleRetentionLimit(nil)
             warmRecordingJobID = command.jobID
+            warmRecordingStartedAt = Date()
             isRecording = true
             statusText = L10n.recordingForKeyboardStatus(uiLanguage)
             bridge.writeSnapshot(KeyboardSnapshot(
@@ -338,6 +411,7 @@ final class AppModel {
             startLiveActivity(jobID: command.jobID)
         case .stop:
             guard isRecording else { return }
+            warmMachine.apply(.keyboardStop)
             let captured = captureEngine.stop()
             isRecording = false
             audioLevels = Array(repeating: 0.05, count: 14)
@@ -360,10 +434,18 @@ final class AppModel {
                 ))
             }
             await endLiveActivity()
-            if warmDuration != .off {
-                startWarmSessionIfAuthorized(duration: warmDuration)
+            // A Stop that lands after expiry must not open a fresh warm period.
+            let stayWarm = warmDuration != .off && (warmSessionEndDate.map { $0 > Date() } ?? false)
+            warmMachine.apply(.finishTranscribe(stayWarm: stayWarm))
+            if stayWarm {
+                await startWarmSessionIfAuthorized(duration: warmDuration)
+            } else {
+                stopWarmSession()
             }
         case .cancel:
+            warmMachine.apply(.keyboardCancel)
+            captureEngine.discardBufferedSamples()
+            captureEngine.setIdleRetentionLimit(Self.warmIdlePreRollSamples)
             isRecording = false
             warmRecordingJobID = nil
             await endLiveActivity()
@@ -384,12 +466,13 @@ final class AppModel {
     }
 
     func startRecording(keyboardJobID: String?) async {
-        guard !isRecording, !isTranscribing else { return }
+        guard !isRecording, !isTranscribing, !isStartingCapture else { return }
+        isStartingCapture = true
+        defer { isStartingCapture = false }
         if warmSessionTask != nil {
-            warmSessionTask?.cancel()
-            warmSessionTask = nil
-            _ = captureEngine.stop()
+            stopWarmSession()
         }
+        await captureEngine.prepareForNextCapture()
         do {
             try captureEngine.start(pinnedDeviceUID: nil) { [weak self] bands in
                 Task { @MainActor [weak self] in
@@ -403,6 +486,7 @@ final class AppModel {
                 ? L10n.listeningStatus(uiLanguage)
                 : L10n.recordingForKeyboardStatus(uiLanguage)
             startLiveActivity(jobID: keyboardJobID ?? UUID().uuidString)
+            startIOSLivePreviewAndAFM(language: selectedLanguage, mode: selectedMode)
         } catch {
             statusText = error.localizedDescription
         }
@@ -410,6 +494,7 @@ final class AppModel {
 
     func stopAndTranscribe() async {
         guard isRecording else { return }
+        stopIOSLivePreviewAndAFM()
         let captured = captureEngine.stop()
         isRecording = false
         audioLevels = Array(repeating: 0.05, count: 14)
@@ -453,8 +538,8 @@ final class AppModel {
         defer { isTranscribing = false }
 
         do {
-            let result = try await transcribeBestAvailable(samples: samples, language: lang, mode: mode)
-            let replaced = ReplacementDictionary.apply(result.text, rules: replacementRules)
+            let result = try await transcribeBestAvailable(samples: samples, language: lang, mode: mode, timestamps: true)
+            let replaced = ReplacementDictionary.apply(result.text, rules: replacementRules, vocabulary: personalVocabulary)
             let styled = DictationStyleFormatter.format(replaced, options: formatting, language: lang)
             let finalText = polishMode == .off
                 ? styled
@@ -481,15 +566,18 @@ final class AppModel {
             lastTranscript = finalText
             persistSettings()
 
-            let job = keyboardJobID ?? entry.id.uuidString
-            bridge.writeSnapshot(KeyboardSnapshot(
-                state: .ready,
-                jobID: job,
-                transcript: finalText,
-                updatedAt: Date().timeIntervalSince1970,
-                warmUntil: warmSessionEndDate?.timeIntervalSince1970
-            ))
-            bridge.postDarwinNotification(KeyboardBridgeStore.snapshotUpdatedNotification)
+            // Only a dictation the keyboard started is handed back to it. A dictation made in the app (or an import)
+            // stays in history: publishing it would let the keyboard type it into whatever app it opens in next.
+            if let keyboardJobID {
+                bridge.writeSnapshot(KeyboardSnapshot(
+                    state: .ready,
+                    jobID: keyboardJobID,
+                    transcript: finalText,
+                    updatedAt: Date().timeIntervalSince1970,
+                    warmUntil: warmSessionEndDate?.timeIntervalSince1970
+                ))
+                bridge.postDarwinNotification(KeyboardBridgeStore.snapshotUpdatedNotification)
+            }
             statusText = L10n.doneLatency(uiLanguage, ms: result.timing.totalMs)
 
             let tempClipURL = FileManager.default.temporaryDirectory
@@ -506,7 +594,8 @@ final class AppModel {
     private func transcribeBestAvailable(
         samples: [Float],
         language: SupportedLanguage,
-        mode: TranscriptMode
+        mode: TranscriptMode,
+        timestamps: Bool = true
     ) async throws -> TranscriptionResult {
         if companionPreference != .localOnly, pairedCompanion != nil {
             do {
@@ -514,7 +603,7 @@ final class AppModel {
                     samples: samples,
                     language: language,
                     mode: mode,
-                    timestamps: true,
+                    timestamps: timestamps,
                     quantization: .int4,
                     encoder: .gpu
                 )
@@ -533,7 +622,7 @@ final class AppModel {
                     samples: samples,
                     language: language,
                     mode: mode,
-                    timestamps: metalStatus.hasWordTimestamps,
+                    timestamps: timestamps && metalStatus.hasWordTimestamps,
                     quantization: .int4,
                     encoder: .gpu
                 )
@@ -653,13 +742,61 @@ final class AppModel {
         }
     }
 
+    private static let vocabTombstonesKey = "sussurro.ios.vocabularyTombstones"
+    /// Lowercased word -> when it was added here; lets a re-added word beat an older deletion during iCloud merge.
+    private static let vocabAddedAtKey = "sussurro.ios.vocabularyAddedAt"
+
+    private func loadDateMap(forKey key: String) -> [String: Date] {
+        let defaults = bridge.sharedDefaults ?? .standard
+        guard let data = defaults.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([String: Date].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private func saveDateMap(_ map: [String: Date], forKey key: String) {
+        let defaults = bridge.sharedDefaults ?? .standard
+        if let data = try? JSONEncoder().encode(map) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    private func loadVocabularyTombstones() -> [String: Date] {
+        loadDateMap(forKey: Self.vocabTombstonesKey)
+    }
+
+    private func saveVocabularyTombstones(_ tombstones: [String: Date]) {
+        saveDateMap(tombstones, forKey: Self.vocabTombstonesKey)
+    }
+
     func syncWithICloud() async {
-        let snap = SyncSnapshot(entries: history, rules: replacementRules, updatedAt: Date())
-        let merged = await cloudSyncActor.sync(local: snap, enabled: iCloudSyncEnabled)
+        let snap = SyncSnapshot(
+            entries: history,
+            rules: replacementRules,
+            personalVocabulary: personalVocabulary,
+            vocabularyTombstones: loadVocabularyTombstones(),
+            vocabularyAddedAt: loadDateMap(forKey: Self.vocabAddedAtKey),
+            updatedAt: Date()
+        )
+        let synced = await cloudSyncActor.sync(local: snap, enabled: iCloudSyncEnabled)
         cloudSyncStatus = await cloudSyncActor.status()
         if iCloudSyncEnabled {
+            // `snap` predates the await: anything saved meanwhile must survive the sync (and a failed sync).
+            let current = SyncSnapshot(
+                entries: history,
+                rules: replacementRules,
+                personalVocabulary: personalVocabulary,
+                vocabularyTombstones: loadVocabularyTombstones(),
+                vocabularyAddedAt: loadDateMap(forKey: Self.vocabAddedAtKey),
+                updatedAt: Date()
+            )
+            let merged = CloudSyncMerger.reconcile(current: current, syncResult: synced)
             history = merged.entries
             replacementRules = merged.rules
+            personalVocabulary = merged.personalVocabulary
+            saveVocabularyTombstones(merged.vocabularyTombstones)
+            saveDateMap(merged.vocabularyAddedAt, forKey: Self.vocabAddedAtKey)
             try? await historyStore.saveEntries(merged.entries, maxEntries: 200)
             persistSettings()
         }
@@ -675,6 +812,107 @@ final class AppModel {
         persistSettings()
     }
 
+    func addVocabularyWord(_ word: String) {
+        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !personalVocabulary.contains(where: { $0.lowercased() == trimmed.lowercased() }) else {
+            return
+        }
+        var tombstones = loadVocabularyTombstones()
+        tombstones.removeValue(forKey: trimmed.lowercased())
+        saveVocabularyTombstones(tombstones)
+        var addedAt = loadDateMap(forKey: Self.vocabAddedAtKey)
+        addedAt[trimmed.lowercased()] = Date()
+        saveDateMap(addedAt, forKey: Self.vocabAddedAtKey)
+        personalVocabulary.append(trimmed)
+        persistSettings()
+    }
+
+    func removeVocabularyWord(_ word: String) {
+        let key = word.lowercased()
+        var tombstones = loadVocabularyTombstones()
+        tombstones[key] = Date()
+        saveVocabularyTombstones(tombstones)
+        var addedAt = loadDateMap(forKey: Self.vocabAddedAtKey)
+        addedAt.removeValue(forKey: key)
+        saveDateMap(addedAt, forKey: Self.vocabAddedAtKey)
+        personalVocabulary.removeAll { $0.lowercased() == key }
+        persistSettings()
+    }
+
+    func clearLearnedWords() {
+        learnedWordsStore.clearAll()
+        learnedWordsCount = 0
+        bridge.postDarwinNotification(KeyboardBridgeStore.presenceChangedNotification)
+    }
+
+    private func startIOSLivePreviewAndAFM(language: SupportedLanguage, mode: TranscriptMode) {
+        stopIOSLivePreviewAndAFM()
+        if FoundationModelsPolisher.availability().isAvailable {
+            let liveMode = polishMode == .off ? .fixPunctuationAndTerms : polishMode
+            let refiner = liveAFMRefiner
+            Task {
+                await refiner.reset()
+                await refiner.prewarm(language: language, mode: liveMode)
+            }
+        }
+        livePreviewTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self, self.isRecording else { break }
+                let snap = self.captureEngine.snapshotSamples()
+                guard snap.count >= 8_000 else { continue }
+                let boundedPreviewSamples = snap.count > 240_000 ? Array(snap.suffix(240_000)) : snap
+                guard let res = try? await self.transcribeBestAvailable(
+                    samples: boundedPreviewSamples,
+                    language: language,
+                    mode: mode,
+                    timestamps: false
+                ),
+                      self.isRecording, !res.text.isEmpty else { continue }
+                let clean = ReplacementDictionary.apply(res.text, rules: self.replacementRules, vocabulary: self.personalVocabulary)
+                let stabilized = self.livePreviewStabilizer.update(with: clean)
+                let confirmedText = (!self.lastAFMOutput.isEmpty && stabilized.confirmed == self.lastAFMInput)
+                    ? self.lastAFMOutput
+                    : stabilized.confirmed
+                self.livePreviewTranscript = LivePreviewTranscript(confirmed: confirmedText, volatile: stabilized.volatile)
+
+                if FoundationModelsPolisher.availability().isAvailable,
+                   stabilized.confirmed.count >= 12,
+                   stabilized.confirmed != self.lastAFMInput {
+                    self.lastAFMInput = stabilized.confirmed
+                    self.liveAFMTask?.cancel()
+                    self.isLiveAFMRefining = true
+                    let rawConfirmed = stabilized.confirmed
+                    let liveMode = self.polishMode == .off ? .fixPunctuationAndTerms : self.polishMode
+                    let refiner = self.liveAFMRefiner
+                    self.liveAFMTask = Task { @MainActor [weak self] in
+                        let refined = await refiner.refineConfirmedPrefix(rawConfirmed, language: language, mode: liveMode)
+                        guard !Task.isCancelled, let self, self.isRecording else { return }
+                        self.lastAFMOutput = refined
+                        self.isLiveAFMRefining = false
+                        let currentVolatile = self.livePreviewTranscript?.volatile ?? stabilized.volatile
+                        self.livePreviewTranscript = LivePreviewTranscript(confirmed: refined, volatile: currentVolatile)
+                    }
+                }
+            }
+        }
+    }
+
+    private func stopIOSLivePreviewAndAFM() {
+        livePreviewTask?.cancel()
+        livePreviewTask = nil
+        liveAFMTask?.cancel()
+        liveAFMTask = nil
+        livePreviewStabilizer.reset()
+        livePreviewTranscript = nil
+        lastAFMInput = ""
+        lastAFMOutput = ""
+        isLiveAFMRefining = false
+        let refiner = liveAFMRefiner
+        Task { await refiner.reset() }
+    }
+
     func handleIncomingURL(_ url: URL) {
         guard let req = KeyboardLaunchRequest(url: url) else { return }
         switch req {
@@ -684,13 +922,15 @@ final class AppModel {
             showSwipeBackCue = false
             Task { await processSharedInbox() }
         case .startSession:
-            setWarmDuration(warmDuration == .off ? .fifteenMinutes : warmDuration)
-            showSwipeBackCue = true
+            // Any app can open this URL: it only brings Sussurro forward. Warm mode (an open mic) is enabled in-app.
+            showSwipeBackCue = false
         case let .startRecording(jobID, _, language):
             if let language {
                 selectedLanguage = language
             }
-            if req.isHandoffExpired() {
+            // Only a fresh, single-use handoff written by our keyboard may start the mic; a bare URL from another app
+            // (or a replayed one) is refused.
+            if !bridge.consumeRecordingHandoff(jobID: jobID) {
                 handoffBanner = uiLanguage.resolvedIsPortuguese
                     ? "Tempo de transição expirado (>10s)."
                     : "Handoff timed out (>10s)."

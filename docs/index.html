@@ -12,32 +12,32 @@
     } catch {}
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sussurro · Ditado e transcrição offline para macOS</title>
-  <meta name="description" content="App de código aberto para macOS 26+ em Apple Silicon. Dite em qualquer app e transcreva arquivos longos 100% offline, com o Cohere Transcribe 2.0 Nano rodando dentro do próprio app via BradleyFarquharson/cohere-metal.">
+  <title>Sussurro · Ditado e transcrição offline para macOS e iOS</title>
+  <meta name="description" content="Apps nativos de código aberto para macOS 26+ (Apple Silicon) e iOS/iPadOS 26+. Dite em qualquer app, use o Teclado Sussurro no iPhone/iPad e transcreva arquivos 100% offline com Cohere Transcribe 2.0 Nano via BradleyFarquharson/cohere-metal.">
   <meta name="theme-color" content="#fdfdff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b0d13" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://mneves75.github.io/sussurro/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Sussurro">
   <meta property="og:url" content="https://mneves75.github.io/sussurro/">
-  <meta property="og:title" content="Sussurro · Offline dictation &amp; transcription for macOS">
-  <meta property="og:description" content="100% offline macOS 26+ dictation and audio transcription powered in-process by Cohere Transcribe 2.0 Nano via cohere-metal on Apple Silicon (~20–35 ms, zero Python, MIT).">
+  <meta property="og:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
+  <meta property="og:description" content="100% offline macOS 26+ &amp; iOS/iPadOS 26+ dictation, custom iOS keyboard, and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal (zero Python at runtime, MIT).">
   <meta property="og:image" content="https://mneves75.github.io/sussurro/assets/og-card.png">
   <meta property="og:image:secure_url" content="https://mneves75.github.io/sussurro/assets/og-card.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Sussurro — Offline macOS 26+ dictation and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal on Apple Silicon">
+  <meta property="og:image:alt" content="Sussurro — Offline macOS 26+ and iOS/iPadOS 26+ dictation and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal">
   <meta property="og:locale" content="pt_BR">
   <meta property="og:locale:alternate" content="en_US">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:creator" content="@mneves75">
-  <meta name="twitter:title" content="Sussurro · Offline dictation &amp; transcription for macOS">
-  <meta name="twitter:description" content="100% offline macOS 26+ dictation and audio transcription powered in-process by Cohere Transcribe 2.0 Nano via cohere-metal on Apple Silicon (~20–35 ms, zero Python, MIT).">
+  <meta name="twitter:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
+  <meta name="twitter:description" content="100% offline macOS 26+ &amp; iOS/iPadOS 26+ dictation, custom iOS keyboard, and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal (zero Python at runtime, MIT).">
   <meta name="twitter:image" content="https://mneves75.github.io/sussurro/assets/og-card.png">
-  <meta name="twitter:image:alt" content="Sussurro — Offline macOS 26+ dictation and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal on Apple Silicon">
-  <link rel="icon" type="image/png" href="./assets/icon.png">
-  <link rel="apple-touch-icon" href="./assets/icon.png">
+  <meta name="twitter:image:alt" content="Sussurro — Offline macOS 26+ and iOS/iPadOS 26+ dictation and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal">
+  <link rel="icon" type="image/png" href="./assets/icon-64.png">
+  <link rel="apple-touch-icon" href="./assets/icon-180.png">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -46,11 +46,12 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="#top" aria-label="Sussurro">
-        <img src="./assets/icon.png" alt="" width="28" height="28">
+        <img src="./assets/icon-64.png" alt="" width="28" height="28">
         <span>Sussurro</span>
       </a>
       <nav class="site-nav" aria-label="Principal" data-i18n-attr="aria-label:ui.navLabel">
         <a href="#product" data-i18n="nav.product">Produto</a>
+        <a href="#release" data-i18n="nav.release">Novidades</a>
         <a href="#architecture" data-i18n="nav.architecture">Arquitetura</a>
         <a href="#triggers" data-i18n="nav.triggers">Atalhos</a>
         <a href="#install" data-i18n="nav.install">Instalar</a>
@@ -75,15 +76,19 @@
   <main id="main">
     <section class="hero" id="top">
       <div class="container hero-inner">
-        <img class="hero-icon" src="./assets/icon.png" alt="Ícone do Sussurro" width="112" height="112" data-i18n-attr="alt:hero.iconAlt">
-        <h1 data-i18n="hero.title">Ditado que não sai do seu Mac.</h1>
-        <p class="lead" data-i18n="hero.lead">O Sussurro transcreve sua voz e seus arquivos de áudio 100% offline no macOS 26+ com Apple Silicon. O <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano" target="_blank" rel="noopener noreferrer">Cohere Transcribe 2.0 Nano</a> roda dentro do próprio app na GPU via <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer">BradleyFarquharson/cohere-metal</a>, sem Python em tempo de execução.</p>
+        <picture class="hero-icon-frame">
+          <source srcset="./assets/icon-256.webp" type="image/webp">
+          <img class="hero-icon" src="./assets/icon-256.png" alt="Ícone do Sussurro" width="112" height="112" fetchpriority="high" decoding="async" data-i18n-attr="alt:hero.iconAlt">
+        </picture>
+        <h1 data-i18n="hero.title">Ditado que não sai dos seus dispositivos.</h1>
+        <p class="lead" data-i18n="hero.lead">O Sussurro transcreve sua voz e seus arquivos de áudio 100% offline no macOS 26+ e no iOS/iPadOS 26+ com Apple Silicon. No Mac, no app do iPhone ou direto pelo Teclado Sussurro, o <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano" target="_blank" rel="noopener noreferrer">Cohere Transcribe 2.0 Nano</a> roda dentro do próprio app na GPU via <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer">BradleyFarquharson/cohere-metal</a>, sem Python em tempo de execução.</p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#install" data-i18n="hero.ctaInstall">Começar a instalar</a>
           <a class="btn btn-secondary" href="https://github.com/mneves75/sussurro" data-i18n="hero.ctaGithub">Ver no GitHub</a>
         </div>
         <ul class="fact-row">
           <li>macOS 26+</li>
+          <li>iOS &amp; iPadOS 26+</li>
           <li>Apple Silicon</li>
           <li data-i18n="hero.factLicense">Licença MIT</li>
           <li data-i18n="hero.factLangs">pt-BR e mais 13 idiomas</li>
@@ -94,17 +99,18 @@
 
     <section class="product" id="product" aria-labelledby="product-title">
       <div class="container">
-        <h2 id="product-title" class="section-title reveal" data-i18n="product.title">Do atalho ao texto colado, sem sair da máquina.</h2>
+        <h2 id="product-title" class="section-title" data-i18n="product.title">Do atalho ao texto colado, sem sair da máquina.</h2>
 
-        <figure class="frame-figure reveal">
+        <figure class="frame-figure">
           <div class="app-frame" id="app-frame">
             <div class="frame-titlebar">
               <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
               <span class="frame-title">Sussurro</span>
               <div class="frame-tabs" role="tablist" aria-label="Demonstração do Sussurro" data-i18n-attr="aria-label:demo.tablist">
                 <button type="button" role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true" data-i18n="demo.tabLive">Ditado Ao Vivo</button>
-                <button type="button" role="tab" id="tab-file" aria-controls="panel-file" aria-selected="false" data-i18n="demo.tabFile">Streaming de Arquivos</button>
-                <button type="button" role="tab" id="tab-reader" aria-controls="panel-reader" aria-selected="false" data-i18n="demo.tabReader">Segmentos &amp; Karaoke</button>
+                <button type="button" role="tab" id="tab-file" aria-controls="panel-file" aria-selected="false" tabindex="-1" data-i18n="demo.tabFile">Streaming de Arquivos</button>
+                <button type="button" role="tab" id="tab-reader" aria-controls="panel-reader" aria-selected="false" tabindex="-1" data-i18n="demo.tabReader">Segmentos &amp; Karaoke</button>
+                <button type="button" role="tab" id="tab-ios" aria-controls="panel-ios" aria-selected="false" tabindex="-1" data-i18n="demo.tabIOS">Teclado iOS</button>
               </div>
             </div>
 
@@ -229,6 +235,42 @@
                   <p data-i18n="reader.note">Cada trecho tem seu horário. Clique em um segmento para ir até ele, acompanhe palavra por palavra com timestamps de 10 ms e exporte em <code>.txt</code>, <code>.srt</code>, <code>.vtt</code> ou <code>.json</code>.</p>
                 </div>
               </div>
+
+              <!-- iOS & iPadOS Keyboard -->
+              <div class="panel" role="tabpanel" id="panel-ios" aria-labelledby="tab-ios" tabindex="-1">
+                <div class="stage stage-ios">
+                  <div class="ios-phone" aria-hidden="true">
+                    <div class="ios-screen">
+                      <div class="ios-topbar"><span>Notas</span><span class="muted">Sussurro</span></div>
+                      <p class="ios-note-line" data-i18n="ios.sampleLine">Ditado direto em qualquer app no iPhone com o modelo Nano embutido e modo Companion opcional.</p>
+                    </div>
+                    <div class="ios-kbd">
+                      <div class="ios-voicebar">
+                        <span class="ios-status"><i class="ios-dot"></i><span class="num" data-i18n="ios.kbdStatus">Pronto · 238 MB</span></span>
+                        <span class="ios-chips"><span class="ios-chip">PT-BR</span><span class="ios-dictate" data-i18n="ios.dictateCTA">Ditar</span></span>
+                      </div>
+                      <div class="ios-rows">
+                        <div class="ios-keyrow"><span>Q</span><span>W</span><span>E</span><span>R</span><span>T</span><span>Y</span><span>U</span><span>I</span><span>O</span><span>P</span></div>
+                        <div class="ios-keyrow"><span>A</span><span>S</span><span>D</span><span>F</span><span>G</span><span>H</span><span>J</span><span>K</span><span>L</span></div>
+                        <div class="ios-keyrow ios-keyrow-bottom"><span class="ios-key-wide">123</span><span class="ios-key-space" data-i18n="ios.spaceKey">espaço</span><span class="ios-key-return" data-i18n="ios.returnKey">retorno</span></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="ios-badges">
+                    <div class="safe-badge safe-badge-inline">
+                      <span data-i18n="ios.badgeGpu">A20 Pro GPU · Modelo Q8/Q4 (463 MB)</span>
+                      <span class="badge-metric num" data-i18n="ios.badgeSpeed">31,5 ms · 164,9× RT</span>
+                    </div>
+                    <div class="safe-badge safe-badge-inline">
+                      <span data-i18n="ios.badgeComp">Mac Companion SRB1</span>
+                      <span class="badge-metric num" data-i18n="ios.badgeWire">−88,45% bytes · LZFSE</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="panel-note">
+                  <p data-i18n="ios.note">App nativo para iOS e iPadOS 26+ com modelo Cohere Nano Q8/Q4 (<code>463 MB</code>) embutido offline, Teclado Sussurro com <code>LoadGuard</code> anti-Jetsam, <code>Share Extension</code>, <code>Widgets</code> e delegação binária <code>SRB1</code> ao Mac Companion na rede local.</p>
+                </div>
+              </div>
             </div>
           </div>
           <figcaption data-i18n="demo.caption">Demonstração interativa da interface. Os números do painel de arquivos são simulados.</figcaption>
@@ -236,12 +278,40 @@
       </div>
     </section>
 
+    <section class="release" id="release" aria-labelledby="release-title">
+      <div class="container">
+        <h2 id="release-title" class="section-title" data-i18n="rel.title">Na v0.3.0: o Teclado Sussurro e um Companion com 88% menos bytes.</h2>
+        <div class="release-grid">
+          <article class="release-item">
+            <h3 data-i18n="rel.kbdTitle">Teclado Sussurro para iPhone e iPad</h3>
+            <p data-i18n="rel.kbdText">Um teclado completo para iOS e iPadOS 26+ com ditado no próprio aparelho: lupa nas teclas, deslizar para acentos, barra de espaço como trackpad e três sugestões com autocorreção. O <code>LoadGuard</code> reserva memória contra o Jetsam.</p>
+            <p class="detail" data-i18n="rel.kbdDetail">Se o cursor mudou de lugar antes do texto chegar, ele não cai em outro campo; continua salvo no histórico. Requer Microfone e Acesso Total.</p>
+          </article>
+          <article class="release-item">
+            <h3 data-i18n="rel.srbTitle">Protocolo binário SRB1 para o Mac Companion</h3>
+            <p data-i18n="rel.srbText">Ao delegar um ditado ao Mac na rede local, o iPhone envia PCM <code>Int16</code> little-endian com LZFSE em vez de arrays JSON de <code>Float32</code>. Se o Mac não tiver a rota binária, o envio volta para JSON.</p>
+            <dl class="bytes">
+              <div class="bytes-row">
+                <dt data-i18n="rel.barJson">JSON com Float32</dt>
+                <dd><span class="num" data-i18n="rel.barJsonVal">856.851 bytes</span><span class="bytes-bar" style="--v: 1" aria-hidden="true"></span></dd>
+              </div>
+              <div class="bytes-row is-new">
+                <dt data-i18n="rel.barSrb">SRB1 (Int16 + LZFSE)</dt>
+                <dd><span class="num" data-i18n="rel.barSrbVal">98.965 bytes</span><span class="bytes-bar" style="--v: 0.1155" aria-hidden="true"></span></dd>
+              </div>
+            </dl>
+            <p class="detail" data-i18n="rel.srbDetail">Medido num sinal de teste sintético de 10 s a 16 kHz, parecido com fala: <strong class="num">88,45%</strong> menos bytes na rede. Fala real varia.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <section class="architecture" id="architecture" aria-labelledby="arch-title">
       <div class="container">
-        <h2 id="arch-title" class="section-title reveal" data-i18n="arch.title">Rápido, verificado e privado por padrão.</h2>
+        <h2 id="arch-title" class="section-title" data-i18n="arch.title">Rápido, verificado e privado por padrão.</h2>
 
         <div class="pillars">
-          <article class="pillar reveal">
+          <article class="pillar">
             <div class="pillar-metric">
               <p class="metric num" data-i18n="arch.p1Metric">23,47 ms</p>
               <p class="metric-label" data-i18n="arch.p1Label">de ponta a ponta em pt-BR, 218,8× o tempo real</p>
@@ -249,44 +319,44 @@
             <div class="pillar-body">
               <h3 data-i18n="arch.p1Title">Inferência Metal no próprio processo</h3>
               <p data-i18n="arch.p1Text">O <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> é vinculado direto ao app e isolado em <code>actor CohereMetalActor</code>. Os 871 MB de pesos ficam mapeados em memória uma única vez, e o <code>keepWarm()</code> só mantém a GPU aquecida enquanto você grava.</p>
-              <p class="detail" data-i18n="arch.p1Detail">Benchmark de build Release. Decodificador INT4 por padrão, com troca em um clique para INT8 ou para o Neural Engine (ANE).</p>
+              <p class="detail" data-i18n="arch.p1Detail">Benchmark de build Release. Decodificador INT4 por padrão no Mac, com troca em um clique para INT8 ou Neural Engine (ANE); no iPhone 18 Pro Max (GPU A20 Pro), o modelo Q8/Q4 embutido atinge 31,5 ms (164,9× RT) com pico de 238,2 MB.</p>
             </div>
           </article>
 
-          <article class="pillar reveal">
+          <article class="pillar">
             <div class="pillar-metric">
               <div class="metric-pair">
-                <p><span class="metric num" data-i18n="arch.p2MetricA">1.029</span><span class="metric-label" data-i18n="arch.p2LabelA">estados do ciclo de ditado</span></p>
-                <p><span class="metric num" data-i18n="arch.p2MetricB">4.718</span><span class="metric-label" data-i18n="arch.p2LabelB">estados do push-to-talk</span></p>
+                <p><span class="metric num" data-i18n="arch.p2MetricA">5 specs</span><span class="metric-label" data-i18n="arch.p2LabelA">máquinas de estado TLA+ formais</span></p>
+                <p><span class="metric num" data-i18n="arch.p2MetricB">6.326</span><span class="metric-label" data-i18n="arch.p2LabelB">estados verificados com everystate</span></p>
               </div>
             </div>
             <div class="pillar-body">
               <h3 data-i18n="arch.p2Title">Máquinas de estado verificadas formalmente</h3>
-              <p data-i18n="arch.p2Text">O ciclo de ditado e o push-to-talk são especificações TLA+ em <code>Specs/</code>, checadas com o <code>everystate</code>. O <code>everystate conform</code> compara rastros reais das máquinas em Swift com o modelo, dentro do <code>swift test</code>. A checagem já encontrou e eliminou uma condição de corrida entre <code>RequestEngineReload</code> e <code>StartRecording</code>.</p>
-              <p class="detail" data-i18n="arch.p2Detail">Swift 6.4 com concorrência estrita e zero <code>@unchecked Sendable</code> em <code>Sources/</code>.</p>
+              <p data-i18n="arch.p2Text">O ciclo de ditado (<code>1.029</code>), push-to-talk (<code>4.718</code>), handoff de captura iOS (<code>272</code>), interação do teclado (<code>287</code>) e sessão aquecida (<code>20</code>) são specs TLA+ em <code>Specs/</code> checadas com o <code>everystate</code>. O <code>everystate conform</code> valida rastros reais em Swift dentro do <code>swift test</code>.</p>
+              <p class="detail" data-i18n="arch.p2Detail">Swift 6.4 com concorrência estrita e zero <code>@unchecked Sendable</code> em <code>Sources/</code> e <code>ios/</code>.</p>
             </div>
           </article>
 
-          <article class="pillar reveal">
+          <article class="pillar">
             <div class="pillar-metric">
               <p class="metric num">0o600</p>
               <p class="metric-label" data-i18n="arch.p3Label">permissão dos arquivos do histórico</p>
             </div>
             <div class="pillar-body">
               <h3 data-i18n="arch.p3Title">Privacidade e segurança</h3>
-              <p data-i18n="arch.p3Text">O reconhecimento de voz é 100% offline. O histórico fica em um <code>actor</code>, com pastas <code>0o700</code>, arquivos <code>0o600</code> (incluindo <code>words/</code> e <code>clips/</code>) e rejeição de symlinks. A colagem resolve <code>⌘V</code> por layout (<code>UCKeyTranslate</code>), checa <code>IsSecureEventInputEnabled()</code>, protege a área de transferência com <code>PasteboardReadReceipt</code> e valida a entrega. Regras de dicionário protegem URLs, e-mails e código, e a API OpenAI local (<code>127.0.0.1</code>) bloqueia CSRF e DNS rebinding.</p>
+              <p data-i18n="arch.p3Text">O reconhecimento de voz é 100% offline. O histórico fica em um <code>actor</code>, com pastas <code>0o700</code>, arquivos <code>0o600</code> (incluindo <code>words/</code> e <code>clips/</code>) e rejeição de symlinks. A colagem resolve <code>⌘V</code> por layout (<code>UCKeyTranslate</code>) e verifica a entrega, a API OpenAI local (<code>127.0.0.1</code>) bloqueia CSRF/DNS rebinding, e o Companion envia áudio binário <code>SRB1</code> LZFSE (<code>−88,45%</code> menos bytes) com pareamento único.</p>
               <p class="detail" data-i18n="arch.p3Detail">O polimento com Apple Intelligence é opcional, por app, no dispositivo e isola o texto em <code>&lt;transcript&gt;</code> e <code>&lt;context&gt;</code>.</p>
             </div>
           </article>
 
-          <article class="pillar reveal">
+          <article class="pillar">
             <div class="pillar-metric">
               <p class="metric num" data-i18n="arch.p4Metric">−90,3%</p>
               <p class="metric-label" data-i18n="arch.p4Label">no tamanho dos clipes, comparado a WAV 16-bit</p>
             </div>
             <div class="pillar-body">
               <h3 data-i18n="arch.p4Title">Cuidado com áudio e bateria</h3>
-              <p data-i18n="arch.p4Text">O <code>AVAudioEngine</code> só abre durante a gravação ou o teste de microfone, aceita hardware <code>Float32</code>, <code>Float64</code>, <code>Int16</code> e <code>Int32</code>, filtra dispositivos mortos (<code>isDeviceAlive</code>) e fixa o microfone por UID do CoreAudio para manter AirPods em A2DP estéreo. A destruição ocorre fora da <code>@MainActor</code> com tail drain de <code>120 ms</code>, e os clipes salvam em <code>.m4a</code> AAC de 32 kbps.</p>
+              <p data-i18n="arch.p4Text">O <code>AVAudioEngine</code> só abre durante a gravação ou o teste de microfone (ou em janelas limitadas do <code>WarmSession</code> no iOS com teardown garantido), aceita hardware <code>Float32</code>, <code>Float64</code>, <code>Int16</code> e <code>Int32</code>, filtra dispositivos mortos (<code>isDeviceAlive</code>) e salva clipes em <code>.m4a</code> AAC de 32 kbps.</p>
               <p class="detail" data-i18n="arch.p4Detail">Medição de nível com <code>Accelerate</code> (vDSP). Zero CPU ociosa após a entrega e nenhuma GPU aquecida em repouso.</p>
             </div>
           </article>
@@ -296,8 +366,8 @@
 
     <section class="triggers" id="triggers" aria-labelledby="triggers-title">
       <div class="container">
-        <h2 id="triggers-title" class="section-title reveal" data-i18n="trig.title">Dite de onde estiver.</h2>
-        <div class="table-wrap reveal">
+        <h2 id="triggers-title" class="section-title" data-i18n="trig.title">Dite de onde estiver.</h2>
+        <div class="table-wrap">
           <table class="trigger-table">
             <thead>
               <tr>
@@ -342,28 +412,33 @@
                 <td data-i18n="trig.r7Action">API local compatível com OpenAI (<code>json</code>, <code>verbose_json</code>, <code>text</code>, <code>srt</code>, <code>vtt</code>), com proteção contra CSRF e DNS rebinding.</td>
                 <td data-i18n="trig.permLoopbackOptIn">Opt-in (Somente Loopback)</td>
               </tr>
+              <tr>
+                <th scope="row" data-i18n="trig.r8">Teclado Sussurro (iOS / iPadOS)</th>
+                <td data-i18n="trig.r8Action">Ditado inline offline em qualquer app, Share Extension para arquivos, Widgets da Central de Controle e Mac Companion.</td>
+                <td data-i18n="trig.permIOS">Microfone + Acesso Total</td>
+              </tr>
             </tbody>
           </table>
         </div>
-        <p class="table-note reveal" data-i18n="trig.note">O <kbd>Right ⌥</kbd> é o padrão; também dá para usar Fn/Globe, <kbd>Right ⌘</kbd> ou <kbd>Right ⌃</kbd>. No app Atalhos, o Sussurro oferece as App Intents <code>Toggle Dictation</code>, <code>Paste Last Transcript</code> e <code>Transcribe Audio File</code>.</p>
+        <p class="table-note" data-i18n="trig.note">O <kbd>Right ⌥</kbd> é o padrão; também dá para usar Fn/Globe, <kbd>Right ⌘</kbd> ou <kbd>Right ⌃</kbd>. No app Atalhos, o Sussurro oferece as App Intents <code>Toggle Dictation</code>, <code>Paste Last Transcript</code> e <code>Transcribe Audio File</code>.</p>
       </div>
     </section>
 
     <section class="install" id="install" aria-labelledby="install-title">
       <div class="container install-grid">
-        <div class="install-intro reveal">
+        <div class="install-intro">
           <h2 id="install-title" class="section-title" data-i18n="inst.title">Compile e instale.</h2>
-          <p class="lead-small" data-i18n="inst.lead">O Sussurro é distribuído como código-fonte. Um único script compila, assina e instala o app em <code>/Applications</code>.</p>
+          <p class="lead-small" data-i18n="inst.lead">O Sussurro é distribuído como código-fonte. Um script instala no Mac, e o XcodeGen gera o projeto assinado para iOS e iPadOS.</p>
           <dl class="reqs">
-            <div><dt data-i18n="inst.reqSystem">Sistema</dt><dd data-i18n="inst.reqSystemVal">macOS 26 ou mais recente, Apple Silicon</dd></div>
-            <div><dt data-i18n="inst.reqTools">Ferramentas</dt><dd data-i18n="inst.reqToolsVal">Xcode 26/27 ou mais recente</dd></div>
-            <div><dt data-i18n="inst.reqModel">Modelo</dt><dd data-i18n="inst.reqModelVal">Exportação única com Python: baixa cerca de 0,9 GB do Hugging Face e grava 871 MB em <code>~/.cache/cohere-metal/nano</code></dd></div>
+            <div><dt data-i18n="inst.reqSystem">Sistema</dt><dd data-i18n="inst.reqSystemVal">macOS 26+ (Apple Silicon) · iOS e iPadOS 26+</dd></div>
+            <div><dt data-i18n="inst.reqTools">Ferramentas</dt><dd data-i18n="inst.reqToolsVal">Xcode 26/27 ou mais recente (+ xcodegen para iOS)</dd></div>
+            <div><dt data-i18n="inst.reqModel">Modelo</dt><dd data-i18n="inst.reqModelVal">Baixa o Cohere Transcribe 2.0 Nano: 871 MB no Mac e 463 MB Q8/Q4 embutidos no iOS</dd></div>
             <div><dt data-i18n="inst.reqLicense">Licença</dt><dd data-i18n="inst.reqLicenseVal">MIT. Pesos do modelo sob Apache 2.0, da Cohere Labs.</dd></div>
           </dl>
         </div>
 
         <ol class="steps">
-          <li class="step reveal">
+          <li class="step">
             <h3 data-i18n="inst.s1Title">Clone o Sussurro</h3>
             <p data-i18n="inst.s1Text">O SwiftPM baixa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> (fixado no commit <code>03ee5b8</code>) automaticamente durante o build.</p>
             <div class="code-block">
@@ -372,7 +447,7 @@ cd sussurro</code></pre>
               <button type="button" class="copy-btn" data-copy="cmd-clone" hidden>Copiar</button>
             </div>
           </li>
-          <li class="step reveal">
+          <li class="step">
             <h3 data-i18n="inst.s2Title">Exporte o modelo uma vez</h3>
             <p data-i18n="inst.s2Text">O Python só é usado aqui para gravar os pesos em <code>~/.cache/cohere-metal/nano</code>. Em tempo de execução, o app não depende dele.</p>
             <div class="code-block">
@@ -382,12 +457,21 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
               <button type="button" class="copy-btn" data-copy="cmd-export" hidden>Copiar</button>
             </div>
           </li>
-          <li class="step reveal">
-            <h3 data-i18n="inst.s3Title">Compile, assine e instale</h3>
+          <li class="step">
+            <h3 data-i18n="inst.s3Title">Compile, assine e instale no Mac</h3>
             <p data-i18n="inst.s3Text">Builds Release são assinados com Developer ID e Hardened Runtime. Antes, defina <code>APP_IDENTITY</code> em <code>version.env</code> com a sua identidade de assinatura. Para rodar os testes, use <code>swift test</code>.</p>
             <div class="code-block">
               <pre id="cmd-build"><code>INSTALL_APPS=1 ./Scripts/package_app.sh release</code></pre>
               <button type="button" class="copy-btn" data-copy="cmd-build" hidden>Copiar</button>
+            </div>
+          </li>
+          <li class="step">
+            <h3 data-i18n="inst.s4Title">Compile no iPhone e iPad</h3>
+            <p data-i18n="inst.s4Text">Deixe os pesos de 463 MB em <code>ios/BundledModel/</code> e gere o projeto do Xcode com App Host, Teclado, Share e Widgets.</p>
+            <div class="code-block">
+              <pre id="cmd-ios"><code>xcodegen generate --spec ios/project.yml
+open ios/SussurroIOS.xcodeproj</code></pre>
+              <button type="button" class="copy-btn" data-copy="cmd-ios" hidden>Copiar</button>
             </div>
           </li>
         </ol>
@@ -397,7 +481,7 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p class="footer-brand"><img src="./assets/icon.png" alt="" width="20" height="20"> <span data-i18n="footer.license">Sussurro v0.2.0 · Licença MIT</span></p>
+      <p class="footer-brand"><img src="./assets/icon-64.png" alt="" width="20" height="20" loading="lazy" decoding="async"> <span data-i18n="footer.license">Sussurro v0.3.0 · Licença MIT</span></p>
       <ul class="footer-links">
         <li><a href="https://github.com/mneves75/sussurro" target="_blank" rel="noopener noreferrer">GitHub</a></li>
         <li><a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer" data-i18n="footer.cohereMetal">Motor Metal: BradleyFarquharson/cohere-metal</a></li>
@@ -407,6 +491,6 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
   </footer>
 
   <p class="sr-only" id="live-region" aria-live="polite"></p>
-  <script src="./app.js"></script>
+  <script defer src="./app.js"></script>
 </body>
 </html>

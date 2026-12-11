@@ -6,14 +6,15 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> Release `v0.2.0` — open-source native macOS 26+ (Apple Silicon) dictation, live streaming studio & hardened local OpenAI API.
+> Release `v0.3.0` — open-source native macOS 26+ (Apple Silicon) dictation, live streaming studio, hardened local OpenAI API, and the **iOS/iPadOS 26+ Sussurro Keyboard** with the `SRB1` binary Mac Companion protocol.
 
 ---
 
 ## Highlights
 
 - **In-Process Metal Inference (`~20–35 ms`):** Links `CohereMetal` directly inside `actor CohereMetalActor`, keeping 871 MB weights mmap'd once. Calls `engine.keepWarm()` strictly while recording so M5 Pro GPU clocks stay hot without idle battery drain.
-- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation and Push-to-Talk state machines are modeled in `Specs/` (`DictationLifecycle.tla`, `PTTStateMachine.tla`), model-checked, and trace-verified (`everystate conform`) in CI.
+- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff, keyboard interaction, and warm-session state machines are modeled in `Specs/` (`DictationLifecycle.tla`, `PTTStateMachine.tla`, `IOSCaptureHandoff.tla`, `KeyboardInteraction.tla`, `WarmSession.tla`), model-checked, and trace-verified (`everystate conform`) in CI.
+- **iOS/iPadOS 26+ Keyboard & `-88%` Wire Companion:** `SussurroKeyboard` ships a full custom keyboard (single CoreGraphics multi-touch key plane, callout magnifier, slide diacritics, spacebar trackpad, 3-slot predictive strip with autocorrect context, and a Liquid Glass recording drawer) backed by `LoadGuard` Jetsam headroom accounting. Delegating a dictation to the Mac Companion now posts `SRB1` (Int16 little-endian PCM + LZFSE) instead of JSON float arrays: **856,851 → 98,965 bytes (−88.45%)** on the same audio segment.
 - **Tuned for `pt-BR` Out of the Box:** Defaults to Portuguese (`pt`), Clean mode, and **4-bit decoder precision (`INT4`)** for fast long-file throughput and real-time responsiveness, with 1-click switching to `INT8` (max precision), `EN`, `Auto`, or Neural Engine (`ANE`).
 - **Live Streaming Studio & Virtualized Reader:** Opens straight into the **Sussurro Studio** (`1060×680`) with chunk-by-chunk live text streaming (`AudioChunker`), real-time `%`, `× RT`, ETA, instant cancellation, and a lazy `LazyVStack` segmented transcript reader capable of scrolling 12,000+ timed words smoothly.
 - **Authentic macOS 26/27 Liquid Glass UI:** Non-activating floating `NSPanel` HUD (`GlassEffectContainer` + `.glassEffect`) over full-screen apps, `LSUIElement` menu bar popover, native multi-tab Settings, and `NavigationSplitView` History.

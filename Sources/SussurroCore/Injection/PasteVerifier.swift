@@ -110,8 +110,8 @@ public enum PasteVerifier {
         guard AXUIElementGetPid(element, &pid) == .success else { return nil }
         if let expectedPID, pid != expectedPID { return nil }
 
-        guard let role = stringAttr(element, kAXRoleAttribute as CFString),
-              textRoles.contains(role) else {
+        let role = stringAttr(element, kAXRoleAttribute as CFString)
+        guard let role, textRoles.contains(role) else {
             return nil
         }
         let subrole = stringAttr(element, kAXSubroleAttribute as CFString)
@@ -119,6 +119,10 @@ public enum PasteVerifier {
             return nil
         }
 
+        return captureSnapshot(for: element, pid: pid, role: role)
+    }
+
+    internal static func captureSnapshot(for element: AXUIElement, pid: pid_t, role: String) -> FocusedTextSnapshot {
         let charCount = intAttr(element, kAXNumberOfCharactersAttribute as CFString)
         let caret = rangeAttr(element, kAXSelectedTextRangeAttribute as CFString)
         let valueHash: Int? = if (charCount ?? 0) <= maxReadableCharacters,
@@ -167,7 +171,7 @@ public enum PasteVerifier {
         return (text, NSRange(location: sel.location, length: sel.length))
     }
 
-    private static func stableFNV1aHash(_ text: String) -> Int {
+    internal static func stableFNV1aHash(_ text: String) -> Int {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in text.utf8 {
             hash ^= UInt64(byte)
@@ -176,20 +180,29 @@ public enum PasteVerifier {
         return Int(truncatingIfNeeded: hash)
     }
 
-    private static func stringAttr(_ element: AXUIElement, _ attr: CFString) -> String? {
+    internal static func stringAttr(_ element: AXUIElement, _ attr: CFString) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attr, &value) == .success else { return nil }
         return value as? String
     }
 
-    private static func intAttr(_ element: AXUIElement, _ attr: CFString) -> Int? {
+    internal static func intAttr(_ element: AXUIElement, _ attr: CFString) -> Int? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attr, &value) == .success,
               let number = value as? NSNumber else { return nil }
         return number.intValue
     }
 
-    private static func rangeAttr(_ element: AXUIElement, _ attr: CFString) -> CFRange? {
+    internal static func boolAttr(_ element: AXUIElement, _ attr: CFString) -> Bool? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attr, &value) == .success,
+              let value else { return nil }
+        if let flag = value as? Bool { return flag }
+        if let number = value as? NSNumber { return number.boolValue }
+        return nil
+    }
+
+    internal static func rangeAttr(_ element: AXUIElement, _ attr: CFString) -> CFRange? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attr, &value) == .success,
               let value,

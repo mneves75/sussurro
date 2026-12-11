@@ -208,6 +208,17 @@ kbd {
   color: var(--text-2);
 }
 
+::selection {
+  background: color-mix(in oklch, var(--accent) 26%, transparent);
+  color: var(--text);
+}
+
+html {
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+  scrollbar-color: color-mix(in oklch, var(--text-2) 45%, transparent) transparent;
+}
+
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -299,6 +310,7 @@ section {
 
 .site-nav a {
   padding: 6px 12px;
+  white-space: nowrap;
   border-radius: 8px;
   color: var(--text-2);
   font-size: 15px;
@@ -429,6 +441,11 @@ section {
   height: auto;
   margin-bottom: 28px;
   filter: drop-shadow(0 14px 28px var(--shadow));
+}
+
+/* Wrapper only carries the WebP source; `display: contents` keeps the flex layout untouched. */
+.hero-icon-frame {
+  display: contents;
 }
 
 h1 {
@@ -586,6 +603,10 @@ h1 {
 
 .frame-tabs {
   display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
   padding: 2px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -594,15 +615,23 @@ h1 {
   -webkit-backdrop-filter: blur(14px) saturate(1.5);
 }
 
+.frame-tabs::-webkit-scrollbar {
+  display: none;
+}
+
 .frame-tabs [role="tab"] {
-  min-width: 156px;
-  padding: 6px 12px;
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 126px;
+  padding: 6px 12px 8px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text-2);
   font: 600 13px/1.25 var(--font-sans);
+  white-space: nowrap;
   cursor: pointer;
+  scroll-snap-align: start;
 }
 
 .frame-tabs [role="tab"]:hover {
@@ -613,6 +642,14 @@ h1 {
   background: var(--bg);
   color: var(--text);
   box-shadow: 0 1px 3px var(--shadow), 0 0 0 0.5px var(--line);
+}
+
+.frame-tabs [role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px 2px;
+  border-block-end: 2px solid var(--accent);
+  pointer-events: none;
 }
 
 /* Without JS, panels stack. With JS, they share one grid cell so switching never changes height. */
@@ -759,6 +796,145 @@ h1 {
   font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
+}
+
+/* iOS & iPadOS Keyboard stage */
+
+.stage-ios {
+  display: grid;
+  place-items: center;
+  gap: 16px;
+  align-content: center;
+}
+
+.ios-phone {
+  width: min(100%, 440px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--bg);
+  box-shadow: 0 18px 40px -24px var(--shadow);
+}
+
+.ios-screen {
+  padding: 14px 16px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ios-topbar {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.ios-note-line {
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.ios-kbd {
+  padding: 10px 10px 12px;
+  background: var(--surface);
+}
+
+.ios-voicebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+}
+
+.ios-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.ios-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.ios-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ios-chip,
+.ios-dictate {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ios-chip {
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+.ios-dictate {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.ios-rows {
+  display: grid;
+  gap: 6px;
+}
+
+.ios-keyrow {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.ios-keyrow:nth-child(2) {
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  padding-inline: 14px;
+}
+
+.ios-keyrow span {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ios-keyrow-bottom {
+  grid-template-columns: 1.5fr 5fr 2fr;
+}
+
+.ios-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.safe-badge-inline {
+  position: static;
+  max-width: none;
 }
 
 .safe-badge span:not(.badge-metric) {
@@ -1290,6 +1466,93 @@ h1 {
   color: var(--text);
 }
 
+/* Release (v0.3.0) */
+
+.release {
+  border-top: 1px solid var(--line);
+}
+
+.release-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 48px clamp(32px, 6vw, 96px);
+  margin-top: clamp(40px, 6vw, 72px);
+}
+
+.release-item h3 {
+  font-size: 1.3rem;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.release-item p {
+  max-width: 62ch;
+  margin-top: 12px;
+  color: var(--text-2);
+  text-wrap: pretty;
+}
+
+.release-item .detail {
+  font-size: 15px;
+}
+
+.release-item code,
+.release-item strong {
+  color: var(--text);
+}
+
+.bytes {
+  display: grid;
+  gap: 18px;
+  margin: 28px 0 0;
+}
+
+.bytes-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  align-items: baseline;
+}
+
+.bytes-row dt {
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.bytes-row dd {
+  display: contents;
+}
+
+.bytes-row dd .num {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--text);
+}
+
+.bytes-bar {
+  grid-column: 1 / -1;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--surface-2);
+}
+
+.bytes-bar::after {
+  content: "";
+  display: block;
+  width: calc(var(--v) * 100%);
+  min-width: 6px;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text-2);
+  transform-origin: left center;
+}
+
+.bytes-row.is-new .bytes-bar::after {
+  background: var(--accent);
+}
+
 /* Triggers */
 
 .table-wrap {
@@ -1525,8 +1788,8 @@ h1 {
   }
 
   .frame-tabs [role="tab"] {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
+    min-width: 110px;
   }
 
   .stage-studio {
@@ -1540,12 +1803,19 @@ h1 {
   }
 }
 
-@media (max-width: 860px) {
+@media (max-width: 960px) {
   .site-nav {
     display: none;
   }
 
+  .site-nav + .header-actions {
+    margin-inline-start: auto;
+  }
+}
+
+@media (max-width: 860px) {
   .pillar,
+  .release-grid,
   .install-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1578,7 +1848,9 @@ h1 {
   }
 
   .frame-tabs [role="tab"] {
-    padding-inline: 6px;
+    flex: 0 0 auto;
+    min-width: auto;
+    padding-inline: 10px;
     font-size: 12px;
   }
 
@@ -1736,11 +2008,30 @@ h1 {
     transition: transform 0.3s linear;
   }
 
+  /* One load entrance for the hero. Starts visible (no opacity), so LCP and CLS are untouched. */
+  .hero-inner > *,
+  .hero-icon {
+    animation: hero-in 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .hero-inner > :nth-child(2) {
+    animation-delay: 60ms;
+  }
+
+  .hero-inner > :nth-child(3) {
+    animation-delay: 120ms;
+  }
+
+  .hero-inner > :nth-child(n + 4) {
+    animation-delay: 180ms;
+  }
+
+  /* The one scroll moment: byte bars draw to scale inside their own section. */
   @supports ((animation-timeline: view()) and (animation-range: entry)) {
-    .reveal {
-      animation: reveal linear both;
+    .bytes-bar::after {
+      animation: bar-draw linear both;
       animation-timeline: view();
-      animation-range: entry 0% entry 45%;
+      animation-range: entry 0% entry 100%;
     }
   }
 }
@@ -1767,9 +2058,15 @@ h1 {
   }
 }
 
-@keyframes reveal {
+@keyframes hero-in {
   from {
-    opacity: 0;
-    translate: 0 28px;
+    translate: 0 14px;
+    filter: blur(6px);
+  }
+}
+
+@keyframes bar-draw {
+  from {
+    scale: 0 1;
   }
 }

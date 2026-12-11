@@ -16,3 +16,12 @@ Sussurro incorporates or adapts ideas, code, and model artifacts from the follow
 - **Source:** https://github.com/anomalyco/hex
 - **License:** MIT License — Copyright (c) 2026 Christopher Langton
 - **Usage:** Reference architecture and adapted iOS custom-keyboard patterns (App Group IPC framing, `WKWebView` `getUserMedia` capture transport, `LoadGuard` Jetsam kill-counter, Core ML `int8` Neural Engine Cohere Nano runtime structure, and App Store compliance patterns), rewritten in Sussurro to uphold Swift 6.4 strict concurrency without `@unchecked Sendable`.
+- **FullKeyboard UI architecture:** The iOS 26/27 keyboard extension UI in `ios/SussurroKeyboard/` (transparent `UIInputView` Liquid Glass platter, single CoreGraphics multi-touch key plane with rollover typing, key callout magnifier, slide diacritics, spacebar trackpad, backspace repeat/word swipe, 3-slot predictive strip with autocorrect highlight and long-press learning, and the recording drawer) follows Hex's FullKeyboard architecture, reimplemented in Swift 6 strict concurrency.
+- **Liquid Glass palette calibration & `KeyboardMetrics`:** Keycap/pressed/callout colors (`SussurroKeyboardPalette`) and the Apple-calibrated key geometry (key corner radius, side insets, gaps, row gaps, key heights, strip height for iPhone portrait/landscape and iPad docked/floating) in `SussurroKeyboardLayout.swift` are adapted from Hex.
+- **`LearnedWordsStore`:** Bounded learned-words dictionary and multi-session auto-learning model.
+- **`ContainingAppOpener`:** Opening the containing app from the keyboard extension via the responder chain and `openURL:options:completionHandler:` (`ios/SussurroKeyboard/ContainingAppOpener.swift`), adapted from Hex's `HEXKeyboard/ContainingAppOpener.swift`.
+
+## Keyboard Live (`Zapotichnyi06/Keyboard-Live`)
+- **Source:** https://github.com/Zapotichnyi06/Keyboard-Live
+- **License:** Apache License 2.0
+- **Usage:** Design reference for document-snapshot stale-result protection: `KeyboardDocumentSnapshot` captures the active `UITextDocumentProxy` identity and surrounding text before asynchronous dictation, and `matchesForInsertion(_:)` prevents inserting a late transcript into a different field or moved cursor (the transcript is still persisted to history and offered via copy/paste instead). Reimplemented in Sussurro's Swift 6 code.

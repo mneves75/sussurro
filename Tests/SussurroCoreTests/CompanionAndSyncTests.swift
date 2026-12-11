@@ -5,6 +5,11 @@ import Testing
 struct CompanionAndSyncTests {
     private actor StubCompanionEngine: TranscriptionEngine {
         var calls = 0
+        let delay: Duration
+
+        init(delay: Duration = .zero) {
+            self.delay = delay
+        }
 
         func status() async -> EngineStatus {
             .ready(quantization: .int4, encoder: .gpu)
@@ -23,6 +28,9 @@ struct CompanionAndSyncTests {
             encoder: EncoderPreference
         ) async throws -> TranscriptionResult {
             calls += 1
+            if delay > .zero {
+                try await Task.sleep(for: delay)
+            }
             return TranscriptionResult(
                 text: "Transcrito \(samples.count) samples em \(language.rawValue)",
                 words: [TimedWord(text: "Transcrito", start: 0.0, end: 0.5)],
@@ -87,7 +95,7 @@ struct CompanionAndSyncTests {
             )
         }
 
-        // 4. Valid bearer token transcribes over loopback and preserves word timestamps
+        // 4. Valid bearer token transcribes over loopback (/transcribe-bin primary) and preserves word timestamps
         let result = try await client.transcribe(
             samples: [0.1, -0.2, 0.3, -0.4],
             language: .pt,
@@ -99,6 +107,55 @@ struct CompanionAndSyncTests {
         #expect(result.text == "Transcrito 4 samples em pt")
         #expect(result.words.count == 1)
         #expect(await engine.calls == 1)
+    }
+
+    /// The connection watchdog bounds only request *receipt*; a transcription slower than that window must
+    /// still be answered instead of the connection being cancelled mid-inference.
+    @Test func companionWatchdogDoesNotKillSlowTranscription() async throws {
+        let engine = StubCompanionEngine(delay: .milliseconds(900))
+        let server = CompanionServer(engine: engine, serverName: "TestMac", requestReceiveTimeout: .milliseconds(300))
+        _ = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        defer { Task { await server.stop() } }
+        let payload = await server.issuePairingPayload(host: "127.0.0.1")
+        let client = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        _ = try await client.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+
+        let result = try await client.transcribe(
+            samples: [0.1, -0.2, 0.3],
+            language: .pt,
+            mode: .clean,
+            timestamps: false,
+            quantization: .int4,
+            encoder: .gpu
+        )
+        #expect(result.text == "Transcrito 3 samples em pt")
+    }
+
+    @Test func companionBinaryCodecPreservesSamplesWithinPCM16Tolerance() throws {
+        var samples = [Float](repeating: 0, count: 16_000)
+        for i in samples.indices {
+            samples[i] = sin(2.0 * .pi * 220.0 * Float(i) / 16_000.0) * 0.5
+        }
+        let encoded = try CompanionBinaryCodec.encode(
+            samples: samples,
+            language: .pt,
+            mode: .clean,
+            timestamps: true,
+            quantization: .int4,
+            encoder: .gpu
+        )
+        let decoded = CompanionBinaryCodec.decode(encoded)
+        #expect(decoded != nil)
+        #expect(decoded?.0.sampleCount == 16_000)
+        #expect(decoded?.0.language == .pt)
+        if let round = decoded?.1 {
+            var maxErr: Float = 0
+            for i in samples.indices {
+                maxErr = max(maxErr, abs(samples[i] - round[i]))
+            }
+            #expect(maxErr < 1e-4)
+        }
+        #expect(CompanionBinaryCodec.decode(Data("BAD!".utf8)) == nil)
     }
 
     @Test func constantTimeAuthRejectsMismatchAndEmpty() {
@@ -270,5 +327,114 @@ struct CompanionAndSyncTests {
         #expect((badHostResp as? HTTPURLResponse)?.statusCode == 403)
         let parsedJSON = try JSONSerialization.jsonObject(with: badHostData) as? [String: Any]
         #expect(parsedJSON?["error"] is String)
+    }
+
+    /// A deletion on device A must win against device B syncing *later* while still holding the word, unless B
+    /// re-added the word after the deletion. Snapshot-level `updatedAt` cannot decide this; per-word add time can.
+    @Test func vocabularyDeletionPropagatesToADeviceThatSyncsLater() {
+        let t = { (s: Double) in Date(timeIntervalSince1970: s) }
+        let deviceA = SyncSnapshot(
+            personalVocabulary: ["Sussurro"],
+            vocabularyTombstones: ["imarcus": t(2_000)],
+            vocabularyAddedAt: ["sussurro": t(500)],
+            updatedAt: t(2_000)
+        )
+        let deviceBLater = SyncSnapshot(
+            personalVocabulary: ["iMarcus", "Sussurro"],
+            vocabularyAddedAt: ["imarcus": t(1_000), "sussurro": t(500)],
+            updatedAt: t(3_000)
+        )
+        let merged = CloudSyncMerger.merge(local: deviceBLater, remote: deviceA)
+        #expect(merged.personalVocabulary == ["Sussurro"])
+        #expect(merged.vocabularyAddedAt["imarcus"] == nil)
+
+        // Legacy snapshot without add times: the tombstone still wins.
+        let legacyB = SyncSnapshot(personalVocabulary: ["iMarcus", "Sussurro"], updatedAt: t(3_000))
+        #expect(CloudSyncMerger.merge(local: legacyB, remote: deviceA).personalVocabulary == ["Sussurro"])
+
+        // An explicit re-add after the deletion resurrects the word on every device.
+        let reAdded = SyncSnapshot(
+            personalVocabulary: ["iMarcus", "Sussurro"],
+            vocabularyAddedAt: ["imarcus": t(4_000), "sussurro": t(500)],
+            updatedAt: t(4_000)
+        )
+        let afterReAdd = CloudSyncMerger.merge(local: reAdded, remote: deviceA)
+        #expect(afterReAdd.personalVocabulary == ["iMarcus", "Sussurro"])
+        #expect(afterReAdd.vocabularyAddedAt["imarcus"] == t(4_000))
+        #expect(CloudSyncMerger.merge(local: deviceA, remote: afterReAdd).personalVocabulary.contains("iMarcus"))
+    }
+
+    /// The CloudKit payload must decode with the same date strategy it was encoded with; otherwise every sync
+    /// silently treats the remote snapshot as absent and overwrites it with the local one.
+    @Test func cloudPayloadRoundTripsThroughTheSyncCodec() throws {
+        let t = Date(timeIntervalSince1970: 1_700_000_000)
+        let snapshot = SyncSnapshot(
+            personalVocabulary: ["Sussurro"],
+            vocabularyTombstones: ["imarcus": t],
+            vocabularyAddedAt: ["sussurro": t],
+            updatedAt: t
+        )
+        let decoded = try SyncSnapshot.decodeCloudPayload(SyncSnapshot.encodeCloudPayload(snapshot))
+        #expect(decoded == snapshot)
+        #expect(throws: (any Error).self) { try SyncSnapshot.decodeCloudPayload(Data("not json".utf8)) }
+    }
+
+    /// Ambiguous request framing (duplicate Content-Length, Transfer-Encoding) is refused with 400.
+    @Test func companionRejectsAmbiguousHTTPFraming() async throws {
+        let server = CompanionServer(engine: StubCompanionEngine(), serverName: "TestMac")
+        let port = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false, localOpenAIAPIEnabled: true)
+        defer { Task { await server.stop() } }
+
+        let duplicate = "POST /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nContent-Length: 0\r\nContent-Length: 5\r\n\r\nhello"
+        #expect(await Self.rawStatusLine(port: port, request: duplicate).hasPrefix("HTTP/1.1 400"))
+        let chunked = "POST /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+        #expect(await Self.rawStatusLine(port: port, request: chunked).hasPrefix("HTTP/1.1 400"))
+        let wellFormed = "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        #expect(await Self.rawStatusLine(port: port, request: wellFormed).hasPrefix("HTTP/1.1 200"))
+    }
+
+    @Test func companionRefusesLargeBodiesBeforeAuthorizationWithoutBufferingThem() async throws {
+        let server = CompanionServer(engine: StubCompanionEngine(), serverName: "TestMac")
+        let port = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        defer { Task { await server.stop() } }
+        await server.authorizeBearerToken("paired-token")
+
+        // Only headers are sent: an unpaired peer announcing a 10 MiB body is refused at once, not after buffering it.
+        let unpaired = "POST /transcribe-bin HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10485760\r\n\r\n"
+        #expect(await Self.rawStatusLine(port: port, request: unpaired).hasPrefix("HTTP/1.1 401"))
+        let wrongToken = "POST /transcribe HTTP/1.1\r\nAuthorization: Bearer nope\r\nContent-Length: 10485760\r\n\r\n"
+        #expect(await Self.rawStatusLine(port: port, request: wrongToken).hasPrefix("HTTP/1.1 401"))
+        // A small unauthenticated body is still read and routed (pairing needs it).
+        let pair = "POST /pair HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"
+        #expect(await Self.rawStatusLine(port: port, request: pair).hasPrefix("HTTP/1.1 400"))
+        // A paired peer may still announce a large body: the server keeps waiting for it instead of refusing.
+        let paired = "POST /transcribe-bin HTTP/1.1\r\nAuthorization: Bearer paired-token\r\nContent-Length: 10485760\r\n\r\n"
+        #expect(await Self.rawStatusLine(port: port, request: paired, receiveTimeoutSeconds: 1) == "no response")
+    }
+
+    private static func rawStatusLine(port: UInt16, request: String, receiveTimeoutSeconds: Int = 5) async -> String {
+        await Task.detached {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { return "socket failed" }
+            defer { close(fd) }
+            var timeout = timeval(tv_sec: receiveTimeoutSeconds, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            var addr = sockaddr_in()
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let connected = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard connected == 0 else { return "connect failed" }
+            let bytes = Array(request.utf8)
+            _ = bytes.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) }
+            var buffer = [UInt8](repeating: 0, count: 512)
+            let n = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
+            guard n > 0 else { return "no response" }
+            return String(decoding: buffer[0..<n], as: UTF8.self)
+        }.value
     }
 }

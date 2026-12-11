@@ -22,6 +22,7 @@ struct SussurroApp: App {
         } label: {
             Image(systemName: menuBarIconName)
                 .symbolRenderingMode(.hierarchical)
+                .accessibilityLabel("Sussurro")
                 .task {
                     registerOpenHandlers()
                     AppRuntime.shared.openStudioOnLaunchIfNeeded()

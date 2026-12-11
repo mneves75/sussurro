@@ -43,6 +43,15 @@ public enum DictationStyleFormatter {
         var text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "" }
 
+        let sig = options.signature?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clampedSig = (sig.map { String($0.prefix(200)) }).flatMap { $0.isEmpty ? nil : $0 }
+        if let clampedSig {
+            let suffix = "\n" + clampedSig
+            if text.hasSuffix(suffix) {
+                text = String(text.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
         if options.style != .verbatim {
             if options.spokenPunctuation {
                 text = applySpokenPunctuation(text)
@@ -66,12 +75,10 @@ public enum DictationStyleFormatter {
             text = text.lowercased()
         }
 
-        if let rawSig = options.signature?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawSig.isEmpty {
-            let clamped = String(rawSig.prefix(200))
+        if let clampedSig {
             let trimmedEnd = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedEnd.hasSuffix(clamped) {
-                text = trimmedEnd + "\n" + clamped
+            if !trimmedEnd.hasSuffix(clampedSig) {
+                text = trimmedEnd + "\n" + clampedSig
             }
         }
 
@@ -80,8 +87,12 @@ public enum DictationStyleFormatter {
 
     // MARK: - Spoken Punctuation (PT-BR & EN-US)
 
-    private static func applySpokenPunctuation(_ input: String) -> String {
-        let replacements: [(pattern: String, symbol: String)] = [
+    private static func compileRegex(_ pattern: String) -> NSRegularExpression? {
+        try? NSRegularExpression(pattern: pattern)
+    }
+
+    private static let spokenPunctuationRules: [(regex: NSRegularExpression, template: String)] = {
+        let specs: [(pattern: String, symbol: String)] = [
             (#"(?i)\bnovo parágrafo\b"#, "\n\n"),
             (#"(?i)\bnew paragraph\b"#, "\n\n"),
             (#"(?i)\bnova linha\b"#, "\n"),
@@ -103,34 +114,44 @@ public enum DictationStyleFormatter {
             (#"(?i)\bvírgula\b"#, ","),
             (#"(?i)\bcomma\b"#, ","),
         ]
+        return specs.compactMap { spec in
+            guard let regex = compileRegex(spec.pattern) else { return nil }
+            return (regex, NSRegularExpression.escapedTemplate(for: spec.symbol))
+        }
+    }()
 
+    private static let spacingRules: [(regex: NSRegularExpression, template: String)] = [
+        (#"[ \t]+([,.;:!?])"#, "$1"),
+        (#"([,.;:!?])([A-Za-zÀ-ÿ0-9])"#, "$1 $2"),
+        (#"[ \t]*\n[ \t]*"#, "\n"),
+        (#"[ \t]{2,}"#, " "),
+    ].compactMap { pattern, template in
+        guard let regex = compileRegex(pattern) else { return nil }
+        return (regex, template)
+    }
+
+    private static let ordinalFirstRegex = compileRegex(#"(?i)(?:^|[.!?]\s+|\s+)(?:first|primeiro|número um|number one)\b[,:\s]+"#)
+    private static let ordinalSecondRegex = compileRegex(#"(?i)(?:\s|[.!?]\s+)(?:second|segundo|número dois|number two)\b[,:\s]+"#)
+    private static let ordinalThirdRegex = compileRegex(#"(?i)(?:\s|[.!?]\s+)(?:third|terceiro|número três|number three)\b[,:\s]+"#)
+    private static let bulletMarkerRegex = compileRegex(#"(?i)(?:^|\s|[.!?]\s+)(?:bullet point|bullet|tópico|marcador)\b[,:\s]+"#)
+    private static let hesitationFillerRegex = compileRegex(#"(?i)(?:^|\s)(?:um+|uh+|er+|hmm+|ahn+|tipo assim)(?=[,\s]|$)"#)
+    private static let casualOpeningCommaRegex = compileRegex(#"(?i)^(yeah|ok|okay|sim|tá|então),\s+"#)
+    private static let englishPronounIRegex = compileRegex(#"(?<=^|\s)i(?=$|['’\s,.!?])"#)
+
+    private static func applySpokenPunctuation(_ input: String) -> String {
         var out = input
-        for (pattern, symbol) in replacements {
-            if let regex = try? NSRegularExpression(pattern: pattern) {
-                let range = NSRange(out.startIndex..<out.endIndex, in: out)
-                out = regex.stringByReplacingMatches(
-                    in: out,
-                    range: range,
-                    withTemplate: NSRegularExpression.escapedTemplate(for: symbol)
-                )
-            }
+        for (regex, template) in spokenPunctuationRules {
+            let range = NSRange(out.startIndex..<out.endIndex, in: out)
+            out = regex.stringByReplacingMatches(in: out, range: range, withTemplate: template)
         }
         return normalizePunctuationSpacing(out)
     }
 
     private static func normalizePunctuationSpacing(_ input: String) -> String {
         var out = input
-        let patterns: [(String, String)] = [
-            (#"[ \t]+([,.;:!?])"#, "$1"),
-            (#"([,.;:!?])([A-Za-zÀ-ÿ0-9])"#, "$1 $2"),
-            (#"[ \t]*\n[ \t]*"#, "\n"),
-            (#"[ \t]{2,}"#, " "),
-        ]
-        for (pattern, template) in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern) {
-                let range = NSRange(out.startIndex..<out.endIndex, in: out)
-                out = regex.stringByReplacingMatches(in: out, range: range, withTemplate: template)
-            }
+        for (regex, template) in spacingRules {
+            let range = NSRange(out.startIndex..<out.endIndex, in: out)
+            out = regex.stringByReplacingMatches(in: out, range: range, withTemplate: template)
         }
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -146,26 +167,21 @@ public enum DictationStyleFormatter {
         }
 
         // Numbered spoken cues ("primeiro ... segundo ..." / "first ... second ...").
-        if let numbered = formatOrdinalList(input, firstPattern: #"(?i)(?:^|[.!?]\s+|\s+)(?:first|primeiro|número um|number one)\b[,:\s]+"#, secondPattern: #"(?i)(?:\s|[.!?]\s+)(?:second|segundo|número dois|number two)\b[,:\s]+"#, thirdPattern: #"(?i)(?:\s|[.!?]\s+)(?:third|terceiro|número três|number three)\b[,:\s]+"#) {
+        if let numbered = formatOrdinalList(input) {
             return numbered
         }
 
         // Bulleted spoken cues ("bullet ... bullet ...", "tópico ... tópico ...").
-        if let bulleted = formatRepeatedBullets(input, markerPattern: #"(?i)(?:^|\s|[.!?]\s+)(?:bullet point|bullet|tópico|marcador)\b[,:\s]+"#) {
+        if let bulleted = formatRepeatedBullets(input) {
             return bulleted
         }
 
         return input
     }
 
-    private static func formatOrdinalList(
-        _ input: String,
-        firstPattern: String,
-        secondPattern: String,
-        thirdPattern: String
-    ) -> String? {
-        guard let r1 = try? NSRegularExpression(pattern: firstPattern),
-              let r2 = try? NSRegularExpression(pattern: secondPattern) else {
+    private static func formatOrdinalList(_ input: String) -> String? {
+        guard let r1 = ordinalFirstRegex,
+              let r2 = ordinalSecondRegex else {
             return nil
         }
         let full = NSRange(input.startIndex..<input.endIndex, in: input)
@@ -183,7 +199,7 @@ public enum DictationStyleFormatter {
         let item1 = cleanListSegment(String(input[m1Swift.upperBound..<m2Swift.lowerBound]))
         var items: [String] = [item1]
 
-        if let r3 = try? NSRegularExpression(pattern: thirdPattern),
+        if let r3 = ordinalThirdRegex,
            let m3 = r3.firstMatch(in: input, range: NSRange(m2Swift.upperBound..<input.endIndex, in: input)),
            let m3Swift = Range(m3.range, in: input) {
             items.append(cleanListSegment(String(input[m2Swift.upperBound..<m3Swift.lowerBound])))
@@ -203,8 +219,8 @@ public enum DictationStyleFormatter {
         return formattedItems.joined(separator: "\n")
     }
 
-    private static func formatRepeatedBullets(_ input: String, markerPattern: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: markerPattern) else { return nil }
+    private static func formatRepeatedBullets(_ input: String) -> String? {
+        guard let regex = bulletMarkerRegex else { return nil }
         let full = NSRange(input.startIndex..<input.endIndex, in: input)
         let matches = regex.matches(in: input, range: full)
         guard matches.count >= 2 else { return nil }
@@ -289,7 +305,7 @@ public enum DictationStyleFormatter {
 
     private static func stripHesitationFillers(_ input: String) -> String {
         var out = input
-        if let regex = try? NSRegularExpression(pattern: #"(?i)(?:^|\s)(?:um+|uh+|er+|hmm+|ahn+|tipo assim)(?=[,\s]|$)"#) {
+        if let regex = hesitationFillerRegex {
             let range = NSRange(out.startIndex..<out.endIndex, in: out)
             out = regex.stringByReplacingMatches(in: out, range: range, withTemplate: "")
         }
@@ -297,7 +313,7 @@ public enum DictationStyleFormatter {
     }
 
     private static func stripCasualOpeningComma(_ input: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: #"(?i)^(yeah|ok|okay|sim|tá|então),\s+"#) else {
+        guard let regex = casualOpeningCommaRegex else {
             return input
         }
         let range = NSRange(input.startIndex..<input.endIndex, in: input)
@@ -310,11 +326,9 @@ public enum DictationStyleFormatter {
         capitalizeSentenceStarts: Bool
     ) -> String {
         var out = input
-        if language == .en {
-            if let iRegex = try? NSRegularExpression(pattern: #"(?<=^|\s)i(?=$|['’\s,.!?])"#) {
-                let r = NSRange(out.startIndex..<out.endIndex, in: out)
-                out = iRegex.stringByReplacingMatches(in: out, range: r, withTemplate: capitalizeSentenceStarts ? "I" : "i")
-            }
+        if language == .en, let iRegex = englishPronounIRegex {
+            let r = NSRange(out.startIndex..<out.endIndex, in: out)
+            out = iRegex.stringByReplacingMatches(in: out, range: r, withTemplate: capitalizeSentenceStarts ? "I" : "i")
         }
 
         let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in

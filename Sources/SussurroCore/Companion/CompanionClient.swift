@@ -131,22 +131,45 @@ public actor CompanionClient: TranscriptionEngine {
         guard !samples.isEmpty else { throw CompanionClientError.emptyAudio }
         guard let record else { throw CompanionClientError.notConfigured }
 
-        let req = CompanionTranscribeRequest(
-            samples: samples,
-            language: language,
-            mode: mode,
-            timestamps: timestamps,
-            quantization: quantization,
-            encoder: encoder
-        )
-        let body = try JSONEncoder().encode(req)
-        let (code, data) = try await sendWithTailscaleFallback(
-            record: record,
-            method: "POST",
-            path: "/transcribe",
-            bearerToken: record.bearerToken,
-            body: body
-        )
+        var code = 404
+        var data = Data()
+        if samples.count <= CompanionBinaryCodec.maxSampleCount {
+            let binBody = try CompanionBinaryCodec.encode(
+                samples: samples,
+                language: language,
+                mode: mode,
+                timestamps: timestamps,
+                quantization: quantization,
+                encoder: encoder
+            )
+            (code, data) = try await sendWithTailscaleFallback(
+                record: record,
+                method: "POST",
+                path: "/transcribe-bin",
+                bearerToken: record.bearerToken,
+                contentType: "application/octet-stream",
+                body: binBody
+            )
+        }
+        if code == 404 {
+            let req = CompanionTranscribeRequest(
+                samples: samples,
+                language: language,
+                mode: mode,
+                timestamps: timestamps,
+                quantization: quantization,
+                encoder: encoder
+            )
+            let jsonBody = try JSONEncoder().encode(req)
+            (code, data) = try await sendWithTailscaleFallback(
+                record: record,
+                method: "POST",
+                path: "/transcribe",
+                bearerToken: record.bearerToken,
+                contentType: "application/json",
+                body: jsonBody
+            )
+        }
         if code == 401 { throw CompanionClientError.unauthorized }
         guard code == 200 else {
             throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
@@ -202,6 +225,7 @@ public actor CompanionClient: TranscriptionEngine {
         method: String,
         path: String,
         bearerToken: String?,
+        contentType: String = "application/json",
         body: Data
     ) async throws -> (Int, Data) {
         do {
@@ -213,6 +237,7 @@ public actor CompanionClient: TranscriptionEngine {
                 bearerToken: bearerToken,
                 pinnedCertSHA256: record.certSHA256,
                 useTLS: record.useTLS,
+                contentType: contentType,
                 body: body
             )
         } catch let firstError {
@@ -225,6 +250,7 @@ public actor CompanionClient: TranscriptionEngine {
                     bearerToken: bearerToken,
                     pinnedCertSHA256: record.certSHA256,
                     useTLS: record.useTLS,
+                    contentType: contentType,
                     body: body
                 )
             }
@@ -240,6 +266,7 @@ public actor CompanionClient: TranscriptionEngine {
         bearerToken: String?,
         pinnedCertSHA256: String?,
         useTLS: Bool,
+        contentType: String = "application/json",
         body: Data
     ) async throws -> (Int, Data) {
         guard !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else {
@@ -324,7 +351,7 @@ public actor CompanionClient: TranscriptionEngine {
             }
         }
 
-        var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+        var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
         if let bearerToken {
             header += "Authorization: Bearer \(bearerToken)\r\n"
         }
@@ -340,21 +367,32 @@ public actor CompanionClient: TranscriptionEngine {
 
         var responseData = Data()
         while true {
-            let chunk: Data = try await withCheckedThrowingContinuation { continuation in
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else if let data, !data.isEmpty {
-                        continuation.resume(returning: data)
-                    } else if isComplete {
-                        continuation.resume(returning: Data())
-                    } else {
-                        continuation.resume(returning: Data())
+            let chunk: Data
+            do {
+                chunk = try await withCheckedThrowingContinuation { continuation in
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
+                        if let data, !data.isEmpty {
+                            continuation.resume(returning: data)
+                        } else if let error {
+                            continuation.resume(throwing: error)
+                        } else if isComplete {
+                            continuation.resume(returning: Data())
+                        } else {
+                            continuation.resume(returning: Data())
+                        }
                     }
                 }
+            } catch {
+                if Self.hasCompleteHTTPResponse(responseData) {
+                    break
+                }
+                throw error
             }
             if chunk.isEmpty { break }
             responseData.append(chunk)
+            if Self.hasCompleteHTTPResponse(responseData) {
+                break
+            }
         }
 
         guard let sep = responseData.range(of: Data("\r\n\r\n".utf8)) else {
@@ -366,5 +404,23 @@ public actor CompanionClient: TranscriptionEngine {
         let statusCode = parts.count >= 2 ? (Int(parts[1]) ?? 0) : 0
         let respBody = Data(responseData[sep.upperBound...])
         return (statusCode, respBody)
+    }
+
+    private static func hasCompleteHTTPResponse(_ data: Data) -> Bool {
+        guard let sep = data.range(of: Data("\r\n\r\n".utf8)) else { return false }
+        let headerStr = String(decoding: data[..<sep.lowerBound], as: UTF8.self)
+        for line in headerStr.components(separatedBy: "\r\n").dropFirst() {
+            if let colon = line.firstIndex(of: ":") {
+                let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                if name == "content-length" {
+                    let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                    if let expectedLen = Int(value), expectedLen >= 0 {
+                        let receivedBodyLen = data.distance(from: sep.upperBound, to: data.endIndex)
+                        return receivedBodyLen >= expectedLen
+                    }
+                }
+            }
+        }
+        return false
     }
 }

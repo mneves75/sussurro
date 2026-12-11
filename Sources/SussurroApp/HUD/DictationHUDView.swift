@@ -2,6 +2,10 @@ import SussurroCore
 import SwiftUI
 
 struct DictationHUDView: View {
+    /// Transparent margin around the HUD stack so the caret pill's blurred ambient glow never clips at the
+    /// borderless panel edge. HUDPanelController offsets placement by this value to keep the visible pill fixed.
+    static let glowSafePadding: CGFloat = 22
+
     let coordinator: DictationCoordinator
     var onContentSizeChange: (CGSize) -> Void = { _ in }
 
@@ -10,19 +14,29 @@ struct DictationHUDView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let alignment: Alignment = coordinator.settings.hudPosition == .topCenter ? .top : .bottom
+        let position = coordinator.settings.hudPosition
+        let isNearCursorWithAnchor = position == .nearCursor && coordinator.activeCaretAnchor != nil
+        let alignment: Alignment = if isNearCursorWithAnchor {
+            .bottomLeading
+        } else if position == .topCenter {
+            .top
+        } else {
+            .bottom
+        }
+        let liveTranscript = resolvedLiveTranscript
+
         ZStack(alignment: alignment) {
             if coordinator.phase.isHUDVisible || coordinator.pendingDictionarySuggestion != nil {
                 GlassEffectContainer(spacing: 10) {
-                    VStack(spacing: 8) {
-                        if case let .recording(_, _, preview) = coordinator.phase,
-                           let preview, !preview.isEmpty,
-                           coordinator.settings.hudPosition == .bottomCenter {
-                            previewBubble(text: preview)
+                    VStack(alignment: isNearCursorWithAnchor ? .leading : .center, spacing: 8) {
+                        if !isNearCursorWithAnchor,
+                           let liveTranscript, !liveTranscript.isEmpty,
+                           position == .bottomCenter || position == .nearCursor {
+                            previewBubble(transcript: liveTranscript)
                         }
 
                         if coordinator.phase.isHUDVisible {
-                            mainRow
+                            mainRow(isNearCursor: position == .nearCursor, liveTranscript: liveTranscript)
                         }
 
                         if let suggestion = coordinator.pendingDictionarySuggestion {
@@ -30,20 +44,21 @@ struct DictationHUDView: View {
                                 .glassEffectID("hud-dict-suggestion", in: glassNamespace)
                         }
 
-                        if case let .recording(_, _, preview) = coordinator.phase,
-                           let preview, !preview.isEmpty,
-                           coordinator.settings.hudPosition == .topCenter {
-                            previewBubble(text: preview)
+                        if !isNearCursorWithAnchor,
+                           let liveTranscript, !liveTranscript.isEmpty,
+                           position == .topCenter {
+                            previewBubble(transcript: liveTranscript)
                         }
                     }
-                    .padding(8)
+                    .padding(Self.glowSafePadding)
                     .onGeometryChange(for: CGSize.self) { proxy in
                         proxy.size
                     } action: { newSize in
                         onContentSizeChange(newSize)
                     }
                 }
-                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: coordinator.phase)
+                .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86), value: coordinator.phase)
+                .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88), value: liveTranscript)
                 .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.88), value: coordinator.pendingDictionarySuggestion)
             }
         }
@@ -51,8 +66,19 @@ struct DictationHUDView: View {
         .background(.clear)
     }
 
+    private var resolvedLiveTranscript: LivePreviewTranscript? {
+        guard case let .recording(_, _, preview) = coordinator.phase else { return nil }
+        if let stabilized = coordinator.livePreviewTranscript, !stabilized.isEmpty {
+            return stabilized.windowed(maxCharacters: 140)
+        }
+        if let preview, !preview.isEmpty {
+            return LivePreviewTranscript(confirmed: "", volatile: preview).windowed(maxCharacters: 140)
+        }
+        return nil
+    }
+
     @ViewBuilder
-    private var mainRow: some View {
+    private func mainRow(isNearCursor: Bool, liveTranscript: LivePreviewTranscript?) -> some View {
         switch coordinator.phase {
         case .idle:
             EmptyView()
@@ -68,8 +94,13 @@ struct DictationHUDView: View {
 
         case let .recording(handsFree, startedAt, _):
             HStack(spacing: 10) {
-                recordingCapsule(startedAt: startedAt)
-                    .glassEffectID("hud-main", in: glassNamespace)
+                if isNearCursor, let liveTranscript, !liveTranscript.isEmpty {
+                    liveDictationCapsule(transcript: liveTranscript)
+                        .glassEffectID("hud-main", in: glassNamespace)
+                } else {
+                    recordingCapsule(startedAt: startedAt)
+                        .glassEffectID("hud-main", in: glassNamespace)
+                }
 
                 if handsFree {
                     handsFreeActionsCapsule
@@ -229,18 +260,129 @@ struct DictationHUDView: View {
         .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: nil, interactive: true, in: .capsule)
     }
 
-    private func previewBubble(text: String) -> some View {
-        Text(text)
-            .font(.callout)
+    /// Apple Intelligence caret pill. A single 22pt continuous rounded rect with `minHeight: 44` renders as a true
+    /// capsule on one line and as a smooth 22pt-radius card on two lines, so the 1→2 line growth never swaps shapes.
+    /// Rim, specular highlight, AFM sheen and ambient glow are overlay/background only: they never change layout.
+    private func liveDictationCapsule(transcript: LivePreviewTranscript) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let isRefining = coordinator.isLiveAFMRefining
+        let refiningValue: String = isRefining ? "Refining with Apple Intelligence" : ""
+        return Text(twoToneAttributedString(for: transcript))
+            .font(.system(size: 15, weight: .medium))
+            .lineLimit(2)
+            .truncationMode(.head)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44, alignment: .leading)
+            .frame(maxWidth: 460, alignment: .leading)
+            .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: nil, interactive: false, in: shape)
+            .overlay { liveCapsuleRim(in: shape, isRefining: isRefining) }
+            .background { liveCapsuleAmbientGlow(in: shape) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(transcript.fullText)
+            .accessibilityValue(refiningValue)
+    }
+
+    @ViewBuilder
+    private func liveCapsuleRim(in shape: RoundedRectangle, isRefining: Bool) -> some View {
+        if reduceTransparency {
+            // applySurfaceGlass already draws a crisp 1pt border on solid material; only accent it while AFM refines.
+            if isRefining {
+                shape.strokeBorder(HUDIntelligencePalette.periwinkle, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        } else {
+            ZStack {
+                // Soft specular inner highlight: bright top edge fading out by mid-height.
+                shape.inset(by: 1)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.55), Color.white.opacity(0)],
+                            startPoint: .top,
+                            endPoint: .center
+                        ),
+                        lineWidth: 1
+                    )
+
+                // Iridescent Apple Intelligence rim (ice-cyan → periwinkle → lavender).
+                shape.strokeBorder(HUDIntelligencePalette.rim, lineWidth: 1)
+                    .opacity(isRefining ? 0.95 : 0.6)
+
+                // AFM refinement sheen: mounted only while refining, never under Reduce Motion.
+                if isRefining, !reduceMotion {
+                    TimelineView(.animation) { context in
+                        let period = 2.2
+                        let phase = context.date.timeIntervalSinceReferenceDate
+                            .truncatingRemainder(dividingBy: period) / period
+                        shape.strokeBorder(
+                            AngularGradient(
+                                gradient: HUDIntelligencePalette.sheen,
+                                center: .center,
+                                angle: .degrees(phase * 360)
+                            ),
+                            lineWidth: 1.5
+                        )
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// Diffused cyan→lavender glow beneath the pill. Blur spill (~2× radius) plus offset stays inside
+    /// `glowSafePadding`, so the borderless panel never clips it.
+    @ViewBuilder
+    private func liveCapsuleAmbientGlow(in shape: RoundedRectangle) -> some View {
+        if !reduceTransparency {
+            shape.fill(HUDIntelligencePalette.rim)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .offset(y: 3)
+                .blur(radius: 9)
+                .opacity(0.4)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func previewBubble(transcript: LivePreviewTranscript) -> some View {
+        Text(twoToneAttributedString(for: transcript))
+            .font(.callout.weight(.medium))
             .lineLimit(3)
             .multilineTextAlignment(.leading)
-            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 460, alignment: .leading)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+            .accessibilityLabel(transcript.fullText)
             // 20pt matches the 40pt-tall capsules so morphs keep a consistent corner radius.
             .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: nil, interactive: false, in: .rect(cornerRadius: 20))
             .glassEffectID("hud-preview", in: glassNamespace)
+    }
+
+    private func twoToneAttributedString(for transcript: LivePreviewTranscript) -> AttributedString {
+        var result = AttributedString()
+        if !transcript.confirmed.isEmpty {
+            var confirmedAttr = AttributedString(transcript.confirmed)
+            confirmedAttr.foregroundColor = .primary
+            result.append(confirmedAttr)
+        }
+        let sep = transcript.separatorBetweenParts
+        if !sep.isEmpty {
+            var sepAttr = AttributedString(sep)
+            sepAttr.foregroundColor = .primary.opacity(0.45)
+            result.append(sepAttr)
+        }
+        if !transcript.volatile.isEmpty {
+            var volatileAttr = AttributedString(transcript.volatile)
+            volatileAttr.foregroundColor = .primary.opacity(0.45)
+            result.append(volatileAttr)
+        }
+        return result
     }
 
     private func statusCapsule(
@@ -270,7 +412,7 @@ struct DictationHUDView: View {
 
     private func resultCapsule(entry: HistoryEntry, outcome: PasteOutcome) -> some View {
         let icon: String = switch outcome {
-        case .pasted: "checkmark.circle.fill"
+        case .insertedDirectly, .pasted: "checkmark.circle.fill"
         case .copiedSecureInput: "lock.shield.fill"
         case .copiedFocusChanged: "macwindow.badge.plus"
         case .copiedNotEditableTarget: "cursorarrow.click.badge.clock"
@@ -278,7 +420,7 @@ struct DictationHUDView: View {
         case .failed: "exclamationmark.triangle.fill"
         }
         let tint: Color = switch outcome {
-        case .pasted: .green
+        case .insertedDirectly, .pasted: .green
         case .copiedSecureInput, .copiedFocusChanged, .copiedNotEditableTarget: .orange
         case .copiedNoAccessibility, .copiedOnly: .blue
         case .failed: .red
@@ -343,6 +485,28 @@ struct DictationHUDView: View {
         .frame(minHeight: 40)
         .padding(.horizontal, 14)
         .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: Color.red.opacity(0.14), interactive: true, in: .capsule)
+    }
+}
+
+/// Apple Intelligence rim palette from the reference: #64D2FF → #8FA8FF → #C4A5FF.
+private enum HUDIntelligencePalette {
+    static var iceCyan: Color { Color(red: 100 / 255, green: 210 / 255, blue: 255 / 255) }
+    static var periwinkle: Color { Color(red: 143 / 255, green: 168 / 255, blue: 255 / 255) }
+    static var lavender: Color { Color(red: 196 / 255, green: 165 / 255, blue: 255 / 255) }
+
+    static var rim: LinearGradient {
+        LinearGradient(colors: [iceCyan, periwinkle, lavender], startPoint: .leading, endPoint: .trailing)
+    }
+
+    /// Narrow travelling highlight for the rotating AFM sheen; transparent for most of the sweep.
+    static var sheen: Gradient {
+        Gradient(stops: [
+            .init(color: .clear, location: 0),
+            .init(color: iceCyan.opacity(0.95), location: 0.1),
+            .init(color: lavender.opacity(0.95), location: 0.22),
+            .init(color: .clear, location: 0.34),
+            .init(color: .clear, location: 1),
+        ])
     }
 }
 

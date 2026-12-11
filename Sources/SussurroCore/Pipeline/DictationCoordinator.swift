@@ -78,6 +78,11 @@ public final class DictationCoordinator {
     public var pendingDictionarySuggestion: DictionaryCorrectionSuggestion?
     public var lastPasteVerificationVerdict: PasteVerificationVerdict?
     public var cloudSyncStatus: CloudSyncStatus = .disabled
+    public private(set) var livePreviewTranscript: LivePreviewTranscript?
+    public private(set) var isLiveAFMRefining: Bool = false
+#if os(macOS)
+    public private(set) var activeCaretAnchor: CaretAnchor?
+#endif
 
     public var onRequestOpenRoute: ((AppNavigationRoute) -> Void)?
 
@@ -89,10 +94,15 @@ public final class DictationCoordinator {
     private let companionServer: CompanionServer
     private let cloudSyncActor = SussurroCloudSyncActor()
     private let correctionMonitor = PostPasteCorrectionMonitor()
+    private let liveAFMRefiner = FoundationModelsLiveRefiner()
+    private let systemAudioMuter = SystemAudioMuter()
 
     private var lifecycle = DictationLifecycleMachine()
     private var keepWarmTask: Task<Void, Never>?
     private var livePreviewTask: Task<Void, Never>?
+    private var liveAFMTask: Task<Void, Never>?
+    private var lastAFMInput: String = ""
+    private var lastAFMOutput: String = ""
     private var activeTranscriptionTask: Task<Void, Never>?
     private var stopDrainTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
@@ -103,6 +113,8 @@ public final class DictationCoordinator {
     private var historyLoadTask: Task<Void, Never>?
     private var recordingTargetPID: pid_t?
     private var recordingContext: DictationContextSnapshot?
+    private var livePreviewStabilizer = LivePreviewStabilizer()
+    private var forcePolishCurrentRecording = false
     private var isDrainingStop = false
     private var isDirectTranscribing = false
     private var cachedCues: [String: NSSound] = [:]
@@ -232,7 +244,12 @@ public final class DictationCoordinator {
 
         pttMonitor.configure(
             key: settings.modifierPTTKey,
-            doubleTapHandsFree: settings.doubleTapHandsFree
+            doubleTapHandsFree: settings.doubleTapHandsFree,
+            escapeCancelsRecording: settings.escapeCancelsRecording,
+            onEscapeCancel: { [weak self] in
+                guard let self, self.phase.isRecording else { return }
+                self.cancelRecording()
+            }
         ) { [weak self] action in
             self?.handlePTTAction(action)
         }
@@ -247,7 +264,17 @@ public final class DictationCoordinator {
         }
     }
 
-    public func startRecording(handsFree: Bool) {
+    public func toggleRecordingWithPolish() {
+        if phase.isRecording {
+            stopRecording()
+        } else {
+            startRecording(handsFree: true, forcePolish: true)
+        }
+    }
+
+    /// `forcePolish` is bound to this recording only once capture actually starts, so a rejected start
+    /// (busy, permission denied, lifecycle refusal) can never leak forced polishing into the next dictation.
+    public func startRecording(handsFree: Bool, forcePolish: Bool = false) {
         if isTestingMic {
             stopMicTest()
         }
@@ -267,7 +294,7 @@ public final class DictationCoordinator {
                 guard let self else { return }
                 let granted = await self.requestMicrophoneAccess()
                 if granted {
-                    self.startRecording(handsFree: handsFree)
+                    self.startRecording(handsFree: handsFree, forcePolish: forcePolish)
                 } else {
                     self.showTransientError("Microphone permission is required.")
                 }
@@ -280,31 +307,68 @@ public final class DictationCoordinator {
         }
 
         let capturedContext = DictationContextSnapshot.captureFrontmost()
+        let caretAnchor = CaretAnchorLocator.captureFocusedCaretAnchor(expectedPID: capturedContext.frontmostPID)
         let effects = lifecycle.send(.startRecording)
         guard effects.contains(.startCapture) else { return }
+        forcePolishCurrentRecording = forcePolish
         if effects.contains(.cancelReloadTask) {
             reloadTask?.cancel()
             reloadTask = nil
         }
 
+        livePreviewStabilizer.reset()
+        livePreviewTranscript = nil
+        liveAFMTask?.cancel()
+        liveAFMTask = nil
+        lastAFMInput = ""
+        lastAFMOutput = ""
+        isLiveAFMRefining = false
+
+        if settings.livePreviewEnabled,
+           settings.liveAFMPreviewEnabled,
+           FoundationModelsPolisher.availability().isAvailable {
+            let liveMode = effectiveLivePolishMode(for: capturedContext)
+            let language = settings.language
+            let refiner = liveAFMRefiner
+            Task {
+                await refiner.reset()
+                await refiner.prewarm(language: language, mode: liveMode)
+            }
+        }
+
+        let isClamshellClosed = ClamshellDetector.isClamshellClosed()
+        let availableUIDs = Set(AudioDeviceManager.listInputDevices().map(\.uid))
+        let effectiveDeviceUID = ClamshellDetector.resolveInputDeviceUID(
+            pinnedUID: settings.pinnedInputDeviceUID,
+            clamshellUID: settings.clamshellInputDeviceUID,
+            isClamshellClosed: isClamshellClosed,
+            availableUIDs: availableUIDs
+        )
+
         do {
-            try captureEngine.start(pinnedDeviceUID: settings.pinnedInputDeviceUID) { [weak self] levels in
+            try captureEngine.start(pinnedDeviceUID: effectiveDeviceUID) { [weak self] levels in
                 Task { @MainActor [weak self] in
                     self?.audioLevels = levels
                 }
             }
+            systemAudioMuter.muteIfNeeded(enabled: settings.muteOutputWhileRecording)
             playCue(named: "Tink")
             recordingContext = capturedContext
             recordingTargetPID = capturedContext.frontmostPID
+            activeCaretAnchor = caretAnchor
             phase = .recording(handsFree: handsFree, startedAt: Date(), livePreview: nil)
             startKeepWarmLoop()
             if settings.livePreviewEnabled {
                 startLivePreviewLoop(handsFree: handsFree)
             }
         } catch {
+            systemAudioMuter.restoreIfNeeded()
+            forcePolishCurrentRecording = false
             _ = lifecycle.send(.cancelRecording)
             recordingContext = nil
             recordingTargetPID = nil
+            activeCaretAnchor = nil
+            livePreviewTranscript = nil
             showTransientError(error.localizedDescription)
         }
     }
@@ -353,16 +417,29 @@ public final class DictationCoordinator {
         targetPID: pid_t?,
         context: DictationContextSnapshot?
     ) {
+        systemAudioMuter.restoreIfNeeded()
+        let forcePolish = forcePolishCurrentRecording
+        forcePolishCurrentRecording = false
         recordingTargetPID = nil
         recordingContext = nil
         audioLevels = Array(repeating: 0.05, count: 12)
         pttMonitor.resetState()
 
-        guard captured.durationSeconds >= 0.25, captured.peakLevel >= 0.0025 else {
+        switch AudioCaptureEngine.classifyCapture(durationSeconds: captured.durationSeconds, peakLevel: captured.peakLevel) {
+        case .shortTap:
             let effects = lifecycle.send(.stopRecordingSilent)
+            activeCaretAnchor = nil
             phase = .idle
             applyPostIdleEffects(effects)
             return
+        case .sustainedDigitalSilence:
+            let effects = lifecycle.send(.stopRecordingSilent)
+            activeCaretAnchor = nil
+            showTransientError("Microphone silent — check input device or mute switch.")
+            applyPostIdleEffects(effects)
+            return
+        case .speech:
+            break
         }
 
         let effects = lifecycle.send(.stopRecordingSpeech)
@@ -389,6 +466,7 @@ public final class DictationCoordinator {
                 shouldPaste: true,
                 targetAppPID: targetPID,
                 context: context,
+                forcePolish: forcePolish,
                 saveAudioSamples: self?.settings.saveAudioInHistory == true ? captured.samples : nil,
                 generation: gen
             )
@@ -405,6 +483,7 @@ public final class DictationCoordinator {
         activeTranscriptionTask?.cancel()
         activeTranscriptionTask = nil
         let effects = lifecycle.send(.cancelTranscription)
+        activeCaretAnchor = nil
         phase = .idle
         applyPostIdleEffects(effects)
     }
@@ -421,8 +500,15 @@ public final class DictationCoordinator {
         return await historyStore.loadWords(for: entry.id)
     }
 
+    /// Called from `applicationWillTerminate`: never leave the user's output muted after quitting mid-dictation.
+    public func restoreSystemAudioForTermination() {
+        systemAudioMuter.restoreIfNeeded()
+    }
+
     public func cancelRecording() {
         guard phase.isRecording else { return }
+        systemAudioMuter.restoreIfNeeded()
+        forcePolishCurrentRecording = false
         stopDrainTask?.cancel()
         stopDrainTask = nil
         isDrainingStop = false
@@ -433,6 +519,7 @@ public final class DictationCoordinator {
         audioLevels = Array(repeating: 0.05, count: 12)
         pttMonitor.resetState()
         let effects = lifecycle.send(.cancelRecording)
+        activeCaretAnchor = nil
         phase = .idle
         applyPostIdleEffects(effects)
     }
@@ -517,7 +604,9 @@ public final class DictationCoordinator {
         let outcome = TextInjector.inject(
             latest.finalText,
             autoPaste: settings.autoPasteEnabled,
-            restoreDelayMs: settings.restoreClipboardDelayMs
+            restoreDelayMs: settings.restoreClipboardDelayMs,
+            directAXInsertion: settings.directAXInsertionEnabled,
+            autoSubmitKey: settings.autoSubmitKey
         )
         phase = .result(latest, outcome)
         scheduleHUDDismiss(after: .seconds(1.8))
@@ -528,7 +617,8 @@ public final class DictationCoordinator {
         let outcome = TextInjector.inject(
             entry.finalText,
             autoPaste: true,
-            restoreDelayMs: settings.restoreClipboardDelayMs
+            restoreDelayMs: settings.restoreClipboardDelayMs,
+            directAXInsertion: settings.directAXInsertionEnabled
         )
         phase = .result(entry, outcome)
         scheduleHUDDismiss(after: .seconds(1.8))
@@ -620,7 +710,7 @@ public final class DictationCoordinator {
             encoder: settings.encoderPreference
         )
         engineStatus = await engine.status()
-        return ReplacementDictionary.apply(result.text, rules: settings.replacementRules)
+        return ReplacementDictionary.apply(result.text, rules: settings.replacementRules, vocabulary: settings.personalVocabulary)
     }
 
     public func clipURL(for entry: HistoryEntry) async -> URL? {
@@ -657,6 +747,7 @@ public final class DictationCoordinator {
             do {
                 try await self.historyStore.clearAllAudio()
                 try await self.historyStore.saveEntries([], maxEntries: maxEntries)
+                await self.historyStore.removeRecoveryCopies()
             } catch {
                 self.history = await self.historyStore.loadEntries()
                 self.totalClipsBytes = await self.historyStore.totalClipsBytes()
@@ -669,7 +760,7 @@ public final class DictationCoordinator {
     public func handleIncomingURL(_ url: URL) {
         guard let command = SussurroURLParser.parse(url) else { return }
 
-        if command == .toggle || command == .start || command == .pasteLast {
+        if command == .toggle || command == .togglePolish || command == .start || command == .pasteLast {
             let now = ContinuousClock.now
             if let last = lastURLCommandTime, now - last < .milliseconds(150) {
                 return
@@ -681,6 +772,9 @@ public final class DictationCoordinator {
         case .toggle:
             guard settings.urlAutomationEnabled else { return }
             toggleRecording()
+        case .togglePolish:
+            guard settings.urlAutomationEnabled else { return }
+            toggleRecordingWithPolish()
         case .start:
             guard settings.urlAutomationEnabled else { return }
             startRecording(handsFree: true)
@@ -714,11 +808,15 @@ public final class DictationCoordinator {
         guard !phase.isBusy else { return }
         hudDismissTask?.cancel()
         audioLevels = [0.22, 0.48, 0.72, 0.90, 0.65, 0.84, 0.56, 0.78, 0.94, 0.61, 0.39, 0.25]
+        activeCaretAnchor = CaretAnchorLocator.captureFocusedCaretAnchor()
+        livePreviewTranscript = settings.livePreviewEnabled
+            ? LivePreviewTranscript(confirmed: "This is a test for", volatile: "dictation.")
+            : nil
         phase = .recording(
             handsFree: true,
             startedAt: Date().addingTimeInterval(-6.4),
             livePreview: settings.livePreviewEnabled
-                ? "Testando o Sussurro em português do Brasil com Liquid Glass."
+                ? "This is a test for dictation."
                 : nil
         )
     }
@@ -727,6 +825,8 @@ public final class DictationCoordinator {
         hudDismissTask?.cancel()
         if !phase.isRecording {
             _ = lifecycle.send(.dismissHUD)
+            activeCaretAnchor = nil
+            livePreviewTranscript = nil
             phase = .idle
         }
     }
@@ -761,6 +861,7 @@ public final class DictationCoordinator {
         shouldPaste: Bool,
         targetAppPID: pid_t?,
         context: DictationContextSnapshot? = nil,
+        forcePolish: Bool = false,
         saveAudioSamples: [Float]?,
         generation: UInt64
     ) async {
@@ -768,10 +869,13 @@ public final class DictationCoordinator {
         let mode = settings.transcriptMode
         let quantization = settings.quantization
         let encoder = settings.encoderPreference
-        let polishMode = context?.resolvedPolishMode(defaultMode: settings.polishMode, overrides: settings.appOverrides) ?? settings.polishMode
+        let basePolishMode = context?.resolvedPolishMode(defaultMode: settings.polishMode, overrides: settings.appOverrides) ?? settings.polishMode
+        let polishMode: PolishMode = (forcePolish && basePolishMode == .off) ? settings.onDemandPolishMode : basePolishMode
         let terminalSingleLine = context?.resolvedTerminalSingleLinePaste(defaultValue: settings.terminalSingleLinePaste, overrides: settings.appOverrides) ?? settings.terminalSingleLinePaste
+        let autoSubmitKey = context?.resolvedAutoSubmitKey(defaultKey: settings.autoSubmitKey, overrides: settings.appOverrides) ?? settings.autoSubmitKey
         let timestampsEnabled = settings.wordTimestampsEnabled
         let rules = settings.replacementRules
+        let vocabulary = settings.personalVocabulary
         let totalAudioSec = Double(samples.count) / 16_000.0
 
         phase = .transcribing(TranscriptionProgress(
@@ -805,8 +909,8 @@ public final class DictationCoordinator {
             try Task.checkCancellation()
             guard generation == lifecycle.state.generation else { return }
 
-            let replaced = ReplacementDictionary.apply(result.text, rules: rules)
-            let finalText: String
+            let replaced = ReplacementDictionary.apply(result.text, rules: rules, vocabulary: vocabulary)
+            let postPolishText: String
             let didPolish = polishMode != .off && FoundationModelsPolisher.availability().isAvailable
             if didPolish {
                 _ = lifecycle.send(.finishTranscribeToPolish(generation: generation))
@@ -814,10 +918,13 @@ public final class DictationCoordinator {
                 let polished = await FoundationModelsPolisher.polish(replaced, mode: polishMode, language: language, context: context)
                 try Task.checkCancellation()
                 guard generation == lifecycle.state.generation else { return }
-                finalText = ReplacementDictionary.apply(polished, rules: rules)
+                postPolishText = ReplacementDictionary.apply(polished, rules: rules, vocabulary: vocabulary)
             } else {
-                finalText = replaced
+                postPolishText = replaced
             }
+            let finalText = await TranscriptionHookRunner.apply(postPolishText, enabled: settings.transcriptionHookEnabled)
+            try Task.checkCancellation()
+            guard generation == lifecycle.state.generation else { return }
 
             let entryID = UUID()
             let canFastCopy = sourceFileURL.flatMap { Self.canFastImportAudio($0) } == true
@@ -908,6 +1015,8 @@ public final class DictationCoordinator {
                     restoreDelayMs: settings.restoreClipboardDelayMs,
                     expectedAppPID: targetAppPID,
                     terminalSingleLinePaste: terminalSingleLine,
+                    directAXInsertion: settings.directAXInsertionEnabled,
+                    autoSubmitKey: autoSubmitKey,
                     onVerification: { [weak self] verdict in
                         guard let self else { return }
                         self.lastPasteVerificationVerdict = verdict
@@ -941,6 +1050,7 @@ public final class DictationCoordinator {
             guard generation == lifecycle.state.generation else { return }
             let effects = lifecycle.send(.cancelTranscription)
             activeTranscriptionTask = nil
+            activeCaretAnchor = nil
             phase = .idle
             applyPostIdleEffects(effects)
             scheduleIdleUnloadIfConfigured()
@@ -999,13 +1109,13 @@ public final class DictationCoordinator {
         let gen = lifecycle.state.generation
         livePreviewTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(650))
+                try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled,
                       let self,
                       gen == self.lifecycle.state.generation,
                       case let .recording(hf, startedAt, _) = self.phase else { break }
                 let snapshot = self.captureEngine.snapshotSamples()
-                guard snapshot.count >= 7_200 else { continue }
+                guard snapshot.count >= 6_400 else { continue }
                 _ = self.lifecycle.send(.launchLivePreview)
                 let previewRes = try? await self.engine.transcribe(
                     samples: snapshot,
@@ -1019,11 +1129,74 @@ public final class DictationCoordinator {
                 if let raw = previewRes?.text, !raw.isEmpty,
                    gen == self.lifecycle.state.generation,
                    self.phase.isRecording {
-                    let clean = ReplacementDictionary.apply(raw, rules: self.settings.replacementRules)
-                    self.phase = .recording(handsFree: hf, startedAt: startedAt, livePreview: clean)
+                    let clean = ReplacementDictionary.apply(raw, rules: self.settings.replacementRules, vocabulary: self.settings.personalVocabulary)
+                    let stabilized = self.livePreviewStabilizer.update(with: clean)
+                    let displayConfirmed = (!self.lastAFMOutput.isEmpty && stabilized.confirmed == self.lastAFMInput)
+                        ? self.lastAFMOutput
+                        : stabilized.confirmed
+                    let displayTranscript = LivePreviewTranscript(confirmed: displayConfirmed, volatile: stabilized.volatile)
+                    self.livePreviewTranscript = displayTranscript
+                    self.phase = .recording(handsFree: hf, startedAt: startedAt, livePreview: displayTranscript.fullText)
+                    self.scheduleLiveAFMRefinement(
+                        confirmed: stabilized.confirmed,
+                        volatile: stabilized.volatile,
+                        generation: gen,
+                        handsFree: hf,
+                        startedAt: startedAt
+                    )
                 }
             }
         }
+    }
+
+    private func scheduleLiveAFMRefinement(
+        confirmed: String,
+        volatile: String,
+        generation: UInt64,
+        handsFree: Bool,
+        startedAt: Date
+    ) {
+        guard settings.liveAFMPreviewEnabled,
+              FoundationModelsPolisher.availability().isAvailable,
+              confirmed.count >= 12,
+              confirmed != lastAFMInput else {
+            return
+        }
+
+        lastAFMInput = confirmed
+        liveAFMTask?.cancel()
+        isLiveAFMRefining = true
+        let refiner = liveAFMRefiner
+        let language = settings.language
+        let mode = effectiveLivePolishMode(for: recordingContext)
+        let context = recordingContext
+        let snapshotVolatile = volatile
+
+        liveAFMTask = Task { [weak self] in
+            let refined = await refiner.refineConfirmedPrefix(
+                confirmed,
+                language: language,
+                mode: mode,
+                context: context
+            )
+            guard !Task.isCancelled, let self,
+                  generation == self.lifecycle.state.generation,
+                  self.phase.isRecording else {
+                return
+            }
+            self.lastAFMOutput = refined
+            self.isLiveAFMRefining = false
+            let currentVolatile = self.livePreviewTranscript?.volatile ?? snapshotVolatile
+            let merged = LivePreviewTranscript(confirmed: refined, volatile: currentVolatile)
+            self.livePreviewTranscript = merged
+            self.phase = .recording(handsFree: handsFree, startedAt: startedAt, livePreview: merged.fullText)
+        }
+    }
+
+    private func effectiveLivePolishMode(for context: DictationContextSnapshot?) -> PolishMode {
+        let resolved = context?.resolvedPolishMode(defaultMode: settings.polishMode, overrides: settings.appOverrides)
+            ?? settings.polishMode
+        return resolved == .off ? .fixPunctuationAndTerms : resolved
     }
 
     private func stopRecordingLoops() {
@@ -1031,6 +1204,15 @@ public final class DictationCoordinator {
         keepWarmTask = nil
         livePreviewTask?.cancel()
         livePreviewTask = nil
+        liveAFMTask?.cancel()
+        liveAFMTask = nil
+        livePreviewStabilizer.reset()
+        livePreviewTranscript = nil
+        lastAFMInput = ""
+        lastAFMOutput = ""
+        isLiveAFMRefining = false
+        let refiner = liveAFMRefiner
+        Task { await refiner.reset() }
     }
 
     private func scheduleHUDDismiss(after duration: Duration) {
@@ -1039,6 +1221,7 @@ public final class DictationCoordinator {
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled, let self, !self.phase.isRecording else { return }
             _ = self.lifecycle.send(.dismissHUD)
+            self.activeCaretAnchor = nil
             self.phase = .idle
         }
     }
@@ -1181,9 +1364,14 @@ public final class DictationCoordinator {
             rules: settings.replacementRules,
             updatedAt: Date()
         )
-        let merged = await cloudSyncActor.sync(local: local, enabled: settings.iCloudSyncEnabled)
+        let synced = await cloudSyncActor.sync(local: local, enabled: settings.iCloudSyncEnabled)
         cloudSyncStatus = await cloudSyncActor.status()
         if settings.iCloudSyncEnabled {
+            // `local` predates the await: a dictation saved meanwhile must survive the sync (and a failed sync).
+            let current = SyncSnapshot(entries: history, rules: settings.replacementRules, updatedAt: Date())
+            let merged = CloudSyncMerger.reconcile(
+                current: current, syncResult: synced, maxEntries: settings.maxHistoryEntries
+            )
             history = merged.entries
             settings.replacementRules = merged.rules
             try? await historyStore.saveEntries(merged.entries, maxEntries: settings.maxHistoryEntries)

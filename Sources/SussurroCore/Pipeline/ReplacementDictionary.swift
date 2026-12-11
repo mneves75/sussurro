@@ -121,10 +121,17 @@ public enum ReplacementDictionary {
     private static let maxCachedPatterns = 512
 
     public static func apply(_ text: String, rules: [ReplacementRule]) -> String {
-        guard !text.isEmpty, !rules.isEmpty else { return text }
+        apply(text, rules: rules, vocabulary: [])
+    }
+
+    public static func apply(_ text: String, rules: [ReplacementRule], vocabulary: [String]) -> String {
+        guard !text.isEmpty else { return text }
         var output = text
         for rule in rules where rule.isEnabled && !rule.find.isEmpty {
             output = applySingle(output, rule: rule)
+        }
+        if !vocabulary.isEmpty {
+            output = FuzzyVocabularyMatcher.apply(output, vocabulary: vocabulary)
         }
         return output
     }
@@ -187,5 +194,295 @@ public enum ReplacementDictionary {
             return replacement.prefix(1).uppercased() + replacement.dropFirst()
         }
         return replacement
+    }
+}
+
+/// Fuzzy n-gram + phonetic (Soundex + Levenshtein) matcher inspired by Handy's custom-word corrector,
+/// respecting `ProtectedSpanScanner` ranges and preserving exact whitespace/newlines and outer punctuation.
+public enum FuzzyVocabularyMatcher {
+    private struct VocabKey {
+        let canonical: String
+        let key: String
+        let soundexCode: String?
+    }
+
+    private struct Token {
+        let raw: String
+        let range: NSRange
+        let leadingPunct: String
+        let core: String
+        let trailingPunct: String
+        let key: String
+        let protected: Bool
+    }
+
+    private static let nonWhitespaceRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"\S+"#,
+        options: []
+    )
+
+    public static func soundex(_ word: String) -> String {
+        let scalars = word.uppercased().unicodeScalars.filter { $0.value >= 65 && $0.value <= 90 }
+        guard let first = scalars.first else { return "" }
+
+        func code(for scalar: UnicodeScalar) -> Character? {
+            switch scalar.value {
+            case 66, 70, 80, 86: return "1" // B, F, P, V
+            case 67, 71, 74, 75, 81, 83, 88, 90: return "2" // C, G, J, K, Q, S, X, Z
+            case 68, 84: return "3" // D, T
+            case 76: return "4" // L
+            case 77, 78: return "5" // M, N
+            case 82: return "6" // R
+            default: return nil
+            }
+        }
+
+        var result = String(first)
+        var lastCode = code(for: first)
+        for scalar in scalars.dropFirst() {
+            if scalar.value == 72 || scalar.value == 87 { // H, W do not separate identical codes
+                continue
+            }
+            let current = code(for: scalar)
+            if let current, current != lastCode {
+                result.append(current)
+                if result.count == 4 { break }
+            }
+            lastCode = current
+        }
+        while result.count < 4 {
+            result.append("0")
+        }
+        return result
+    }
+
+    public static func levenshteinDistance(_ a: String, _ b: String) -> Int {
+        let lhs = Array(a.unicodeScalars)
+        let rhs = Array(b.unicodeScalars)
+        if lhs.isEmpty { return rhs.count }
+        if rhs.isEmpty { return lhs.count }
+
+        var prev = Array(0...rhs.count)
+        var curr = Array(repeating: 0, count: rhs.count + 1)
+
+        for (i, lc) in lhs.enumerated() {
+            curr[0] = i + 1
+            for (j, rc) in rhs.enumerated() {
+                let cost = lc == rc ? 0 : 1
+                curr[j + 1] = min(
+                    prev[j + 1] + 1,
+                    curr[j] + 1,
+                    prev[j] + cost
+                )
+            }
+            swap(&prev, &curr)
+        }
+        return prev[rhs.count]
+    }
+
+    public static func apply(_ text: String, vocabulary: [String], threshold: Double = 0.28) -> String {
+        guard !text.isEmpty, !vocabulary.isEmpty, let regex = nonWhitespaceRegex else { return text }
+
+        let keys = buildVocabularyKeys(vocabulary)
+        guard !keys.isEmpty else { return text }
+
+        let nsText = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+        guard !matches.isEmpty else { return text }
+
+        let protectedSpans = ProtectedSpanScanner.protectedRanges(in: text)
+        let tokens: [Token] = matches.map { match in
+            let raw = nsText.substring(with: match.range)
+            let (leading, core, trailing) = splitOuterPunctuation(raw)
+            let isProtected = !protectedSpans.isEmpty && ProtectedSpanScanner.intersects(match.range, protectedSpans: protectedSpans)
+            return Token(
+                raw: raw,
+                range: match.range,
+                leadingPunct: leading,
+                core: core,
+                trailingPunct: trailing,
+                key: normalizeASCIIKey(core),
+                protected: isProtected
+            )
+        }
+
+        struct ReplacementEdit {
+            let range: NSRange
+            let text: String
+        }
+
+        var edits: [ReplacementEdit] = []
+        var i = 0
+        while i < tokens.count {
+            if tokens[i].protected {
+                i += 1
+                continue
+            }
+
+            var best: (n: Int, canonical: String, score: Double)?
+            for n in stride(from: 3, through: 1, by: -1) {
+                guard i + n <= tokens.count else { continue }
+                let slice = tokens[i..<(i + n)]
+                if slice.contains(where: \.protected) { continue }
+                if n > 1 {
+                    var crossesBoundary = false
+                    for k in i..<(i + n - 1) {
+                        if !tokens[k].trailingPunct.isEmpty || !tokens[k + 1].leadingPunct.isEmpty {
+                            crossesBoundary = true
+                            break
+                        }
+                        let gapStart = NSMaxRange(tokens[k].range)
+                        let gapEnd = tokens[k + 1].range.location
+                        if gapEnd > gapStart {
+                            let gap = nsText.substring(with: NSRange(location: gapStart, length: gapEnd - gapStart))
+                            if gap.contains("\n") || gap.contains("\r") {
+                                crossesBoundary = true
+                                break
+                            }
+                        }
+                    }
+                    if crossesBoundary { continue }
+                }
+
+                guard !slice.contains(where: { $0.key.isEmpty }) else { continue }
+                let candidateKey = slice.map(\.key).joined()
+                guard let match = bestMatch(for: candidateKey, keys: keys, threshold: threshold) else { continue }
+                if best == nil || match.score < best!.score {
+                    best = (n, match.canonical, match.score)
+                }
+            }
+
+            if let chosen = best {
+                let first = tokens[i]
+                let last = tokens[i + chosen.n - 1]
+                let combinedRange = NSRange(
+                    location: first.range.location,
+                    length: NSMaxRange(last.range) - first.range.location
+                )
+                let cased = preserveCasePattern(originalCore: first.core, canonical: chosen.canonical)
+                edits.append(ReplacementEdit(
+                    range: combinedRange,
+                    text: "\(first.leadingPunct)\(cased)\(last.trailingPunct)"
+                ))
+                i += chosen.n
+            } else {
+                i += 1
+            }
+        }
+
+        guard !edits.isEmpty else { return text }
+        let mutable = NSMutableString(string: text)
+        for edit in edits.reversed() {
+            mutable.replaceCharacters(in: edit.range, with: edit.text)
+        }
+        return mutable as String
+    }
+
+    private static func buildVocabularyKeys(_ vocabulary: [String]) -> [VocabKey] {
+        var out: [VocabKey] = []
+        for word in vocabulary {
+            let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let primary = normalizeASCIIKey(trimmed)
+            if isSupportedFuzzyKey(primary) {
+                out.append(VocabKey(
+                    canonical: trimmed,
+                    key: primary,
+                    soundexCode: isASCIIAlphabetic(primary) && primary.count >= 4 ? soundex(primary) : nil
+                ))
+            }
+            if trimmed.contains("&") {
+                let expanded = normalizeASCIIKey(trimmed.replacingOccurrences(of: "&", with: " and "))
+                if isSupportedFuzzyKey(expanded), expanded != primary {
+                    out.append(VocabKey(
+                        canonical: trimmed,
+                        key: expanded,
+                        soundexCode: isASCIIAlphabetic(expanded) && expanded.count >= 4 ? soundex(expanded) : nil
+                    ))
+                }
+            }
+        }
+        return out
+    }
+
+    private static func bestMatch(
+        for candidate: String,
+        keys: [VocabKey],
+        threshold: Double
+    ) -> (canonical: String, score: Double)? {
+        guard isSupportedFuzzyKey(candidate), candidate.count <= 50 else { return nil }
+        let candidateIsAlpha = isASCIIAlphabetic(candidate) && candidate.count >= 4
+        let candidateSoundex = candidateIsAlpha ? soundex(candidate) : nil
+
+        var bestCanonical: String?
+        var bestScore = Double.greatestFiniteMagnitude
+
+        for entry in keys {
+            let maxLen = Double(max(candidate.count, entry.key.count))
+            let lenDiff = Double(abs(candidate.count - entry.key.count))
+            let maxAllowedDiff = max(2.0, maxLen * 0.25)
+            guard lenDiff <= maxAllowedDiff else { continue }
+
+            let dist = levenshteinDistance(candidate, entry.key)
+            let baseScore = maxLen > 0 ? Double(dist) / maxLen : 1.0
+            let phoneticBoost = (candidateSoundex != nil && entry.soundexCode == candidateSoundex)
+            let score = phoneticBoost ? baseScore * 0.3 : baseScore
+
+            if score < threshold && score < bestScore {
+                bestScore = score
+                bestCanonical = entry.canonical
+            }
+        }
+        guard let bestCanonical else { return nil }
+        return (bestCanonical, bestScore)
+    }
+
+    private static func normalizeASCIIKey(_ input: String) -> String {
+        var result = ""
+        for scalar in input.unicodeScalars {
+            if scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar)) {
+                result.append(Character(scalar).lowercased())
+            } else if !scalar.isASCII {
+                return ""
+            }
+        }
+        return result
+    }
+
+    private static func isSupportedFuzzyKey(_ key: String) -> Bool {
+        !key.isEmpty && key.unicodeScalars.allSatisfy { $0.isASCII && CharacterSet.alphanumerics.contains($0) }
+    }
+
+    private static func isASCIIAlphabetic(_ key: String) -> Bool {
+        !key.isEmpty && key.unicodeScalars.allSatisfy {
+            ($0.value >= 97 && $0.value <= 122) || ($0.value >= 65 && $0.value <= 90)
+        }
+    }
+
+    private static func splitOuterPunctuation(_ word: String) -> (String, String, String) {
+        let scalars = Array(word.unicodeScalars)
+        let alnum = CharacterSet.alphanumerics
+        guard let firstIdx = scalars.firstIndex(where: { alnum.contains($0) }),
+              let lastIdx = scalars.lastIndex(where: { alnum.contains($0) }),
+              firstIdx <= lastIdx else {
+            return (word, "", "")
+        }
+        let leading = String(String.UnicodeScalarView(scalars[..<firstIdx]))
+        let core = String(String.UnicodeScalarView(scalars[firstIdx...lastIdx]))
+        let trailing = String(String.UnicodeScalarView(scalars[(lastIdx + 1)...]))
+        return (leading, core, trailing)
+    }
+
+    private static func preserveCasePattern(originalCore: String, canonical: String) -> String {
+        let letters = originalCore.filter(\.isLetter)
+        if !letters.isEmpty && letters.allSatisfy(\.isUppercase) {
+            return canonical.uppercased()
+        }
+        // Preserve canonical mixed/lower casing (e.g. "iPhone", "cohere-metal") unless source starts uppercase and canonical started lowercase.
+        if let origFirst = originalCore.first, origFirst.isUppercase,
+           let canonFirst = canonical.first, canonFirst.isLowercase {
+            return canonical.prefix(1).uppercased() + canonical.dropFirst()
+        }
+        return canonical
     }
 }

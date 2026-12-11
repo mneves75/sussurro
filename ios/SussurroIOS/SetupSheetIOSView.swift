@@ -89,13 +89,21 @@ struct SetupSheetIOSView: View {
                 }
 
                 Section {
-                    TextField(L10n.testKeyboardFieldPrompt(l), text: $confirmationText, axis: .vertical)
-                        .lineLimit(2...4)
+                    TextField(
+                        model.keyboardAdded && model.fullAccessConfirmed
+                            ? L10n.testKeyboardReadyPrompt(l)
+                            : L10n.testKeyboardFieldPrompt(l),
+                        text: $confirmationText,
+                        axis: .vertical
+                    )
+                    .lineLimit(2...4)
                 } footer: {
-                    Text(L10n.fullAccessHint(l))
+                    if !model.keyboardAdded || !model.fullAccessConfirmed {
+                        Text(L10n.fullAccessHint(l))
+                    }
                 }
             }
-            .navigationTitle(L10n.setupCompleteTitle(l))
+            .navigationTitle(model.missingSetupCount == 0 ? L10n.setupCompleteTitle(l) : L10n.stepPermissionsTitle(l))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.done(l)) { dismiss() }

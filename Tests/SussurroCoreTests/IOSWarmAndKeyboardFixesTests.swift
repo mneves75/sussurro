@@ -1,0 +1,100 @@
+import Foundation
+@testable import SussurroCore
+import Testing
+
+struct IOSWarmAndKeyboardFixesTests {
+    // MARK: Warm session buffer
+
+    @Test func discardBufferedSamplesDropsAmbientAudioAndPeak() {
+        let engine = AudioCaptureEngine()
+        engine.ingestConvertedSamplesForTesting([Float](repeating: 0.5, count: 16_000))
+        #expect(engine.snapshotSamples().count == 16_000)
+
+        engine.discardBufferedSamples()
+        #expect(engine.snapshotSamples().isEmpty)
+
+        engine.ingestConvertedSamplesForTesting([0.1, 0.2])
+        let captured = engine.stop()
+        #expect(captured.samples == [0.1, 0.2])
+        // Peak restarted from zero after the discard, not 0.5 from the dropped audio.
+        #expect(captured.peakLevel < 0.25)
+    }
+
+    @Test func idleRetentionLimitKeepsOnlyNewestPreRoll() {
+        let engine = AudioCaptureEngine()
+        engine.setIdleRetentionLimit(4)
+        engine.ingestConvertedSamplesForTesting([1, 2, 3])
+        engine.ingestConvertedSamplesForTesting([4, 5, 6])
+        #expect(engine.snapshotSamples() == [3, 4, 5, 6])
+
+        engine.setIdleRetentionLimit(nil)
+        engine.ingestConvertedSamplesForTesting([7, 8])
+        #expect(engine.snapshotSamples() == [3, 4, 5, 6, 7, 8])
+    }
+
+    // MARK: Passive learning privacy boundary
+
+    private func allowed(
+        autocorrect: Bool = true,
+        secure: Bool = false,
+        contentType: String? = nil,
+        kind: KeyboardFieldKeyboardKind = .standard,
+        spellCheckingDisabled: Bool = false
+    ) -> Bool {
+        KeyboardLearningPolicy.shouldLearnTypedWords(
+            autocorrectEnabled: autocorrect,
+            isSecureTextEntry: secure,
+            textContentType: contentType,
+            keyboardKind: kind,
+            spellCheckingDisabled: spellCheckingDisabled
+        )
+    }
+
+    @Test func ordinaryProseFieldMayLearn() {
+        #expect(allowed())
+    }
+
+    @Test func secureAndDisabledFieldsNeverLearn() {
+        #expect(!allowed(autocorrect: false))
+        #expect(!allowed(secure: true))
+        #expect(!allowed(spellCheckingDisabled: true))
+    }
+
+    /// UIKit raw values are HTML-autocomplete style (`new-password`, `one-time-code`, `email`, `cc-number`,
+    /// `tel`), not the Swift identifiers; any declared content type must disable learning.
+    @Test(arguments: [
+        "username", "password", "new-password", "one-time-code", "email", "url",
+        "cc-number", "cc-csc", "cc-exp", "tel", "postal-code", "street-address", "bday",
+        "newPassword", "oneTimeCode", "name", "some-future-type", ""
+    ])
+    func sensitiveContentTypesNeverLearn(contentType: String) {
+        #expect(!allowed(contentType: contentType))
+    }
+
+    @Test func sensitiveKeyboardTypesNeverLearn() {
+        let blocked: [KeyboardFieldKeyboardKind] = [
+            .emailAddress, .url, .webSearch, .numberPad, .phonePad, .decimalPad, .asciiCapableNumberPad
+        ]
+        for kind in blocked {
+            #expect(!allowed(kind: kind))
+        }
+    }
+
+    /// Any app can open `sussurro-dictation://keyboard/record?job=…`; only our keyboard's fresh handoff may start the mic.
+    @Test func recordingURLStartsOnlyForAFreshSingleUseKeyboardHandoff() throws {
+        let suite = "sussurro.tests.handoff.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let bridge = KeyboardBridgeStore(appGroupID: suite)
+        let t0: TimeInterval = 1_000_000
+
+        #expect(!bridge.consumeRecordingHandoff(jobID: "job-1", now: t0))
+
+        bridge.issueRecordingHandoff(jobID: "job-1", at: t0)
+        #expect(!bridge.consumeRecordingHandoff(jobID: "forged", now: t0 + 1))
+        #expect(bridge.consumeRecordingHandoff(jobID: "job-1", now: t0 + 1))
+        #expect(!bridge.consumeRecordingHandoff(jobID: "job-1", now: t0 + 2))
+
+        bridge.issueRecordingHandoff(jobID: "job-2", at: t0)
+        #expect(!bridge.consumeRecordingHandoff(jobID: "job-2", now: t0 + 10.5))
+    }
+}

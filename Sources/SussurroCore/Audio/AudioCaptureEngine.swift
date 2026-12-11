@@ -30,6 +30,28 @@ public struct CapturedAudio: Sendable {
     public let peakLevel: Float
 }
 
+public enum MicCaptureQuality: Equatable, Sendable {
+    case speech
+    case shortTap
+    case sustainedDigitalSilence
+}
+
+extension AudioCaptureEngine {
+    /// Distinguishes accidental short taps from sustained digital silence (muted mic / wrong input device).
+    public static func classifyCapture(durationSeconds: Double, peakLevel: Float) -> MicCaptureQuality {
+        if durationSeconds < 0.35 {
+            return .shortTap
+        }
+        if durationSeconds >= 0.8 && peakLevel < 0.0005 {
+            return .sustainedDigitalSilence
+        }
+        if peakLevel < 0.0025 {
+            return .shortTap
+        }
+        return .speech
+    }
+}
+
 /// Captures microphone audio strictly on demand so Bluetooth headphones stay in A2DP when idle.
 public final class AudioCaptureEngine: Sendable {
     public static let maxCaptureSamples = 16_000 * 60 * 30 // 30 minutes max (~115 MB Float32)
@@ -44,6 +66,8 @@ public final class AudioCaptureEngine: Sendable {
         var reusableOutBuffer: AVAudioPCMBuffer?
         var samples: [Float] = []
         var peakLevel: Float = 0
+        /// When set, the tap keeps only the newest N samples (warm idle pre-roll) instead of the whole session.
+        var idleRetentionLimit: Int?
         var isCapturing = false
         var receivedFirstPCM = false
         var lastMeterUpdate = ContinuousClock.now
@@ -98,14 +122,12 @@ public final class AudioCaptureEngine: Sendable {
         onFirstPCM: (@Sendable () -> Void)? = nil,
         onLevels: @escaping @Sendable ([Float]) -> Void
     ) throws {
-        enum StartOutcome {
-            case started
-            case failed(any Error, AVAudioEngine?, NSObjectProtocol?)
-        }
-
-        let outcome = state.withLock { s -> StartOutcome in
+        // A tuple, not an enum payload: Swift 6.3 cannot prove an engine bound from an enum pattern is disconnected.
+        var startError: (any Error)?
+        let detachedOnFailure: (AVAudioEngine?, NSObjectProtocol?) = state.withLock { s in
             guard !s.isCapturing else {
-                return .failed(AudioCaptureError.alreadyRecording, nil, nil)
+                startError = AudioCaptureError.alreadyRecording
+                return (nil, nil)
             }
 
             let newEngine = AVAudioEngine()
@@ -174,18 +196,60 @@ public final class AudioCaptureEngine: Sendable {
 
                 try newEngine.start()
                 s.isCapturing = true
-                return .started
+                return (nil, nil)
             } catch {
+                startError = error
                 let detached = Self.detachSessionLocked(&s)
                 s.samples.removeAll(keepingCapacity: false)
                 s.peakLevel = 0
-                return .failed(error, detached.0, detached.1)
+                return detached
             }
         }
 
-        if case let .failed(error, engine, observer) = outcome {
-            scheduleRetirement(engine: engine, observer: observer)
-            throw error
+        scheduleRetirement(engine: detachedOnFailure.0, observer: detachedOnFailure.1)
+        if let startError { throw startError }
+    }
+
+    /// Drops every buffered sample and the peak level without touching the running engine.
+    /// A warm session calls this when a dictation starts or is cancelled so ambient audio captured while idle never reaches transcription.
+    public func discardBufferedSamples() {
+        state.withLock { s in
+            s.samples.removeAll(keepingCapacity: true)
+            s.peakLevel = 0
+        }
+    }
+
+    /// Bounds the buffer to the newest `maxSamples` (16 kHz) while idle-warm; `nil` restores full-session retention.
+    public func setIdleRetentionLimit(_ maxSamples: Int?) {
+        state.withLock { s in
+            s.idleRetentionLimit = maxSamples.map { max(0, $0) }
+            Self.applyIdleLimit(&s)
+        }
+    }
+
+    /// Test seam: feeds already-converted 16 kHz mono samples through the same append path as the tap.
+    func ingestConvertedSamplesForTesting(_ samples: [Float]) {
+        state.withLock { s in
+            samples.withUnsafeBufferPointer { Self.appendConverted($0, into: &s) }
+        }
+    }
+
+    private static func appendConverted(_ slice: UnsafeBufferPointer<Float>, into s: inout CaptureState) {
+        let remainingBudget = maxCaptureSamples - s.samples.count
+        if remainingBudget > 0 {
+            s.samples.append(contentsOf: UnsafeBufferPointer(rebasing: slice.prefix(remainingBudget)))
+        }
+        applyIdleLimit(&s)
+        var blockPeak: Float = 0
+        if let base = slice.baseAddress, slice.count > 0 {
+            vDSP_maxmgv(base, 1, &blockPeak, vDSP_Length(slice.count))
+        }
+        if blockPeak > s.peakLevel { s.peakLevel = blockPeak }
+    }
+
+    private static func applyIdleLimit(_ s: inout CaptureState) {
+        if let limit = s.idleRetentionLimit, s.samples.count > limit {
+            s.samples.removeFirst(s.samples.count - limit)
         }
     }
 
@@ -539,15 +603,7 @@ public final class AudioCaptureEngine: Sendable {
             }
             let count = Int(outBuffer.frameLength)
             let slice = UnsafeBufferPointer(start: channelData, count: count)
-            let remainingBudget = Self.maxCaptureSamples - s.samples.count
-            if remainingBudget > 0 {
-                let appendCount = min(count, remainingBudget)
-                s.samples.append(contentsOf: UnsafeBufferPointer(start: channelData, count: appendCount))
-            }
-
-            var blockPeak: Float = 0
-            vDSP_maxmgv(channelData, 1, &blockPeak, vDSP_Length(count))
-            if blockPeak > s.peakLevel { s.peakLevel = blockPeak }
+            Self.appendConverted(slice, into: &s)
 
             var firstPCMCallback: (@Sendable () -> Void)?
             if !s.receivedFirstPCM {
@@ -577,6 +633,7 @@ public final class AudioCaptureEngine: Sendable {
     /// Detaches state under the mutex so `AVAudioEngine.stop()` / `removeTap()` run outside the lock without deadlocking in-flight tap callbacks.
     private static func detachSessionLocked(_ s: inout CaptureState) -> (AVAudioEngine?, NSObjectProtocol?) {
         s.isCapturing = false
+        s.idleRetentionLimit = nil
         s.levelHandler = nil
         s.firstPCMHandler = nil
         let engine = s.engine

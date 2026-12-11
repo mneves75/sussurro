@@ -6,6 +6,12 @@ struct DictationSettingsIOSView: View {
     @Bindable var model: AppModel
     @State private var newFind = ""
     @State private var newReplace = ""
+    @State private var newVocabularyWord = ""
+    @State private var showClearLearnedConfirm = false
+
+    private var trimmedNewVocabularyWord: String {
+        newVocabularyWord.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     private var l: AppUILanguage { model.uiLanguage }
 
@@ -130,7 +136,9 @@ struct DictationSettingsIOSView: View {
                 }
             }
 
-            Section(l.resolvedIsPortuguese ? "Vocabulário e Substituições" : "Custom Vocabulary") {
+            personalVocabularySection
+
+            Section(L10n.textReplacementsTitle(l)) {
                 HStack {
                     TextField(l.resolvedIsPortuguese ? "Ouvido como" : "Heard as", text: $newFind)
                     TextField(l.resolvedIsPortuguese ? "Substituir por" : "Replace with", text: $newReplace)
@@ -149,12 +157,16 @@ struct DictationSettingsIOSView: View {
                         Text(rule.find)
                         Image(systemName: "arrow.right")
                             .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                         Text(rule.replace)
                         Spacer()
                         Button(role: .destructive) {
                             model.removeReplacementRule(id: rule.id)
                         } label: {
-                            Image(systemName: "trash")
+                            Label(l.resolvedIsPortuguese ? "Remover regra" : "Remove rule", systemImage: "trash")
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                     }
@@ -162,5 +174,86 @@ struct DictationSettingsIOSView: View {
             }
         }
         .navigationTitle(L10n.dictationTitle(l))
+    }
+
+    private var personalVocabularySection: some View {
+        Section {
+            HStack(spacing: 12) {
+                TextField(L10n.personalVocabularyPlaceholder(l), text: $newVocabularyWord)
+                    // Names, acronyms and jargon are exactly what autocorrect would "fix".
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { addVocabularyWord() }
+                Button(L10n.personalVocabularyAdd(l)) { addVocabularyWord() }
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 44)
+                    .disabled(trimmedNewVocabularyWord.isEmpty)
+            }
+
+            ForEach(model.personalVocabulary, id: \.self) { word in
+                HStack {
+                    Text(word)
+                    Spacer()
+                    Button(role: .destructive) {
+                        model.removeVocabularyWord(word)
+                    } label: {
+                        Label(L10n.removeVocabularyWord(l, word: word), systemImage: "trash")
+                            .labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            .onDelete { offsets in
+                let words = offsets.map { model.personalVocabulary[$0] }
+                words.forEach { model.removeVocabularyWord($0) }
+            }
+
+            HStack(spacing: 12) {
+                Image(systemName: "keyboard")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(L10n.learnedWordsTitle(l))
+                Spacer()
+                Text("\(model.learnedWordsCount)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L10n.learnedWordsTitle(l))
+            .accessibilityValue(L10n.learnedWordsCountA11y(l, count: model.learnedWordsCount))
+
+            Button(L10n.clearLearnedWords(l), role: .destructive) {
+                showClearLearnedConfirm = true
+            }
+            .frame(minHeight: 44)
+            .disabled(model.learnedWordsCount == 0)
+            .confirmationDialog(
+                L10n.clearLearnedWordsConfirmTitle(l),
+                isPresented: $showClearLearnedConfirm,
+                titleVisibility: .visible
+            ) {
+                Button(L10n.clearLearnedWords(l), role: .destructive) {
+                    model.clearLearnedWords()
+                }
+                Button(L10n.cancel(l), role: .cancel) {}
+            } message: {
+                Text(L10n.clearLearnedWordsConfirmMessage(l, count: model.learnedWordsCount))
+            }
+        } header: {
+            Text(L10n.personalVocabularyTitle(l))
+        } footer: {
+            Text(L10n.personalVocabularyFooter(l))
+        }
+    }
+
+    private func addVocabularyWord() {
+        let word = trimmedNewVocabularyWord
+        guard !word.isEmpty else { return }
+        model.addVocabularyWord(word)
+        newVocabularyWord = ""
     }
 }

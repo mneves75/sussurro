@@ -95,6 +95,54 @@ public struct KeyboardSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+/// Jobs this keyboard started (app hop or warm dictation), kept in the keyboard extension's own defaults — not the
+/// App Group — so a recreated keyboard still recognises them. A host transcript is auto-inserted only for a job claimed
+/// here, once; a dictation started inside the app never reaches whatever app the keyboard opens in next.
+public struct KeyboardIssuedJobLedger: Sendable {
+    public static let retentionSeconds: TimeInterval = 15 * 60
+    static let storageKey = "sussurro.keyboard.issuedJobs"
+    private let suiteName: String?
+
+    /// `nil` uses the keyboard extension's own `UserDefaults.standard`.
+    public init(suiteName: String? = nil) {
+        self.suiteName = suiteName
+    }
+
+    private var defaults: UserDefaults? {
+        suiteName.map { UserDefaults(suiteName: $0) } ?? .standard
+    }
+
+    public func record(jobID: String, at now: TimeInterval = Date().timeIntervalSince1970) {
+        guard let defaults, !jobID.isEmpty else { return }
+        var jobs = Self.live(defaults.dictionary(forKey: Self.storageKey) as? [String: TimeInterval] ?? [:], now: now)
+        jobs[jobID] = now
+        defaults.set(jobs, forKey: Self.storageKey)
+    }
+
+    /// True once for a job recorded within `retentionSeconds`; the job is removed so it cannot be delivered twice.
+    public func claim(jobID: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        guard let defaults else { return false }
+        var jobs = Self.live(defaults.dictionary(forKey: Self.storageKey) as? [String: TimeInterval] ?? [:], now: now)
+        let issued = jobs.removeValue(forKey: jobID) != nil
+        defaults.set(jobs, forKey: Self.storageKey)
+        return issued
+    }
+
+    private static func live(_ jobs: [String: TimeInterval], now: TimeInterval) -> [String: TimeInterval] {
+        jobs.filter { now - $0.value <= retentionSeconds && now - $0.value >= -60 }
+    }
+}
+
+public struct KeyboardRecordingHandoff: Codable, Equatable, Sendable {
+    public let jobID: String
+    public let issuedAt: TimeInterval
+
+    public init(jobID: String, issuedAt: TimeInterval) {
+        self.jobID = jobID
+        self.issuedAt = issuedAt
+    }
+}
+
 public enum KeyboardLaunchRequest: Equatable, Sendable {
     public static let scheme = "sussurro-dictation"
     public static let handoffWindowSeconds: TimeInterval = 10.0
@@ -159,16 +207,6 @@ public enum KeyboardLaunchRequest: Equatable, Sendable {
             components.queryItems = items
         }
         return components.url!
-    }
-
-    public func isHandoffExpired(at now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
-        switch self {
-        case .setup, .home:
-            return false
-        case let .startSession(ts), let .startRecording(_, ts, _):
-            guard let ts else { return false }
-            return (now - ts) > Self.handoffWindowSeconds
-        }
     }
 }
 
@@ -365,6 +403,31 @@ public struct KeyboardBridgeStore: Sendable {
         defaults.set(data, forKey: "sussurro.keyboard.snapshot")
     }
 
+    /// The keyboard records the job it is about to hand off before opening the app URL. The app starts recording
+    /// only for a matching, fresh, single-use handoff, so another app opening `/record` cannot turn the mic on.
+    public func issueRecordingHandoff(jobID: String, at now: TimeInterval = Date().timeIntervalSince1970) {
+        guard let defaults = sharedDefaults,
+              let data = try? JSONEncoder().encode(KeyboardRecordingHandoff(jobID: jobID, issuedAt: now)) else { return }
+        defaults.set(data, forKey: Self.recordingHandoffKey)
+    }
+
+    public func consumeRecordingHandoff(jobID: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        guard let defaults = sharedDefaults else { return false }
+        let pending = defaults.data(forKey: Self.recordingHandoffKey)
+            .flatMap { try? JSONDecoder().decode(KeyboardRecordingHandoff.self, from: $0) }
+        guard Self.handoffMatches(pending, jobID: jobID, now: now) else { return false }
+        defaults.removeObject(forKey: Self.recordingHandoffKey)
+        return true
+    }
+
+    public static func handoffMatches(_ pending: KeyboardRecordingHandoff?, jobID: String, now: TimeInterval) -> Bool {
+        guard let pending, !jobID.isEmpty, pending.jobID == jobID else { return false }
+        let age = now - pending.issuedAt
+        return age >= -1 && age <= KeyboardLaunchRequest.handoffWindowSeconds
+    }
+
+    static let recordingHandoffKey = "sussurro.keyboard.recordingHandoff"
+
     public func readSnapshot() -> KeyboardSnapshot? {
         guard let defaults = sharedDefaults,
               let data = defaults.data(forKey: "sussurro.keyboard.snapshot") else { return nil }
@@ -491,5 +554,58 @@ public struct IOSKeyboardPreferences: Codable, Equatable, Sendable {
         if let data = try? JSONEncoder().encode(self) {
             defaults.set(data, forKey: Self.storageKey)
         }
+    }
+}
+
+public enum KeyboardSetupStatus: Sendable {
+    public static let keyboardExtensionIdentifier = "dev.mneves.Sussurro.ios.keyboard"
+
+    /// Determines whether the Sussurro keyboard extension is enabled in iOS Settings.
+    /// Checking only `UITextInputMode.activeInputModes` via `String(describing:)` misses enabled
+    /// extensions when UIKit omits the bundle identifier from the debug description, so we also
+    /// inspect `AppleKeyboards` and App Group presence heartbeats.
+    public static func isKeyboardAdded(
+        appleKeyboards: [String],
+        activeInputModeDescriptions: [String],
+        presence: KeyboardPresenceReport?,
+        fullAccessConfirmed: Bool
+    ) -> Bool {
+        if fullAccessConfirmed || presence != nil {
+            return true
+        }
+        return (appleKeyboards + activeInputModeDescriptions).contains { entry in
+            entry.localizedCaseInsensitiveContains(keyboardExtensionIdentifier)
+                || entry.localizedCaseInsensitiveContains("Sussurro")
+        }
+    }
+}
+
+/// Captures the active `UITextDocumentProxy` identity and surrounding text so asynchronous
+/// dictation or Apple Intelligence refinement never inserts into a changed field or moved cursor.
+public struct KeyboardDocumentSnapshot: Equatable, Sendable {
+    public let documentID: UUID?
+    public let beforeInputTail: String
+    public let selectedText: String
+    public let afterInputHead: String
+
+    public init(
+        documentID: UUID?,
+        beforeInput: String?,
+        selectedText: String?,
+        afterInput: String?
+    ) {
+        self.documentID = documentID
+        self.beforeInputTail = String((beforeInput ?? "").suffix(80))
+        self.selectedText = selectedText ?? ""
+        self.afterInputHead = String((afterInput ?? "").prefix(40))
+    }
+
+    public func matchesForInsertion(_ current: KeyboardDocumentSnapshot) -> Bool {
+        if let docA = documentID, let docB = current.documentID, docA != docB {
+            return false
+        }
+        return beforeInputTail == current.beforeInputTail
+            && selectedText == current.selectedText
+            && afterInputHead == current.afterInputHead
     }
 }

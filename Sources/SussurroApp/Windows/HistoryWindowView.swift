@@ -172,6 +172,7 @@ struct HistoryWindowView: View {
             HStack(spacing: 10) {
                 Image(systemName: coordinator.phase.isBusy ? "waveform.circle.fill" : "sparkles.rectangle.stack")
                     .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Estúdio Ao Vivo")
                         .font(.callout.weight(.semibold))
@@ -222,6 +223,7 @@ struct HistoryWindowView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.doc")
+                    .accessibilityHidden(true)
                 Text("Solte áudio/vídeo ou clique aqui")
                     .font(.caption)
             }

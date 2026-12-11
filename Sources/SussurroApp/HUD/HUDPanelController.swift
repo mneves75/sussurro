@@ -37,7 +37,8 @@ final class HUDPanelController {
 
         let rootView = DictationHUDView(coordinator: coordinator) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, !self.isStopped, self.coordinator.phase.isHUDVisible else { return }
+                guard let self, !self.isStopped,
+                      self.coordinator.phase.isHUDVisible || self.coordinator.pendingDictionarySuggestion != nil else { return }
                 self.reposition(position: self.coordinator.settings.hudPosition)
             }
         }
@@ -57,8 +58,13 @@ final class HUDPanelController {
 
     private func observe() {
         guard !isStopped else { return }
-        let (visible, position) = withObservationTracking {
-            (coordinator.phase.isHUDVisible, coordinator.settings.hudPosition)
+        let (visible, position, _, _) = withObservationTracking {
+            (
+                coordinator.phase.isHUDVisible || coordinator.pendingDictionarySuggestion != nil,
+                coordinator.settings.hudPosition,
+                coordinator.activeCaretAnchor,
+                coordinator.livePreviewTranscript
+            )
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.observe()
@@ -79,25 +85,57 @@ final class HUDPanelController {
     private func reposition(position: HUDPosition) {
         hostingView.layoutSubtreeIfNeeded()
         let fitting = hostingView.fittingSize
-        let width = min(640, max(280, fitting.width + 20))
-        let height = min(260, max(64, fitting.height + 16))
 
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
+        let mouseScreen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
 
-        guard let screen else { return }
-        let vf = screen.visibleFrame
-        let x = round(vf.midX - (width / 2.0))
-        let y: CGFloat = switch position {
-        case .bottomCenter:
-            round(vf.minY + 26)
-        case .topCenter:
-            round(vf.maxY - height - 18)
+        // The SwiftUI stack carries a transparent glow margin on every side; offset placement by it so the
+        // visible pill lands ~20pt left of and ~12pt above the caret, and the centred modes keep their insets.
+        let glowPad = DictationHUDView.glowSafePadding
+        let pillLeadingOffsetFromCaret: CGFloat = 20
+        let pillGapAboveCaret: CGFloat = 12
+
+        let targetFrame: NSRect
+        if position == .nearCursor, let anchor = coordinator.activeCaretAnchor {
+            // 460pt pill + hands-free actions capsule + 2× glow margin must fit without clipping.
+            let width = min(640, max(120, fitting.width))
+            let height = min(220, max(64, fitting.height))
+            let anchorScreen = NSScreen.screens.first(where: {
+                $0.frame.intersects(anchor.rect)
+                    || $0.frame.contains(CGPoint(x: anchor.rect.midX, y: anchor.rect.midY))
+            }) ?? mouseScreen ?? NSScreen.main ?? NSScreen.screens.first
+            guard let anchorScreen else { return }
+
+            let placement = CaretAnchorLocator.computePanelPlacement(
+                panelSize: CGSize(width: round(width), height: round(height)),
+                anchorRect: anchor.rect,
+                visibleFrame: anchorScreen.visibleFrame,
+                horizontalLeadingInset: pillLeadingOffsetFromCaret + glowPad,
+                verticalGap: pillGapAboveCaret - glowPad,
+                edgeMargin: 2
+            )
+            targetFrame = NSRect(
+                origin: placement.origin,
+                size: CGSize(width: round(width), height: round(height))
+            )
+        } else {
+            let width = min(640, max(280, fitting.width))
+            let height = min(260, max(64, fitting.height))
+            let screen = mouseScreen ?? NSScreen.main ?? NSScreen.screens.first
+            guard let screen else { return }
+
+            let vf = screen.visibleFrame
+            let x = round(vf.midX - (width / 2.0))
+            let y: CGFloat = switch position {
+            // Visible content stays 26pt below the top / 34pt above the bottom of the visible frame.
+            case .topCenter:
+                round(vf.maxY - height - (26 - glowPad))
+            case .bottomCenter, .nearCursor:
+                round(vf.minY + (34 - glowPad))
+            }
+            targetFrame = NSRect(x: x, y: y, width: round(width), height: round(height))
         }
 
-        let targetFrame = NSRect(x: x, y: y, width: round(width), height: round(height))
         let delta = abs(targetFrame.origin.x - lastPanelFrame.origin.x)
             + abs(targetFrame.origin.y - lastPanelFrame.origin.y)
             + abs(targetFrame.width - lastPanelFrame.width)

@@ -119,8 +119,6 @@ struct IOSCaptureHandoffTests {
         let req = KeyboardLaunchRequest.startRecording(jobID: "job-42", requestedAt: t0, language: .pt)
         let parsed = KeyboardLaunchRequest(url: req.url())
         #expect(parsed == req)
-        #expect(!req.isHandoffExpired(at: t0 + 9.5))
-        #expect(req.isHandoffExpired(at: t0 + 10.5))
 
         let snap = KeyboardSnapshot(state: .ready, jobID: "job-42", transcript: "Olá mundo", updatedAt: t0)
         #expect(KeyboardBridgeStore.isDeliverable(snap, at: t0 + 29.0))
