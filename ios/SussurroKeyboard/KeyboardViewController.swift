@@ -216,6 +216,8 @@ final class KeyboardViewController: UIInputViewController {
     private var walDrainTask: Task<Void, Never>?
     private var capturedSamples: [Float] = []
     private var lastInsertedSnapshotID: String?
+    /// Jobs this keyboard started; only their transcripts are auto-inserted (SG-H3).
+    private let issuedJobs = KeyboardIssuedJobLedger()
     private var lastInsertedTextLength = 0
     private var successfulDictations = 0
     private var dictationDocumentSnapshot: KeyboardDocumentSnapshot?
@@ -1532,6 +1534,7 @@ final class KeyboardViewController: UIInputViewController {
         if let snap = bridge.readSnapshot(), let warmUntil = snap.warmUntil, warmUntil > now {
             let jobID = UUID().uuidString
             activeJobID = jobID
+            issuedJobs.record(jobID: jobID)
             isWarmRemoteActive = true
             isDictating = true
             isStartingDictation = false
@@ -1666,6 +1669,7 @@ final class KeyboardViewController: UIInputViewController {
             language: appSettings.language
         )
         bridge.issueRecordingHandoff(jobID: jobID)
+        issuedJobs.record(jobID: jobID)
         openContainingApp(request: req)
     }
 
@@ -1854,6 +1858,8 @@ final class KeyboardViewController: UIInputViewController {
                    !text.isEmpty,
                    snap.jobID != self.lastInsertedSnapshotID {
                     self.lastInsertedSnapshotID = jobID
+                    // Consumed here, so a recreated keyboard does not insert the same transcript again.
+                    _ = self.issuedJobs.claim(jobID: jobID)
                     self.isTranscribing = false
                     // The host persists to HistoryStore before publishing `.ready` (Zero-Vanishing-Text).
                     self.interactionMachine.apply(.transcriptionSucceeded(persistedBeforeInsert: true))
@@ -1934,10 +1940,12 @@ final class KeyboardViewController: UIInputViewController {
               let snapshot = bridge.readSnapshot(),
               KeyboardBridgeStore.isDeliverable(snapshot),
               let text = snapshot.transcript,
-              snapshot.jobID != lastInsertedSnapshotID else {
+              let jobID = snapshot.jobID,
+              jobID != lastInsertedSnapshotID,
+              issuedJobs.claim(jobID: jobID) else {
             return
         }
-        lastInsertedSnapshotID = snapshot.jobID
+        lastInsertedSnapshotID = jobID
         let inserted = text + " "
         textDocumentProxy.insertText(inserted)
         lastInsertedTextLength = inserted.count

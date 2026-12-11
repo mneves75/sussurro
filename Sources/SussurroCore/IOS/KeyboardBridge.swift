@@ -95,6 +95,44 @@ public struct KeyboardSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+/// Jobs this keyboard started (app hop or warm dictation), kept in the keyboard extension's own defaults — not the
+/// App Group — so a recreated keyboard still recognises them. A host transcript is auto-inserted only for a job claimed
+/// here, once; a dictation started inside the app never reaches whatever app the keyboard opens in next.
+public struct KeyboardIssuedJobLedger: Sendable {
+    public static let retentionSeconds: TimeInterval = 15 * 60
+    static let storageKey = "sussurro.keyboard.issuedJobs"
+    private let suiteName: String?
+
+    /// `nil` uses the keyboard extension's own `UserDefaults.standard`.
+    public init(suiteName: String? = nil) {
+        self.suiteName = suiteName
+    }
+
+    private var defaults: UserDefaults? {
+        suiteName.map { UserDefaults(suiteName: $0) } ?? .standard
+    }
+
+    public func record(jobID: String, at now: TimeInterval = Date().timeIntervalSince1970) {
+        guard let defaults, !jobID.isEmpty else { return }
+        var jobs = Self.live(defaults.dictionary(forKey: Self.storageKey) as? [String: TimeInterval] ?? [:], now: now)
+        jobs[jobID] = now
+        defaults.set(jobs, forKey: Self.storageKey)
+    }
+
+    /// True once for a job recorded within `retentionSeconds`; the job is removed so it cannot be delivered twice.
+    public func claim(jobID: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        guard let defaults else { return false }
+        var jobs = Self.live(defaults.dictionary(forKey: Self.storageKey) as? [String: TimeInterval] ?? [:], now: now)
+        let issued = jobs.removeValue(forKey: jobID) != nil
+        defaults.set(jobs, forKey: Self.storageKey)
+        return issued
+    }
+
+    private static func live(_ jobs: [String: TimeInterval], now: TimeInterval) -> [String: TimeInterval] {
+        jobs.filter { now - $0.value <= retentionSeconds && now - $0.value >= -60 }
+    }
+}
+
 public struct KeyboardRecordingHandoff: Codable, Equatable, Sendable {
     public let jobID: String
     public let issuedAt: TimeInterval

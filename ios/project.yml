@@ -11,6 +11,9 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    # Keep equal to version.env (ReleaseBlockerRegressionTests.iOSProjectVersionMatchesVersionEnv).
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: Q96FUTC5G8
@@ -45,8 +48,8 @@ targets:
       path: SussurroIOS/Info.plist
       properties:
         CFBundleDisplayName: Sussurro
-        CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleLocalizations:
           - en
           - pt-BR
@@ -94,8 +97,8 @@ targets:
       path: SussurroKeyboard/Info.plist
       properties:
         CFBundleDisplayName: Sussurro Keyboard
-        CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleLocalizations:
           - en
           - pt-BR
@@ -132,8 +135,8 @@ targets:
       path: SussurroWidgets/Info.plist
       properties:
         CFBundleDisplayName: Sussurro Widgets
-        CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleLocalizations:
           - en
           - pt-BR
@@ -161,8 +164,8 @@ targets:
       path: SussurroShare/Info.plist
       properties:
         CFBundleDisplayName: Transcribe in Sussurro
-        CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleLocalizations:
           - en
           - pt-BR
@@ -197,8 +200,8 @@ targets:
     info:
       path: SussurroIOSTests/Info.plist
       properties:
-        CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.mneves.Sussurro.ios.tests

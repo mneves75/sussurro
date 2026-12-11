@@ -74,6 +74,12 @@ extension SyncSnapshot {
 /// Deterministic conflict-free LWW + tombstone merge engine for `HistoryEntry` metadata/transcripts
 /// and `ReplacementRule` records across Mac, iPhone, and iPadOS.
 public enum CloudSyncMerger {
+    /// Applies a finished sync to the state as it is *now*. The sync worked on a snapshot taken before its `await`; a
+    /// dictation, rule or word saved meanwhile is kept, while deletions the sync learned still apply via tombstones.
+    public static func reconcile(current: SyncSnapshot, syncResult: SyncSnapshot, maxEntries: Int = 200) -> SyncSnapshot {
+        merge(local: current, remote: syncResult, maxEntries: maxEntries)
+    }
+
     public static func merge(local: SyncSnapshot, remote: SyncSnapshot, maxEntries: Int = 200) -> SyncSnapshot {
         // 1. Merge entry tombstones (keep latest deletion timestamp per ID)
         var tombstoneByID: [UUID: Date] = [:]

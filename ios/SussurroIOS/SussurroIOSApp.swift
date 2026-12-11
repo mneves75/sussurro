@@ -566,15 +566,18 @@ final class AppModel {
             lastTranscript = finalText
             persistSettings()
 
-            let job = keyboardJobID ?? entry.id.uuidString
-            bridge.writeSnapshot(KeyboardSnapshot(
-                state: .ready,
-                jobID: job,
-                transcript: finalText,
-                updatedAt: Date().timeIntervalSince1970,
-                warmUntil: warmSessionEndDate?.timeIntervalSince1970
-            ))
-            bridge.postDarwinNotification(KeyboardBridgeStore.snapshotUpdatedNotification)
+            // Only a dictation the keyboard started is handed back to it. A dictation made in the app (or an import)
+            // stays in history: publishing it would let the keyboard type it into whatever app it opens in next.
+            if let keyboardJobID {
+                bridge.writeSnapshot(KeyboardSnapshot(
+                    state: .ready,
+                    jobID: keyboardJobID,
+                    transcript: finalText,
+                    updatedAt: Date().timeIntervalSince1970,
+                    warmUntil: warmSessionEndDate?.timeIntervalSince1970
+                ))
+                bridge.postDarwinNotification(KeyboardBridgeStore.snapshotUpdatedNotification)
+            }
             statusText = L10n.doneLatency(uiLanguage, ms: result.timing.totalMs)
 
             let tempClipURL = FileManager.default.temporaryDirectory
@@ -776,9 +779,19 @@ final class AppModel {
             vocabularyAddedAt: loadDateMap(forKey: Self.vocabAddedAtKey),
             updatedAt: Date()
         )
-        let merged = await cloudSyncActor.sync(local: snap, enabled: iCloudSyncEnabled)
+        let synced = await cloudSyncActor.sync(local: snap, enabled: iCloudSyncEnabled)
         cloudSyncStatus = await cloudSyncActor.status()
         if iCloudSyncEnabled {
+            // `snap` predates the await: anything saved meanwhile must survive the sync (and a failed sync).
+            let current = SyncSnapshot(
+                entries: history,
+                rules: replacementRules,
+                personalVocabulary: personalVocabulary,
+                vocabularyTombstones: loadVocabularyTombstones(),
+                vocabularyAddedAt: loadDateMap(forKey: Self.vocabAddedAtKey),
+                updatedAt: Date()
+            )
+            let merged = CloudSyncMerger.reconcile(current: current, syncResult: synced)
             history = merged.entries
             replacementRules = merged.rules
             personalVocabulary = merged.personalVocabulary

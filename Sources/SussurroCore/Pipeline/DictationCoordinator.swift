@@ -1364,9 +1364,14 @@ public final class DictationCoordinator {
             rules: settings.replacementRules,
             updatedAt: Date()
         )
-        let merged = await cloudSyncActor.sync(local: local, enabled: settings.iCloudSyncEnabled)
+        let synced = await cloudSyncActor.sync(local: local, enabled: settings.iCloudSyncEnabled)
         cloudSyncStatus = await cloudSyncActor.status()
         if settings.iCloudSyncEnabled {
+            // `local` predates the await: a dictation saved meanwhile must survive the sync (and a failed sync).
+            let current = SyncSnapshot(entries: history, rules: settings.replacementRules, updatedAt: Date())
+            let merged = CloudSyncMerger.reconcile(
+                current: current, syncResult: synced, maxEntries: settings.maxHistoryEntries
+            )
             history = merged.entries
             settings.replacementRules = merged.rules
             try? await historyStore.saveEntries(merged.entries, maxEntries: settings.maxHistoryEntries)
