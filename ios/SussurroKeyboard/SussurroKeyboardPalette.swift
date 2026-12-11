@@ -24,8 +24,13 @@ struct SussurroKeyboardPalette {
     let warmCore: UIColor
     let recordingTint: UIColor
 
-    static func make(theme: KeyboardColorTheme, traitCollection: UITraitCollection) -> SussurroKeyboardPalette {
-        let isDark = traitCollection.userInterfaceStyle == .dark
+    /// `hostWantsDark`: the focused field asked for `keyboardAppearance == .dark`, which must win even in light mode.
+    static func make(
+        theme: KeyboardColorTheme,
+        traitCollection: UITraitCollection,
+        hostWantsDark: Bool = false
+    ) -> SussurroKeyboardPalette {
+        let isDark = hostWantsDark || traitCollection.userInterfaceStyle == .dark
         switch theme {
         case .automatic:
             return isDark ? darkAutomatic : lightAutomatic

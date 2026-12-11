@@ -4,6 +4,7 @@ import os
 import SussurroCore
 import Synchronization
 import UIKit
+import UniformTypeIdentifiers
 
 /// Single lazily-allocated `UITextChecker` reused across keystrokes and evicted on memory warning.
 @MainActor
@@ -76,7 +77,7 @@ private final class SharedUITextCheckerBox {
     }
 }
 
-/// Value-type `UITextChecker` bridge backed by `SharedUITextCheckerBox` (no `@unchecked Sendable`).
+/// Value-type `UITextChecker` bridge backed by `SharedUITextCheckerBox` (no unchecked sendability escape hatch).
 /// Precondition: only call synchronously from `@MainActor` code.
 struct UITextCheckerBridge: KeyboardSpellChecking {
     func isWordValid(_ word: String, language: String) -> Bool {
@@ -445,6 +446,10 @@ final class KeyboardViewController: UIInputViewController {
         if prefs.autoCapitalization, !isAIPromptMode {
             layoutEngine.applyAutoCapitalization(contextBefore: textDocumentProxy.documentContextBeforeInput)
         }
+        let hostWantsDark = textDocumentProxy.keyboardAppearance == .dark
+        if hostWantsDark != palette.isDark, hostWantsDark || traitCollection.userInterfaceStyle != .dark {
+            applyPalette()
+        }
         rebuildKeys(force: false)
         refreshSuggestions(forcePasteboardCheck: false)
     }
@@ -596,6 +601,10 @@ final class KeyboardViewController: UIInputViewController {
         inputView?.noteMountedSubview(stripView)
 
         keyPlane.delegate = self
+        keyPlane.onInputModeListEvent = { [weak self] event in
+            guard let self else { return }
+            self.handleInputModeList(from: self.keyPlane, with: event)
+        }
         view.addSubview(keyPlane)
         inputView?.noteMountedSubview(keyPlane)
 
@@ -848,7 +857,11 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applyPalette() {
-        palette = SussurroKeyboardPalette.make(theme: prefs.theme, traitCollection: traitCollection)
+        palette = SussurroKeyboardPalette.make(
+            theme: prefs.theme,
+            traitCollection: traitCollection,
+            hostWantsDark: textDocumentProxy.keyboardAppearance == .dark
+        )
         stripView.apply(palette: palette)
         recordingPanel.apply(palette: palette, language: uiLanguage)
         emojiABCButton?.tintColor = palette.textBase
@@ -979,7 +992,31 @@ final class KeyboardViewController: UIInputViewController {
         lastAutocorrection = nil
     }
 
+    /// Passive learning is limited to ordinary prose fields (see `KeyboardLearningPolicy`).
+    private var canLearnTypedWords: Bool {
+        let proxy = textDocumentProxy
+        let kind: KeyboardFieldKeyboardKind
+        switch proxy.keyboardType {
+        case .emailAddress?: kind = .emailAddress
+        case .URL?: kind = .url
+        case .webSearch?: kind = .webSearch
+        case .numberPad?: kind = .numberPad
+        case .phonePad?: kind = .phonePad
+        case .decimalPad?: kind = .decimalPad
+        case .asciiCapableNumberPad?: kind = .asciiCapableNumberPad
+        default: kind = .standard
+        }
+        return KeyboardLearningPolicy.shouldLearnTypedWords(
+            autocorrectEnabled: autocorrectEnabledForField,
+            isSecureTextEntry: proxy.isSecureTextEntry ?? false,
+            textContentType: proxy.textContentType?.rawValue,
+            keyboardKind: kind,
+            spellCheckingDisabled: proxy.spellCheckingType == .no
+        )
+    }
+
     private func recordStandingWordIfNeeded(_ token: String) {
+        guard canLearnTypedWords else { return }
         guard !learnedWordsStore.contains(token) else { return }
         let known = spellChecker.isWordValid(token, language: KeyboardAutocorrectEngine.ptBRLocale)
             || spellChecker.isWordValid(token, language: KeyboardAutocorrectEngine.enUSLocale)
@@ -1045,6 +1082,13 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func deleteWordBackward() {
+        if let selected = textDocumentProxy.selectedText, !selected.isEmpty {
+            textDocumentProxy.deleteBackward()
+            lastAutocorrection = nil
+            suppressedAutocorrectWord = nil
+            refreshAfterEdit()
+            return
+        }
         let chars = Array(textDocumentProxy.documentContextBeforeInput ?? "")
         var index = chars.count - 1
         var count = 0
@@ -1082,7 +1126,9 @@ final class KeyboardViewController: UIInputViewController {
                 proxy.deleteBackward()
             }
             proxy.insertText(correction.originalWord + correction.trailingText)
-            learnedWordsStore.recordStandingWord(correction.originalWord, sessionID: keyboardSessionID)
+            if canLearnTypedWords {
+                learnedWordsStore.recordStandingWord(correction.originalWord, sessionID: keyboardSessionID)
+            }
             lastAutocorrection = nil
         case .keepLiteral:
             learnedWordsStore.learnExplicitly(suggestion.replacement)
@@ -1101,6 +1147,14 @@ final class KeyboardViewController: UIInputViewController {
         }
         suppressedAutocorrectWord = nil
         refreshAfterEdit()
+    }
+
+    /// Dictated or AI text copied for the redirect chip: device-local (no Universal Clipboard) and self-expiring.
+    private func copyEphemeral(_ text: String) {
+        UIPasteboard.general.setItems(
+            [[UTType.plainText.identifier: text]],
+            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)]
+        )
     }
 
     private func handlePasteTap() {
@@ -1259,7 +1313,7 @@ final class KeyboardViewController: UIInputViewController {
                 if !targetSnapshot.matchesForInsertion(self.currentDocumentSnapshot()) {
                     self.pendingRedirectText = generated
                     if self.hasFullAccess {
-                        UIPasteboard.general.string = generated
+                        self.copyEphemeral(generated)
                     }
                     self.stripView.showChip(
                         .fieldChanged,
@@ -1340,9 +1394,13 @@ final class KeyboardViewController: UIInputViewController {
                 if isWarmRemoteActive {
                     status = L10n.recordingForKeyboardStatus(uiLanguage)
                 } else {
+                    #if DEBUG
                     let mem = MachMemoryTelemetry.sample()
                     let memBadge = String(format: "%.0f/%.0fMB", mem.footprintMB, mem.limitMB)
                     status = "\(L10n.listeningStatus(uiLanguage)) · \(memBadge)"
+                    #else
+                    status = L10n.listeningStatus(uiLanguage)
+                    #endif
                 }
             }
             if recordingPanel.isHidden {
@@ -1440,7 +1498,7 @@ final class KeyboardViewController: UIInputViewController {
         if let startSnapshot, !startSnapshot.matchesForInsertion(currentDocumentSnapshot()) {
             pendingRedirectText = inserted
             if hasFullAccess {
-                UIPasteboard.general.string = text
+                copyEphemeral(text)
             }
             stripView.showChip(
                 .fieldChanged,
@@ -1885,14 +1943,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func openContainingApp(request: KeyboardLaunchRequest) {
         let url = request.url()
-        var responder: UIResponder? = self
-        while let current = responder {
-            if let app = current as? UIApplication {
-                app.open(url, options: [:], completionHandler: nil)
-                return
-            }
-            responder = current.next
-        }
+        if ContainingAppOpener.open(url, from: self) { return }
         extensionContext?.open(url, completionHandler: nil)
     }
 }

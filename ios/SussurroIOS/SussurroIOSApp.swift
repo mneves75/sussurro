@@ -75,6 +75,8 @@ final class AppModel {
     var bundledModelSizeMB: Int?
 
     var isRecording = false
+    /// True from the moment a capture start is requested until the engine is running or the attempt failed; closes the window opened by `await prepareForNextCapture()`.
+    private var isStartingCapture = false
     var isTranscribing = false
     var isLiveAFMRefining = false
     var livePreviewTranscript: LivePreviewTranscript?
@@ -288,9 +290,15 @@ final class AppModel {
         }
     }
 
+    /// 500 ms at 16 kHz.
+    private static let warmIdlePreRollSamples = 8_000
+
     func startWarmSessionIfAuthorized(duration: WarmSessionDuration) async {
         refreshSetupStatus()
         guard micGranted, let seconds = duration.seconds else { return }
+        guard !isStartingCapture, !isRecording else { return }
+        isStartingCapture = true
+        defer { isStartingCapture = false }
         stopWarmSession()
         warmMachine.apply(.enableWarm)
 
@@ -312,6 +320,8 @@ final class AppModel {
             statusText = error.localizedDescription
             return
         }
+        // Idle warm audio is ambient: keep only a short rolling pre-roll so it can never be transcribed later.
+        captureEngine.setIdleRetentionLimit(Self.warmIdlePreRollSamples)
 
         let deadline = Date().addingTimeInterval(seconds)
         warmSessionEndDate = deadline
@@ -360,6 +370,8 @@ final class AppModel {
         switch command.kind {
         case .start:
             warmMachine.apply(.keyboardStart)
+            captureEngine.setIdleRetentionLimit(nil)
+            captureEngine.discardBufferedSamples()
             warmRecordingJobID = command.jobID
             isRecording = true
             statusText = L10n.recordingForKeyboardStatus(uiLanguage)
@@ -401,6 +413,8 @@ final class AppModel {
             }
         case .cancel:
             warmMachine.apply(.keyboardCancel)
+            captureEngine.discardBufferedSamples()
+            captureEngine.setIdleRetentionLimit(Self.warmIdlePreRollSamples)
             isRecording = false
             warmRecordingJobID = nil
             await endLiveActivity()
@@ -421,11 +435,11 @@ final class AppModel {
     }
 
     func startRecording(keyboardJobID: String?) async {
-        guard !isRecording, !isTranscribing else { return }
+        guard !isRecording, !isTranscribing, !isStartingCapture else { return }
+        isStartingCapture = true
+        defer { isStartingCapture = false }
         if warmSessionTask != nil {
-            warmSessionTask?.cancel()
-            warmSessionTask = nil
-            _ = captureEngine.stop()
+            stopWarmSession()
         }
         await captureEngine.prepareForNextCapture()
         do {
@@ -695,21 +709,31 @@ final class AppModel {
     }
 
     private static let vocabTombstonesKey = "sussurro.ios.vocabularyTombstones"
+    /// Lowercased word -> when it was added here; lets a re-added word beat an older deletion during iCloud merge.
+    private static let vocabAddedAtKey = "sussurro.ios.vocabularyAddedAt"
 
-    private func loadVocabularyTombstones() -> [String: Date] {
+    private func loadDateMap(forKey key: String) -> [String: Date] {
         let defaults = bridge.sharedDefaults ?? .standard
-        guard let data = defaults.data(forKey: Self.vocabTombstonesKey),
+        guard let data = defaults.data(forKey: key),
               let decoded = try? JSONDecoder().decode([String: Date].self, from: data) else {
             return [:]
         }
         return decoded
     }
 
-    private func saveVocabularyTombstones(_ tombstones: [String: Date]) {
+    private func saveDateMap(_ map: [String: Date], forKey key: String) {
         let defaults = bridge.sharedDefaults ?? .standard
-        if let data = try? JSONEncoder().encode(tombstones) {
-            defaults.set(data, forKey: Self.vocabTombstonesKey)
+        if let data = try? JSONEncoder().encode(map) {
+            defaults.set(data, forKey: key)
         }
+    }
+
+    private func loadVocabularyTombstones() -> [String: Date] {
+        loadDateMap(forKey: Self.vocabTombstonesKey)
+    }
+
+    private func saveVocabularyTombstones(_ tombstones: [String: Date]) {
+        saveDateMap(tombstones, forKey: Self.vocabTombstonesKey)
     }
 
     func syncWithICloud() async {
@@ -718,6 +742,7 @@ final class AppModel {
             rules: replacementRules,
             personalVocabulary: personalVocabulary,
             vocabularyTombstones: loadVocabularyTombstones(),
+            vocabularyAddedAt: loadDateMap(forKey: Self.vocabAddedAtKey),
             updatedAt: Date()
         )
         let merged = await cloudSyncActor.sync(local: snap, enabled: iCloudSyncEnabled)
@@ -727,6 +752,7 @@ final class AppModel {
             replacementRules = merged.rules
             personalVocabulary = merged.personalVocabulary
             saveVocabularyTombstones(merged.vocabularyTombstones)
+            saveDateMap(merged.vocabularyAddedAt, forKey: Self.vocabAddedAtKey)
             try? await historyStore.saveEntries(merged.entries, maxEntries: 200)
             persistSettings()
         }
@@ -751,6 +777,9 @@ final class AppModel {
         var tombstones = loadVocabularyTombstones()
         tombstones.removeValue(forKey: trimmed.lowercased())
         saveVocabularyTombstones(tombstones)
+        var addedAt = loadDateMap(forKey: Self.vocabAddedAtKey)
+        addedAt[trimmed.lowercased()] = Date()
+        saveDateMap(addedAt, forKey: Self.vocabAddedAtKey)
         personalVocabulary.append(trimmed)
         persistSettings()
     }
@@ -760,6 +789,9 @@ final class AppModel {
         var tombstones = loadVocabularyTombstones()
         tombstones[key] = Date()
         saveVocabularyTombstones(tombstones)
+        var addedAt = loadDateMap(forKey: Self.vocabAddedAtKey)
+        addedAt.removeValue(forKey: key)
+        saveDateMap(addedAt, forKey: Self.vocabAddedAtKey)
         personalVocabulary.removeAll { $0.lowercased() == key }
         persistSettings()
     }

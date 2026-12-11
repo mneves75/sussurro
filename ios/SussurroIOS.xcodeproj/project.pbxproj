@@ -26,6 +26,7 @@
 		628A1B0CC25A2007D5A0A591 /* CompanionSettingsIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B3A0A17FC5987B7269736BD /* CompanionSettingsIOSView.swift */; };
 		629D924C7422C267D262C5FC /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C30C6B1580A4F69B0658073 /* KeyboardViewController.swift */; };
 		63264BF6747D2CEC709D6000 /* Phase0DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C914D4E2B26A99FA468442B /* Phase0DiagnosticsView.swift */; };
+		66D2C569E635AA38FE55397F /* ContainingAppOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BFCFB9881F793A568A1133E /* ContainingAppOpener.swift */; };
 		6B5BC472BA09C17CEF4D016F /* TranscriptDetailIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393C4EAF5BCF9B2C8AF17D87 /* TranscriptDetailIOSView.swift */; };
 		73B2CC08492E5A71888B09F9 /* SussurroKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9D62158F9B5278245AF9739B /* SussurroKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		767ECA89CC556D6FEBCF2217 /* SussurroL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA42F07CD85EC450CF2405A /* SussurroL10n.swift */; };
@@ -131,6 +132,7 @@
 		554BBF6972FE1B9FC87DBC82 /* SussurroKeyboardPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyboardPalette.swift; sourceTree = "<group>"; };
 		55BDCB8B20738DAA2152152E /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		5B3A0A17FC5987B7269736BD /* CompanionSettingsIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionSettingsIOSView.swift; sourceTree = "<group>"; };
+		5BFCFB9881F793A568A1133E /* ContainingAppOpener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContainingAppOpener.swift; sourceTree = "<group>"; };
 		5E8433C37B179A74F60BE461 /* en_us_sample.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = en_us_sample.wav; sourceTree = "<group>"; };
 		5EA42F07CD85EC450CF2405A /* SussurroL10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroL10n.swift; sourceTree = "<group>"; };
 		7148D77A6F8A893286EA100A /* SussurroKeyOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyOverlays.swift; sourceTree = "<group>"; };
@@ -257,6 +259,7 @@
 		7C61BAF924869FAA274CAA46 /* SussurroKeyboard */ = {
 			isa = PBXGroup;
 			children = (
+				5BFCFB9881F793A568A1133E /* ContainingAppOpener.swift */,
 				799E2EC83FFFF22FE5BFCD5F /* Info.plist */,
 				DC3D3800F19496019E5BEE5F /* KeyboardInputView.swift */,
 				42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */,
@@ -569,6 +572,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				66D2C569E635AA38FE55397F /* ContainingAppOpener.swift in Sources */,
 				3731C9E3EBFABA2435538966 /* KeyboardInputView.swift in Sources */,
 				1A678482BB33B5D0BB031259 /* KeyboardLayoutEngine.swift in Sources */,
 				629D924C7422C267D262C5FC /* KeyboardViewController.swift in Sources */,

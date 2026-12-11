@@ -66,6 +66,8 @@ public final class AudioCaptureEngine: Sendable {
         var reusableOutBuffer: AVAudioPCMBuffer?
         var samples: [Float] = []
         var peakLevel: Float = 0
+        /// When set, the tap keeps only the newest N samples (warm idle pre-roll) instead of the whole session.
+        var idleRetentionLimit: Int?
         var isCapturing = false
         var receivedFirstPCM = false
         var lastMeterUpdate = ContinuousClock.now
@@ -208,6 +210,49 @@ public final class AudioCaptureEngine: Sendable {
         if case let .failed(error, engine, observer) = outcome {
             scheduleRetirement(engine: engine, observer: observer)
             throw error
+        }
+    }
+
+    /// Drops every buffered sample and the peak level without touching the running engine.
+    /// A warm session calls this when a dictation starts or is cancelled so ambient audio captured while idle never reaches transcription.
+    public func discardBufferedSamples() {
+        state.withLock { s in
+            s.samples.removeAll(keepingCapacity: true)
+            s.peakLevel = 0
+        }
+    }
+
+    /// Bounds the buffer to the newest `maxSamples` (16 kHz) while idle-warm; `nil` restores full-session retention.
+    public func setIdleRetentionLimit(_ maxSamples: Int?) {
+        state.withLock { s in
+            s.idleRetentionLimit = maxSamples.map { max(0, $0) }
+            Self.applyIdleLimit(&s)
+        }
+    }
+
+    /// Test seam: feeds already-converted 16 kHz mono samples through the same append path as the tap.
+    func ingestConvertedSamplesForTesting(_ samples: [Float]) {
+        state.withLock { s in
+            samples.withUnsafeBufferPointer { Self.appendConverted($0, into: &s) }
+        }
+    }
+
+    private static func appendConverted(_ slice: UnsafeBufferPointer<Float>, into s: inout CaptureState) {
+        let remainingBudget = maxCaptureSamples - s.samples.count
+        if remainingBudget > 0 {
+            s.samples.append(contentsOf: UnsafeBufferPointer(rebasing: slice.prefix(remainingBudget)))
+        }
+        applyIdleLimit(&s)
+        var blockPeak: Float = 0
+        if let base = slice.baseAddress, slice.count > 0 {
+            vDSP_maxmgv(base, 1, &blockPeak, vDSP_Length(slice.count))
+        }
+        if blockPeak > s.peakLevel { s.peakLevel = blockPeak }
+    }
+
+    private static func applyIdleLimit(_ s: inout CaptureState) {
+        if let limit = s.idleRetentionLimit, s.samples.count > limit {
+            s.samples.removeFirst(s.samples.count - limit)
         }
     }
 
@@ -561,15 +606,7 @@ public final class AudioCaptureEngine: Sendable {
             }
             let count = Int(outBuffer.frameLength)
             let slice = UnsafeBufferPointer(start: channelData, count: count)
-            let remainingBudget = Self.maxCaptureSamples - s.samples.count
-            if remainingBudget > 0 {
-                let appendCount = min(count, remainingBudget)
-                s.samples.append(contentsOf: UnsafeBufferPointer(start: channelData, count: appendCount))
-            }
-
-            var blockPeak: Float = 0
-            vDSP_maxmgv(channelData, 1, &blockPeak, vDSP_Length(count))
-            if blockPeak > s.peakLevel { s.peakLevel = blockPeak }
+            Self.appendConverted(slice, into: &s)
 
             var firstPCMCallback: (@Sendable () -> Void)?
             if !s.receivedFirstPCM {
@@ -599,6 +636,7 @@ public final class AudioCaptureEngine: Sendable {
     /// Detaches state under the mutex so `AVAudioEngine.stop()` / `removeTap()` run outside the lock without deadlocking in-flight tap callbacks.
     private static func detachSessionLocked(_ s: inout CaptureState) -> (AVAudioEngine?, NSObjectProtocol?) {
         s.isCapturing = false
+        s.idleRetentionLimit = nil
         s.levelHandler = nil
         s.firstPCMHandler = nil
         let engine = s.engine

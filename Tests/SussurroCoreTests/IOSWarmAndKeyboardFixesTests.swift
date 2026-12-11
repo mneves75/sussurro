@@ -1,0 +1,82 @@
+import Foundation
+@testable import SussurroCore
+import Testing
+
+struct IOSWarmAndKeyboardFixesTests {
+    // MARK: Warm session buffer
+
+    @Test func discardBufferedSamplesDropsAmbientAudioAndPeak() {
+        let engine = AudioCaptureEngine()
+        engine.ingestConvertedSamplesForTesting([Float](repeating: 0.5, count: 16_000))
+        #expect(engine.snapshotSamples().count == 16_000)
+
+        engine.discardBufferedSamples()
+        #expect(engine.snapshotSamples().isEmpty)
+
+        engine.ingestConvertedSamplesForTesting([0.1, 0.2])
+        let captured = engine.stop()
+        #expect(captured.samples == [0.1, 0.2])
+        // Peak restarted from zero after the discard, not 0.5 from the dropped audio.
+        #expect(captured.peakLevel < 0.25)
+    }
+
+    @Test func idleRetentionLimitKeepsOnlyNewestPreRoll() {
+        let engine = AudioCaptureEngine()
+        engine.setIdleRetentionLimit(4)
+        engine.ingestConvertedSamplesForTesting([1, 2, 3])
+        engine.ingestConvertedSamplesForTesting([4, 5, 6])
+        #expect(engine.snapshotSamples() == [3, 4, 5, 6])
+
+        engine.setIdleRetentionLimit(nil)
+        engine.ingestConvertedSamplesForTesting([7, 8])
+        #expect(engine.snapshotSamples() == [3, 4, 5, 6, 7, 8])
+    }
+
+    // MARK: Passive learning privacy boundary
+
+    private func allowed(
+        autocorrect: Bool = true,
+        secure: Bool = false,
+        contentType: String? = nil,
+        kind: KeyboardFieldKeyboardKind = .standard,
+        spellCheckingDisabled: Bool = false
+    ) -> Bool {
+        KeyboardLearningPolicy.shouldLearnTypedWords(
+            autocorrectEnabled: autocorrect,
+            isSecureTextEntry: secure,
+            textContentType: contentType,
+            keyboardKind: kind,
+            spellCheckingDisabled: spellCheckingDisabled
+        )
+    }
+
+    @Test func ordinaryProseFieldMayLearn() {
+        #expect(allowed())
+        #expect(allowed(contentType: "name"))
+        #expect(allowed(contentType: ""))
+    }
+
+    @Test func secureAndDisabledFieldsNeverLearn() {
+        #expect(!allowed(autocorrect: false))
+        #expect(!allowed(secure: true))
+        #expect(!allowed(spellCheckingDisabled: true))
+    }
+
+    @Test(arguments: [
+        "username", "password", "newPassword", "oneTimeCode", "emailAddress", "URL",
+        "creditCardNumber", "creditCardSecurityCode", "creditCardExpiration", "telephoneNumber",
+        "postalCode", "fullStreetAddress"
+    ])
+    func sensitiveContentTypesNeverLearn(contentType: String) {
+        #expect(!allowed(contentType: contentType))
+    }
+
+    @Test func sensitiveKeyboardTypesNeverLearn() {
+        let blocked: [KeyboardFieldKeyboardKind] = [
+            .emailAddress, .url, .webSearch, .numberPad, .phonePad, .decimalPad, .asciiCapableNumberPad
+        ]
+        for kind in blocked {
+            #expect(!allowed(kind: kind))
+        }
+    }
+}

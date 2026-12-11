@@ -58,6 +58,9 @@ final class SussurroKeyPlaneView: UIView {
     }
 
     weak var delegate: SussurroKeyPlaneDelegate?
+    /// Receives the raw touch events of the globe key; the controller hands them to `handleInputModeList(from:with:)`
+    /// (tap advances to the next keyboard, hold or slide up lists the keyboards).
+    var onInputModeListEvent: ((UIEvent) -> Void)?
     /// Overlay view (above strip + plane) that hosts the key and accent callouts.
     weak var calloutHost: UIView? {
         didSet {
@@ -385,6 +388,7 @@ final class SussurroKeyPlaneView: UIView {
                 break
             }
             tracked[id] = record
+            if key.kind == .globe, let event { onInputModeListEvent?(event) }
         }
         setNeedsDisplay()
     }
@@ -394,6 +398,7 @@ final class SussurroKeyPlaneView: UIView {
         for touch in touches {
             let id = ObjectIdentifier(touch)
             guard var record = tracked[id] else { continue }
+            if let event, keyModel(withID: record.keyID)?.kind == .globe { onInputModeListEvent?(event) }
             let point = touch.location(in: self)
             switch record.mode {
             case .key:
@@ -483,10 +488,12 @@ final class SussurroKeyPlaneView: UIView {
             touchTasks[id] = nil
             guard let record = tracked.removeValue(forKey: id) else { continue }
             let key = keyModel(withID: record.keyID)
+            let isGlobe = key?.kind == .globe && onInputModeListEvent != nil
+            if isGlobe, let event { onInputModeListEvent?(event) }
 
             switch record.mode {
             case .key:
-                if !record.committed, let key {
+                if !record.committed, let key, !isGlobe {
                     commit(key)
                 }
                 if calloutOwner == id { hideKeyCallout() }
@@ -514,6 +521,9 @@ final class SussurroKeyPlaneView: UIView {
             let id = ObjectIdentifier(touch)
             touchTasks[id]?.cancel()
             touchTasks[id] = nil
+            if let event, let record = tracked[id], keyModel(withID: record.keyID)?.kind == .globe {
+                onInputModeListEvent?(event)
+            }
             tracked.removeValue(forKey: id)
             if calloutOwner == id { hideKeyCallout() }
             if accentOwner == id { hideAccentCallout() }
