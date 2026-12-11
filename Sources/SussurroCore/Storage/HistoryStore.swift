@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -53,9 +54,10 @@ public actor HistoryStore {
             return []
         }
         let entries = slots.compactMap(\.entry)
-        if entries.count != slots.count {
-            // Rows we cannot decode (newer schema, partial write) vanish on the next save: keep the original bytes.
-            backUpHistoryBytes(data)
+        if entries.count != slots.count, !backUpHistoryBytes(data) {
+            // Rows we cannot decode (newer schema, partial write) vanish on the next save. If their bytes cannot be
+            // copied aside, move the whole file aside instead so nothing can overwrite the only original.
+            quarantineHistoryFile()
         }
         knownEntryIDs = Set(entries.map(\.id))
 
@@ -233,11 +235,22 @@ public actor HistoryStore {
         }
     }
 
-    private func backUpHistoryBytes(_ data: Data) {
-        let stamp = Int(Date().timeIntervalSince1970 * 1000)
-        let dest = baseDirectory.appendingPathComponent("history.corrupt-\(stamp).json")
-        guard (try? data.write(to: dest, options: .withoutOverwriting)) != nil else { return }
+    /// Content-addressed, so reloading the same damaged file never piles up copies. Returns whether the bytes are safe.
+    private func backUpHistoryBytes(_ data: Data) -> Bool {
+        let digest = SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let dest = baseDirectory.appendingPathComponent("history.corrupt-\(digest).json")
+        if FileManager.default.fileExists(atPath: dest.path) { return true }
+        guard (try? data.write(to: dest, options: .withoutOverwriting)) != nil else { return false }
         _ = chmod(dest.path, 0o600)
+        return true
+    }
+
+    /// Explicit "Clear History" must not leave transcripts behind in recovery copies.
+    public func removeRecoveryCopies() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: baseDirectory.path)) ?? []
+        for name in names where name.hasPrefix("history.corrupt-") && name.hasSuffix(".json") {
+            try? FileManager.default.removeItem(at: baseDirectory.appendingPathComponent(name))
+        }
     }
 
     private func quarantineHistoryFile() {

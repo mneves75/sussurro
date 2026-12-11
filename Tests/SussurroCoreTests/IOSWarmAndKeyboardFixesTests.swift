@@ -52,7 +52,6 @@ struct IOSWarmAndKeyboardFixesTests {
 
     @Test func ordinaryProseFieldMayLearn() {
         #expect(allowed())
-        #expect(allowed(contentType: ""))
     }
 
     @Test func secureAndDisabledFieldsNeverLearn() {
@@ -66,7 +65,7 @@ struct IOSWarmAndKeyboardFixesTests {
     @Test(arguments: [
         "username", "password", "new-password", "one-time-code", "email", "url",
         "cc-number", "cc-csc", "cc-exp", "tel", "postal-code", "street-address", "bday",
-        "newPassword", "oneTimeCode", "name", "some-future-type"
+        "newPassword", "oneTimeCode", "name", "some-future-type", ""
     ])
     func sensitiveContentTypesNeverLearn(contentType: String) {
         #expect(!allowed(contentType: contentType))

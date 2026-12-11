@@ -747,6 +747,7 @@ public final class DictationCoordinator {
             do {
                 try await self.historyStore.clearAllAudio()
                 try await self.historyStore.saveEntries([], maxEntries: maxEntries)
+                await self.historyStore.removeRecoveryCopies()
             } catch {
                 self.history = await self.historyStore.loadEntries()
                 self.totalClipsBytes = await self.historyStore.totalClipsBytes()

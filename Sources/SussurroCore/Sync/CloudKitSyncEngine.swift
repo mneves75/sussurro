@@ -237,8 +237,11 @@ public actor SussurroCloudSyncActor {
             } catch let ckError as CKError where ckError.code == .unknownItem {
                 existingRecord = nil
             }
-            if let payloadData = existingRecord?["payload"] as? Data {
-                // An undecodable remote payload aborts the sync (caught below) instead of being overwritten.
+            if let existingRecord {
+                // A missing, mistyped or undecodable remote payload aborts the sync instead of being overwritten.
+                guard let payloadData = existingRecord["payload"] as? Data else {
+                    throw CocoaError(.coderReadCorrupt)
+                }
                 let remote = try SyncSnapshot.decodeCloudPayload(payloadData)
                 merged = CloudSyncMerger.merge(local: local, remote: remote)
             }

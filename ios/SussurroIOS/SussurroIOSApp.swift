@@ -292,6 +292,8 @@ final class AppModel {
 
     /// 500 ms at 16 kHz.
     private static let warmIdlePreRollSamples = 8_000
+    /// Keyboard capture is capped at 90 s; past expiry plus this grace an unanswered capture is an orphan.
+    private static let warmOrphanGraceSeconds: TimeInterval = 120
     /// Bumped by `stopWarmSession`; a warm start suspended in `prepareForNextCapture` aborts if it changed.
     private var warmStartGeneration = 0
 
@@ -346,6 +348,16 @@ final class AppModel {
                     self.stopWarmSession()
                     break
                 }
+                // A capture nobody stops (keyboard dismissed mid-dictation) is cancelled after a bounded grace.
+                if self.isRecording, end.timeIntervalSinceNow < -Self.warmOrphanGraceSeconds {
+                    self.warmMachine.apply(.keyboardCancel)
+                    self.captureEngine.discardBufferedSamples()
+                    self.isRecording = false
+                    self.warmRecordingJobID = nil
+                    await self.endLiveActivity()
+                    self.stopWarmSession()
+                    break
+                }
                 self.warmRemainingSeconds = max(0, remaining)
                 if let cmd = self.bridge.readCommand(), cmd.id != self.lastProcessedCommandID {
                     self.lastProcessedCommandID = cmd.id
@@ -377,8 +389,10 @@ final class AppModel {
         switch command.kind {
         case .start:
             warmMachine.apply(.keyboardStart)
-            // Keep the <= 500 ms idle pre-roll: the keyboard is already recording when this 150 ms poll
-            // sees the command, so discarding here clipped the first syllable. Cancel still discards.
+            // The keyboard started recording at `sentAt`; this poll sees it up to ~150 ms later. Keep only the audio
+            // since `sentAt` (bounded by the pre-roll) so the first syllable survives and idle audio does not.
+            let lagSamples = Int(max(0, Date().timeIntervalSince1970 - command.sentAt) * 16_000)
+            captureEngine.setIdleRetentionLimit(min(Self.warmIdlePreRollSamples, lagSamples))
             captureEngine.setIdleRetentionLimit(nil)
             warmRecordingJobID = command.jobID
             isRecording = true
@@ -415,9 +429,13 @@ final class AppModel {
                 ))
             }
             await endLiveActivity()
-            warmMachine.apply(.finishTranscribe(stayWarm: warmDuration != .off))
-            if warmDuration != .off {
+            // A Stop that lands after expiry must not open a fresh warm period.
+            let stayWarm = warmDuration != .off && (warmSessionEndDate.map { $0 > Date() } ?? false)
+            warmMachine.apply(.finishTranscribe(stayWarm: stayWarm))
+            if stayWarm {
                 await startWarmSessionIfAuthorized(duration: warmDuration)
+            } else {
+                stopWarmSession()
             }
         case .cancel:
             warmMachine.apply(.keyboardCancel)

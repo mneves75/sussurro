@@ -1131,7 +1131,9 @@ final class KeyboardViewController: UIInputViewController {
             }
             lastAutocorrection = nil
         case .keepLiteral:
-            learnedWordsStore.learnExplicitly(suggestion.replacement)
+            if canLearnTypedWords {
+                learnedWordsStore.learnExplicitly(suggestion.replacement)
+            }
             proxy.insertText(" ")
             lastAutocorrection = nil
         case .primary, .secondary:

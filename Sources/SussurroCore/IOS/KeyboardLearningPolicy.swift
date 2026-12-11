@@ -30,7 +30,6 @@ public enum KeyboardLearningPolicy {
     ) -> Bool {
         guard autocorrectEnabled, !isSecureTextEntry, !spellCheckingDisabled else { return false }
         guard keyboardKind == .standard else { return false }
-        if let type = textContentType, !type.isEmpty { return false }
-        return true
+        return textContentType == nil
     }
 }

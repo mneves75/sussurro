@@ -140,7 +140,7 @@ public enum TextInjector {
             case .inserted(let method):
                 slots[slotKey]?.verify?.cancel()
                 slots[slotKey]?.verify = nil
-                if autoSubmitKey != .off {
+                if autoSubmitKey != .off, expectedAppPID == nil || frontmostPIDProvider() == expectedAppPID {
                     _ = postSubmitEvent(autoSubmitKey)
                 }
                 onVerification?(.confirmed(method: method))

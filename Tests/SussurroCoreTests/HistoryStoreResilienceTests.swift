@@ -47,6 +47,24 @@ struct HistoryStoreResilienceTests {
         #expect(backupText.contains("futureField"))
     }
 
+    @Test func recoveryCopiesDoNotPileUpAndAreRemovedOnClear() async throws {
+        let base = makeBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = HistoryStore(baseDirectory: base)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var array = try #require(try JSONSerialization.jsonObject(with: encoder.encode([makeEntry("ok")])) as? [Any])
+        array.append(["id": "bad"])
+        try JSONSerialization.data(withJSONObject: array).write(to: base.appendingPathComponent("history.json"))
+
+        for _ in 0..<3 { _ = await store.loadEntries() }
+        let copies = { try FileManager.default.contentsOfDirectory(atPath: base.path).filter { $0.hasPrefix("history.corrupt-") } }
+        #expect(try copies().count == 1)
+
+        await store.removeRecoveryCopies()
+        #expect(try copies().isEmpty)
+    }
+
     @Test func unparseableHistoryFileIsQuarantinedBeforeAnySave() async throws {
         let base = makeBase()
         defer { try? FileManager.default.removeItem(at: base) }
