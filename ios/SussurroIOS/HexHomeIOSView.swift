@@ -24,11 +24,14 @@ struct HexHomeIOSView: View {
                     .frame(maxWidth: 960)
                     .padding(24)
                     .frame(maxWidth: .infinity)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: showsLivePill)
                 } else {
                     VStack(spacing: 18) {
                         leftColumn
                         rightColumn
                     }
+                    // Scoped here (not on the hero card) so siblings below the card reflow smoothly with the pill.
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: showsLivePill)
                     .frame(maxWidth: 500)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
@@ -76,14 +79,18 @@ struct HexHomeIOSView: View {
             if let banner = model.handoffBanner {
                 HStack {
                     Image(systemName: "info.circle")
+                        .accessibilityHidden(true)
                     Text(banner)
                         .font(.footnote)
                     Spacer()
                     Button {
                         model.handoffBanner = nil
                     } label: {
-                        Image(systemName: "xmark")
+                        Label(L10n.close(l), systemImage: "xmark")
+                            .labelStyle(.iconOnly)
                             .font(.caption)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -97,6 +104,7 @@ struct HexHomeIOSView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.uturn.backward.circle.fill")
                         .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
                     Text(L10n.swipeBackCue(l))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -266,12 +274,14 @@ struct HexHomeIOSView: View {
         let content = HStack(spacing: 6) {
             Image(systemName: systemImage)
                 .foregroundStyle(tint)
+                .accessibilityHidden(true)
             Text(label)
                 .font(.caption.weight(.semibold))
                 .monospacedDigit()
+                .lineLimit(1)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .frame(minWidth: 44, minHeight: 36)
 
         Button(action: action) {
             if #available(iOS 26.0, *), !reduceTransparency {
@@ -281,6 +291,8 @@ struct HexHomeIOSView: View {
             }
         }
         .buttonStyle(.plain)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     private var heroDictateCard: some View {
@@ -323,15 +335,21 @@ struct HexHomeIOSView: View {
                 .disabled(model.isRecording || model.isTranscribing)
             }
 
-            if model.isRecording {
-                WaveformStripIOSView(levels: model.audioLevels, uiLanguage: l)
-                    .transition(.opacity)
-            }
+            // Reserve fixed 28pt waveform height at all times so Dictate/Stop causes zero vertical shift.
+            WaveformStripIOSView(levels: model.audioLevels, uiLanguage: l)
+                .opacity(model.isRecording ? 1.0 : 0.25)
+
+            let effectiveStatus = model.statusText.isEmpty
+                ? (model.bundledModelReady
+                    ? L10n.readyPill(l)
+                    : L10n.appleSpeechFallbackSubtitle(l))
+                : model.statusText
 
             let dictateChrome = HStack(spacing: 12) {
                 Image(systemName: model.isRecording ? "stop.circle.fill" : "mic.circle.fill")
                     .font(.title2)
                     .foregroundStyle(model.isRecording ? .red : .accentColor)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(
                         model.isRecording
@@ -339,20 +357,19 @@ struct HexHomeIOSView: View {
                             : (model.isTranscribing ? L10n.transcribingPill(l) : L10n.dictateCTA(l))
                     )
                     .font(.headline)
-                    if !model.statusText.isEmpty {
-                        Text(model.statusText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                    Text(effectiveStatus)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
-                if model.isTranscribing {
-                    ProgressView()
-                }
+                ProgressView()
+                    .opacity(model.isTranscribing ? 1.0 : 0.0)
+                    .accessibilityHidden(!model.isTranscribing)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .frame(minHeight: 56)
 
             Button {
                 Task { await model.toggleRecording() }
@@ -366,9 +383,150 @@ struct HexHomeIOSView: View {
             .buttonStyle(.plain)
             .disabled(model.isTranscribing)
             .animation(reduceMotion ? nil : .snappy, value: model.isRecording)
+
+            // Below the Dictate/Stop button so its appearance never moves the button under the finger.
+            if showsLivePill {
+                livePreviewPill
+                    .transition(.opacity)
+            }
         }
         .padding(14)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var showsLivePill: Bool {
+        model.isRecording || model.livePreviewTranscript != nil
+    }
+
+    /// Apple Intelligence live dictation pill. It sits in scrolling card content, so it uses material plus an
+    /// iridescent rim and glow rather than `.glassEffect()` (Liquid Glass stays on floating controls only).
+    private var livePreviewPill: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let transcript: LivePreviewTranscript? = model.livePreviewTranscript.flatMap {
+            $0.isEmpty ? nil : $0.windowed(maxCharacters: 140)
+        }
+        let isRefining = model.isLiveAFMRefining
+        let spokenValue = transcript?.fullText ?? L10n.listeningStatus(l)
+        let a11yValue = isRefining ? "\(spokenValue), \(L10n.liveRefiningA11yValue(l))" : spokenValue
+
+        return ZStack(alignment: .topLeading) {
+            // Hidden two-line sizer: reserves full height from the first frame (scales with Dynamic Type),
+            // so words arriving or wrapping never shift the layout.
+            Text(verbatim: "A\nA")
+                .hidden()
+                .accessibilityHidden(true)
+
+            if let transcript {
+                Text(livePillAttributedString(for: transcript))
+                    .lineLimit(2)
+                    .truncationMode(.head)
+            } else {
+                Text(L10n.listeningStatus(l))
+                    .foregroundStyle(Color.primary.opacity(0.45))
+                    .lineLimit(1)
+            }
+        }
+        .font(.body.weight(.medium))
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background { livePillSurface(in: shape) }
+        .background { livePillAmbientGlow(in: shape) }
+        .overlay { livePillRim(in: shape, isRefining: isRefining) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.liveDictationA11yLabel(l))
+        .accessibilityValue(a11yValue)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    @ViewBuilder
+    private func livePillSurface(in shape: RoundedRectangle) -> some View {
+        if reduceTransparency {
+            shape.fill(Color(uiColor: .tertiarySystemGroupedBackground))
+        } else {
+            shape.fill(.thinMaterial)
+        }
+    }
+
+    @ViewBuilder
+    private func livePillRim(in shape: RoundedRectangle, isRefining: Bool) -> some View {
+        if reduceTransparency {
+            // Solid surface + crisp border; accent the border only while Apple Intelligence refines.
+            shape.strokeBorder(
+                isRefining ? LiveDictationPalette.periwinkle : Color.primary.opacity(0.14),
+                lineWidth: isRefining ? 1.5 : 1
+            )
+            .allowsHitTesting(false)
+        } else {
+            ZStack {
+                // Soft specular inner highlight: bright top edge fading out by mid-height.
+                shape.inset(by: 1)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.55), Color.white.opacity(0)],
+                            startPoint: .top,
+                            endPoint: .center
+                        ),
+                        lineWidth: 1
+                    )
+
+                shape.strokeBorder(LiveDictationPalette.rim, lineWidth: 1)
+                    .opacity(isRefining ? 0.95 : 0.6)
+
+                // AFM refinement sheen: mounted only while refining, never under Reduce Motion.
+                if isRefining, !reduceMotion {
+                    TimelineView(.animation) { context in
+                        let period = 2.2
+                        let phase = context.date.timeIntervalSinceReferenceDate
+                            .truncatingRemainder(dividingBy: period) / period
+                        shape.strokeBorder(
+                            AngularGradient(
+                                gradient: LiveDictationPalette.sheen,
+                                center: .center,
+                                angle: .degrees(phase * 360)
+                            ),
+                            lineWidth: 1.5
+                        )
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private func livePillAmbientGlow(in shape: RoundedRectangle) -> some View {
+        if !reduceTransparency {
+            shape.fill(LiveDictationPalette.rim)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                // Tighter than macOS: spill must stay within the hero card's 14pt padding.
+                .offset(y: 2)
+                .blur(radius: 6)
+                .opacity(0.35)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Two-tone live text: stabilized (AFM-refined) prefix at full contrast, volatile tail muted.
+    private func livePillAttributedString(for transcript: LivePreviewTranscript) -> AttributedString {
+        var result = AttributedString()
+        if !transcript.confirmed.isEmpty {
+            var confirmed = AttributedString(transcript.confirmed)
+            confirmed.foregroundColor = Color.primary
+            result.append(confirmed)
+        }
+        let tail = transcript.separatorBetweenParts + transcript.volatile
+        if !tail.isEmpty {
+            var volatile = AttributedString(tail)
+            volatile.foregroundColor = Color.primary.opacity(0.45)
+            result.append(volatile)
+        }
+        return result
     }
 
     private var latestTranscriptCard: some View {
@@ -412,6 +570,7 @@ struct HexHomeIOSView: View {
                     .font(.title3)
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 28)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.speechModelTitle(l))
@@ -419,14 +578,17 @@ struct HexHomeIOSView: View {
                         .foregroundStyle(.primary)
                     Text(modelSummarySubtitle)
                         .font(.caption)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
             .padding(14)
+            .frame(minHeight: 44)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
@@ -459,6 +621,7 @@ struct HexHomeIOSView: View {
                     .foregroundStyle(.white)
                     .frame(width: 30, height: 30)
                     .background(color, in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -466,6 +629,7 @@ struct HexHomeIOSView: View {
                         .foregroundStyle(.primary)
                     Text(subtitle)
                         .font(.caption)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -473,9 +637,11 @@ struct HexHomeIOSView: View {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
         }
         .buttonStyle(.plain)
     }
@@ -489,15 +655,38 @@ struct HexHomeIOSView: View {
             Image(systemName: "chevron.right")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
 }
 
 private extension Color {
     static let amberBadge = Color.orange
+}
+
+/// Apple Intelligence rim palette (matches the macOS caret pill): #64D2FF → #8FA8FF → #C4A5FF.
+private enum LiveDictationPalette {
+    static var iceCyan: Color { Color(red: 100 / 255, green: 210 / 255, blue: 255 / 255) }
+    static var periwinkle: Color { Color(red: 143 / 255, green: 168 / 255, blue: 255 / 255) }
+    static var lavender: Color { Color(red: 196 / 255, green: 165 / 255, blue: 255 / 255) }
+
+    static var rim: LinearGradient {
+        LinearGradient(colors: [iceCyan, periwinkle, lavender], startPoint: .leading, endPoint: .trailing)
+    }
+
+    /// Narrow travelling highlight for the rotating AFM sheen; transparent for most of the sweep.
+    static var sheen: Gradient {
+        Gradient(stops: [
+            .init(color: .clear, location: 0),
+            .init(color: iceCyan.opacity(0.95), location: 0.1),
+            .init(color: lavender.opacity(0.95), location: 0.22),
+            .init(color: .clear, location: 0.34),
+            .init(color: .clear, location: 1),
+        ])
+    }
 }
 
 struct AcknowledgementsIOSView: View {

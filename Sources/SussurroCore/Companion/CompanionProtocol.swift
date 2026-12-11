@@ -1,3 +1,4 @@
+import Compression
 import CryptoKit
 import Foundation
 import Security
@@ -164,6 +165,153 @@ public struct CompanionTranscribeResponse: Codable, Sendable {
     public init(result: TranscriptionResult, serverName: String) {
         self.result = result
         self.serverName = serverName
+    }
+}
+
+public struct CompanionBinaryHeader: Codable, Sendable, Equatable {
+    public let language: SupportedLanguage
+    public let mode: TranscriptMode
+    public let timestamps: Bool
+    public let quantization: QuantizationMode
+    public let encoder: EncoderPreference
+    public let sampleCount: Int
+    public let compressed: Bool
+
+    public init(
+        language: SupportedLanguage,
+        mode: TranscriptMode,
+        timestamps: Bool,
+        quantization: QuantizationMode,
+        encoder: EncoderPreference,
+        sampleCount: Int,
+        compressed: Bool
+    ) {
+        self.language = language
+        self.mode = mode
+        self.timestamps = timestamps
+        self.quantization = quantization
+        self.encoder = encoder
+        self.sampleCount = sampleCount
+        self.compressed = compressed
+    }
+}
+
+/// Compact wire codec converting Float32 PCM into Int16 little-endian + LZFSE compression.
+public enum CompanionBinaryCodec {
+    private static let magic = Data("SRB1".utf8)
+    public static let maxSampleCount = 16_000 * 600
+
+    public static func encode(
+        samples: [Float],
+        language: SupportedLanguage,
+        mode: TranscriptMode,
+        timestamps: Bool,
+        quantization: QuantizationMode,
+        encoder: EncoderPreference
+    ) throws -> Data {
+        var pcm = Data(count: samples.count * MemoryLayout<Int16>.size)
+        pcm.withUnsafeMutableBytes { rawBuf in
+            let dst = rawBuf.bindMemory(to: Int16.self)
+            for i in samples.indices {
+                let clamped = max(-1.0, min(1.0, samples[i]))
+                let scaled = Int32((clamped * 32767.0).rounded())
+                dst[i] = Int16(max(-32767, min(32767, scaled))).littleEndian
+            }
+        }
+
+        let compressedData = compressLZFSE(pcm)
+        let useCompressed = compressedData != nil && (compressedData?.count ?? Int.max) < pcm.count
+        let payload = useCompressed ? (compressedData ?? pcm) : pcm
+
+        let header = CompanionBinaryHeader(
+            language: language,
+            mode: mode,
+            timestamps: timestamps,
+            quantization: quantization,
+            encoder: encoder,
+            sampleCount: samples.count,
+            compressed: useCompressed
+        )
+        let headerData = try JSONEncoder().encode(header)
+        var out = Data(capacity: 8 + headerData.count + payload.count)
+        out.append(magic)
+        var beLen = UInt32(headerData.count).bigEndian
+        out.append(Data(bytes: &beLen, count: 4))
+        out.append(headerData)
+        out.append(payload)
+        return out
+    }
+
+    public static func decode(_ data: Data) -> (CompanionBinaryHeader, [Float])? {
+        guard data.count >= 8, data.prefix(4) == magic else { return nil }
+        let lenBytes = data[data.startIndex + 4 ..< data.startIndex + 8]
+        let beLen = lenBytes.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+        let headerLen = Int(UInt32(bigEndian: beLen))
+        let headerStart = data.startIndex + 8
+        let payloadStart = headerStart + headerLen
+        guard headerLen > 0,
+              headerLen <= 16_384,
+              payloadStart <= data.endIndex else {
+            return nil
+        }
+
+        let headerData = data[headerStart ..< payloadStart]
+        guard let header = try? JSONDecoder().decode(CompanionBinaryHeader.self, from: headerData),
+              header.sampleCount > 0,
+              header.sampleCount <= maxSampleCount else {
+            return nil
+        }
+
+        let expectedBytes = header.sampleCount * MemoryLayout<Int16>.size
+        let rawPayload = Data(data[payloadStart...])
+        let pcm: Data
+        if header.compressed {
+            guard let decompressed = decompressLZFSE(rawPayload, expectedSize: expectedBytes) else {
+                return nil
+            }
+            pcm = decompressed
+        } else {
+            pcm = rawPayload
+        }
+        guard pcm.count == expectedBytes else { return nil }
+
+        var samples = [Float](repeating: 0, count: header.sampleCount)
+        pcm.withUnsafeBytes { rawBuf in
+            let src = rawBuf.bindMemory(to: Int16.self)
+            for i in 0 ..< header.sampleCount {
+                samples[i] = Float(Int16(littleEndian: src[i])) / 32767.0
+            }
+        }
+        return (header, samples)
+    }
+
+    private static func compressLZFSE(_ input: Data) -> Data? {
+        guard !input.isEmpty else { return nil }
+        let dstCapacity = input.count
+        var dst = Data(count: dstCapacity)
+        let written: Int = input.withUnsafeBytes { srcRaw in
+            guard let srcPtr = srcRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+            return dst.withUnsafeMutableBytes { dstRaw in
+                guard let dstPtr = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+                return compression_encode_buffer(dstPtr, dstCapacity, srcPtr, input.count, nil, COMPRESSION_LZFSE)
+            }
+        }
+        guard written > 0, written < input.count else { return nil }
+        return dst.prefix(written)
+    }
+
+    private static func decompressLZFSE(_ input: Data, expectedSize: Int) -> Data? {
+        guard !input.isEmpty, expectedSize > 0 else { return nil }
+        var dst = Data(count: expectedSize)
+        let written: Int = input.withUnsafeBytes { srcRaw in
+            guard let srcPtr = srcRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+            return dst.withUnsafeMutableBytes { dstRaw in
+                guard let dstPtr = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+                return compression_decode_buffer(dstPtr, expectedSize, srcPtr, input.count, nil, COMPRESSION_LZFSE)
+            }
+        }
+        guard written == expectedSize else { return nil }
+        return dst
     }
 }
 

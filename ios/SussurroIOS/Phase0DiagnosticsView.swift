@@ -58,15 +58,20 @@ struct Phase0DiagnosticsView: View {
 
             Section(l.resolvedIsPortuguese ? "Telemetria Mach VM e Hardware" : "Mach VM & Device Telemetry") {
                 LabeledContent("RAM", value: String(format: "%.2f GB", Double(memory.physicalMemoryBytes) / 1_073_741_824))
+                    .monospacedDigit()
                 LabeledContent("phys_footprint", value: String(format: "%.1f MB", memory.footprintMB))
+                    .monospacedDigit()
                 LabeledContent("os_proc_available_memory", value: String(format: "%.1f MB", memory.availableMB))
+                    .monospacedDigit()
                 LabeledContent(l.resolvedIsPortuguese ? "Limite estimado" : "Estimated Limit", value: String(format: "%.1f MB", memory.limitMB))
+                    .monospacedDigit()
                 LabeledContent("Metal GPU", value: MTLCreateSystemDefaultDevice()?.name ?? "Unavailable")
                 LabeledContent("Neural Engine", value: CohereCoreMLActor.hasNeuralEngine ? "Available" : "Unavailable")
                 LabeledContent("Apple Intelligence", value: FoundationModelsPolisher.availability().label)
                 Button(l.resolvedIsPortuguese ? "Atualizar Telemetria" : "Refresh Telemetry") {
                     memory = MachMemoryTelemetry.sample()
                 }
+                .frame(minHeight: 44)
             }
 
             Section(l.resolvedIsPortuguese ? "Benchmark Real no Aparelho" : "Hardware Falsification Bench") {

@@ -7,10 +7,16 @@ import Foundation
 public enum TextInjector {
     public static let syntheticEventUserData: Int64 = 0x5355_5352_5041_5354
 
-    @MainActor private static var pendingRestoreTask: Task<Void, Never>?
-    @MainActor private static var pendingVerifyTask: Task<Void, Never>?
-    @MainActor private static var activeOriginalSnapshot: ClipboardSnapshot?
-    @MainActor private static var activeTransientChangeCount: Int?
+    /// Pending clipboard work is scoped per pasteboard: an injection into one pasteboard must never
+    /// cancel the restore/submit task of another (concurrent previews, tests, second dictation).
+    private struct PasteboardSlot {
+        var restore: Task<Void, Never>?
+        var verify: Task<Void, Never>?
+        var snapshot: ClipboardSnapshot?
+        var transientChangeCount: Int?
+    }
+
+    @MainActor private static var slots: [String: PasteboardSlot] = [:]
 
     @MainActor
     public static func isAccessibilityTrusted() -> Bool {
@@ -39,7 +45,8 @@ public enum TextInjector {
             .joined(separator: " ")
     }
 
-    /// Writes text safely to the clipboard and optionally simulates a layout-resolved modifier-clean ⌘V, restoring the original clipboard afterwards.
+    /// Inserts text directly via macOS Accessibility (`kAXSelectedTextAttribute`) when safe and verified,
+    /// falling back transparently to transient clipboard + layout-resolved ⌘V with automatic clipboard restore.
     @MainActor
     public static func inject(
         _ text: String,
@@ -47,43 +54,105 @@ public enum TextInjector {
         restoreDelayMs: Int,
         expectedAppPID: pid_t? = nil,
         terminalSingleLinePaste: Bool = false,
+        directAXInsertion: Bool = true,
+        autoSubmitKey: AutoSubmitKey = .off,
         pasteboard: NSPasteboard = .general,
         onVerification: (@MainActor @Sendable (PasteVerificationVerdict) -> Void)? = nil
     ) -> PasteOutcome {
+        inject(
+            text,
+            autoPaste: autoPaste,
+            restoreDelayMs: restoreDelayMs,
+            expectedAppPID: expectedAppPID,
+            terminalSingleLinePaste: terminalSingleLinePaste,
+            directAXInsertion: directAXInsertion,
+            autoSubmitKey: autoSubmitKey,
+            pasteboard: pasteboard,
+            onVerification: onVerification,
+            isAccessibilityTrusted: { isAccessibilityTrusted() },
+            isSecureInputActive: { isSecureInputActive() },
+            frontmostPIDProvider: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+            assessTarget: { DeliveryTargetAssessment.assessFocusedElement(expectedPID: $0) },
+            directInserter: { AccessibilityTextInserter.tryInsert($0, expectedPID: $1) },
+            postPasteEvent: { postCommandV(keyCode: $0) },
+            postSubmitEvent: { postAutoSubmit($0) }
+        )
+    }
+
+    @MainActor
+    internal static func inject(
+        _ text: String,
+        autoPaste: Bool,
+        restoreDelayMs: Int,
+        expectedAppPID: pid_t? = nil,
+        terminalSingleLinePaste: Bool = false,
+        directAXInsertion: Bool = true,
+        autoSubmitKey: AutoSubmitKey = .off,
+        pasteboard: NSPasteboard = .general,
+        onVerification: (@MainActor @Sendable (PasteVerificationVerdict) -> Void)? = nil,
+        isAccessibilityTrusted: () -> Bool,
+        isSecureInputActive: () -> Bool,
+        frontmostPIDProvider: () -> pid_t?,
+        assessTarget: (pid_t?) -> DeliveryTargetAssessment,
+        directInserter: (String, pid_t?) -> DirectAXInsertionResult,
+        postPasteEvent: (CGKeyCode) -> Bool,
+        postSubmitEvent: @escaping @MainActor (AutoSubmitKey) -> Bool = { postAutoSubmit($0) }
+    ) -> PasteOutcome {
         guard !text.isEmpty else { return .copiedOnly }
         let payload = preparePayloadText(text, singleLineForTerminal: terminalSingleLinePaste)
+        let slotKey = pasteboard.name.rawValue
 
         if !autoPaste {
-            clearPendingTasksAndSnapshot()
+            clearPendingTasksAndSnapshot(slotKey)
             ClipboardManager.writeText(payload, transient: false, to: pasteboard)
             return .copiedOnly
         }
 
         if isSecureInputActive() {
-            clearPendingTasksAndSnapshot()
+            clearPendingTasksAndSnapshot(slotKey)
             ClipboardManager.writeText(payload, transient: false, to: pasteboard)
             return .copiedSecureInput
         }
 
         if let expectedAppPID,
-           let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           let frontmostPID = frontmostPIDProvider(),
            frontmostPID != expectedAppPID {
-            clearPendingTasksAndSnapshot()
+            clearPendingTasksAndSnapshot(slotKey)
             ClipboardManager.writeText(payload, transient: false, to: pasteboard)
             return .copiedFocusChanged
         }
 
         guard isAccessibilityTrusted() else {
-            clearPendingTasksAndSnapshot()
+            clearPendingTasksAndSnapshot(slotKey)
             ClipboardManager.writeText(payload, transient: false, to: pasteboard)
             return .copiedNoAccessibility
         }
 
-        let targetAssessment = DeliveryTargetAssessment.assessFocusedElement(expectedPID: expectedAppPID)
+        let targetAssessment = assessTarget(expectedAppPID)
         if targetAssessment.isCertainlyNotEditable {
-            clearPendingTasksAndSnapshot()
+            clearPendingTasksAndSnapshot(slotKey)
             ClipboardManager.writeText(payload, transient: false, to: pasteboard)
             return .copiedNotEditableTarget
+        }
+
+        if directAXInsertion && !terminalSingleLinePaste {
+            switch directInserter(payload, expectedAppPID) {
+            case .inserted(let method):
+                slots[slotKey]?.verify?.cancel()
+                slots[slotKey]?.verify = nil
+                if autoSubmitKey != .off {
+                    _ = postSubmitEvent(autoSubmitKey)
+                }
+                onVerification?(.confirmed(method: method))
+                return .insertedDirectly
+            case .unverifiableAfterWrite(let reason):
+                slots[slotKey]?.verify?.cancel()
+                slots[slotKey]?.verify = nil
+                onVerification?(.unknown(reason: reason))
+                return .insertedDirectly
+            case .ineligible, .failed, .silentDrop:
+                break
+            }
         }
 
         let beforeSnapshot = onVerification != nil
@@ -91,13 +160,13 @@ public enum TextInjector {
             : nil
 
         let snapshot: ClipboardSnapshot
-        if let activeOriginalSnapshot,
-           let activeTransientChangeCount,
-           pasteboard.changeCount == activeTransientChangeCount {
+        if let activeSnapshot = slots[slotKey]?.snapshot,
+           let activeChangeCount = slots[slotKey]?.transientChangeCount,
+           pasteboard.changeCount == activeChangeCount {
             // Preserve the user's pre-dictation clipboard if an overlapping paste fires before restore completes.
-            pendingRestoreTask?.cancel()
-            pendingVerifyTask?.cancel()
-            snapshot = activeOriginalSnapshot
+            slots[slotKey]?.restore?.cancel()
+            slots[slotKey]?.verify?.cancel()
+            snapshot = activeSnapshot
         } else {
             guard let captured = ClipboardManager.captureSnapshotIfWithinBudget(from: pasteboard) else {
                 return .failed("Clipboard > 25 MB preserved; saved in History")
@@ -105,21 +174,26 @@ public enum TextInjector {
             snapshot = captured
         }
 
-        let (writtenChangeCount, receipt) = ClipboardManager.writeTransientTextWithReceipt(payload, to: pasteboard)
-        activeOriginalSnapshot = snapshot
-        activeTransientChangeCount = writtenChangeCount
+        let (writtenChangeCount, receipt) = ClipboardManager.writeTransientTextWithReceipt(
+            payload,
+            requirePostInjection: true,
+            to: pasteboard
+        )
+        slots[slotKey, default: PasteboardSlot()].snapshot = snapshot
+        slots[slotKey, default: PasteboardSlot()].transientChangeCount = writtenChangeCount
 
         let pasteKeyCode = PasteKeyCodeResolver.currentKeyCode()
-        guard postCommandV(keyCode: pasteKeyCode) else {
-            clearPendingTasksAndSnapshot()
+        receipt.markInjectionStarted()
+        guard postPasteEvent(pasteKeyCode) else {
+            clearPendingTasksAndSnapshot(slotKey)
             ClipboardManager.writeText(payload, transient: false, to: pasteboard)
             return .failed("CGEvent synthesis failed")
         }
 
         let minRestoreWindowMs = max(120, min(restoreDelayMs, 2_000))
         let maxWaitMs = max(minRestoreWindowMs, 650)
-        pendingRestoreTask?.cancel()
-        pendingRestoreTask = Task { @MainActor in
+        slots[slotKey]?.restore?.cancel()
+        slots[slotKey]?.restore = Task { @MainActor in
             let wasRead = await receipt.waitForFirstRead(timeout: .milliseconds(maxWaitMs))
             guard !Task.isCancelled else { return }
             if wasRead {
@@ -127,19 +201,27 @@ public enum TextInjector {
                 let postReadGraceMs = max(120, min(restoreDelayMs, 500))
                 try? await Task.sleep(for: .milliseconds(postReadGraceMs))
                 guard !Task.isCancelled else { return }
+                if autoSubmitKey != .off {
+                    _ = postSubmitEvent(autoSubmitKey)
+                }
             }
             ClipboardManager.restore(snapshot, ifChangeCountMatches: writtenChangeCount, to: pasteboard)
-            if activeTransientChangeCount == writtenChangeCount {
-                activeOriginalSnapshot = nil
-                activeTransientChangeCount = nil
-                pendingRestoreTask = nil
+            if slots[slotKey]?.transientChangeCount == writtenChangeCount {
+                slots[slotKey]?.snapshot = nil
+                slots[slotKey]?.transientChangeCount = nil
+                slots[slotKey]?.restore = nil
+                releaseSlotIfIdle(slotKey)
             }
         }
 
         if let onVerification, let beforeSnapshot {
             let pasteInstant = ContinuousClock.now
-            pendingVerifyTask?.cancel()
-            pendingVerifyTask = Task { @MainActor in
+            slots[slotKey]?.verify?.cancel()
+            slots[slotKey]?.verify = Task { @MainActor in
+                defer {
+                    slots[slotKey]?.verify = nil
+                    releaseSlotIfIdle(slotKey)
+                }
                 let delaysMs = [150, 350, 800]
                 var finalVerdict: PasteVerificationVerdict = .unknown(reason: "pending")
                 for delayMs in delaysMs {
@@ -174,13 +256,18 @@ public enum TextInjector {
     }
 
     @MainActor
-    private static func clearPendingTasksAndSnapshot() {
-        pendingRestoreTask?.cancel()
-        pendingRestoreTask = nil
-        pendingVerifyTask?.cancel()
-        pendingVerifyTask = nil
-        activeOriginalSnapshot = nil
-        activeTransientChangeCount = nil
+    private static func clearPendingTasksAndSnapshot(_ pasteboardName: String) {
+        guard let slot = slots.removeValue(forKey: pasteboardName) else { return }
+        slot.restore?.cancel()
+        slot.verify?.cancel()
+    }
+
+    @MainActor
+    private static func releaseSlotIfIdle(_ pasteboardName: String) {
+        guard let slot = slots[pasteboardName], slot.restore == nil, slot.verify == nil, slot.snapshot == nil else {
+            return
+        }
+        slots[pasteboardName] = nil
     }
 
     @MainActor
@@ -193,6 +280,28 @@ public enum TextInjector {
         // Explicit .maskCommand prevents bleed from recently released PTT modifiers (e.g. Right Option).
         keyDown.flags = .maskCommand
         keyUp.flags = .maskCommand
+        keyDown.setIntegerValueField(.eventSourceUserData, value: syntheticEventUserData)
+        keyUp.setIntegerValueField(.eventSourceUserData, value: syntheticEventUserData)
+        keyDown.post(tap: .cghidEventTap)
+        keyUp.post(tap: .cghidEventTap)
+        return true
+    }
+
+    @MainActor
+    private static func postAutoSubmit(_ key: AutoSubmitKey) -> Bool {
+        guard key != .off,
+              let source = CGEventSource(stateID: .privateState),
+              let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Return), keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Return), keyDown: false) else {
+            return false
+        }
+        let flags: CGEventFlags = switch key {
+        case .off, .returnKey: []
+        case .commandReturn: .maskCommand
+        case .shiftReturn: .maskShift
+        }
+        keyDown.flags = flags
+        keyUp.flags = flags
         keyDown.setIntegerValueField(.eventSourceUserData, value: syntheticEventUserData)
         keyUp.setIntegerValueField(.eventSourceUserData, value: syntheticEventUserData)
         keyDown.post(tap: .cghidEventTap)

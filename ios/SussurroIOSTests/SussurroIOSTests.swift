@@ -3,6 +3,7 @@ import Metal
 import SussurroCore
 import Testing
 import UIKit
+import WebKit
 @testable import SussurroIOS
 
 private final class TestBundleAnchor {}
@@ -189,6 +190,43 @@ struct SussurroIOSTests {
             }
             await coreML.unload()
         }
+    }
+
+    @Test @MainActor func webKitEvaluateAsyncFunctionWithPrimitiveSuffixAvoidsUnsupportedResultError() async throws {
+        @MainActor
+        final class NavigationWaiter: NSObject, WKNavigationDelegate {
+            var continuation: CheckedContinuation<Void, Never>?
+
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                continuation?.resume()
+                continuation = nil
+            }
+        }
+
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
+        let waiter = NavigationWaiter()
+        webView.navigationDelegate = waiter
+
+        let html = """
+        <!doctype html><script>
+        window.testAsync = async function() { return "ok"; };
+        </script>
+        """
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            waiter.continuation = continuation
+            webView.loadHTMLString(html, baseURL: URL(string: "https://keyboard.sussurro.local/"))
+        }
+
+        do {
+            _ = try await webView.evaluateJavaScript("window.testAsync();")
+            Issue.record("Expected WKError.javaScriptResultTypeIsUnsupported when evaluating an async JS function without a primitive suffix.")
+        } catch let error as NSError {
+            #expect(error.domain == WKError.errorDomain)
+            #expect(error.code == WKError.Code.javaScriptResultTypeIsUnsupported.rawValue)
+        }
+
+        let result = try await webView.evaluateJavaScript("window.testAsync(); true;")
+        #expect((result as? Bool) == true)
     }
 
     private static func elapsedMs(since start: ContinuousClock.Instant) -> Double {

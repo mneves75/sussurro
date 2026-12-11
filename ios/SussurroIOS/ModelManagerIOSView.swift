@@ -28,6 +28,7 @@ struct ModelManagerIOSView: View {
                         l.resolvedIsPortuguese ? "Tamanho" : "Bundle Size",
                         value: "\(sizeMB) MB"
                     )
+                    .monospacedDigit()
                 }
                 LabeledContent(
                     l.resolvedIsPortuguese ? "Precisão" : "Precision",

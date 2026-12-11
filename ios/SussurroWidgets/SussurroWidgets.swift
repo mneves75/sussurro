@@ -27,6 +27,7 @@ struct SussurroLiveActivityWidget: Widget {
         return ActivityConfiguration(for: SussurroActivityAttributes.self) { context in
             HStack {
                 Image(systemName: context.state.isRecording ? "mic.fill" : "waveform")
+                    .accessibilityHidden(true)
                 Text(context.state.stateLabel)
             }
             .padding()
@@ -34,6 +35,7 @@ struct SussurroLiveActivityWidget: Widget {
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Image(systemName: "waveform")
+                        .accessibilityHidden(true)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Text(context.state.stateLabel)
@@ -41,11 +43,13 @@ struct SussurroLiveActivityWidget: Widget {
                 }
             } compactLeading: {
                 Image(systemName: context.state.isRecording ? "mic.fill" : "waveform")
+                    .accessibilityLabel(context.state.stateLabel)
             } compactTrailing: {
                 Text(context.state.isRecording ? "REC" : L10n.done(l))
-                    .font(.caption2)
+                    .font(.caption2.monospacedDigit())
             } minimal: {
                 Image(systemName: "waveform")
+                    .accessibilityLabel(context.state.stateLabel)
             }
         }
     }

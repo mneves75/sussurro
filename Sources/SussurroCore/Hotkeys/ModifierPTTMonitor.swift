@@ -131,7 +131,9 @@ public final class ModifierPTTMonitor {
     private var targetKey: ModifierPTTKey = .rightOption
     private var stateMachine = PTTStateMachine()
     private var isModifierPressed = false
+    private var escapeCancelsRecording = true
     private var onAction: ((PTTAction) -> Void)?
+    private var onEscapeCancel: (() -> Void)?
 
     public init() {}
 
@@ -150,15 +152,19 @@ public final class ModifierPTTMonitor {
     public func configure(
         key: ModifierPTTKey,
         doubleTapHandsFree: Bool,
+        escapeCancelsRecording: Bool = true,
+        onEscapeCancel: (() -> Void)? = nil,
         onAction: @escaping (PTTAction) -> Void
     ) {
         stop()
         self.targetKey = key
         self.stateMachine = PTTStateMachine(doubleTapEnabled: doubleTapHandsFree)
         self.isModifierPressed = false
+        self.escapeCancelsRecording = escapeCancelsRecording
+        self.onEscapeCancel = onEscapeCancel
         self.onAction = onAction
 
-        guard key != .disabled, AXIsProcessTrusted() else { return }
+        guard (key != .disabled || (escapeCancelsRecording && onEscapeCancel != nil)), AXIsProcessTrusted() else { return }
 
         let mask = (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
@@ -206,6 +212,7 @@ public final class ModifierPTTMonitor {
         eventTap = nil
         runLoopSource = nil
         onAction = nil
+        onEscapeCancel = nil
         isModifierPressed = false
         stateMachine.reset()
     }
@@ -222,9 +229,19 @@ public final class ModifierPTTMonitor {
 
         let now = ProcessInfo.processInfo.systemUptime
         if type == .keyDown {
-            // Ignore synthetic ⌘V emitted by TextInjector so rapid dictation doesn't self-cancel.
+            // Ignore synthetic ⌘V / Return emitted by TextInjector so rapid dictation doesn't self-cancel.
             if event.getIntegerValueField(.eventSourceUserData) == TextInjector.syntheticEventUserData {
                 return
+            }
+            if escapeCancelsRecording,
+               Int(event.getIntegerValueField(.keyboardEventKeycode)) == kVK_Escape {
+                let modifierFlags = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
+                if modifierFlags.isEmpty {
+                    stateMachine.reset()
+                    isModifierPressed = false
+                    onEscapeCancel?()
+                    return
+                }
             }
             let action = stateMachine.handleOtherKeyDown()
             if action != .none {

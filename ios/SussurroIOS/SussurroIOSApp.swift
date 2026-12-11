@@ -61,6 +61,8 @@ final class AppModel {
     var warmRemainingSeconds: Int = 0
     var iCloudSyncEnabled: Bool = false
     var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
+    var personalVocabulary: [String] = []
+    var learnedWordsCount: Int = 0
     var pairedCompanion: CompanionPairingRecord?
     var cloudSyncStatus: CloudSyncStatus = .disabled
 
@@ -74,6 +76,8 @@ final class AppModel {
 
     var isRecording = false
     var isTranscribing = false
+    var isLiveAFMRefining = false
+    var livePreviewTranscript: LivePreviewTranscript?
     var audioLevels: [Float] = Array(repeating: 0.05, count: 14)
     var lastTranscript = ""
     var statusText = ""
@@ -93,12 +97,20 @@ final class AppModel {
     private let metalActor = CohereMetalActor(folderURL: CohereMetalActor.bestAvailableModelFolder().folderURL)
     private let coreMLActor = CohereCoreMLActor()
     private let appleSpeechActor = AppleSpeechActor()
+    private let learnedWordsStore = LearnedWordsStore()
+    private let liveAFMRefiner = FoundationModelsLiveRefiner()
+    private var livePreviewTask: Task<Void, Never>?
+    private var liveAFMTask: Task<Void, Never>?
+    private var livePreviewStabilizer = LivePreviewStabilizer()
+    private var lastAFMInput: String = ""
+    private var lastAFMOutput: String = ""
     private var activeActivityID: String?
     private var activeKeyboardJobID: String?
     private var lastBecameActiveAt: TimeInterval = Date().timeIntervalSince1970
     private var warmSessionEndDate: Date?
     private var warmSessionTask: Task<Void, Never>?
     private var warmRecordingJobID: String?
+    private var warmMachine = WarmSessionMachine()
     private var lastProcessedCommandID: String?
     private var setupPollTask: Task<Void, Never>?
 
@@ -132,6 +144,8 @@ final class AppModel {
         self.selectedMode = savedSettings.transcriptMode
         self.polishMode = savedSettings.polishMode
         self.replacementRules = savedSettings.replacementRules
+        self.personalVocabulary = savedSettings.personalVocabulary
+        self.learnedWordsCount = learnedWordsStore.count
         self.iCloudSyncEnabled = savedSettings.iCloudSyncEnabled
 
         let prefs = IOSKeyboardPreferences.load(from: defaults)
@@ -186,6 +200,7 @@ final class AppModel {
         s.transcriptMode = selectedMode
         s.polishMode = polishMode
         s.replacementRules = replacementRules
+        s.personalVocabulary = personalVocabulary
         s.iCloudSyncEnabled = iCloudSyncEnabled
         s.save(to: defaults)
 
@@ -221,13 +236,10 @@ final class AppModel {
 
     func refreshSetupStatus() {
         micGranted = AVAudioApplication.shared.recordPermission == .granted
-        keyboardAdded = UITextInputMode.activeInputModes.contains { mode in
-            let desc = String(describing: mode)
-            return desc.localizedCaseInsensitiveContains("dev.mneves.Sussurro.ios.keyboard")
-                || desc.localizedCaseInsensitiveContains("Sussurro")
-        }
+        warmMachine.apply(.updateMicAuthorization(micGranted))
 
-        if let report = bridge.readPresence() {
+        let presence = bridge.readPresence()
+        if let report = presence {
             if report.hasFullAccess {
                 fullAccessConfirmed = true
                 fullAccessKnownOff = false
@@ -237,6 +249,15 @@ final class AppModel {
             }
         }
 
+        let appleKeyboards = UserDefaults.standard.stringArray(forKey: "AppleKeyboards") ?? []
+        let activeDescriptions = UITextInputMode.activeInputModes.map { String(describing: $0) }
+        keyboardAdded = KeyboardSetupStatus.isKeyboardAdded(
+            appleKeyboards: appleKeyboards,
+            activeInputModeDescriptions: activeDescriptions,
+            presence: presence,
+            fullAccessConfirmed: fullAccessConfirmed
+        )
+
         let metalStatus = CohereMetalActor.bestAvailableModelFolder()
         bundledModelReady = metalStatus.hasRequiredWeights
         if let bytes = CohereMetalActor.bundledModelSizeBytes() {
@@ -244,6 +265,9 @@ final class AppModel {
         } else {
             bundledModelSizeMB = nil
         }
+
+        learnedWordsStore.reload()
+        learnedWordsCount = learnedWordsStore.count
 
         if !keyboardAdded {
             lastBecameActiveAt = Date().timeIntervalSince1970
@@ -258,14 +282,22 @@ final class AppModel {
         if newDuration == .off {
             stopWarmSession()
         } else {
-            startWarmSessionIfAuthorized(duration: newDuration)
+            Task { @MainActor in
+                await startWarmSessionIfAuthorized(duration: newDuration)
+            }
         }
     }
 
-    func startWarmSessionIfAuthorized(duration: WarmSessionDuration) {
+    func startWarmSessionIfAuthorized(duration: WarmSessionDuration) async {
         refreshSetupStatus()
         guard micGranted, let seconds = duration.seconds else { return }
         stopWarmSession()
+        warmMachine.apply(.enableWarm)
+
+        // The previous capture's retirement deactivates the shared AVAudioSession off-main;
+        // activating a new engine before it finishes left the input node silent (dictation
+        // worked once per process). Always drain pending retirements before starting again.
+        await captureEngine.prepareForNextCapture()
 
         do {
             try captureEngine.start(pinnedDeviceUID: nil) { [weak self] bands in
@@ -309,6 +341,7 @@ final class AppModel {
     }
 
     func stopWarmSession() {
+        warmMachine.apply(.disableOrExpireWarm)
         warmSessionTask?.cancel()
         warmSessionTask = nil
         warmSessionEndDate = nil
@@ -326,6 +359,7 @@ final class AppModel {
     private func handleWarmKeyboardCommand(_ command: KeyboardCommand) async {
         switch command.kind {
         case .start:
+            warmMachine.apply(.keyboardStart)
             warmRecordingJobID = command.jobID
             isRecording = true
             statusText = L10n.recordingForKeyboardStatus(uiLanguage)
@@ -338,6 +372,7 @@ final class AppModel {
             startLiveActivity(jobID: command.jobID)
         case .stop:
             guard isRecording else { return }
+            warmMachine.apply(.keyboardStop)
             let captured = captureEngine.stop()
             isRecording = false
             audioLevels = Array(repeating: 0.05, count: 14)
@@ -360,10 +395,12 @@ final class AppModel {
                 ))
             }
             await endLiveActivity()
+            warmMachine.apply(.finishTranscribe(stayWarm: warmDuration != .off))
             if warmDuration != .off {
-                startWarmSessionIfAuthorized(duration: warmDuration)
+                await startWarmSessionIfAuthorized(duration: warmDuration)
             }
         case .cancel:
+            warmMachine.apply(.keyboardCancel)
             isRecording = false
             warmRecordingJobID = nil
             await endLiveActivity()
@@ -390,6 +427,7 @@ final class AppModel {
             warmSessionTask = nil
             _ = captureEngine.stop()
         }
+        await captureEngine.prepareForNextCapture()
         do {
             try captureEngine.start(pinnedDeviceUID: nil) { [weak self] bands in
                 Task { @MainActor [weak self] in
@@ -403,6 +441,7 @@ final class AppModel {
                 ? L10n.listeningStatus(uiLanguage)
                 : L10n.recordingForKeyboardStatus(uiLanguage)
             startLiveActivity(jobID: keyboardJobID ?? UUID().uuidString)
+            startIOSLivePreviewAndAFM(language: selectedLanguage, mode: selectedMode)
         } catch {
             statusText = error.localizedDescription
         }
@@ -410,6 +449,7 @@ final class AppModel {
 
     func stopAndTranscribe() async {
         guard isRecording else { return }
+        stopIOSLivePreviewAndAFM()
         let captured = captureEngine.stop()
         isRecording = false
         audioLevels = Array(repeating: 0.05, count: 14)
@@ -453,8 +493,8 @@ final class AppModel {
         defer { isTranscribing = false }
 
         do {
-            let result = try await transcribeBestAvailable(samples: samples, language: lang, mode: mode)
-            let replaced = ReplacementDictionary.apply(result.text, rules: replacementRules)
+            let result = try await transcribeBestAvailable(samples: samples, language: lang, mode: mode, timestamps: true)
+            let replaced = ReplacementDictionary.apply(result.text, rules: replacementRules, vocabulary: personalVocabulary)
             let styled = DictationStyleFormatter.format(replaced, options: formatting, language: lang)
             let finalText = polishMode == .off
                 ? styled
@@ -506,7 +546,8 @@ final class AppModel {
     private func transcribeBestAvailable(
         samples: [Float],
         language: SupportedLanguage,
-        mode: TranscriptMode
+        mode: TranscriptMode,
+        timestamps: Bool = true
     ) async throws -> TranscriptionResult {
         if companionPreference != .localOnly, pairedCompanion != nil {
             do {
@@ -514,7 +555,7 @@ final class AppModel {
                     samples: samples,
                     language: language,
                     mode: mode,
-                    timestamps: true,
+                    timestamps: timestamps,
                     quantization: .int4,
                     encoder: .gpu
                 )
@@ -533,7 +574,7 @@ final class AppModel {
                     samples: samples,
                     language: language,
                     mode: mode,
-                    timestamps: metalStatus.hasWordTimestamps,
+                    timestamps: timestamps && metalStatus.hasWordTimestamps,
                     quantization: .int4,
                     encoder: .gpu
                 )
@@ -653,13 +694,39 @@ final class AppModel {
         }
     }
 
+    private static let vocabTombstonesKey = "sussurro.ios.vocabularyTombstones"
+
+    private func loadVocabularyTombstones() -> [String: Date] {
+        let defaults = bridge.sharedDefaults ?? .standard
+        guard let data = defaults.data(forKey: Self.vocabTombstonesKey),
+              let decoded = try? JSONDecoder().decode([String: Date].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private func saveVocabularyTombstones(_ tombstones: [String: Date]) {
+        let defaults = bridge.sharedDefaults ?? .standard
+        if let data = try? JSONEncoder().encode(tombstones) {
+            defaults.set(data, forKey: Self.vocabTombstonesKey)
+        }
+    }
+
     func syncWithICloud() async {
-        let snap = SyncSnapshot(entries: history, rules: replacementRules, updatedAt: Date())
+        let snap = SyncSnapshot(
+            entries: history,
+            rules: replacementRules,
+            personalVocabulary: personalVocabulary,
+            vocabularyTombstones: loadVocabularyTombstones(),
+            updatedAt: Date()
+        )
         let merged = await cloudSyncActor.sync(local: snap, enabled: iCloudSyncEnabled)
         cloudSyncStatus = await cloudSyncActor.status()
         if iCloudSyncEnabled {
             history = merged.entries
             replacementRules = merged.rules
+            personalVocabulary = merged.personalVocabulary
+            saveVocabularyTombstones(merged.vocabularyTombstones)
             try? await historyStore.saveEntries(merged.entries, maxEntries: 200)
             persistSettings()
         }
@@ -673,6 +740,101 @@ final class AppModel {
     func removeReplacementRule(id: UUID) {
         replacementRules.removeAll { $0.id == id }
         persistSettings()
+    }
+
+    func addVocabularyWord(_ word: String) {
+        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !personalVocabulary.contains(where: { $0.lowercased() == trimmed.lowercased() }) else {
+            return
+        }
+        var tombstones = loadVocabularyTombstones()
+        tombstones.removeValue(forKey: trimmed.lowercased())
+        saveVocabularyTombstones(tombstones)
+        personalVocabulary.append(trimmed)
+        persistSettings()
+    }
+
+    func removeVocabularyWord(_ word: String) {
+        let key = word.lowercased()
+        var tombstones = loadVocabularyTombstones()
+        tombstones[key] = Date()
+        saveVocabularyTombstones(tombstones)
+        personalVocabulary.removeAll { $0.lowercased() == key }
+        persistSettings()
+    }
+
+    func clearLearnedWords() {
+        learnedWordsStore.clearAll()
+        learnedWordsCount = 0
+        bridge.postDarwinNotification(KeyboardBridgeStore.presenceChangedNotification)
+    }
+
+    private func startIOSLivePreviewAndAFM(language: SupportedLanguage, mode: TranscriptMode) {
+        stopIOSLivePreviewAndAFM()
+        if FoundationModelsPolisher.availability().isAvailable {
+            let liveMode = polishMode == .off ? .fixPunctuationAndTerms : polishMode
+            let refiner = liveAFMRefiner
+            Task {
+                await refiner.reset()
+                await refiner.prewarm(language: language, mode: liveMode)
+            }
+        }
+        livePreviewTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self, self.isRecording else { break }
+                let snap = self.captureEngine.snapshotSamples()
+                guard snap.count >= 8_000 else { continue }
+                let boundedPreviewSamples = snap.count > 240_000 ? Array(snap.suffix(240_000)) : snap
+                guard let res = try? await self.transcribeBestAvailable(
+                    samples: boundedPreviewSamples,
+                    language: language,
+                    mode: mode,
+                    timestamps: false
+                ),
+                      self.isRecording, !res.text.isEmpty else { continue }
+                let clean = ReplacementDictionary.apply(res.text, rules: self.replacementRules, vocabulary: self.personalVocabulary)
+                let stabilized = self.livePreviewStabilizer.update(with: clean)
+                let confirmedText = (!self.lastAFMOutput.isEmpty && stabilized.confirmed == self.lastAFMInput)
+                    ? self.lastAFMOutput
+                    : stabilized.confirmed
+                self.livePreviewTranscript = LivePreviewTranscript(confirmed: confirmedText, volatile: stabilized.volatile)
+
+                if FoundationModelsPolisher.availability().isAvailable,
+                   stabilized.confirmed.count >= 12,
+                   stabilized.confirmed != self.lastAFMInput {
+                    self.lastAFMInput = stabilized.confirmed
+                    self.liveAFMTask?.cancel()
+                    self.isLiveAFMRefining = true
+                    let rawConfirmed = stabilized.confirmed
+                    let liveMode = self.polishMode == .off ? .fixPunctuationAndTerms : self.polishMode
+                    let refiner = self.liveAFMRefiner
+                    self.liveAFMTask = Task { @MainActor [weak self] in
+                        let refined = await refiner.refineConfirmedPrefix(rawConfirmed, language: language, mode: liveMode)
+                        guard !Task.isCancelled, let self, self.isRecording else { return }
+                        self.lastAFMOutput = refined
+                        self.isLiveAFMRefining = false
+                        let currentVolatile = self.livePreviewTranscript?.volatile ?? stabilized.volatile
+                        self.livePreviewTranscript = LivePreviewTranscript(confirmed: refined, volatile: currentVolatile)
+                    }
+                }
+            }
+        }
+    }
+
+    private func stopIOSLivePreviewAndAFM() {
+        livePreviewTask?.cancel()
+        livePreviewTask = nil
+        liveAFMTask?.cancel()
+        liveAFMTask = nil
+        livePreviewStabilizer.reset()
+        livePreviewTranscript = nil
+        lastAFMInput = ""
+        lastAFMOutput = ""
+        isLiveAFMRefining = false
+        let refiner = liveAFMRefiner
+        Task { await refiner.reset() }
     }
 
     func handleIncomingURL(_ url: URL) {

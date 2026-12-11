@@ -20,6 +20,8 @@ targets:
     platform: iOS
     sources:
       - path: SussurroIOS
+      - path: SussurroIOS/AppIcon.icon
+        type: file
       - path: Shared/SussurroActivityAttributes.swift
       - path: Shared/SussurroL10n.swift
       - path: Shared/PrivacyInfo.xcprivacy
@@ -71,6 +73,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.mneves.Sussurro.ios
         CODE_SIGN_ENTITLEMENTS: SussurroIOS/SussurroIOS.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
     scheme:
       testTargets:
         - SussurroIOSTests

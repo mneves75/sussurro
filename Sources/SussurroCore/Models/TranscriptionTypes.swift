@@ -173,6 +173,7 @@ public enum ModifierPTTKey: String, CaseIterable, Codable, Sendable, Identifiabl
 }
 
 public enum HUDPosition: String, CaseIterable, Codable, Sendable, Identifiable {
+    case nearCursor
     case bottomCenter
     case topCenter
 
@@ -180,6 +181,7 @@ public enum HUDPosition: String, CaseIterable, Codable, Sendable, Identifiable {
 
     public var displayName: String {
         switch self {
+        case .nearCursor: "Near Text Cursor"
         case .bottomCenter: "Bottom Center"
         case .topCenter: "Top Center"
         }
@@ -459,27 +461,66 @@ public struct HistoryEntry: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+public enum AutoSubmitKey: String, CaseIterable, Codable, Sendable, Identifiable {
+    case off
+    case returnKey
+    case commandReturn
+    case shiftReturn
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .off: "Off"
+        case .returnKey: "Return (↵)"
+        case .commandReturn: "⌘ Return"
+        case .shiftReturn: "⇧ Return"
+        }
+    }
+}
+
 public struct AppPolishOverride: Codable, Hashable, Sendable, Identifiable {
     public var id: String { bundleIdentifier }
     public var bundleIdentifier: String
     public var appName: String
     public var polishMode: PolishMode
     public var terminalSingleLinePaste: Bool
+    public var autoSubmitKey: AutoSubmitKey
+
+    private enum CodingKeys: String, CodingKey {
+        case bundleIdentifier
+        case appName
+        case polishMode
+        case terminalSingleLinePaste
+        case autoSubmitKey
+    }
 
     public init(
         bundleIdentifier: String,
         appName: String,
         polishMode: PolishMode,
-        terminalSingleLinePaste: Bool = false
+        terminalSingleLinePaste: Bool = false,
+        autoSubmitKey: AutoSubmitKey = .off
     ) {
         self.bundleIdentifier = bundleIdentifier
         self.appName = appName
         self.polishMode = polishMode
         self.terminalSingleLinePaste = terminalSingleLinePaste
+        self.autoSubmitKey = autoSubmitKey
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundleIdentifier = try c.decode(String.self, forKey: .bundleIdentifier)
+        appName = try c.decode(String.self, forKey: .appName)
+        polishMode = try c.decode(PolishMode.self, forKey: .polishMode)
+        terminalSingleLinePaste = try c.decodeIfPresent(Bool.self, forKey: .terminalSingleLinePaste) ?? false
+        autoSubmitKey = try c.decodeIfPresent(AutoSubmitKey.self, forKey: .autoSubmitKey) ?? .off
     }
 }
 
 public enum PasteOutcome: Equatable, Sendable {
+    case insertedDirectly
     case pasted
     case copiedSecureInput
     case copiedNoAccessibility
@@ -490,6 +531,7 @@ public enum PasteOutcome: Equatable, Sendable {
 
     public var badgeText: String {
         switch self {
+        case .insertedDirectly: "Inserted"
         case .pasted: "Pasted"
         case .copiedSecureInput: "Secure Input — Copied"
         case .copiedNoAccessibility: "Copied (Enable Accessibility to Auto-Paste)"
@@ -518,10 +560,18 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var carbonModifiers: UInt32 = 2048 // optionKey
 
     public var pinnedInputDeviceUID: String? = nil
-    public var hudPosition: HUDPosition = .bottomCenter
-    public var livePreviewEnabled: Bool = false
+    public var clamshellInputDeviceUID: String? = nil
+    public var muteOutputWhileRecording: Bool = false
+    public var escapeCancelsRecording: Bool = true
+    public var onDemandPolishMode: PolishMode = .concise
+    public var hudPosition: HUDPosition = .nearCursor
+    public var livePreviewEnabled: Bool = true
+    public var liveAFMPreviewEnabled: Bool = true
     public var audioCuesEnabled: Bool = true
     public var autoPasteEnabled: Bool = true
+    public var directAXInsertionEnabled: Bool = true
+    public var autoSubmitKey: AutoSubmitKey = .off
+    public var transcriptionHookEnabled: Bool = false
     public var restoreClipboardDelayMs: Int = 250
     public var saveAudioInHistory: Bool = true
     public var maxHistoryEntries: Int = 200
@@ -540,6 +590,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var localOpenAIAPIPort: UInt16 = 8421
     public var settingsVersion: Int = 2
     public var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
+    public var personalVocabulary: [String] = []
 
     public static let defaultStarterRules: [ReplacementRule] = [
         ReplacementRule(find: "coerimetal", replace: "cohere-metal", wholeWord: true, caseSensitive: false, preserveCase: false, isEnabled: true),
@@ -565,15 +616,24 @@ public struct AppSettings: Codable, Hashable, Sendable {
         carbonKeyCode = try c.decodeIfPresent(UInt32.self, forKey: .carbonKeyCode) ?? d.carbonKeyCode
         carbonModifiers = try c.decodeIfPresent(UInt32.self, forKey: .carbonModifiers) ?? d.carbonModifiers
         pinnedInputDeviceUID = try c.decodeIfPresent(String?.self, forKey: .pinnedInputDeviceUID) ?? d.pinnedInputDeviceUID
+        clamshellInputDeviceUID = try c.decodeIfPresent(String?.self, forKey: .clamshellInputDeviceUID) ?? d.clamshellInputDeviceUID
+        muteOutputWhileRecording = try c.decodeIfPresent(Bool.self, forKey: .muteOutputWhileRecording) ?? d.muteOutputWhileRecording
+        escapeCancelsRecording = try c.decodeIfPresent(Bool.self, forKey: .escapeCancelsRecording) ?? d.escapeCancelsRecording
+        onDemandPolishMode = try c.decodeIfPresent(PolishMode.self, forKey: .onDemandPolishMode) ?? d.onDemandPolishMode
         hudPosition = try c.decodeIfPresent(HUDPosition.self, forKey: .hudPosition) ?? d.hudPosition
         livePreviewEnabled = try c.decodeIfPresent(Bool.self, forKey: .livePreviewEnabled) ?? d.livePreviewEnabled
+        liveAFMPreviewEnabled = try c.decodeIfPresent(Bool.self, forKey: .liveAFMPreviewEnabled) ?? d.liveAFMPreviewEnabled
         audioCuesEnabled = try c.decodeIfPresent(Bool.self, forKey: .audioCuesEnabled) ?? d.audioCuesEnabled
         autoPasteEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoPasteEnabled) ?? d.autoPasteEnabled
+        directAXInsertionEnabled = try c.decodeIfPresent(Bool.self, forKey: .directAXInsertionEnabled) ?? d.directAXInsertionEnabled
+        autoSubmitKey = try c.decodeIfPresent(AutoSubmitKey.self, forKey: .autoSubmitKey) ?? d.autoSubmitKey
+        transcriptionHookEnabled = try c.decodeIfPresent(Bool.self, forKey: .transcriptionHookEnabled) ?? d.transcriptionHookEnabled
         restoreClipboardDelayMs = try c.decodeIfPresent(Int.self, forKey: .restoreClipboardDelayMs) ?? d.restoreClipboardDelayMs
         saveAudioInHistory = try c.decodeIfPresent(Bool.self, forKey: .saveAudioInHistory) ?? d.saveAudioInHistory
         maxHistoryEntries = try c.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? d.maxHistoryEntries
         idleUnloadMinutes = try c.decodeIfPresent(Int.self, forKey: .idleUnloadMinutes) ?? d.idleUnloadMinutes
         replacementRules = try c.decodeIfPresent([ReplacementRule].self, forKey: .replacementRules) ?? d.replacementRules
+        personalVocabulary = try c.decodeIfPresent([String].self, forKey: .personalVocabulary) ?? d.personalVocabulary
 
         let decodedVersion = try c.decodeIfPresent(Int.self, forKey: .settingsVersion) ?? 1
         if decodedVersion < 2 {
@@ -615,6 +675,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
 
 public enum SussurroURLCommand: String, Equatable, Sendable {
     case toggle
+    case togglePolish = "toggle-polish"
     case start
     case stop
     case cancel

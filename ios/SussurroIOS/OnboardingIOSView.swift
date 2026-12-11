@@ -75,8 +75,10 @@ struct OnboardingIOSView: View {
     private var welcomePage: some View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "waveform.circle.fill")
-                .font(.system(size: 56))
+                .font(.largeTitle)
+                .imageScale(.large)
                 .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
             Text(L10n.welcomeTitle(l))
                 .font(.largeTitle.bold())
             Text(L10n.welcomeBody(l))
@@ -131,9 +133,11 @@ struct OnboardingIOSView: View {
                     }
                 }
 
-                Text(L10n.fullAccessHint(l))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if !model.fullAccessConfirmed {
+                    Text(L10n.fullAccessHint(l))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(16)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
@@ -155,6 +159,7 @@ struct OnboardingIOSView: View {
             HStack(spacing: 8) {
                 Image(systemName: practiceCompleted ? "checkmark.circle.fill" : "keyboard")
                     .foregroundStyle(practiceCompleted ? .green : .secondary)
+                    .accessibilityHidden(true)
                 Text(
                     practiceCompleted
                         ? L10n.setupCompleteTitle(l)
@@ -169,8 +174,10 @@ struct OnboardingIOSView: View {
     private var readyPage: some View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 56))
+                .font(.largeTitle)
+                .imageScale(.large)
                 .foregroundStyle(.green)
+                .accessibilityHidden(true)
             Text(L10n.setupCompleteTitle(l))
                 .font(.largeTitle.bold())
             Text(L10n.bundledModelSubtitle(l, sizeMB: model.bundledModelSizeMB))

@@ -4,6 +4,23 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-11
+
+### Added
+- **`SRB1` Binary Companion Protocol (−88.45% wire bytes):** `CompanionProtocol.CompanionBinaryCodec` converts Float32 PCM to Int16 little-endian, compresses with LZFSE only when it shrinks the payload, and frames it as `magic + JSON header + payload`; `CompanionClient` prefers `POST /transcribe-bin` and falls back to the JSON `/transcribe` route. Measured on the same 7 s segment: **856,851 → 98,965 bytes**.
+- **`SussurroKeyboard` FullKeyboard architecture (clean-room from Hex):** single CoreGraphics multi-touch `SussurroKeyPlaneView` with rollover typing, key-callout magnifier, slide diacritics, spacebar trackpad, `KeyboardAutocorrectEngine` 3-slot predictive strip with long-press learning, `LearnedWordsStore`, `SussurroKeyboardLayout`/`SussurroKeyboardPalette` Apple-calibrated metrics, and a Liquid Glass recording drawer.
+- **iOS capture stability machines:** `WarmSessionMachine` + `Specs/WarmSession.tla`, `KeyboardInteractionMachine` + `Specs/KeyboardInteraction.tla`, `KeyboardStabilityGuard` (`LoadGuard` headroom + Jetsam memory-warning accounting), `StreamingPCM16Resampler`, and `WebKitKeyboardCapture` pooled `getUserMedia` transport with per-capture acquire/end.
+- **`KeyboardDocumentSnapshot` late-insert protection (design reference: Keyboard-Live):** prevents a late transcript from landing in a different field or after the caret moved; the transcript is still saved to history.
+
+### Fixed
+- **iOS dictation silently recorded nothing after the first capture.** `AudioEngineRetirementDrain.retire` deactivates the shared `AVAudioSession` off-main; the next `AudioCaptureEngine.start` re-activated it concurrently and the input node stayed silent. Both iOS start paths (warm session and dictation) plus the macOS coordinator now `await captureEngine.prepareForNextCapture()` before starting.
+- **Auto-submit and clipboard restore could be silently dropped.** `TextInjector` kept pending restore/verify tasks in process-global statics, so any overlapping injection into a *different* pasteboard cancelled the in-flight delivery (`shift-return` never fired). Pending state is now keyed by `NSPasteboard.name` and released when idle.
+- **Flaky `textInjectorAutoSubmitIsGatedOnConfirmedDeliveryOrReadReceipt`:** the assertion used a fixed 250 ms sleep; it now polls a bounded 3 s deadline, so the test fails only on a real regression (8/8 green isolated, 5/5 green in the full parallel suite).
+
+### Changed
+- **Website payload −56.4% (257 → 112 KiB), CLS `0`:** the 158 KB `icon.png` (512 px, rendered at 112 px) is replaced by a 256 px WebP (`4.3 KB`) with a 44 KB PNG fallback via `<picture>`, a dedicated 64 px favicon/nav icon, and a 180 px touch icon; Lighthouse mobile (simulated slow 4G, cold cache) and desktop both report CLS `0.000` and performance `1.0`.
+- **Test suite:** 118 tests in 24 suites complete in ~4 s (`swift test`), with all five TLA+ specs model-checked by `everystate`.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

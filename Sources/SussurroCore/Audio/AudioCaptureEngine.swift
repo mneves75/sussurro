@@ -30,6 +30,28 @@ public struct CapturedAudio: Sendable {
     public let peakLevel: Float
 }
 
+public enum MicCaptureQuality: Equatable, Sendable {
+    case speech
+    case shortTap
+    case sustainedDigitalSilence
+}
+
+extension AudioCaptureEngine {
+    /// Distinguishes accidental short taps from sustained digital silence (muted mic / wrong input device).
+    public static func classifyCapture(durationSeconds: Double, peakLevel: Float) -> MicCaptureQuality {
+        if durationSeconds < 0.35 {
+            return .shortTap
+        }
+        if durationSeconds >= 0.8 && peakLevel < 0.0005 {
+            return .sustainedDigitalSilence
+        }
+        if peakLevel < 0.0025 {
+            return .shortTap
+        }
+        return .speech
+    }
+}
+
 /// Captures microphone audio strictly on demand so Bluetooth headphones stay in A2DP when idle.
 public final class AudioCaptureEngine: Sendable {
     public static let maxCaptureSamples = 16_000 * 60 * 30 // 30 minutes max (~115 MB Float32)

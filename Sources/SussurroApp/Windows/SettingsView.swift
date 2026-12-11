@@ -67,13 +67,16 @@ private struct GeneralSettingsTab: View {
                     }
                 }
 
-                Toggle("Show Live Rolling Preview While Speaking (~0.6s)", isOn: $coordinator.settings.livePreviewEnabled)
+                Toggle("Show Live Streaming Preview While Speaking (~0.45s)", isOn: $coordinator.settings.livePreviewEnabled)
 
                 Toggle("Play Subtle Audio Cues on Start/Stop", isOn: $coordinator.settings.audioCuesEnabled)
             }
 
             Section("Insertion & History") {
                 Toggle("Auto-Paste into Active App (Safe Clipboard Restore)", isOn: $coordinator.settings.autoPasteEnabled)
+
+                Toggle("Zero-Clipboard Direct Insertion (Native Apps via Accessibility)", isOn: $coordinator.settings.directAXInsertionEnabled)
+                    .disabled(!coordinator.settings.autoPasteEnabled)
 
                 Stepper(
                     "Clipboard Restore Delay: \(coordinator.settings.restoreClipboardDelayMs) ms",
@@ -85,6 +88,21 @@ private struct GeneralSettingsTab: View {
                 Toggle("Save Audio Clips in History (Enables Word-Synced Replay)", isOn: $coordinator.settings.saveAudioInHistory)
 
                 Toggle("Terminal Single-Line Paste (Ghostty / cmux / TUI safety)", isOn: $coordinator.settings.terminalSingleLinePaste)
+
+                Picker("Auto-Submit After Verified Insert", selection: $coordinator.settings.autoSubmitKey) {
+                    ForEach(AutoSubmitKey.allCases) { key in
+                        Text(key.displayName).tag(key)
+                    }
+                }
+                .disabled(!coordinator.settings.autoPasteEnabled)
+
+                Toggle("Run Post-Transcription Hook Script (Opt-In)", isOn: $coordinator.settings.transcriptionHookEnabled)
+                if coordinator.settings.transcriptionHookEnabled {
+                    Text(TranscriptionHookRunner.defaultHookURL.path)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
 
                 LabeledContent("Saved Transcripts", value: "\(coordinator.history.count) (\(formattedClipsSize) audio)")
             }
@@ -121,6 +139,8 @@ private struct HotkeysSettingsTab: View {
 
                 Toggle("Double-Tap Same Key for Hands-Free Recording", isOn: $coordinator.settings.doubleTapHandsFree)
 
+                Toggle("Escape Key Cancels Active Recording", isOn: $coordinator.settings.escapeCancelsRecording)
+
                 LabeledContent(
                     "Event Tap Status",
                     value: coordinator.pttMonitorActive ? "Active" : "Inactive (Grant Accessibility or enable key)"
@@ -132,11 +152,11 @@ private struct HotkeysSettingsTab: View {
             }
 
             Section("URL Scheme Automation (AeroSpace / Raycast / Scripts)") {
-                Toggle("Enable URL Commands (sussurro://toggle|start|stop)", isOn: $coordinator.settings.urlAutomationEnabled)
+                Toggle("Enable URL Commands (sussurro://toggle|toggle-polish|start|stop)", isOn: $coordinator.settings.urlAutomationEnabled)
                 Toggle("Allow sussurro://paste-last (Opt-In)", isOn: $coordinator.settings.allowURLPasteLast)
                     .disabled(!coordinator.settings.urlAutomationEnabled)
 
-                Text("open -g sussurro://toggle")
+                Text("open -g sussurro://toggle   |   open -g sussurro://toggle-polish")
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
                 Text("open -g sussurro://start   |   sussurro://stop   |   sussurro://history")
@@ -172,6 +192,19 @@ private struct AudioSettingsTab: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
+
+                Picker("Clamshell Microphone (Lid Closed)", selection: Binding(
+                    get: { coordinator.settings.clamshellInputDeviceUID ?? "" },
+                    set: { coordinator.settings.clamshellInputDeviceUID = $0.isEmpty ? nil : $0 }
+                )) {
+                    Text("Same as Input Device").tag("")
+                    ForEach(coordinator.inputDevices) { dev in
+                        Text(dev.isBluetooth ? "\(dev.name) (Bluetooth HFP)" : dev.name)
+                            .tag(dev.uid)
+                    }
+                }
+
+                Toggle("Mute System Output Audio While Recording", isOn: $coordinator.settings.muteOutputWhileRecording)
 
                 Stepper(
                     "PTT Release Tail Drain: \(coordinator.settings.pttTailDrainMs) ms",
@@ -307,6 +340,12 @@ private struct EngineSettingsTab: View {
                     }
                 }
 
+                Picker("On-Demand Polish (sussurro://toggle-polish)", selection: $coordinator.settings.onDemandPolishMode) {
+                    ForEach(PolishMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+
                 LabeledContent("Availability", value: coordinator.foundationModelsAvailability.label)
             }
 
@@ -332,7 +371,14 @@ private struct EngineSettingsTab: View {
                                 }
                             }
                             .labelsHidden()
-                            .frame(width: 170)
+                            .frame(width: 150)
+                            Picker("", selection: $override.autoSubmitKey) {
+                                ForEach(AutoSubmitKey.allCases) { key in
+                                    Text(key.displayName).tag(key)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 110)
                             Toggle("1-Line", isOn: $override.terminalSingleLinePaste)
                                 .toggleStyle(.checkbox)
                             Button("Remove", systemImage: "trash", role: .destructive) {
@@ -384,6 +430,7 @@ private struct DictionarySettingsTab: View {
     @Bindable var coordinator: DictationCoordinator
     @State private var newFind = ""
     @State private var newReplace = ""
+    @State private var newVocabWord = ""
     @State private var sampleInput = "Testando o coerimetal no macbook."
 
     var body: some View {
@@ -416,7 +463,39 @@ private struct DictionarySettingsTab: View {
                     }
                 }
             }
-            .frame(minHeight: 200)
+            .frame(minHeight: 150)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Personal Vocabulary (Fuzzy Phonetic & N-Gram Correction · Synced with iOS)")
+                    .font(.caption.weight(.semibold))
+                HStack(spacing: 8) {
+                    TextField("Add term (e.g. Sussurro, ChargeBee, GraphQL)", text: $newVocabWord)
+                        .onSubmit(addVocabularyWord)
+                    Button("Add Term", action: addVocabularyWord)
+                        .disabled(newVocabWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if !coordinator.settings.personalVocabulary.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(coordinator.settings.personalVocabulary, id: \.self) { term in
+                                HStack(spacing: 4) {
+                                    Text(term)
+                                        .font(.caption)
+                                    Button("Remove \(term)", systemImage: "xmark.circle.fill") {
+                                        coordinator.settings.personalVocabulary.removeAll { $0 == term }
+                                    }
+                                    .labelStyle(.iconOnly)
+                                    .buttonStyle(.borderless)
+                                    .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.secondary.opacity(0.14), in: .capsule)
+                            }
+                        }
+                    }
+                }
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 Toggle("Auto-Learn Corrections After Paste (15s bounded watcher, 0% idle CPU)", isOn: $coordinator.settings.autoLearnDictionaryEnabled)
@@ -425,7 +504,7 @@ private struct DictionarySettingsTab: View {
                     .foregroundStyle(.secondary)
                 TextField("Live tester input", text: $sampleInput)
                     .textFieldStyle(.roundedBorder)
-                Text("Result: \(ReplacementDictionary.apply(sampleInput, rules: coordinator.settings.replacementRules))")
+                Text("Result: \(ReplacementDictionary.apply(sampleInput, rules: coordinator.settings.replacementRules, vocabulary: coordinator.settings.personalVocabulary))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -441,6 +520,15 @@ private struct DictionarySettingsTab: View {
         )
         newFind = ""
         newReplace = ""
+    }
+
+    private func addVocabularyWord() {
+        let trimmed = newVocabWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !coordinator.settings.personalVocabulary.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            coordinator.settings.personalVocabulary.append(trimmed)
+        }
+        newVocabWord = ""
     }
 }
 

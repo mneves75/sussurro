@@ -87,7 +87,7 @@ struct CompanionAndSyncTests {
             )
         }
 
-        // 4. Valid bearer token transcribes over loopback and preserves word timestamps
+        // 4. Valid bearer token transcribes over loopback (/transcribe-bin primary) and preserves word timestamps
         let result = try await client.transcribe(
             samples: [0.1, -0.2, 0.3, -0.4],
             language: .pt,
@@ -99,6 +99,33 @@ struct CompanionAndSyncTests {
         #expect(result.text == "Transcrito 4 samples em pt")
         #expect(result.words.count == 1)
         #expect(await engine.calls == 1)
+    }
+
+    @Test func companionBinaryCodecPreservesSamplesWithinPCM16Tolerance() throws {
+        var samples = [Float](repeating: 0, count: 16_000)
+        for i in samples.indices {
+            samples[i] = sin(2.0 * .pi * 220.0 * Float(i) / 16_000.0) * 0.5
+        }
+        let encoded = try CompanionBinaryCodec.encode(
+            samples: samples,
+            language: .pt,
+            mode: .clean,
+            timestamps: true,
+            quantization: .int4,
+            encoder: .gpu
+        )
+        let decoded = CompanionBinaryCodec.decode(encoded)
+        #expect(decoded != nil)
+        #expect(decoded?.0.sampleCount == 16_000)
+        #expect(decoded?.0.language == .pt)
+        if let round = decoded?.1 {
+            var maxErr: Float = 0
+            for i in samples.indices {
+                maxErr = max(maxErr, abs(samples[i] - round[i]))
+            }
+            #expect(maxErr < 1e-4)
+        }
+        #expect(CompanionBinaryCodec.decode(Data("BAD!".utf8)) == nil)
     }
 
     @Test func constantTimeAuthRejectsMismatchAndEmpty() {

@@ -1,3 +1,4 @@
+import Foundation
 import SussurroCore
 import Testing
 
@@ -15,5 +16,25 @@ struct FoundationModelsChunkingTests {
         #expect(cjkChunks.count == 3)
         #expect(cjkChunks.allSatisfy { $0.count <= 100 })
         #expect(cjkChunks.joined() == continuous)
+    }
+
+    @Test func acceptRefinedCandidateGuardsEmptyAndRunawayExpansions() {
+        let source = "this is a test for"
+        let clean = FoundationModelsPolisher.acceptRefinedCandidate("  This is a test for  ", original: source)
+        #expect(clean == "This is a test for")
+
+        let emptyRejected = FoundationModelsPolisher.acceptRefinedCandidate("   \n ", original: source)
+        #expect(emptyRejected == source)
+
+        let hallucinated = String(repeating: "extra words ", count: 20)
+        let runawayRejected = FoundationModelsPolisher.acceptRefinedCandidate(hallucinated, original: source)
+        #expect(runawayRejected == source)
+    }
+
+    @Test func appSettingsBackwardCompatibleLiveAFMPreviewDefault() throws {
+        let legacyJSON = Data(#"{"settingsVersion":2,"livePreviewEnabled":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        #expect(decoded.livePreviewEnabled == true)
+        #expect(decoded.liveAFMPreviewEnabled == true)
     }
 }

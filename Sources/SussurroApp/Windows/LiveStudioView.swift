@@ -113,6 +113,7 @@ struct LiveStudioView: View {
             HStack(spacing: 12) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(outcome.badgeText) · \(entry.sourceName)")
                         .font(.callout.weight(.semibold))
@@ -133,6 +134,7 @@ struct LiveStudioView: View {
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
+                    .accessibilityHidden(true)
                 Text(message)
                     .font(.callout)
                 Spacer()

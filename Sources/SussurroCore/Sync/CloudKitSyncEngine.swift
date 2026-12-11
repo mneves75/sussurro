@@ -16,6 +16,8 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
     public var entryTombstones: [SyncTombstone]
     public var rules: [ReplacementRule]
     public var ruleTombstones: [SyncTombstone]
+    public var personalVocabulary: [String]
+    public var vocabularyTombstones: [String: Date]
     public var updatedAt: Date
 
     public init(
@@ -23,13 +25,28 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
         entryTombstones: [SyncTombstone] = [],
         rules: [ReplacementRule] = [],
         ruleTombstones: [SyncTombstone] = [],
+        personalVocabulary: [String] = [],
+        vocabularyTombstones: [String: Date] = [:],
         updatedAt: Date = Date()
     ) {
         self.entries = entries
         self.entryTombstones = entryTombstones
         self.rules = rules
         self.ruleTombstones = ruleTombstones
+        self.personalVocabulary = personalVocabulary
+        self.vocabularyTombstones = vocabularyTombstones
         self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        entries = try c.decodeIfPresent([HistoryEntry].self, forKey: .entries) ?? []
+        entryTombstones = try c.decodeIfPresent([SyncTombstone].self, forKey: .entryTombstones) ?? []
+        rules = try c.decodeIfPresent([ReplacementRule].self, forKey: .rules) ?? []
+        ruleTombstones = try c.decodeIfPresent([SyncTombstone].self, forKey: .ruleTombstones) ?? []
+        personalVocabulary = try c.decodeIfPresent([String].self, forKey: .personalVocabulary) ?? []
+        vocabularyTombstones = try c.decodeIfPresent([String: Date].self, forKey: .vocabularyTombstones) ?? [:]
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 }
 
@@ -94,11 +111,42 @@ public enum CloudSyncMerger {
             }
         }
 
+        var mergedVocabTombs: [String: Date] = [:]
+        for (rawKey, deletedAt) in local.vocabularyTombstones {
+            let k = rawKey.lowercased()
+            if let existing = mergedVocabTombs[k], existing >= deletedAt { continue }
+            mergedVocabTombs[k] = deletedAt
+        }
+        for (rawKey, deletedAt) in remote.vocabularyTombstones {
+            let k = rawKey.lowercased()
+            if let existing = mergedVocabTombs[k], existing >= deletedAt { continue }
+            mergedVocabTombs[k] = deletedAt
+        }
+
+        var seenVocabKeys = Set<String>()
+        var mergedVocab: [String] = []
+        let localSnapshotActive = local.updatedAt
+        let remoteSnapshotActive = remote.updatedAt
+        for (rawWord, sourceTime) in local.personalVocabulary.map({ ($0, localSnapshotActive) })
+            + remote.personalVocabulary.map({ ($0, remoteSnapshotActive) }) {
+            let trimmed = rawWord.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if let deletedAt = mergedVocabTombs[key], deletedAt >= sourceTime {
+                continue
+            }
+            if seenVocabKeys.insert(key).inserted {
+                mergedVocab.append(trimmed)
+            }
+        }
+
         return SyncSnapshot(
             entries: Array(mergedEntries),
             entryTombstones: tombstoneByID.map { SyncTombstone(id: $0.key, deletedAt: $0.value) }.sorted { $0.id.uuidString < $1.id.uuidString },
             rules: mergedRules,
             ruleTombstones: ruleTombs.map { SyncTombstone(id: $0.key, deletedAt: $0.value) }.sorted { $0.id.uuidString < $1.id.uuidString },
+            personalVocabulary: mergedVocab,
+            vocabularyTombstones: mergedVocabTombs,
             updatedAt: max(local.updatedAt, remote.updatedAt)
         )
     }
@@ -174,6 +222,8 @@ public actor SussurroCloudSyncActor {
                 entryTombstones: merged.entryTombstones,
                 rules: merged.rules,
                 ruleTombstones: merged.ruleTombstones,
+                personalVocabulary: merged.personalVocabulary,
+                vocabularyTombstones: merged.vocabularyTombstones,
                 updatedAt: merged.updatedAt
             )
             record["payload"] = try encoder.encode(compactMerged) as CKRecordValue

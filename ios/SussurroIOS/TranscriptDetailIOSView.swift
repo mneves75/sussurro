@@ -33,7 +33,7 @@ struct TranscriptDetailIOSView: View {
                     .pickerStyle(.segmented)
                 }
 
-                if player != nil {
+                if entry.audioFileName != nil {
                     HStack(spacing: 12) {
                         Button(
                             isPlaying
@@ -44,10 +44,13 @@ struct TranscriptDetailIOSView: View {
                             togglePlayback()
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(player == nil)
+                        .frame(minHeight: 44)
                         Text(String(format: "%.1fs / %.1fs", currentTime, duration))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
+                    .frame(minHeight: 44)
                 }
 
                 if !words.isEmpty && !showRaw {
@@ -73,6 +76,7 @@ struct TranscriptDetailIOSView: View {
                         ClipboardManager.writeText(displayedText)
                     }
                     .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
 
                     if let exportURL {
                         ShareLink(item: exportURL) {
@@ -84,6 +88,7 @@ struct TranscriptDetailIOSView: View {
                             )
                         }
                         .buttonStyle(.borderedProminent)
+                        .frame(minHeight: 44)
                     }
                 }
             }

@@ -1,0 +1,762 @@
+import SussurroCore
+import UIKit
+
+@MainActor
+protocol SussurroKeyPlaneDelegate: AnyObject {
+    func keyPlane(_ plane: SussurroKeyPlaneView, didPerform action: SussurroKeyPlaneView.Action)
+}
+
+/// Single CoreGraphics multi-touch key plane (architecture adapted from Hex FullKeyboard, MIT):
+/// flat iOS 26/27 keycaps, rollover typing, callout magnifier, slide diacritics, spacebar trackpad,
+/// backspace repeat + word swipe, 60 ms function-key linger, input clicks and rigid haptics.
+final class SussurroKeyPlaneView: UIView {
+    enum Action: Equatable {
+        case character(String)
+        case shift
+        case layerSwitch(KeyboardLayer)
+        case globe
+        case emoji
+        case space
+        case returnKey
+        case backspace(isRepeat: Bool)
+        case deleteWord
+        case moveCursor(Int)
+        case trackpadBegan
+        case trackpadEnded
+    }
+
+    enum ShiftState: Equatable {
+        case lower
+        case upper
+        case capsLock
+    }
+
+    struct Feedback: Equatable {
+        /// `UIDevice.current.playInputClick()` (system honors the user's Keyboard Clicks setting).
+        var inputClicks = true
+        /// Rigid impact intensity (0.5 / 0.8 / 1.0); `nil` disables haptics (off or no Full Access).
+        var hapticIntensity: CGFloat?
+        var keyPopups = true
+    }
+
+    private enum TouchMode: Equatable {
+        case key
+        case accent
+        case trackpad
+        case backspaceRepeat
+        case backspaceWordSwipe
+    }
+
+    private struct TrackedTouch {
+        var keyID: Int
+        var mode: TouchMode
+        var startPoint: CGPoint
+        var lastPoint: CGPoint
+        var committed = false
+        var trackpadAccumulatedX: CGFloat = 0
+        var wordSwipeAnchorX: CGFloat = 0
+    }
+
+    weak var delegate: SussurroKeyPlaneDelegate?
+    /// Overlay view (above strip + plane) that hosts the key and accent callouts.
+    weak var calloutHost: UIView? {
+        didSet {
+            guard let calloutHost else { return }
+            calloutHost.addSubview(keyCallout)
+            calloutHost.addSubview(accentCallout)
+        }
+    }
+
+    var feedback = Feedback()
+
+    private(set) var keys: [KeyboardKeyModel] = []
+    private var metrics: KeyboardMetrics?
+    private var shiftState: ShiftState = .lower
+    private var spaceLabel = ""
+    private var returnLabel = ""
+    private var returnUsesAction = false
+    private var palette: SussurroKeyboardPalette?
+    private var language: AppUILanguage = .system
+
+    private var tracked: [ObjectIdentifier: TrackedTouch] = [:]
+    private var touchTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var lingerTasks: [Int: Task<Void, Never>] = [:]
+    private var lingeringKeyIDs: Set<Int> = []
+    private var calloutOwner: ObjectIdentifier?
+    private var accentOwner: ObjectIdentifier?
+    private var keycapAlpha: CGFloat = 1.0
+    private var labelAlpha: CGFloat = 1.0
+    private var symbolCache: [String: UIImage] = [:]
+    private var lastRenderSignature: RenderSignature?
+    private var lastAccessibilitySignature: AccessibilitySignature?
+
+    private struct AccessibilitySignature: Equatable {
+        let keys: [KeyboardKeyModel]
+        let shiftState: ShiftState
+        let spaceLabel: String
+        let returnLabel: String
+        let language: AppUILanguage
+    }
+
+    private struct RenderSignature: Equatable {
+        let accessibility: AccessibilitySignature
+        let metrics: KeyboardMetrics
+        let returnUsesAction: Bool
+        let isDark: Bool
+        let keyText: UIColor
+        let keyFill: UIColor
+        let actionFill: UIColor
+    }
+
+    private let keyCallout = KeyCalloutView()
+    private let accentCallout = AccentCalloutView()
+    private lazy var impact = UIImpactFeedbackGenerator(style: .rigid)
+    private lazy var selection = UISelectionFeedbackGenerator()
+
+    private static let longPressAccentMS = 320
+    private static let spaceTrackpadMS = 450
+    private static let backspaceInitialDelayMS = 420
+    private static let lingerMS = 60
+    private static let trackpadStep: CGFloat = 9
+    private static let wordSwipeStep: CGFloat = 28
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isMultipleTouchEnabled = true
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            resetTouches()
+        }
+    }
+
+    var isTrackpadActive: Bool {
+        tracked.values.contains { $0.mode == .trackpad }
+    }
+
+    // MARK: Configuration
+
+    func configure(
+        keys: [KeyboardKeyModel],
+        metrics: KeyboardMetrics,
+        shiftState: ShiftState,
+        spaceLabel: String,
+        returnLabel: String,
+        returnUsesAction: Bool,
+        palette: SussurroKeyboardPalette,
+        language: AppUILanguage
+    ) {
+        let a11ySig = AccessibilitySignature(
+            keys: keys,
+            shiftState: shiftState,
+            spaceLabel: spaceLabel,
+            returnLabel: returnLabel,
+            language: language
+        )
+        let renderSig = RenderSignature(
+            accessibility: a11ySig,
+            metrics: metrics,
+            returnUsesAction: returnUsesAction,
+            isDark: palette.isDark,
+            keyText: palette.keyText,
+            keyFill: palette.keyFill,
+            actionFill: palette.actionFill
+        )
+        guard renderSig != lastRenderSignature else { return }
+        if self.palette?.isDark != palette.isDark || self.palette?.keyText != palette.keyText {
+            symbolCache.removeAll()
+        }
+        self.keys = keys
+        self.metrics = metrics
+        self.shiftState = shiftState
+        self.spaceLabel = spaceLabel
+        self.returnLabel = returnLabel
+        self.returnUsesAction = returnUsesAction
+        self.palette = palette
+        self.language = language
+        lastRenderSignature = renderSig
+        if a11ySig != lastAccessibilitySignature {
+            lastAccessibilitySignature = a11ySig
+            rebuildAccessibilityElements()
+        }
+        setNeedsDisplay()
+    }
+
+    func handleMemoryWarning() {
+        symbolCache.removeAll()
+        for task in lingerTasks.values { task.cancel() }
+        lingerTasks.removeAll()
+        lingeringKeyIDs.removeAll()
+    }
+
+    /// Cancels every in-flight touch (e.g. when the recording panel replaces the keys).
+    func resetTouches() {
+        for task in touchTasks.values { task.cancel() }
+        touchTasks.removeAll()
+        for task in lingerTasks.values { task.cancel() }
+        lingerTasks.removeAll()
+        lingeringKeyIDs.removeAll()
+        let wasTrackpad = isTrackpadActive
+        tracked.removeAll()
+        hideKeyCallout()
+        hideAccentCallout()
+        if wasTrackpad { setTrackpadAppearance(active: false) }
+        setNeedsDisplay()
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ rect: CGRect) {
+        guard let palette, let metrics else { return }
+        let pressed = pressedKeyIDs().union(lingeringKeyIDs)
+        let radius = metrics.keyCornerRadius
+        let shadowAlpha = palette.keyShadow.cgColor.alpha
+        for key in keys where key.frame.intersects(rect) {
+            let isPressed = pressed.contains(key.id)
+            let path = UIBezierPath(roundedRect: key.frame, cornerRadius: radius)
+            if shadowAlpha > 0 {
+                palette.keyShadow.withAlphaComponent(shadowAlpha * keycapAlpha).setFill()
+                UIBezierPath(roundedRect: key.frame.offsetBy(dx: 0, dy: 1), cornerRadius: radius).fill()
+            }
+            let fill = fillColor(for: key, pressed: isPressed, palette: palette)
+            fill.withAlphaComponent(fill.cgColor.alpha * keycapAlpha).setFill()
+            path.fill()
+            if labelAlpha > 0.01 {
+                drawLabel(for: key, pressed: isPressed, palette: palette)
+            }
+        }
+    }
+
+    private func fillColor(for key: KeyboardKeyModel, pressed: Bool, palette: SussurroKeyboardPalette) -> UIColor {
+        switch key.kind {
+        case .character:
+            return pressed ? palette.keyHeldFill : palette.keyFill
+        case .space:
+            return pressed ? palette.spaceHeldFill : palette.keyFill
+        case .returnKey where returnUsesAction:
+            return pressed ? palette.actionPressedFill : palette.actionFill
+        case .shift where shiftState != .lower:
+            return pressed ? palette.functionHeldFill : palette.keyFill
+        default:
+            return pressed ? palette.functionHeldFill : palette.functionFill
+        }
+    }
+
+    private func drawLabel(for key: KeyboardKeyModel, pressed: Bool, palette: SussurroKeyboardPalette) {
+        let textColor: UIColor
+        if key.kind == .returnKey, returnUsesAction {
+            textColor = palette.actionText
+        } else {
+            textColor = palette.keyText
+        }
+        let color = textColor.withAlphaComponent(textColor.cgColor.alpha * labelAlpha)
+
+        switch key.kind {
+        case let .character(value):
+            let isLetter = value.first?.isLetter ?? false
+            let weight: UIFont.Weight = isLetter && value == value.lowercased() ? .light : .regular
+            drawText(value, in: key.frame, font: .systemFont(ofSize: 22.5, weight: weight), color: color, nudgeUp: isLetter ? 1 : 0)
+        case .shift:
+            let name = switch shiftState {
+            case .lower: "shift"
+            case .upper: "shift.fill"
+            case .capsLock: "capslock.fill"
+            }
+            drawSymbol(name, in: key.frame, color: color)
+        case .backspace:
+            drawSymbol(pressed ? "delete.left.fill" : "delete.left", in: key.frame, color: color)
+        case .globe:
+            drawSymbol("globe", in: key.frame, color: color)
+        case .emoji:
+            drawSymbol("face.smiling", in: key.frame, color: color)
+        case let .layerSwitch(layer):
+            let label = switch layer {
+            case .letters: "ABC"
+            case .numbers: "123"
+            case .symbols: "#+="
+            }
+            drawText(label, in: key.frame, font: .systemFont(ofSize: 16, weight: .regular), color: color)
+        case .space:
+            drawText(spaceLabel, in: key.frame, font: .systemFont(ofSize: 16, weight: .regular), color: color)
+        case .returnKey:
+            drawText(returnLabel, in: key.frame, font: .systemFont(ofSize: 16, weight: returnUsesAction ? .semibold : .regular), color: color)
+        }
+    }
+
+    private func drawText(_ text: String, in frame: CGRect, font: UIFont, color: UIColor, nudgeUp: CGFloat = 0) {
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        let nsText = text as NSString
+        var size = nsText.size(withAttributes: attrs)
+        var drawFont = font
+        if size.width > frame.width - 6, size.width > 0 {
+            drawFont = font.withSize(max(10, font.pointSize * (frame.width - 6) / size.width))
+            size = nsText.size(withAttributes: [.font: drawFont])
+        }
+        let origin = CGPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2 - nudgeUp)
+        nsText.draw(at: origin, withAttributes: [.font: drawFont, .foregroundColor: color])
+    }
+
+    private func drawSymbol(_ name: String, in frame: CGRect, color: UIColor) {
+        let cacheKey = "\(name)|\(labelAlpha < 1 ? "f" : "n")"
+        let image: UIImage?
+        if let cached = symbolCache[cacheKey] {
+            image = cached
+        } else {
+            let config = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+            let made = UIImage(systemName: name, withConfiguration: config)?
+                .withTintColor(color, renderingMode: .alwaysOriginal)
+            if let made { symbolCache[cacheKey] = made }
+            image = made
+        }
+        guard let image else { return }
+        let size = image.size
+        image.draw(in: CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width, height: size.height))
+    }
+
+    private func pressedKeyIDs() -> Set<Int> {
+        var ids: Set<Int> = []
+        for touch in tracked.values {
+            switch touch.mode {
+            case .key, .backspaceRepeat, .backspaceWordSwipe:
+                if !touch.committed || isFunctionKey(touch.keyID) {
+                    ids.insert(touch.keyID)
+                }
+            case .accent:
+                ids.insert(touch.keyID)
+            case .trackpad:
+                break
+            }
+        }
+        return ids
+    }
+
+    private func keyModel(withID id: Int) -> KeyboardKeyModel? {
+        if keys.indices.contains(id), keys[id].id == id {
+            return keys[id]
+        }
+        return keys.first(where: { $0.id == id })
+    }
+
+    private func isFunctionKey(_ id: Int) -> Bool {
+        keyModel(withID: id)?.isFunction ?? false
+    }
+
+    // MARK: Touches
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !isTrackpadActive else { return }
+        for touch in touches {
+            let point = touch.location(in: self)
+            guard let key = SussurroKeyboardLayout.key(at: point, in: keys) else { continue }
+            let id = ObjectIdentifier(touch)
+            rolloverCommitPendingTouches(except: id)
+            prepareFeedback()
+            playKeyFeedback()
+
+            var record = TrackedTouch(keyID: key.id, mode: .key, startPoint: point, lastPoint: point)
+            switch key.kind {
+            case .shift:
+                record.committed = true
+                emit(.shift)
+            case .backspace:
+                record.mode = .backspaceRepeat
+                record.committed = true
+                emit(.backspace(isRepeat: false))
+                scheduleBackspaceRepeat(for: id)
+            case .space:
+                scheduleTrackpad(for: id)
+            case let .character(value):
+                showKeyCallout(for: key, owner: id)
+                if accentVariants(for: value) != nil {
+                    scheduleAccent(for: id)
+                }
+            case .layerSwitch, .globe, .emoji, .returnKey:
+                break
+            }
+            tracked[id] = record
+        }
+        setNeedsDisplay()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        var needsDisplay = false
+        for touch in touches {
+            let id = ObjectIdentifier(touch)
+            guard var record = tracked[id] else { continue }
+            let point = touch.location(in: self)
+            switch record.mode {
+            case .key:
+                needsDisplay = handleKeyDrag(&record, id: id, point: point) || needsDisplay
+            case .accent:
+                if let host = calloutHost, accentCallout.updateSelection(forHostPoint: convert(point, to: host)) {
+                    selectionTick()
+                }
+            case .trackpad:
+                record.trackpadAccumulatedX += point.x - record.lastPoint.x
+                while record.trackpadAccumulatedX >= Self.trackpadStep {
+                    record.trackpadAccumulatedX -= Self.trackpadStep
+                    emit(.moveCursor(1))
+                    selectionTick()
+                }
+                while record.trackpadAccumulatedX <= -Self.trackpadStep {
+                    record.trackpadAccumulatedX += Self.trackpadStep
+                    emit(.moveCursor(-1))
+                    selectionTick()
+                }
+            case .backspaceRepeat:
+                if record.startPoint.x - point.x > 24 {
+                    touchTasks[id]?.cancel()
+                    touchTasks[id] = nil
+                    record.mode = .backspaceWordSwipe
+                    record.wordSwipeAnchorX = point.x
+                    emit(.deleteWord)
+                    playKeyFeedback()
+                }
+            case .backspaceWordSwipe:
+                while record.wordSwipeAnchorX - point.x >= Self.wordSwipeStep {
+                    record.wordSwipeAnchorX -= Self.wordSwipeStep
+                    emit(.deleteWord)
+                    playKeyFeedback()
+                }
+            }
+            record.lastPoint = point
+            tracked[id] = record
+        }
+        if needsDisplay { setNeedsDisplay() }
+    }
+
+    /// Returns `true` when the highlighted key changed.
+    private func handleKeyDrag(_ record: inout TrackedTouch, id: ObjectIdentifier, point: CGPoint) -> Bool {
+        guard !record.committed, let current = keyModel(withID: record.keyID) else { return false }
+        switch current.kind {
+        case .space:
+            if abs(point.x - record.startPoint.x) > 12 {
+                touchTasks[id]?.cancel()
+                touchTasks[id] = nil
+                record.mode = .trackpad
+                record.trackpadAccumulatedX = 0
+                enterTrackpad()
+                return true
+            }
+            return false
+        case .character:
+            guard let target = SussurroKeyboardLayout.key(at: point, in: keys),
+                  target.id != current.id,
+                  case let .character(value) = target.kind else {
+                return false
+            }
+            record.keyID = target.id
+            touchTasks[id]?.cancel()
+            touchTasks[id] = nil
+            showKeyCallout(for: target, owner: id)
+            if accentVariants(for: value) != nil {
+                scheduleAccent(for: id)
+            }
+            return true
+        case .layerSwitch, .globe, .emoji, .returnKey:
+            // Sliding well off a function key cancels it (Apple behavior).
+            if !current.hitFrame.insetBy(dx: -20, dy: -20).contains(point) {
+                record.committed = true
+                return true
+            }
+            return false
+        case .shift, .backspace:
+            return false
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let id = ObjectIdentifier(touch)
+            touchTasks[id]?.cancel()
+            touchTasks[id] = nil
+            guard let record = tracked.removeValue(forKey: id) else { continue }
+            let key = keyModel(withID: record.keyID)
+
+            switch record.mode {
+            case .key:
+                if !record.committed, let key {
+                    commit(key)
+                }
+                if calloutOwner == id { hideKeyCallout() }
+                if let key, key.isFunction || key.kind == .space { linger(key.id) }
+            case .accent:
+                if let variant = accentCallout.selectedVariant {
+                    emit(.character(variant))
+                }
+                hideAccentCallout()
+            case .trackpad:
+                if !isTrackpadActive {
+                    setTrackpadAppearance(active: false)
+                    emit(.trackpadEnded)
+                }
+            case .backspaceRepeat, .backspaceWordSwipe:
+                if let key { linger(key.id) }
+            }
+        }
+        setNeedsDisplay()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let hadTrackpad = isTrackpadActive
+        for touch in touches {
+            let id = ObjectIdentifier(touch)
+            touchTasks[id]?.cancel()
+            touchTasks[id] = nil
+            tracked.removeValue(forKey: id)
+            if calloutOwner == id { hideKeyCallout() }
+            if accentOwner == id { hideAccentCallout() }
+        }
+        if hadTrackpad, !isTrackpadActive {
+            setTrackpadAppearance(active: false)
+            emit(.trackpadEnded)
+        }
+        setNeedsDisplay()
+    }
+
+    /// Rollover: a new touch commits earlier, still-pending character/space touches in down-order.
+    private func rolloverCommitPendingTouches(except newID: ObjectIdentifier) {
+        for (id, record) in tracked where id != newID && record.mode == .key && !record.committed {
+            guard let key = keyModel(withID: record.keyID) else { continue }
+            switch key.kind {
+            case .character, .space:
+                touchTasks[id]?.cancel()
+                touchTasks[id] = nil
+                commit(key)
+                var updated = record
+                updated.committed = true
+                tracked[id] = updated
+                if calloutOwner == id { hideKeyCallout() }
+            default:
+                continue
+            }
+        }
+    }
+
+    private func commit(_ key: KeyboardKeyModel) {
+        switch key.kind {
+        case let .character(value): emit(.character(value))
+        case .space: emit(.space)
+        case .returnKey: emit(.returnKey)
+        case let .layerSwitch(layer): emit(.layerSwitch(layer))
+        case .globe: emit(.globe)
+        case .emoji: emit(.emoji)
+        case .shift: emit(.shift)
+        case .backspace: emit(.backspace(isRepeat: false))
+        }
+    }
+
+    private func emit(_ action: Action) {
+        delegate?.keyPlane(self, didPerform: action)
+    }
+
+    // MARK: Long-press behaviors
+
+    private func accentVariants(for value: String) -> [String]? {
+        KeyboardLayoutEngine.accentVariants[value]
+    }
+
+    private func scheduleAccent(for id: ObjectIdentifier) {
+        touchTasks[id]?.cancel()
+        touchTasks[id] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Self.longPressAccentMS))
+            guard !Task.isCancelled, let plane = self else { return }
+            plane.enterAccentMode(for: id)
+        }
+    }
+
+    private func enterAccentMode(for id: ObjectIdentifier) {
+        guard var record = tracked[id], record.mode == .key, !record.committed,
+              let key = keyModel(withID: record.keyID),
+              case let .character(value) = key.kind,
+              let variants = accentVariants(for: value),
+              let host = calloutHost,
+              let palette else {
+            return
+        }
+        hideKeyCallout()
+        record.mode = .accent
+        tracked[id] = record
+        accentOwner = id
+        accentCallout.show(
+            variants: [value] + variants,
+            keyFrame: convert(key.frame, to: host),
+            hostBounds: host.bounds,
+            palette: palette
+        )
+        selectionTick()
+        setNeedsDisplay()
+    }
+
+    private func scheduleTrackpad(for id: ObjectIdentifier) {
+        touchTasks[id]?.cancel()
+        touchTasks[id] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Self.spaceTrackpadMS))
+            guard !Task.isCancelled, let plane = self,
+                  var record = plane.tracked[id], record.mode == .key, !record.committed else { return }
+            record.mode = .trackpad
+            record.trackpadAccumulatedX = 0
+            plane.tracked[id] = record
+            plane.enterTrackpad()
+        }
+    }
+
+    private func enterTrackpad() {
+        hideKeyCallout()
+        setTrackpadAppearance(active: true)
+        if let intensity = feedback.hapticIntensity {
+            impact.impactOccurred(intensity: intensity)
+        }
+        emit(.trackpadBegan)
+    }
+
+    private func setTrackpadAppearance(active: Bool) {
+        // State only affects the next `draw(_:)`, so the cross-dissolve captures old → new contents.
+        keycapAlpha = active ? 0.6 : 1.0
+        labelAlpha = active ? 0.0 : 1.0
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled else {
+            setNeedsDisplay()
+            return
+        }
+        UIView.transition(
+            with: self,
+            duration: 0.18,
+            options: [.transitionCrossDissolve, .allowUserInteraction],
+            animations: { [weak self] in
+                self?.setNeedsDisplay()
+                self?.layer.displayIfNeeded()
+            },
+            completion: nil
+        )
+    }
+
+    private func scheduleBackspaceRepeat(for id: ObjectIdentifier) {
+        touchTasks[id]?.cancel()
+        touchTasks[id] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Self.backspaceInitialDelayMS))
+            var repeats = 0
+            while !Task.isCancelled {
+                guard let plane = self, plane.tracked[id]?.mode == .backspaceRepeat else { return }
+                plane.emit(.backspace(isRepeat: true))
+                plane.playKeyFeedback()
+                repeats += 1
+                try? await Task.sleep(for: .milliseconds(repeats > 18 ? 50 : 85))
+            }
+        }
+    }
+
+    private func linger(_ keyID: Int) {
+        lingerTasks[keyID]?.cancel()
+        lingeringKeyIDs.insert(keyID)
+        lingerTasks[keyID] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Self.lingerMS))
+            guard !Task.isCancelled, let plane = self else { return }
+            plane.lingerTasks.removeValue(forKey: keyID)
+            plane.lingeringKeyIDs.remove(keyID)
+            plane.setNeedsDisplay()
+        }
+    }
+
+    // MARK: Callouts
+
+    private func showKeyCallout(for key: KeyboardKeyModel, owner: ObjectIdentifier) {
+        guard feedback.keyPopups,
+              let metrics, !metrics.isPad,
+              let host = calloutHost,
+              let palette,
+              let value = key.character else {
+            return
+        }
+        calloutOwner = owner
+        keyCallout.show(text: value, keyFrame: convert(key.frame, to: host), hostBounds: host.bounds, palette: palette)
+        host.bringSubviewToFront(keyCallout)
+    }
+
+    private func hideKeyCallout() {
+        calloutOwner = nil
+        keyCallout.hide()
+    }
+
+    private func hideAccentCallout() {
+        accentOwner = nil
+        accentCallout.hide()
+    }
+
+    // MARK: Feedback
+
+    func allowsHaptics() -> Bool {
+        feedback.hapticIntensity != nil
+    }
+
+    private func prepareFeedback() {
+        if allowsHaptics() { impact.prepare() }
+    }
+
+    private func playKeyFeedback() {
+        if feedback.inputClicks {
+            UIDevice.current.playInputClick()
+        }
+        if let intensity = feedback.hapticIntensity {
+            impact.impactOccurred(intensity: intensity)
+        }
+    }
+
+    private func selectionTick() {
+        guard allowsHaptics() else { return }
+        selection.selectionChanged()
+    }
+
+    // MARK: Accessibility
+
+    private func rebuildAccessibilityElements() {
+        accessibilityElements = keys.map { key in
+            let element = KeyAccessibilityElement(accessibilityContainer: self)
+            element.accessibilityFrameInContainerSpace = key.frame
+            element.accessibilityLabel = accessibilityLabel(for: key)
+            element.accessibilityTraits = .keyboardKey
+            element.onActivate = { [weak self] in
+                guard let self else { return }
+                self.playKeyFeedback()
+                self.commit(key)
+            }
+            return element
+        }
+    }
+
+    private func accessibilityLabel(for key: KeyboardKeyModel) -> String {
+        let pt = language.resolvedIsPortuguese
+        switch key.kind {
+        case let .character(value): return value
+        case .shift: return shiftState == .capsLock ? (pt ? "Caps Lock" : "Caps Lock") : (pt ? "Maiúsculas" : "Shift")
+        case .backspace: return pt ? "Apagar" : "Delete"
+        case .globe: return pt ? "Próximo teclado" : "Next keyboard"
+        case .emoji: return "Emoji"
+        case .layerSwitch(.letters): return pt ? "Letras" : "Letters"
+        case .layerSwitch(.numbers): return pt ? "Números" : "Numbers"
+        case .layerSwitch(.symbols): return pt ? "Símbolos" : "Symbols"
+        case .space: return spaceLabel
+        case .returnKey: return returnLabel
+        }
+    }
+}
+
+private final class KeyAccessibilityElement: UIAccessibilityElement {
+    var onActivate: (() -> Void)?
+
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate else { return false }
+        onActivate()
+        return true
+    }
+}

@@ -49,11 +49,13 @@ struct HistoryIOSView: View {
                                 Text(entry.sourceName)
                                 Spacer()
                                 Text(String(format: "%.0f ms", entry.timing.totalMs))
+                                    .monospacedDigit()
                             }
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 4)
+                        .frame(minHeight: 44)
                     }
                 }
                 .onDelete { offsets in

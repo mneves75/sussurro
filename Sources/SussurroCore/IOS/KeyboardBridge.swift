@@ -493,3 +493,56 @@ public struct IOSKeyboardPreferences: Codable, Equatable, Sendable {
         }
     }
 }
+
+public enum KeyboardSetupStatus: Sendable {
+    public static let keyboardExtensionIdentifier = "dev.mneves.Sussurro.ios.keyboard"
+
+    /// Determines whether the Sussurro keyboard extension is enabled in iOS Settings.
+    /// Checking only `UITextInputMode.activeInputModes` via `String(describing:)` misses enabled
+    /// extensions when UIKit omits the bundle identifier from the debug description, so we also
+    /// inspect `AppleKeyboards` and App Group presence heartbeats.
+    public static func isKeyboardAdded(
+        appleKeyboards: [String],
+        activeInputModeDescriptions: [String],
+        presence: KeyboardPresenceReport?,
+        fullAccessConfirmed: Bool
+    ) -> Bool {
+        if fullAccessConfirmed || presence != nil {
+            return true
+        }
+        return (appleKeyboards + activeInputModeDescriptions).contains { entry in
+            entry.localizedCaseInsensitiveContains(keyboardExtensionIdentifier)
+                || entry.localizedCaseInsensitiveContains("Sussurro")
+        }
+    }
+}
+
+/// Captures the active `UITextDocumentProxy` identity and surrounding text so asynchronous
+/// dictation or Apple Intelligence refinement never inserts into a changed field or moved cursor.
+public struct KeyboardDocumentSnapshot: Equatable, Sendable {
+    public let documentID: UUID?
+    public let beforeInputTail: String
+    public let selectedText: String
+    public let afterInputHead: String
+
+    public init(
+        documentID: UUID?,
+        beforeInput: String?,
+        selectedText: String?,
+        afterInput: String?
+    ) {
+        self.documentID = documentID
+        self.beforeInputTail = String((beforeInput ?? "").suffix(80))
+        self.selectedText = selectedText ?? ""
+        self.afterInputHead = String((afterInput ?? "").prefix(40))
+    }
+
+    public func matchesForInsertion(_ current: KeyboardDocumentSnapshot) -> Bool {
+        if let docA = documentID, let docB = current.documentID, docA != docB {
+            return false
+        }
+        return beforeInputTail == current.beforeInputTail
+            && selectedText == current.selectedText
+            && afterInputHead == current.afterInputHead
+    }
+}

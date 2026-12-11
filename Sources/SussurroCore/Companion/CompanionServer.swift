@@ -280,6 +280,29 @@ public actor CompanionServer {
                 return (500, "Internal Server Error", "application/json", Self.jsonError(error.localizedDescription))
             }
 
+        case ("POST", "/transcribe-bin"):
+            guard hasValidBearerAuth(req.headers) else {
+                return (401, "Unauthorized", "application/json", Data("{\"error\":\"unauthorized\"}".utf8))
+            }
+            guard let (header, samples) = CompanionBinaryCodec.decode(req.body), !samples.isEmpty else {
+                return (400, "Bad Request", "application/json", Data("{\"error\":\"invalid_binary_audio_payload\"}".utf8))
+            }
+            do {
+                let result = try await engine.transcribe(
+                    samples: samples,
+                    language: header.language,
+                    mode: header.mode,
+                    timestamps: header.timestamps,
+                    quantization: header.quantization,
+                    encoder: header.encoder
+                )
+                let resp = CompanionTranscribeResponse(result: result, serverName: serverName)
+                let data = try JSONEncoder().encode(resp)
+                return (200, "OK", "application/json", data)
+            } catch {
+                return (500, "Internal Server Error", "application/json", Self.jsonError(error.localizedDescription))
+            }
+
         case ("GET", "/v1/health"):
             guard localOpenAIAPIEnabled else {
                 return (404, "Not Found", "application/json", Self.jsonError("not_found"))
@@ -504,7 +527,7 @@ public actor CompanionServer {
         var packet = Data(header.utf8)
         packet.append(body)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: packet, completion: .contentProcessed { error in
+            connection.send(content: packet, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
