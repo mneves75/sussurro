@@ -3,7 +3,7 @@
 \* and Zero-Vanishing-Text ordering across Hex-inspired keyboard states.
 
 VARIABLES
-    state,                \* "idle" | "touchDown" | "pushToTalk" | "styleMenu" | "fullAccessHint" |
+    state,                \* "idle" | "touchDown" | "styleMenu" | "fullAccessHint" |
                           \* "startingCapture" | "recordingInKeyboard" | "recordingWarmHost" |
                           \* "transcribing" | "undoReady"
     hasFullAccess,        \* BOOLEAN
@@ -15,7 +15,7 @@ VARIABLES
 vars == <<state, hasFullAccess, availableMemOK, warmHostActive, micOpen, persistedBeforeInsert>>
 
 States == {
-    "idle", "touchDown", "pushToTalk", "styleMenu", "fullAccessHint",
+    "idle", "touchDown", "styleMenu", "fullAccessHint",
     "startingCapture", "recordingInKeyboard", "recordingWarmHost",
     "transcribing", "undoReady"
 }
@@ -151,6 +151,13 @@ TranscriptionSucceededWithPersistence ==
     /\ persistedBeforeInsert' = TRUE
     /\ UNCHANGED <<hasFullAccess, availableMemOK, warmHostActive>>
 
+\* Transcript produced but not persisted first: never insert, never offer undo (Zero-Vanishing-Text).
+TranscriptionSucceededWithoutPersistence ==
+    /\ state = "transcribing"
+    /\ state' = "idle"
+    /\ micOpen' = FALSE
+    /\ UNCHANGED <<hasFullAccess, availableMemOK, warmHostActive, persistedBeforeInsert>>
+
 TranscriptionFailed ==
     /\ state = "transcribing"
     /\ state' = "idle"
@@ -179,6 +186,7 @@ Next ==
     \/ StopDictation
     \/ CancelDictation
     \/ TranscriptionSucceededWithPersistence
+    \/ TranscriptionSucceededWithoutPersistence
     \/ TranscriptionFailed
     \/ ClearUndoOrDismissHint
 

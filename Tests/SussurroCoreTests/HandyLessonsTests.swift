@@ -287,6 +287,41 @@ struct HandyLessonsTests {
         #expect(!submittedWithoutReceipt, "auto-submit fired without a read receipt: \(submitted)")
     }
 
+    @Test @MainActor func textInjectorDelayedAutoSubmitIsSkippedWhenFocusMovesToAnotherApp() async {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        pb.clearContents()
+        pb.setString("old", forType: .string)
+
+        final class Frontmost { var pid: pid_t = 55 }
+        let frontmost = Frontmost()
+        var submitted: [AutoSubmitKey] = []
+        let outcome = TextInjector.inject(
+            "Send to the chat",
+            autoPaste: true,
+            restoreDelayMs: 120,
+            expectedAppPID: 55,
+            autoSubmitKey: .returnKey,
+            pasteboard: pb,
+            isAccessibilityTrusted: { true },
+            isSecureInputActive: { false },
+            frontmostPIDProvider: { frontmost.pid },
+            assessTarget: { _ in .editable(role: "AXTextArea") },
+            directInserter: { _, _ in .ineligible(reason: "excluded_bundle_com.apple.Terminal") },
+            postPasteEvent: { _ in true },
+            postSubmitEvent: { key in
+                submitted.append(key)
+                return true
+            }
+        )
+        #expect(outcome == .pasted)
+        // The user Cmd-Tabs away, then the original target reads the clipboard (read receipt fires).
+        frontmost.pid = 99
+        #expect(pb.string(forType: .string) == "Send to the chat")
+        let fired = await Self.waitUntil(timeout: .milliseconds(1_200)) { !submitted.isEmpty }
+        #expect(!fired, "Return was posted into a different frontmost app: \(submitted)")
+    }
+
     /// Bounded poll instead of one fixed sleep: under the full parallel suite the injected
     /// submit task can be descheduled past a tight wall-clock window, which flaked CI.
     @MainActor

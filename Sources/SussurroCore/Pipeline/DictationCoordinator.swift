@@ -260,7 +260,6 @@ public final class DictationCoordinator {
         if phase.isRecording {
             stopRecording()
         } else {
-            forcePolishCurrentRecording = false
             startRecording(handsFree: true)
         }
     }
@@ -269,12 +268,13 @@ public final class DictationCoordinator {
         if phase.isRecording {
             stopRecording()
         } else {
-            forcePolishCurrentRecording = true
-            startRecording(handsFree: true)
+            startRecording(handsFree: true, forcePolish: true)
         }
     }
 
-    public func startRecording(handsFree: Bool) {
+    /// `forcePolish` is bound to this recording only once capture actually starts, so a rejected start
+    /// (busy, permission denied, lifecycle refusal) can never leak forced polishing into the next dictation.
+    public func startRecording(handsFree: Bool, forcePolish: Bool = false) {
         if isTestingMic {
             stopMicTest()
         }
@@ -294,7 +294,7 @@ public final class DictationCoordinator {
                 guard let self else { return }
                 let granted = await self.requestMicrophoneAccess()
                 if granted {
-                    self.startRecording(handsFree: handsFree)
+                    self.startRecording(handsFree: handsFree, forcePolish: forcePolish)
                 } else {
                     self.showTransientError("Microphone permission is required.")
                 }
@@ -310,6 +310,7 @@ public final class DictationCoordinator {
         let caretAnchor = CaretAnchorLocator.captureFocusedCaretAnchor(expectedPID: capturedContext.frontmostPID)
         let effects = lifecycle.send(.startRecording)
         guard effects.contains(.startCapture) else { return }
+        forcePolishCurrentRecording = forcePolish
         if effects.contains(.cancelReloadTask) {
             reloadTask?.cancel()
             reloadTask = nil
@@ -497,6 +498,11 @@ public final class DictationCoordinator {
             return entry.words
         }
         return await historyStore.loadWords(for: entry.id)
+    }
+
+    /// Called from `applicationWillTerminate`: never leave the user's output muted after quitting mid-dictation.
+    public func restoreSystemAudioForTermination() {
+        systemAudioMuter.restoreIfNeeded()
     }
 
     public func cancelRecording() {

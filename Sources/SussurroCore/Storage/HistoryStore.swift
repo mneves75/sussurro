@@ -42,10 +42,17 @@ public actor HistoryStore {
     }
 
     public func loadEntries() -> [HistoryEntry] {
-        guard let data = try? Data(contentsOf: historyFileURL) else { return [] }
+        guard FileManager.default.fileExists(atPath: historyFileURL.path) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let entries = (try? decoder.decode([HistoryEntry].self, from: data)) ?? []
+        guard let data = try? Data(contentsOf: historyFileURL),
+              let slots = try? decoder.decode([LossyHistorySlot].self, from: data) else {
+            // Unreadable or not a JSON array: move it aside so the next save cannot overwrite the user's history.
+            quarantineHistoryFile()
+            knownEntryIDs = []
+            return []
+        }
+        let entries = slots.compactMap(\.entry)
         knownEntryIDs = Set(entries.map(\.id))
 
         // Transparently migrate legacy inline `words` into per-entry sidecars so future saves stay < 1 ms.
@@ -222,6 +229,13 @@ public actor HistoryStore {
         }
     }
 
+    private func quarantineHistoryFile() {
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        let dest = baseDirectory.appendingPathComponent("history.corrupt-\(stamp).json")
+        guard (try? FileManager.default.moveItem(at: historyFileURL, to: dest)) != nil else { return }
+        _ = chmod(dest.path, 0o600)
+    }
+
     private func writeCompactHistoryFile(_ entries: [HistoryEntry]) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -255,5 +269,15 @@ public actor HistoryStore {
             return nil
         }
         return resolved
+    }
+}
+
+/// Decodes one history element without failing the whole array, so a single bad entry is skipped instead of
+/// discarding (and later overwriting) every other entry.
+private struct LossyHistorySlot: Decodable {
+    let entry: HistoryEntry?
+
+    init(from decoder: Decoder) throws {
+        entry = try? HistoryEntry(from: decoder)
     }
 }

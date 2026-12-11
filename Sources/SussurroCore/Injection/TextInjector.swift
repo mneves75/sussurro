@@ -92,7 +92,7 @@ public enum TextInjector {
         onVerification: (@MainActor @Sendable (PasteVerificationVerdict) -> Void)? = nil,
         isAccessibilityTrusted: () -> Bool,
         isSecureInputActive: () -> Bool,
-        frontmostPIDProvider: () -> pid_t?,
+        frontmostPIDProvider: @escaping @MainActor () -> pid_t?,
         assessTarget: (pid_t?) -> DeliveryTargetAssessment,
         directInserter: (String, pid_t?) -> DirectAXInsertionResult,
         postPasteEvent: (CGKeyCode) -> Bool,
@@ -201,7 +201,9 @@ public enum TextInjector {
                 let postReadGraceMs = max(120, min(restoreDelayMs, 500))
                 try? await Task.sleep(for: .milliseconds(postReadGraceMs))
                 guard !Task.isCancelled else { return }
-                if autoSubmitKey != .off {
+                // Revalidate focus after the wait: a Cmd-Tab in this window must not send Return to another app.
+                let stillOnTarget = expectedAppPID == nil || frontmostPIDProvider() == expectedAppPID
+                if autoSubmitKey != .off, stillOnTarget {
                     _ = postSubmitEvent(autoSubmitKey)
                 }
             }

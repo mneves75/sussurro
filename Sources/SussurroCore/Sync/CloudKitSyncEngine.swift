@@ -18,6 +18,8 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
     public var ruleTombstones: [SyncTombstone]
     public var personalVocabulary: [String]
     public var vocabularyTombstones: [String: Date]
+    /// Lowercased word -> when it was (last) added. A word survives a tombstone only if added after it.
+    public var vocabularyAddedAt: [String: Date]
     public var updatedAt: Date
 
     public init(
@@ -27,6 +29,7 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
         ruleTombstones: [SyncTombstone] = [],
         personalVocabulary: [String] = [],
         vocabularyTombstones: [String: Date] = [:],
+        vocabularyAddedAt: [String: Date] = [:],
         updatedAt: Date = Date()
     ) {
         self.entries = entries
@@ -35,6 +38,7 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
         self.ruleTombstones = ruleTombstones
         self.personalVocabulary = personalVocabulary
         self.vocabularyTombstones = vocabularyTombstones
+        self.vocabularyAddedAt = vocabularyAddedAt
         self.updatedAt = updatedAt
     }
 
@@ -46,6 +50,7 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
         ruleTombstones = try c.decodeIfPresent([SyncTombstone].self, forKey: .ruleTombstones) ?? []
         personalVocabulary = try c.decodeIfPresent([String].self, forKey: .personalVocabulary) ?? []
         vocabularyTombstones = try c.decodeIfPresent([String: Date].self, forKey: .vocabularyTombstones) ?? [:]
+        vocabularyAddedAt = try c.decodeIfPresent([String: Date].self, forKey: .vocabularyAddedAt) ?? [:]
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 }
@@ -123,20 +128,26 @@ public enum CloudSyncMerger {
             mergedVocabTombs[k] = deletedAt
         }
 
+        // Per-word add times decide against tombstones. A snapshot's own `updatedAt` cannot: a device that still
+        // holds a deleted word would always look newer than the deletion and resurrect it everywhere.
+        var addedAt: [String: Date] = [:]
+        for (rawKey, date) in local.vocabularyAddedAt.merging(remote.vocabularyAddedAt, uniquingKeysWith: max) {
+            let k = rawKey.lowercased()
+            addedAt[k] = max(addedAt[k] ?? date, date)
+        }
         var seenVocabKeys = Set<String>()
         var mergedVocab: [String] = []
-        let localSnapshotActive = local.updatedAt
-        let remoteSnapshotActive = remote.updatedAt
-        for (rawWord, sourceTime) in local.personalVocabulary.map({ ($0, localSnapshotActive) })
-            + remote.personalVocabulary.map({ ($0, remoteSnapshotActive) }) {
+        var mergedAddedAt: [String: Date] = [:]
+        for rawWord in local.personalVocabulary + remote.personalVocabulary {
             let trimmed = rawWord.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             let key = trimmed.lowercased()
-            if let deletedAt = mergedVocabTombs[key], deletedAt >= sourceTime {
+            if let deletedAt = mergedVocabTombs[key], (addedAt[key] ?? .distantPast) <= deletedAt {
                 continue
             }
             if seenVocabKeys.insert(key).inserted {
                 mergedVocab.append(trimmed)
+                if let date = addedAt[key] { mergedAddedAt[key] = date }
             }
         }
 
@@ -147,6 +158,7 @@ public enum CloudSyncMerger {
             ruleTombstones: ruleTombs.map { SyncTombstone(id: $0.key, deletedAt: $0.value) }.sorted { $0.id.uuidString < $1.id.uuidString },
             personalVocabulary: mergedVocab,
             vocabularyTombstones: mergedVocabTombs,
+            vocabularyAddedAt: mergedAddedAt,
             updatedAt: max(local.updatedAt, remote.updatedAt)
         )
     }
@@ -224,6 +236,7 @@ public actor SussurroCloudSyncActor {
                 ruleTombstones: merged.ruleTombstones,
                 personalVocabulary: merged.personalVocabulary,
                 vocabularyTombstones: merged.vocabularyTombstones,
+                vocabularyAddedAt: merged.vocabularyAddedAt,
                 updatedAt: merged.updatedAt
             )
             record["payload"] = try encoder.encode(compactMerged) as CKRecordValue

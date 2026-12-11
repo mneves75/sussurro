@@ -36,13 +36,16 @@ public actor CompanionServer {
     private var pendingPairingTokens: Set<String> = []
     private var issuedBearerTokens: Set<String> = []
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionServer")
+    private let requestReceiveTimeout: Duration
 
     public init(
         engine: any TranscriptionEngine,
-        serverName: String = Host.current().localizedName ?? "Sussurro Mac"
+        serverName: String = Host.current().localizedName ?? "Sussurro Mac",
+        requestReceiveTimeout: Duration = .seconds(15)
     ) {
         self.engine = engine
         self.serverName = serverName
+        self.requestReceiveTimeout = requestReceiveTimeout
     }
 
     public var isRunning: Bool {
@@ -183,23 +186,27 @@ public actor CompanionServer {
     private func handleConnection(_ connection: NWConnection) {
         connection.start(queue: queue)
         let isLoopbackPeer = Self.isLoopbackEndpoint(connection.endpoint)
-        let readTask = Task {
+        // The watchdog bounds only request receipt (slowloris / idle peers). Once the request is fully read it is
+        // disarmed, so a long transcription is answered instead of being cut off mid-inference.
+        let receiveTimeout = requestReceiveTimeout
+        let watchdog = Task {
+            try await Task.sleep(for: receiveTimeout)
+            connection.cancel()
+        }
+        Task {
+            defer {
+                watchdog.cancel()
+                connection.cancel()
+            }
             do {
                 let request = try await Self.receiveHTTPRequest(on: connection, maxBytes: 64 * 1024 * 1024)
+                watchdog.cancel()
                 let response = await routeRequest(request, isLoopbackPeer: isLoopbackPeer)
                 try await Self.sendHTTPResponse(response, on: connection)
             } catch CompanionServerError.payloadTooLarge {
                 try? await Self.sendHTTPResponse((413, "Payload Too Large", "application/json", Self.jsonError("payload_too_large")), on: connection)
             } catch {
                 try? await Self.sendHTTPResponse((400, "Bad Request", "application/json", Self.jsonError("bad_request")), on: connection)
-            }
-            connection.cancel()
-        }
-        Task {
-            try? await Task.sleep(for: .seconds(15))
-            if !readTask.isCancelled {
-                readTask.cancel()
-                connection.cancel()
             }
         }
     }
@@ -473,10 +480,19 @@ public actor CompanionServer {
                 headerEndIndex = range.upperBound
                 let headerText = String(decoding: buffer[..<range.lowerBound], as: UTF8.self)
                 let lines = headerText.components(separatedBy: "\r\n")
+                var sawContentLength = false
                 for line in lines.dropFirst() {
                     if let colon = line.firstIndex(of: ":") {
                         let k = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                        if k == "transfer-encoding" {
+                            throw CompanionServerError.badRequest("Transfer-Encoding not supported")
+                        }
                         if k == "content-length" {
+                            // Duplicate Content-Length is ambiguous framing (RFC 9112 §6.3): refuse instead of guessing.
+                            guard !sawContentLength else {
+                                throw CompanionServerError.badRequest("Duplicate Content-Length")
+                            }
+                            sawContentLength = true
                             let v = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                             guard let parsed = Int(v), parsed >= 0 else {
                                 throw CompanionServerError.badRequest("Invalid Content-Length")

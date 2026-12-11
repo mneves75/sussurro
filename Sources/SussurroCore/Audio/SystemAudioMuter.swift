@@ -42,13 +42,9 @@ public final class SystemAudioMuter {
         previouslyMuted = nil
         activeDeviceID = nil
 
-        guard Self.shouldUnmuteOnRestore(previouslyMuted: prior) else { return }
-        if let targetDevice, Self.writeMuteState(false, deviceID: targetDevice) {
-            return
-        }
-        if let currentDefault = Self.defaultOutputDeviceID() {
-            _ = Self.writeMuteState(false, deviceID: currentDefault)
-        }
+        guard Self.shouldUnmuteOnRestore(previouslyMuted: prior), let targetDevice else { return }
+        // Only ever unmute the device we muted: if it vanished, never touch another device the user may have muted.
+        _ = Self.writeMuteState(false, deviceID: targetDevice)
     }
 
     private static func defaultOutputDeviceID() -> AudioDeviceID? {

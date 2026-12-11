@@ -78,6 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.bootstrap()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        AppRuntime.shared.coordinator.restoreSystemAudioForTermination()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         AppRuntime.shared.openHistoryHandler?()
         return true
