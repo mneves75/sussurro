@@ -38,7 +38,7 @@
   <meta name="twitter:image:alt" content="Sussurro — Offline macOS 26+ and iOS/iPadOS 26+ dictation and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal">
   <link rel="icon" type="image/png" href="./assets/icon-64.png">
   <link rel="apple-touch-icon" href="./assets/icon-180.png">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=film1">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="ui.skip">Pular para o conteúdo</a>
@@ -46,20 +46,20 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="#top" aria-label="Sussurro">
-        <img src="./assets/icon-64.png" alt="" width="28" height="28">
+        <img src="./assets/icon-64.png" alt="" width="40" height="40">
         <span>Sussurro</span>
       </a>
       <nav class="site-nav" aria-label="Principal" data-i18n-attr="aria-label:ui.navLabel">
-        <a href="#product" data-i18n="nav.product">Produto</a>
-        <a href="#release" data-i18n="nav.release">Novidades</a>
+        <a href="#product" data-i18n="nav.product">Demonstração</a>
+        <a href="#release" data-i18n="nav.release">iPhone e iPad</a>
         <a href="#architecture" data-i18n="nav.architecture">Arquitetura</a>
         <a href="#triggers" data-i18n="nav.triggers">Atalhos</a>
         <a href="#install" data-i18n="nav.install">Instalar</a>
       </nav>
       <div class="header-actions">
         <div class="lang-switch" role="group" aria-label="Idioma" data-i18n-attr="aria-label:ui.langLabel">
-          <button type="button" data-lang="pt-BR" aria-pressed="true" lang="pt-BR">PT-BR</button>
-          <button type="button" data-lang="en-US" aria-pressed="false" lang="en-US">EN-US</button>
+          <button type="button" data-lang="pt-BR" aria-pressed="true" lang="pt-BR">PT</button>
+          <button type="button" data-lang="en-US" aria-pressed="false" lang="en-US">EN</button>
         </div>
         <button class="icon-btn theme-toggle" type="button" id="theme-toggle" aria-label="Alternar tema claro ou escuro" title="Alternar tema claro ou escuro">
           <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a8.5 8.5 0 1 0 11.1 11.1Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
@@ -76,30 +76,34 @@
   <main id="main">
     <section class="hero" id="top">
       <div class="container hero-inner">
-        <picture class="hero-icon-frame">
-          <source srcset="./assets/icon-256.webp" type="image/webp">
-          <img class="hero-icon" src="./assets/icon-256.png" alt="Ícone do Sussurro" width="112" height="112" fetchpriority="high" decoding="async" data-i18n-attr="alt:hero.iconAlt">
-        </picture>
-        <h1 data-i18n="hero.title">Ditado que não sai dos seus dispositivos.</h1>
-        <p class="lead" data-i18n="hero.lead">O Sussurro transcreve sua voz e seus arquivos de áudio 100% offline no macOS 26+ e no iOS/iPadOS 26+ com Apple Silicon. No Mac, no app do iPhone ou direto pelo Teclado Sussurro, o <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano" target="_blank" rel="noopener noreferrer">Cohere Transcribe 2.0 Nano</a> roda dentro do próprio app na GPU via <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer">BradleyFarquharson/cohere-metal</a>, sem Python em tempo de execução.</p>
-        <div class="cta-row">
-          <a class="btn btn-primary" href="#install" data-i18n="hero.ctaInstall">Começar a instalar</a>
-          <a class="btn btn-secondary" href="https://github.com/mneves75/sussurro" data-i18n="hero.ctaGithub">Ver no GitHub</a>
+        <div class="pitch">
+          <h1 data-i18n="hero.title">Sua voz.<br><span>Seu texto.</span></h1>
+          <p class="lead" data-i18n="hero.lead">Dite em qualquer app ou transcreva arquivos de áudio. O Sussurro funciona offline no Mac, iPhone e iPad, em 14 idiomas.</p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="#install"><span data-i18n="hero.ctaInstall">Como instalar</span><span aria-hidden="true">↓</span></a>
+            <a class="btn btn-secondary" href="https://github.com/mneves75/sussurro"><span data-i18n="hero.ctaGithub">Ver no GitHub</span><span aria-hidden="true">↗</span></a>
+          </div>
         </div>
-        <ul class="fact-row">
-          <li>macOS 26+</li>
-          <li>iOS &amp; iPadOS 26+</li>
-          <li>Apple Silicon</li>
-          <li data-i18n="hero.factLicense">Licença MIT</li>
-          <li data-i18n="hero.factLangs">pt-BR e mais 13 idiomas</li>
-        </ul>
-        <p class="credit-row" data-i18n="hero.credits">Motor Metal: <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer">BradleyFarquharson/cohere-metal</a> · Modelo: <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano" target="_blank" rel="noopener noreferrer">Cohere Transcribe 2.0 Nano</a></p>
+        <div class="film">
+          <video controls playsinline preload="none" poster="./assets/keyboard.jpg" width="1280" height="720"
+                 aria-label="Sussurro em 30 segundos, em português" data-i18n-attr="aria-label:hero.video" src="./assets/sussurro.mp4">
+            <track kind="captions" label="Português" srclang="pt-BR" src="./assets/pt.vtt">
+            <track kind="subtitles" label="English" srclang="en" src="./assets/en.vtt">
+          </video>
+          <button class="watch" type="button" hidden>
+            <svg viewBox="0 0 48 48" aria-hidden="true" width="48" height="48"><circle cx="24" cy="24" r="24" fill="white"/><path d="M19 14 35 24 19 34Z" fill="#14223a"/></svg>
+            <span data-i18n="hero.watch">Assistir ao vídeo</span>
+            <span class="num">0:30</span>
+          </button>
+        </div>
       </div>
+      <p class="film-error container" hidden><a href="./assets/sussurro.mp4" data-i18n="hero.fallback">Não foi possível reproduzir. Abrir o vídeo em MP4.</a></p>
     </section>
 
     <section class="product" id="product" aria-labelledby="product-title">
       <div class="container">
-        <h2 id="product-title" class="section-title" data-i18n="product.title">Do atalho ao texto colado, sem sair da máquina.</h2>
+        <h2 id="product-title" class="section-title" data-i18n="product.title">Experimente o Sussurro</h2>
+        <p class="intro" data-i18n="product.intro">Explore a simulação sem instalar nada ou ligar o microfone.</p>
 
         <figure class="frame-figure">
           <div class="app-frame" id="app-frame">
@@ -107,10 +111,10 @@
               <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
               <span class="frame-title">Sussurro</span>
               <div class="frame-tabs" role="tablist" aria-label="Demonstração do Sussurro" data-i18n-attr="aria-label:demo.tablist">
-                <button type="button" role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true" data-i18n="demo.tabLive">Ditado Ao Vivo</button>
-                <button type="button" role="tab" id="tab-file" aria-controls="panel-file" aria-selected="false" tabindex="-1" data-i18n="demo.tabFile">Streaming de Arquivos</button>
-                <button type="button" role="tab" id="tab-reader" aria-controls="panel-reader" aria-selected="false" tabindex="-1" data-i18n="demo.tabReader">Segmentos &amp; Karaoke</button>
-                <button type="button" role="tab" id="tab-ios" aria-controls="panel-ios" aria-selected="false" tabindex="-1" data-i18n="demo.tabIOS">Teclado iOS</button>
+                <button type="button" role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true" data-i18n="demo.tabLive">Ditado</button>
+                <button type="button" role="tab" id="tab-file" aria-controls="panel-file" aria-selected="false" tabindex="-1" data-i18n="demo.tabFile">Arquivo</button>
+                <button type="button" role="tab" id="tab-reader" aria-controls="panel-reader" aria-selected="false" tabindex="-1" data-i18n="demo.tabReader">Leitor</button>
+                <button type="button" role="tab" id="tab-ios" aria-controls="panel-ios" aria-selected="false" tabindex="-1" data-i18n="demo.tabIOS">Teclado</button>
               </div>
             </div>
 
@@ -280,16 +284,16 @@
 
     <section class="release" id="release" aria-labelledby="release-title">
       <div class="container">
-        <h2 id="release-title" class="section-title" data-i18n="rel.title">Na v0.3.0: o Teclado Sussurro e um Companion com 88% menos bytes.</h2>
+        <h2 id="release-title" class="section-title" data-i18n="rel.title">Do iPhone ao Mac</h2>
         <div class="release-grid">
           <article class="release-item">
-            <h3 data-i18n="rel.kbdTitle">Teclado Sussurro para iPhone e iPad</h3>
-            <p data-i18n="rel.kbdText">Um teclado completo para iOS e iPadOS 26+ com ditado no próprio aparelho: lupa nas teclas, deslizar para acentos, barra de espaço como trackpad e três sugestões com autocorreção. O <code>LoadGuard</code> reserva memória contra o Jetsam.</p>
+            <h3 data-i18n="rel.kbdTitle">Dite direto no teclado</h3>
+            <p data-i18n="rel.kbdText">No iPhone ou iPad, toque em Ditar para transformar uma ideia em mensagem. Deslize para escolher um acento ou use a barra de espaço para mover o cursor.</p>
             <p class="detail" data-i18n="rel.kbdDetail">Se o cursor mudou de lugar antes do texto chegar, ele não cai em outro campo; continua salvo no histórico. Requer Microfone e Acesso Total.</p>
           </article>
           <article class="release-item">
-            <h3 data-i18n="rel.srbTitle">Protocolo binário SRB1 para o Mac Companion</h3>
-            <p data-i18n="rel.srbText">Ao delegar um ditado ao Mac na rede local, o iPhone envia PCM <code>Int16</code> little-endian com LZFSE em vez de arrays JSON de <code>Float32</code>. Se o Mac não tiver a rota binária, o envio volta para JSON.</p>
+            <h3 data-i18n="rel.srbTitle">Use o Mac para transcrever</h3>
+            <p data-i18n="rel.srbText">Se preferir, o Mac Companion recebe o áudio do iPhone pela rede local e devolve o texto. A versão 0.3.0 comprime o áudio antes do envio quando o Mac aceita o formato SRB1.</p>
             <dl class="bytes">
               <div class="bytes-row">
                 <dt data-i18n="rel.barJson">JSON com Float32</dt>
@@ -308,7 +312,7 @@
 
     <section class="architecture" id="architecture" aria-labelledby="arch-title">
       <div class="container">
-        <h2 id="arch-title" class="section-title" data-i18n="arch.title">Rápido, verificado e privado por padrão.</h2>
+        <h2 id="arch-title" class="section-title" data-i18n="arch.title">Por dentro do Sussurro</h2>
 
         <div class="pillars">
           <article class="pillar">
@@ -366,7 +370,7 @@
 
     <section class="triggers" id="triggers" aria-labelledby="triggers-title">
       <div class="container">
-        <h2 id="triggers-title" class="section-title" data-i18n="trig.title">Dite de onde estiver.</h2>
+        <h2 id="triggers-title" class="section-title" data-i18n="trig.title">Atalhos e permissões</h2>
         <div class="table-wrap">
           <table class="trigger-table">
             <thead>
@@ -427,7 +431,7 @@
     <section class="install" id="install" aria-labelledby="install-title">
       <div class="container install-grid">
         <div class="install-intro">
-          <h2 id="install-title" class="section-title" data-i18n="inst.title">Compile e instale.</h2>
+          <h2 id="install-title" class="section-title" data-i18n="inst.title">Como instalar</h2>
           <p class="lead-small" data-i18n="inst.lead">O Sussurro é distribuído como código-fonte. Um script instala no Mac, e o XcodeGen gera o projeto assinado para iOS e iPadOS.</p>
           <dl class="reqs">
             <div><dt data-i18n="inst.reqSystem">Sistema</dt><dd data-i18n="inst.reqSystemVal">macOS 26+ (Apple Silicon) · iOS e iPadOS 26+</dd></div>
@@ -491,6 +495,6 @@ open ios/SussurroIOS.xcodeproj</code></pre>
   </footer>
 
   <p class="sr-only" id="live-region" aria-live="polite"></p>
-  <script defer src="./app.js"></script>
+  <script defer src="./app.js?v=film1"></script>
 </body>
 </html>

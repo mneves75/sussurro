@@ -14,25 +14,25 @@
     "ui.skip": "Skip to content",
     "ui.navLabel": "Main",
     "ui.langLabel": "Language",
-    "nav.product": "Product",
-    "nav.release": "What's new",
+    "nav.product": "Demo",
+    "nav.release": "iPhone & iPad",
     "nav.architecture": "Architecture",
     "nav.triggers": "Shortcuts",
     "nav.install": "Install",
-    "hero.iconAlt": "Sussurro icon",
-    "hero.title": "Dictation that never leaves your devices.",
-    "hero.lead": "Sussurro transcribes your voice and audio files 100% offline on macOS 26+ and iOS/iPadOS 26+ with Apple Silicon. On Mac, inside the iPhone app, or inline via Sussurro Keyboard, <a href=\"https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano\" target=\"_blank\" rel=\"noopener noreferrer\">Cohere Transcribe 2.0 Nano</a> runs inside the app on the GPU through <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\">BradleyFarquharson/cohere-metal</a>, with zero Python at runtime.",
-    "hero.ctaInstall": "Get started",
+    "hero.title": "Your voice.<br><span>Your text.</span>",
+    "hero.lead": "Dictate in any app or transcribe audio files. Sussurro works offline on Mac, iPhone and iPad in 14 languages.",
+    "hero.ctaInstall": "How to install",
     "hero.ctaGithub": "View on GitHub",
-    "hero.factLicense": "MIT License",
-    "hero.factLangs": "pt-BR plus 13 more languages",
-    "hero.credits": "Powered by <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\">BradleyFarquharson/cohere-metal</a> · Model: <a href=\"https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano\" target=\"_blank\" rel=\"noopener noreferrer\">Cohere Transcribe 2.0 Nano</a>",
-    "product.title": "From shortcut to pasted text, without leaving your machine.",
+    "hero.watch": "Watch the film",
+    "hero.video": "Sussurro in 30 seconds, in Portuguese",
+    "hero.fallback": "Playback unavailable. Open the MP4 video.",
+    "product.title": "Try Sussurro",
+    "product.intro": "Explore the demo without installing anything or turning on your microphone.",
     "demo.tablist": "Sussurro demo",
-    "demo.tabLive": "Live Dictation",
-    "demo.tabFile": "File Streaming",
-    "demo.tabReader": "Word-Synced Reader",
-    "demo.tabIOS": "iOS Keyboard",
+    "demo.tabLive": "Dictation",
+    "demo.tabFile": "Files",
+    "demo.tabReader": "Reader",
+    "demo.tabIOS": "Keyboard",
     "demo.caption": "Interactive interface demo. Numbers in the file panel are simulated.",
     "ios.sampleLine": "Inline dictation inside any iPhone app with the bundled Nano model and optional Companion delegation.",
     "ios.kbdStatus": "Ready · 238 MB",
@@ -87,18 +87,18 @@
     "reader.s7": "Alright, let's keep going. Thanks, everyone.",
     "reader.export": "Export",
     "reader.note": "Every segment is timestamped. Click one to jump there, follow along word by word with 10 ms timestamps, and export to <code>.txt</code>, <code>.srt</code>, <code>.vtt</code> or <code>.json</code>.",
-    "rel.title": "New in v0.3.0: Sussurro Keyboard and a Companion that sends 88% fewer bytes.",
-    "rel.kbdTitle": "Sussurro Keyboard for iPhone and iPad",
-    "rel.kbdText": "A full keyboard for iOS and iPadOS 26+ with on-device dictation: key callout magnifier, slide-to-accent, spacebar trackpad, and three suggestions with autocorrect. <code>LoadGuard</code> keeps memory headroom against Jetsam.",
+    "rel.title": "From iPhone to Mac",
+    "rel.kbdTitle": "Dictate from the keyboard",
+    "rel.kbdText": "On iPhone or iPad, tap Dictate to turn a thought into a message. Slide to pick an accent or use the space bar to move the cursor.",
     "rel.kbdDetail": "If the cursor moved before the text arrives, it never lands in another field; it stays saved in history. Requires Microphone and Full Access.",
-    "rel.srbTitle": "SRB1 binary protocol for the Mac Companion",
-    "rel.srbText": "When a dictation is delegated to the Mac on the local network, the iPhone sends little-endian <code>Int16</code> PCM with LZFSE instead of JSON arrays of <code>Float32</code>. If the Mac lacks the binary route, it falls back to JSON.",
+    "rel.srbTitle": "Let your Mac transcribe",
+    "rel.srbText": "Optionally, Mac Companion receives audio from your iPhone over the local network and sends back the text. Version 0.3.0 compresses audio before sending it to Macs that support SRB1.",
     "rel.barJson": "JSON with Float32",
     "rel.barJsonVal": "856,851 bytes",
     "rel.barSrb": "SRB1 (Int16 + LZFSE)",
     "rel.barSrbVal": "98,965 bytes",
     "rel.srbDetail": "Measured on a 10 s, 16 kHz synthetic speech-like test signal: <strong class=\"num\">88.45%</strong> fewer bytes on the wire. Real speech will vary.",
-    "arch.title": "Fast, verified and private by default.",
+    "arch.title": "Inside Sussurro",
     "arch.p1Metric": "23.47 ms",
     "arch.p1Label": "end to end on pt-BR, 218.8× real time",
     "arch.p1Title": "In-process Metal inference",
@@ -120,7 +120,7 @@
     "arch.p4Title": "Audio and battery care",
     "arch.p4Text": "<code>AVAudioEngine</code> only opens while recording or testing the mic (or during bounded iOS <code>WarmSession</code> windows with guaranteed teardown), handles <code>Float32</code>, <code>Float64</code>, <code>Int16</code> and <code>Int32</code> hardware, filters dead devices (<code>isDeviceAlive</code>), and saves clips as 32 kbps AAC <code>.m4a</code>.",
     "arch.p4Detail": "Level metering on <code>Accelerate</code> (vDSP). Zero idle CPU after delivery and no warm GPU while idle.",
-    "trig.title": "Dictate from anywhere.",
+    "trig.title": "Shortcuts and permissions",
     "trig.colTrigger": "Trigger",
     "trig.colAction": "Action",
     "trig.colPerm": "Permission",
@@ -141,7 +141,7 @@
     "trig.r8Action": "Inline offline dictation in any app, Share Extension for audio files, Control Center Widgets, and Mac Companion.",
     "trig.permIOS": "Microphone + Full Access",
     "trig.note": "<kbd>Right ⌥</kbd> is the default; Fn/Globe, <kbd>Right ⌘</kbd> and <kbd>Right ⌃</kbd> work too. In the Shortcuts app, Sussurro provides the <code>Toggle Dictation</code>, <code>Paste Last Transcript</code> and <code>Transcribe Audio File</code> App Intents.",
-    "inst.title": "Build and install.",
+    "inst.title": "How to install",
     "inst.lead": "Sussurro ships as source code. One script installs on Mac, and XcodeGen generates the signed iOS &amp; iPadOS project.",
     "inst.reqSystem": "System",
     "inst.reqSystemVal": "macOS 26+ (Apple Silicon) · iOS &amp; iPadOS 26+",
@@ -236,13 +236,13 @@
   function detectLang() {
     try {
       const saved = localStorage.getItem(LANG_KEY);
-      if (saved && saved in DICT) return saved;
+      if (saved && Object.hasOwn(DICT, saved)) return saved;
     } catch {}
     return (navigator.language || "").toLowerCase().startsWith("pt") ? "pt-BR" : "en-US";
   }
 
   function applyLang(next, persist) {
-    lang = next in DICT ? next : "pt-BR";
+    lang = Object.hasOwn(DICT, next) ? next : "pt-BR";
     root.lang = lang;
     document.title = t("meta.title");
     descMeta.content = t("meta.desc");
@@ -323,7 +323,7 @@
 
   window.addEventListener("storage", (event) => {
     if (event.key === THEME_KEY || event.key === null) setScheme(readStoredScheme());
-    if (event.key === LANG_KEY && event.newValue && event.newValue in DICT) applyLang(event.newValue, false);
+    if (event.key === LANG_KEY && event.newValue && Object.hasOwn(DICT, event.newValue)) applyLang(event.newValue, false);
   });
 
   /* ------------------------------------------------------------------ */
@@ -348,7 +348,6 @@
       panels[i].tabIndex = selected ? 0 : -1;
     });
     activePanel = panels[index].id;
-    tabs[index].scrollIntoView({ block: "nearest", inline: "nearest" });
     if (focus) tabs[index].focus();
     syncDemos();
   }
@@ -736,6 +735,31 @@
     frameVisible = true;
   }
   document.addEventListener("visibilitychange", syncDemos);
+
+  const film = document.querySelector(".film video");
+  const watch = document.querySelector(".watch");
+  function playbackError() {
+    watch.hidden = true;
+    film.controls = true;
+    document.querySelector(".film-error").hidden = false;
+  }
+
+  if (film.canPlayType("video/mp4") && !film.error) {
+    film.controls = false;
+    watch.hidden = false;
+    watch.addEventListener("click", () => {
+      watch.hidden = true;
+      film.controls = true;
+      film.focus({ preventScroll: true });
+      if (lang === "en-US" && film.textTracks[1]) film.textTracks[1].mode = "showing";
+      film.play().catch((error) => {
+        if (error.name !== "AbortError") playbackError();
+      });
+    });
+    film.addEventListener("error", playbackError);
+  } else {
+    playbackError();
+  }
 
   activateTab(0, false);
   applyLang(detectLang(), false);
