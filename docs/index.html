@@ -51,6 +51,7 @@
       </a>
       <nav class="site-nav" aria-label="Principal" data-i18n-attr="aria-label:ui.navLabel">
         <a href="#product" data-i18n="nav.product">Produto</a>
+        <a href="#release" data-i18n="nav.release">Novidades</a>
         <a href="#architecture" data-i18n="nav.architecture">Arquitetura</a>
         <a href="#triggers" data-i18n="nav.triggers">Atalhos</a>
         <a href="#install" data-i18n="nav.install">Instalar</a>
@@ -98,9 +99,9 @@
 
     <section class="product" id="product" aria-labelledby="product-title">
       <div class="container">
-        <h2 id="product-title" class="section-title reveal" data-i18n="product.title">Do atalho ao texto colado, sem sair da máquina.</h2>
+        <h2 id="product-title" class="section-title" data-i18n="product.title">Do atalho ao texto colado, sem sair da máquina.</h2>
 
-        <figure class="frame-figure reveal">
+        <figure class="frame-figure">
           <div class="app-frame" id="app-frame">
             <div class="frame-titlebar">
               <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -277,12 +278,40 @@
       </div>
     </section>
 
+    <section class="release" id="release" aria-labelledby="release-title">
+      <div class="container">
+        <h2 id="release-title" class="section-title" data-i18n="rel.title">Na v0.3.0: o Teclado Sussurro e um Companion com 88% menos bytes.</h2>
+        <div class="release-grid">
+          <article class="release-item">
+            <h3 data-i18n="rel.kbdTitle">Teclado Sussurro para iPhone e iPad</h3>
+            <p data-i18n="rel.kbdText">Um teclado completo para iOS e iPadOS 26+ com ditado no próprio aparelho: lupa nas teclas, deslizar para acentos, barra de espaço como trackpad e três sugestões com autocorreção. O <code>LoadGuard</code> reserva memória contra o Jetsam.</p>
+            <p class="detail" data-i18n="rel.kbdDetail">Se o cursor mudou de lugar antes do texto chegar, ele não cai em outro campo; continua salvo no histórico. Requer Microfone e Acesso Total.</p>
+          </article>
+          <article class="release-item">
+            <h3 data-i18n="rel.srbTitle">Protocolo binário SRB1 para o Mac Companion</h3>
+            <p data-i18n="rel.srbText">Ao delegar um ditado ao Mac na rede local, o iPhone envia PCM <code>Int16</code> little-endian com LZFSE em vez de arrays JSON de <code>Float32</code>. Se o Mac não tiver a rota binária, o envio volta para JSON.</p>
+            <dl class="bytes">
+              <div class="bytes-row">
+                <dt data-i18n="rel.barJson">JSON com Float32</dt>
+                <dd><span class="num" data-i18n="rel.barJsonVal">856.851 bytes</span><span class="bytes-bar" style="--v: 1" aria-hidden="true"></span></dd>
+              </div>
+              <div class="bytes-row is-new">
+                <dt data-i18n="rel.barSrb">SRB1 (Int16 + LZFSE)</dt>
+                <dd><span class="num" data-i18n="rel.barSrbVal">98.965 bytes</span><span class="bytes-bar" style="--v: 0.1155" aria-hidden="true"></span></dd>
+              </div>
+            </dl>
+            <p class="detail" data-i18n="rel.srbDetail">Medido num sinal de teste sintético de 10 s a 16 kHz, parecido com fala: <strong class="num">88,45%</strong> menos bytes na rede. Fala real varia.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <section class="architecture" id="architecture" aria-labelledby="arch-title">
       <div class="container">
-        <h2 id="arch-title" class="section-title reveal" data-i18n="arch.title">Rápido, verificado e privado por padrão.</h2>
+        <h2 id="arch-title" class="section-title" data-i18n="arch.title">Rápido, verificado e privado por padrão.</h2>
 
         <div class="pillars">
-          <article class="pillar reveal">
+          <article class="pillar">
             <div class="pillar-metric">
               <p class="metric num" data-i18n="arch.p1Metric">23,47 ms</p>
               <p class="metric-label" data-i18n="arch.p1Label">de ponta a ponta em pt-BR, 218,8× o tempo real</p>
@@ -294,7 +323,7 @@
             </div>
           </article>
 
-          <article class="pillar reveal">
+          <article class="pillar">
             <div class="pillar-metric">
               <div class="metric-pair">
                 <p><span class="metric num" data-i18n="arch.p2MetricA">5 specs</span><span class="metric-label" data-i18n="arch.p2LabelA">máquinas de estado TLA+ formais</span></p>
@@ -308,7 +337,7 @@
             </div>
           </article>
 
-          <article class="pillar reveal">
+          <article class="pillar">
             <div class="pillar-metric">
               <p class="metric num">0o600</p>
               <p class="metric-label" data-i18n="arch.p3Label">permissão dos arquivos do histórico</p>
@@ -320,7 +349,7 @@
             </div>
           </article>
 
-          <article class="pillar reveal">
+          <article class="pillar">
             <div class="pillar-metric">
               <p class="metric num" data-i18n="arch.p4Metric">−90,3%</p>
               <p class="metric-label" data-i18n="arch.p4Label">no tamanho dos clipes, comparado a WAV 16-bit</p>
@@ -337,8 +366,8 @@
 
     <section class="triggers" id="triggers" aria-labelledby="triggers-title">
       <div class="container">
-        <h2 id="triggers-title" class="section-title reveal" data-i18n="trig.title">Dite de onde estiver.</h2>
-        <div class="table-wrap reveal">
+        <h2 id="triggers-title" class="section-title" data-i18n="trig.title">Dite de onde estiver.</h2>
+        <div class="table-wrap">
           <table class="trigger-table">
             <thead>
               <tr>
@@ -391,13 +420,13 @@
             </tbody>
           </table>
         </div>
-        <p class="table-note reveal" data-i18n="trig.note">O <kbd>Right ⌥</kbd> é o padrão; também dá para usar Fn/Globe, <kbd>Right ⌘</kbd> ou <kbd>Right ⌃</kbd>. No app Atalhos, o Sussurro oferece as App Intents <code>Toggle Dictation</code>, <code>Paste Last Transcript</code> e <code>Transcribe Audio File</code>.</p>
+        <p class="table-note" data-i18n="trig.note">O <kbd>Right ⌥</kbd> é o padrão; também dá para usar Fn/Globe, <kbd>Right ⌘</kbd> ou <kbd>Right ⌃</kbd>. No app Atalhos, o Sussurro oferece as App Intents <code>Toggle Dictation</code>, <code>Paste Last Transcript</code> e <code>Transcribe Audio File</code>.</p>
       </div>
     </section>
 
     <section class="install" id="install" aria-labelledby="install-title">
       <div class="container install-grid">
-        <div class="install-intro reveal">
+        <div class="install-intro">
           <h2 id="install-title" class="section-title" data-i18n="inst.title">Compile e instale.</h2>
           <p class="lead-small" data-i18n="inst.lead">O Sussurro é distribuído como código-fonte. Um script instala no Mac, e o XcodeGen gera o projeto assinado para iOS e iPadOS.</p>
           <dl class="reqs">
@@ -409,7 +438,7 @@
         </div>
 
         <ol class="steps">
-          <li class="step reveal">
+          <li class="step">
             <h3 data-i18n="inst.s1Title">Clone o Sussurro</h3>
             <p data-i18n="inst.s1Text">O SwiftPM baixa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> (fixado no commit <code>03ee5b8</code>) automaticamente durante o build.</p>
             <div class="code-block">
@@ -418,7 +447,7 @@ cd sussurro</code></pre>
               <button type="button" class="copy-btn" data-copy="cmd-clone" hidden>Copiar</button>
             </div>
           </li>
-          <li class="step reveal">
+          <li class="step">
             <h3 data-i18n="inst.s2Title">Exporte o modelo uma vez</h3>
             <p data-i18n="inst.s2Text">O Python só é usado aqui para gravar os pesos em <code>~/.cache/cohere-metal/nano</code>. Em tempo de execução, o app não depende dele.</p>
             <div class="code-block">
@@ -428,7 +457,7 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
               <button type="button" class="copy-btn" data-copy="cmd-export" hidden>Copiar</button>
             </div>
           </li>
-          <li class="step reveal">
+          <li class="step">
             <h3 data-i18n="inst.s3Title">Compile, assine e instale no Mac</h3>
             <p data-i18n="inst.s3Text">Builds Release são assinados com Developer ID e Hardened Runtime. Antes, defina <code>APP_IDENTITY</code> em <code>version.env</code> com a sua identidade de assinatura. Para rodar os testes, use <code>swift test</code>.</p>
             <div class="code-block">
@@ -436,7 +465,7 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
               <button type="button" class="copy-btn" data-copy="cmd-build" hidden>Copiar</button>
             </div>
           </li>
-          <li class="step reveal">
+          <li class="step">
             <h3 data-i18n="inst.s4Title">Compile no iPhone e iPad</h3>
             <p data-i18n="inst.s4Text">Deixe os pesos de 463 MB em <code>ios/BundledModel/</code> e gere o projeto do Xcode com App Host, Teclado, Share e Widgets.</p>
             <div class="code-block">
