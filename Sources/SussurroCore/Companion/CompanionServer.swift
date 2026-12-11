@@ -202,6 +202,12 @@ public actor CompanionServer {
                 let request = try await Self.receiveHTTPRequest(on: connection, maxBytes: 64 * 1024 * 1024)
                 watchdog.cancel()
                 let response = await routeRequest(request, isLoopbackPeer: isLoopbackPeer)
+                // A peer that stops reading must not pin the connection: bound delivery separately.
+                let sendWatchdog = Task {
+                    try await Task.sleep(for: receiveTimeout)
+                    connection.cancel()
+                }
+                defer { sendWatchdog.cancel() }
                 try await Self.sendHTTPResponse(response, on: connection)
             } catch CompanionServerError.payloadTooLarge {
                 try? await Self.sendHTTPResponse((413, "Payload Too Large", "application/json", Self.jsonError("payload_too_large")), on: connection)

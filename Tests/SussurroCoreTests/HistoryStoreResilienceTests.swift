@@ -38,6 +38,13 @@ struct HistoryStoreResilienceTests {
 
         let loaded = await store.loadEntries()
         #expect(loaded.map(\.finalText) == ["primeira", "segunda"])
+
+        // The next save drops the bad row from history.json, so its original bytes must survive in a backup.
+        try await store.saveEntries(loaded, maxEntries: 50)
+        let files = try FileManager.default.contentsOfDirectory(atPath: base.path)
+        let backup = try #require(files.first { $0.hasPrefix("history.corrupt-") })
+        let backupText = try String(contentsOf: base.appendingPathComponent(backup), encoding: .utf8)
+        #expect(backupText.contains("futureField"))
     }
 
     @Test func unparseableHistoryFileIsQuarantinedBeforeAnySave() async throws {

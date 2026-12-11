@@ -292,6 +292,8 @@ final class AppModel {
 
     /// 500 ms at 16 kHz.
     private static let warmIdlePreRollSamples = 8_000
+    /// Bumped by `stopWarmSession`; a warm start suspended in `prepareForNextCapture` aborts if it changed.
+    private var warmStartGeneration = 0
 
     func startWarmSessionIfAuthorized(duration: WarmSessionDuration) async {
         refreshSetupStatus()
@@ -300,12 +302,15 @@ final class AppModel {
         isStartingCapture = true
         defer { isStartingCapture = false }
         stopWarmSession()
+        let generation = warmStartGeneration
         warmMachine.apply(.enableWarm)
 
         // The previous capture's retirement deactivates the shared AVAudioSession off-main;
         // activating a new engine before it finishes left the input node silent (dictation
         // worked once per process). Always drain pending retirements before starting again.
         await captureEngine.prepareForNextCapture()
+        // Warm was turned off (or restarted) while we were suspended: never open the mic for it.
+        guard generation == warmStartGeneration, warmDuration != .off else { return }
 
         do {
             try captureEngine.start(pinnedDeviceUID: nil) { [weak self] bands in
@@ -336,11 +341,12 @@ final class AppModel {
             while !Task.isCancelled {
                 guard let self, let end = self.warmSessionEndDate else { break }
                 let remaining = Int(end.timeIntervalSinceNow.rounded(.down))
-                if remaining <= 0 {
+                // Expiry never strands a keyboard dictation: keep polling until its Stop/Cancel arrives.
+                if remaining <= 0, !self.isRecording {
                     self.stopWarmSession()
                     break
                 }
-                self.warmRemainingSeconds = remaining
+                self.warmRemainingSeconds = max(0, remaining)
                 if let cmd = self.bridge.readCommand(), cmd.id != self.lastProcessedCommandID {
                     self.lastProcessedCommandID = cmd.id
                     await self.handleWarmKeyboardCommand(cmd)
@@ -351,6 +357,7 @@ final class AppModel {
     }
 
     func stopWarmSession() {
+        warmStartGeneration &+= 1
         warmMachine.apply(.disableOrExpireWarm)
         warmSessionTask?.cancel()
         warmSessionTask = nil
@@ -370,8 +377,9 @@ final class AppModel {
         switch command.kind {
         case .start:
             warmMachine.apply(.keyboardStart)
+            // Keep the <= 500 ms idle pre-roll: the keyboard is already recording when this 150 ms poll
+            // sees the command, so discarding here clipped the first syllable. Cancel still discards.
             captureEngine.setIdleRetentionLimit(nil)
-            captureEngine.discardBufferedSamples()
             warmRecordingJobID = command.jobID
             isRecording = true
             statusText = L10n.recordingForKeyboardStatus(uiLanguage)

@@ -53,6 +53,10 @@ public actor HistoryStore {
             return []
         }
         let entries = slots.compactMap(\.entry)
+        if entries.count != slots.count {
+            // Rows we cannot decode (newer schema, partial write) vanish on the next save: keep the original bytes.
+            backUpHistoryBytes(data)
+        }
         knownEntryIDs = Set(entries.map(\.id))
 
         // Transparently migrate legacy inline `words` into per-entry sidecars so future saves stay < 1 ms.
@@ -227,6 +231,13 @@ public actor HistoryStore {
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             sum += Int64(size)
         }
+    }
+
+    private func backUpHistoryBytes(_ data: Data) {
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        let dest = baseDirectory.appendingPathComponent("history.corrupt-\(stamp).json")
+        guard (try? data.write(to: dest, options: .withoutOverwriting)) != nil else { return }
+        _ = chmod(dest.path, 0o600)
     }
 
     private func quarantineHistoryFile() {
