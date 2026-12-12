@@ -312,17 +312,19 @@ section {
 }
 
 .site-nav {
-  display: flex;
+  display: grid;
+  grid-template-columns: 8.5em 8em 7.5em 6em 5em;
+  font-size: 15px;
+  text-align: center;
   gap: 4px;
   margin-inline: auto;
 }
 
 .site-nav a {
-  padding: 6px 12px;
+  padding: 6px 8px;
   white-space: nowrap;
   border-radius: 8px;
   color: var(--text-2);
-  font-size: 15px;
   text-decoration: none;
 }
 
@@ -463,11 +465,12 @@ h1 span {
 }
 
 .lead {
-  max-width: 41ch;
+  max-width: 36ch;
+  min-block-size: 3lh;
   margin-top: 22px;
   color: var(--text-2);
   font-size: clamp(1.05rem, 1.5vw, 1.25rem);
-  text-wrap: pretty;
+  text-wrap: balance;
 }
 
 .cta-row {
@@ -478,11 +481,14 @@ h1 span {
 }
 
 .btn {
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: 1fr auto;
+  text-align: start;
   align-items: center;
   justify-content: center;
   gap: 12px;
   min-height: 48px;
+  min-width: 11.5em;
   padding: 0 18px;
   border-radius: 10px;
   font-size: 16px;
@@ -516,7 +522,7 @@ h1 span {
   position: relative;
   border-radius: var(--radius-lg);
   background: #101929;
-  box-shadow: 0 26px 50px -20px #09162b55;
+  box-shadow: 0 18px 40px -18px var(--shadow);
 }
 
 .film video {
@@ -538,7 +544,7 @@ h1 span {
   border: 0;
   border-radius: inherit;
   color: white;
-  background: linear-gradient(transparent 37%, #081322f5);
+  background: linear-gradient(transparent 37%, #081322cd 82%, #081322f5);
   font: 600 17px/48px var(--font-sans);
   cursor: pointer;
 }
@@ -576,7 +582,8 @@ h1 span {
 }
 
 @media (max-width: 480px) {
-  .btn { padding: 0 12px; gap: 6px; font-size: 14px; }
+  .lead { min-block-size: 4lh; }
+  .btn { min-width: 11em; padding: 0 12px; gap: 6px; font-size: 14px; }
   .cta-row { gap: 8px; margin-top: 22px; }
   .watch:not([hidden]) { font-size: 15px; gap: 10px; line-height: 38px; }
   .watch svg { width: 38px; height: 38px; }
@@ -830,8 +837,10 @@ h1 span {
   background: var(--accent-soft);
 }
 
-.dictated.is-pending {
-  display: none;
+.dictated.is-pending,
+.dictated.is-pending + .caret,
+.chunks span.is-pending {
+  visibility: hidden;
 }
 
 .caret {
@@ -942,7 +951,7 @@ h1 span {
 .ios-chip,
 .ios-dictate {
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: 6px;
   font-size: 11px;
   font-weight: 700;
 }
@@ -970,7 +979,11 @@ h1 span {
 
 .ios-keyrow:nth-child(2) {
   grid-template-columns: repeat(9, minmax(0, 1fr));
-  padding-inline: 14px;
+  padding-inline: 5%;
+}
+
+.ios-keyrow:nth-child(3) {
+  grid-template-columns: 1.5fr repeat(7, minmax(0, 1fr)) 1.5fr;
 }
 
 .ios-keyrow span {
@@ -980,13 +993,22 @@ h1 span {
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--bg);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 400;
   color: var(--text);
 }
 
+.ios-keyrow:nth-child(3) :is(:first-child, :last-child),
+.ios-keyrow-bottom :not(.ios-key-space) {
+  background: var(--surface-2);
+}
+
 .ios-keyrow-bottom {
-  grid-template-columns: 1.5fr 5fr 2fr;
+  grid-template-columns: 1.5fr 5fr minmax(56px, 2fr);
+}
+
+.ios-keyrow-bottom span {
+  font-size: 12px;
 }
 
 .ios-badges {
@@ -1181,6 +1203,7 @@ h1 span {
 }
 
 .stream-status {
+  min-inline-size: 9em;
   color: var(--accent);
   font-size: 13px;
   font-weight: 600;
@@ -1268,10 +1291,6 @@ h1 span {
   content: " ";
 }
 
-.chunks span.is-pending {
-  display: none;
-}
-
 .chunks span.is-new {
   color: var(--accent);
 }
@@ -1346,6 +1365,10 @@ h1 span {
 
 .segments {
   display: grid;
+  align-content: start;
+  font-size: 15px;
+  /* Keep room for eight timestamped rows, including their padding and gaps. */
+  min-block-size: calc(8 * (1lh + 18px) + 7 * 4px);
   gap: 4px;
   margin: 0;
   padding: 0;
@@ -1360,7 +1383,6 @@ h1 span {
   padding: 8px 12px;
   border: 1px solid transparent;
   border-radius: 10px;
-  font-size: 15px;
 }
 
 .segment.is-active {
@@ -1872,6 +1894,7 @@ h1 span {
 
   .stage-studio {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
   }
 
   .safe-badge {
@@ -2040,7 +2063,8 @@ h1 span {
     min-height: 44px;
   }
 
-  .icon-btn { min-width: 44px; }
+  .icon-btn, .lang-switch button { min-width: 44px; }
+  .play-btn { width: 44px; height: 44px; }
 }
 
 @media (prefers-reduced-transparency: reduce) {

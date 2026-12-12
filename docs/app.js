@@ -159,7 +159,7 @@
     "inst.s3Text": "Release builds are signed with Developer ID and Hardened Runtime. First set <code>APP_IDENTITY</code> in <code>version.env</code> to your own signing identity. To run the tests, use <code>swift test</code>.",
     "inst.s4Title": "Build for iPhone and iPad",
     "inst.s4Text": "Stage the 463 MB bundled weights in <code>ios/BundledModel/</code> and generate the Xcode project including Host App, Keyboard, Share, and Widgets.",
-    "footer.license": "Sussurro v0.5.0 · MIT License",
+    "footer.license": "Sussurro · MIT License",
     "footer.cohereMetal": "Powered by BradleyFarquharson/cohere-metal",
     "footer.cohereModel": "Model: Cohere Transcribe 2.0 Nano",
   };
@@ -502,11 +502,9 @@
     };
 
     function render() {
-      const fmt = new Intl.NumberFormat(lang, { maximumFractionDigits: 0 });
       fill.style.transform = `scaleX(${progress})`;
       pct.textContent = `${Math.floor(progress * 100)}%`;
       audio.textContent = clock(progress * TOTAL_SECONDS);
-      speed.textContent = `${fmt.format(TOTAL_SECONDS / DEMO_SECONDS)}× RT`;
       eta.textContent = state === "done" ? "0:00" : `~${clock((1 - progress) * DEMO_SECONDS)}`;
       status.dataset.state = state;
       status.textContent = ui(
@@ -556,6 +554,7 @@
       sync();
     });
 
+    speed.textContent = `${Math.round(TOTAL_SECONDS / DEMO_SECONDS)}× RT`;
     return { render, sync };
   })();
 
@@ -602,7 +601,8 @@
 
     function render() {
       const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-      timeNow.textContent = fmt(position);
+      const time = fmt(position);
+      if (timeNow.textContent !== time) timeNow.textContent = time;
       scrubber.value = String(Math.round(position * 10));
       let active = 0;
       starts.forEach((start, i) => {
@@ -617,13 +617,15 @@
     }
 
     function frameStep(now) {
+      const previousTick = Math.floor(position * 10);
       position = Math.min(DURATION, position + (now - lastFrame) / 1000);
       lastFrame = now;
-      render();
       if (position >= DURATION) {
         setPlaying(false);
         return;
       }
+      // The slider advances in tenths of a second, independent of display refresh rate.
+      if (Math.floor(position * 10) !== previousTick) render();
       raf = requestAnimationFrame(frameStep);
     }
 
