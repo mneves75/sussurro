@@ -10,7 +10,7 @@ import WebKit
 final class WebKitKeyboardCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private static let handlerName = "sussurro"
     private let webView: WKWebView
-    private var isPageLoaded = false
+    private(set) var isPageLoaded = false
     private(set) var needsRebuild = false
     private var capability: KeyboardWebCaptureCapability?
     private var session = 0

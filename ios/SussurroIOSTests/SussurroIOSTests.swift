@@ -311,6 +311,12 @@ struct SussurroIOSTests {
         let host = UIView()
         let capture = WebKitKeyboardCapture(host: host, configuration: configuration)
         defer { capture.tearDown() }
+        // The keyboard preloads its page before recording. Keep cold WebKit launch out of the audio deadline.
+        let pageDeadline = ContinuousClock.now + .seconds(10)
+        while !capture.isPageLoaded, ContinuousClock.now < pageDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(capture.isPageLoaded)
         var chunks: [[Float]] = []
         var levels: [Float] = []
         var failure: String?

@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.4.0 · host, keyboard, Live Activities and sharing
+**Status:** v0.4.1 (6) · host, keyboard, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -14,7 +14,7 @@
 | `SussurroCore` | SwiftPM Library | Cross-platform domain, state machines (`DictationLifecycleMachine`, `PTTStateMachine`, `IOSCaptureHandoffMachine`), `HistoryStore`, `ReplacementDictionary`, `FoundationModelsPolisher`, `SubtitleFormatter`, `CohereCoreMLActor`, `AppleSpeechActor`, `KeyboardBridge`, `MachMemoryTelemetry` |
 | `SussurroMac` (or `#if os(macOS)` inside `SussurroCore`) | SwiftPM | macOS-only `AudioDeviceManager`, `CarbonHotKeyManager`, `ModifierPTTMonitor`, `TextInjector`, `DictationCoordinator`, and Phase 5 `CompanionServer` |
 | `SussurroIOS` | `dev.mneves.Sussurro.ios` | Host app: Liquid Glass Live Studio, History + word-synced playback, File Transcriber, Model Manager, Companion pairing, CloudKit sync, Onboarding, and Phase 0 Hardware Diagnostics |
-| `SussurroKeyboard` | `dev.mneves.Sussurro.ios.keyboard` | Custom Keyboard Extension (`UIInputViewController`): App Review 4.4.1 Full-Access-OFF QWERTY + Voice Bar, `AudioCaptureTransport`, `LoadGuard` + `os_proc_available_memory` gating |
+| `SussurroKeyboard` | `dev.mneves.Sussurro.ios.keyboard` | Custom Keyboard Extension (`UIInputViewController`): App Review 4.4.1 Full-Access-OFF QWERTY + Voice Bar, `WebKitKeyboardCapture`, `LoadGuard` + `os_proc_available_memory` gating |
 | `SussurroWidgets` | `dev.mneves.Sussurro.ios.widgets` | ActivityKit Live Activity + Dynamic Island recording HUD, Control Center toggle, Lock Screen widget, Action Button `AppIntents` |
 | `SussurroShare` | `dev.mneves.Sussurro.ios.share` | Share Extension accepting `public.audio` and `public.movie` (WhatsApp, Voice Memos, Files) |
 | `SussurroIOSTests` | XCTest / Swift Testing | Simulator & device tests for `KeyboardBridge`, `IOSCaptureHandoffMachine`, `CohereCoreMLInstaller`, `MachMemoryTelemetry`, and Full-Access-OFF typing |
@@ -29,10 +29,10 @@ Home uses one column on compact displays and at accessibility text sizes, and tw
 
 ## 2. Protocol-Isolated Transports & Inference Engines
 
-### `AudioCaptureTransport` (quarantines fragile iOS capture hacks)
-1. `WebKitKeyboardCapture` (kill-switchable): hidden `WKWebView` `getUserMedia` inside `SussurroKeyboard` when Full Access is granted and not in Lockdown Mode. Mic opens strictly on user commit and closes immediately on stop.
+### Microphone routing
+1. `WebKitKeyboardCapture` runs a local page after Full Access is granted. The controller derives recording state from `KeyboardInteractionMachine`. Each page message carries a recording ID. The first nonzero PCM buffer starts the meter. The watchdog allows 4.5 seconds for startup and checks for missing buffers throughout recording.
 2. `DirectAVAudioCapture`: foreground `AVAudioEngine` in `SussurroIOS` using `AVAudioSession` (`.playAndRecord`, `.measurement`, `.allowBluetoothHFP`) activated strictly during active capture and deactivated with `.notifyOthersOnDeactivation` so AirPods return to A2DP.
-3. `WarmHostSessionCapture` (opt-in, defaults to `Off` when in-keyboard capture works): timed host session (`5m` / `15m` / `1h`) with automatic expiry.
+3. The opt-in warm host captures audio for 5, 15 or 60 minutes. During dictation, it publishes the current job ID and a peak level through the App Group at most once per 150 ms poll. Stops and cancellations must match that job. If updates cease for five seconds, the keyboard cancels the job and restores its controls.
 4. `OneShotAppHopCapture`: official compliant fallback (`sussurro-dictation://keyboard/record?job=…`, honoured only for a fresh single-use handoff the keyboard wrote to the App Group first; `/start` merely opens the app) capturing in `SussurroIOS` and returning transcript via App Group (`30s` post-close delivery window).
 
 ### `TranscriptionEngine` Routing Matrix
@@ -45,7 +45,7 @@ Home uses one column on compact displays and at accessibility text sizes, and tw
 
 ## 3. Zero-Vanishing-Audio & Zero-Vanishing-Text
 
-- **Audio WAL:** Captured 16 kHz PCM samples append incrementally to `group.dev.mneves.sussurro/wal/<jobID>.pcm` during recording. If Jetsam kills `SussurroKeyboard` mid-utterance, the next keyboard open or `SussurroIOS` launch recovers the unfinished WAL for transcription instead of losing speech.
+- **Audio WAL.** While recording, the keyboard appends 16 kHz samples to a per-job `.f32` file in the shared container. The writer closes after the final chunk. Cancellation and successful persistence wait for the writer before discarding the file.
 - **Text Persistence First:** `HistoryStore.prepend(...)` (under the App Group history lock) commits **before** `UITextDocumentProxy.insertText(...)` or pasteboard insertion, enforced by `Specs/IOSCaptureHandoff.tla`.
 
 ---
@@ -53,7 +53,7 @@ Home uses one column on compact displays and at accessibility text sizes, and tw
 ## 4. Zero-Trust Mac Companion & CloudKit Sync (Phases 3–5)
 
 - **Mac Companion:** Opt-in server on macOS (`CompanionServer`, off by default), advertised over Bonjour `_sussurro._tcp` + Tailscale. Pairing QR code encodes host endpoints, pinned self-signed TLS cert SHA-256 fingerprint, and a one-time pairing secret exchanged for a per-device Keychain bearer token. Never unauthenticated.
-- **CloudKit Sync:** `CKSyncEngine` syncing `HistoryEntry` transcripts/metadata and `ReplacementRule` records across macOS, iOS, and iPadOS (`HistoryStore` remains local-first; bulky `.m4a` clips excluded by default).
+- **CloudKit sync.** The optional private snapshot excludes recordings and inline word arrays. The client fetches the record, merges edits and tombstones and uploads only content changes. It creates the zone only after a missing-zone response. Invalid payloads abort the operation.
 
 ---
 

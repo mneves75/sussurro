@@ -7,6 +7,10 @@ OUT_CACHE="${COHERE_NANO_Q8Q4_DIR:-$HOME/.cache/cohere-metal/nano-q8q4}"
 STAGED_DIR="$ROOT_DIR/ios/BundledModel"
 
 if [[ ! -f "$OUT_CACHE/weights.bin" || ! -f "$OUT_CACHE/index.json" || ! -f "$OUT_CACHE/vocab.json" || ! -f "$OUT_CACHE/alignment.json" ]]; then
+    if [[ ! -f "$COHERE_METAL_DIR/tools/export.py" && -z "${COHERE_METAL_DIR_REPO:-}" ]]; then
+        (cd "$ROOT_DIR" && swift package --force-resolved-versions resolve)
+        COHERE_METAL_DIR="$ROOT_DIR/.build/checkouts/cohere-metal"
+    fi
     echo "Exporting Cohere Transcribe 2.0 Nano (encoder q8 / decoder q4) to $OUT_CACHE..."
     mkdir -p "$OUT_CACHE"
     export HF_HUB_DISABLE_TELEMETRY=1

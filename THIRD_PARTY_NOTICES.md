@@ -5,7 +5,7 @@ Sussurro incorporates or adapts ideas, code, and model artifacts from the follow
 ## cohere-metal
 - **Source:** https://github.com/BradleyFarquharson/cohere-metal
 - **License:** MIT License
-- **Usage:** Local SwiftPM dependency providing Metal 4 GPU kernels, word alignment heads, and optional Neural Engine encoder support for Cohere Transcribe 2.0 Nano.
+- **Usage:** Pinned SwiftPM dependency providing Metal 4 GPU kernels, word alignment heads, and optional Neural Engine encoder support for Cohere Transcribe 2.0 Nano.
 
 ## Cohere Transcribe 2.0 Nano (`CohereLabs/cohere-transcribe-2.0-nano`)
 - **Source:** https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
@@ -20,6 +20,11 @@ Sussurro incorporates or adapts ideas, code, and model artifacts from the follow
 - **Liquid Glass palette calibration & `KeyboardMetrics`:** Keycap/pressed/callout colors (`SussurroKeyboardPalette`) and the Apple-calibrated key geometry (key corner radius, side insets, gaps, row gaps, key heights, strip height for iPhone portrait/landscape and iPad docked/floating) in `SussurroKeyboardLayout.swift` are adapted from Hex.
 - **`LearnedWordsStore`:** Bounded learned-words dictionary and multi-session auto-learning model.
 - **`ContainingAppOpener`:** Opening the containing app from the keyboard extension via the responder chain and `openURL:options:completionHandler:` (`ios/SussurroKeyboard/ContainingAppOpener.swift`), adapted from Hex's `HEXKeyboard/ContainingAppOpener.swift`.
+
+- **Keyboard capture.** The distinction between page startup and the first audio buffer follows [Hex’s capture watch](https://github.com/anomalyco/hex/blob/dev/ios/HEXShared/KeyboardCaptureWatch.swift). The Swift state machine and watchdog are implemented locally.
+
+## Other design references
+[FluidVoice’s readiness gate](https://github.com/altic-dev/FluidVoice/blob/main/Sources/Fluid/Services/AudioCaptureReadinessGate.swift) informed the use of per-attempt identifiers. No FluidVoice source is included.
 
 ## Keyboard Live (`Zapotichnyi06/Keyboard-Live`)
 - **Source:** https://github.com/Zapotichnyi06/Keyboard-Live

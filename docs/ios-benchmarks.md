@@ -1,6 +1,10 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
-**Status:** **Verified on physical `iMarcus` (`iPhone 18 Pro Max`, UDID `00008160-000E0C1234400036`, `Apple A20 Pro GPU`, iOS 27.3 Build 24C65, 11.32 GB RAM)** with bundled **Cohere Transcribe 2.0 Nano (Q8/Q4, 463 MB)**. Pending on-device install for `iPadProMN` (`iPad Pro 11" M1`, UDID `00008103-001E64121AEA001E`).
+## 0.4.1 validation scope
+
+The [verification ledger](https://github.com/mneves75/sussurro/blob/main/progress.md) distinguishes simulator, synthetic audio and model checks. The hardware results below belong to earlier builds. They do not establish a physical keyboard reproduction on build 6.
+
+**Historical status:** **Verified on physical `iMarcus` (`iPhone 18 Pro Max`, UDID `00008160-000E0C1234400036`, `Apple A20 Pro GPU`, iOS 27.3 Build 24C65, 11.32 GB RAM)** with bundled **Cohere Transcribe 2.0 Nano (Q8/Q4, 463 MB)**. Pending on-device install for `iPadProMN` (`iPad Pro 11" M1`, UDID `00008103-001E64121AEA001E`).
 
 ## Verified Build, Parity & Hardware Gates (2026-12-10)
 - **Bundled Model Footprint (`SussurroIOS.app`):** `489 MB` total app bundle (`BundledModel/`: `463 MB` — `weights.bin` 462M, `alignment.json` 585K, `vocab.json` 167K, `index.json` 91K); embedded extensions remain thin (`SussurroKeyboard.appex` `5.8 MB`, `SussurroShare.appex` `5.4 MB`, `SussurroWidgets.appex` `5.5 MB`).
