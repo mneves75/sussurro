@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.5.1] - 2026-12-12
 
-Build 9 · release candidate
+Build 9
 
 ### Keyboard
 - Keep letter weight stable across Shift changes. Double-tapping Shift now locks capitals at sentence start too. Honor the field’s capitalization mode and explicit light or dark appearance. Keep the number row and bottom keys stationary across typing layers.
