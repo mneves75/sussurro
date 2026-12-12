@@ -138,6 +138,16 @@ body {
   overflow-x: clip;
 }
 
+/* Retain pinch zoom and link callouts. The hold-to-talk demo owns its drag. */
+a, button, [role="button"] {
+  touch-action: manipulation;
+}
+
+button, [role="button"] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 img,
 svg {
   display: block;
@@ -164,10 +174,12 @@ a {
   transition: color 140ms ease, text-decoration-color 140ms ease;
 }
 
-.pillar-body p a:hover,
-.step p a:hover {
-  color: var(--accent);
-  text-decoration-color: currentColor;
+@media (hover: hover) and (pointer: fine) {
+  .pillar-body p a:hover,
+  .step p a:hover {
+    color: var(--accent);
+    text-decoration-color: currentColor;
+  }
 }
 
 code,
@@ -314,9 +326,11 @@ section {
   text-decoration: none;
 }
 
-.site-nav a:hover {
-  background: var(--surface-2);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .site-nav a:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
 }
 
 .header-actions {
@@ -375,8 +389,10 @@ section {
   cursor: pointer;
 }
 
-.icon-btn:hover {
-  background: var(--surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn:hover {
+    background: var(--surface-2);
+  }
 }
 
 /* Theme icon reflects the rendered scheme without JavaScript:
@@ -479,8 +495,10 @@ h1 span {
   color: var(--bg);
 }
 
-.btn-primary:hover {
-  background: color-mix(in oklch, var(--text) 74%, var(--accent));
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover {
+    background: color-mix(in oklch, var(--text) 74%, var(--accent));
+  }
 }
 
 .btn-secondary {
@@ -488,8 +506,10 @@ h1 span {
   background: var(--bg);
 }
 
-.btn-secondary:hover {
-  background: var(--surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .btn-secondary:hover {
+    background: var(--surface-2);
+  }
 }
 
 .film {
@@ -523,8 +543,10 @@ h1 span {
   cursor: pointer;
 }
 
-.watch:hover svg {
-  transform: scale(1.08);
+@media (hover: hover) and (pointer: fine) {
+  .watch:hover svg {
+    transform: scale(1.08);
+  }
 }
 
 .watch .num {
@@ -675,8 +697,10 @@ h1 span {
   scroll-snap-align: start;
 }
 
-.frame-tabs [role="tab"]:hover {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .frame-tabs [role="tab"]:hover {
+    color: var(--text);
+  }
 }
 
 .frame-tabs [role="tab"][aria-selected="true"] {
@@ -1223,8 +1247,10 @@ h1 span {
   cursor: pointer;
 }
 
-.btn-small:hover {
-  background: var(--surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .btn-small:hover {
+    background: var(--surface-2);
+  }
 }
 
 .live-text h3 {
@@ -1353,8 +1379,10 @@ h1 span {
   cursor: pointer;
 }
 
-.seg-time:hover {
-  background: var(--accent-soft);
+@media (hover: hover) and (pointer: fine) {
+  .seg-time:hover {
+    background: var(--accent-soft);
+  }
 }
 
 .w {
@@ -1768,8 +1796,10 @@ h1 span {
   cursor: pointer;
 }
 
-.copy-btn:hover {
-  background: oklch(100% 0 0 / 0.16);
+@media (hover: hover) and (pointer: fine) {
+  .copy-btn:hover {
+    background: oklch(100% 0 0 / 0.16);
+  }
 }
 
 .copy-btn[data-copied="true"] {
@@ -1817,9 +1847,11 @@ h1 span {
   text-decoration: none;
 }
 
-.footer-links a:hover {
-  color: var(--text);
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .footer-links a:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
 }
 
 /* Responsive */
@@ -1998,6 +2030,19 @@ h1 span {
 }
 
 /* Accessibility preferences */
+
+@media (pointer: coarse) {
+  button:enabled:active, .btn:active {
+    opacity: 0.74;
+  }
+
+  .lang-switch button, .mode-switch button, .frame-tabs [role="tab"],
+  .site-nav a, .icon-btn, .copy-btn, .btn-small, .hold-btn {
+    min-height: 44px;
+  }
+
+  .icon-btn { min-width: 44px; }
+}
 
 @media (prefers-reduced-transparency: reduce) {
   .site-header,

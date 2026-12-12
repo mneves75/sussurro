@@ -145,6 +145,8 @@ struct TranscriptDetailIOSView: View {
                             idx == activeIdx ? Color.accentColor.opacity(0.28) : Color.secondary.opacity(0.1),
                             in: RoundedRectangle(cornerRadius: 6)
                         )
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

@@ -15,3 +15,7 @@ A separate optimized run sampled 45 bilingual traces against both full indexes. 
 ## 2. /fix-layout-shift
 
 Home → status → language and mode controls. Simulator video at 320 points showed the controls and latest transcript moving down when a delayed status wrapped. Reserved a two-line minimum with Dynamic Type, letting longer messages expand. Repeated the capture and checked the settled frame against the one-line frame. This is a native SwiftUI check, without browser CLS scoring.
+
+## 3. /mobile-native
+
+Expanded timed word controls to 44-point hit regions. On the homepage, give touch controls room and press feedback, keep text selectable, preserve zoom, and scope hover to supported pointers. The hold-to-talk demo still owns its gesture.
