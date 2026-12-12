@@ -11,3 +11,7 @@
 Simulator-only fixture toggles covered 0, 1, 3, 4 and 200 records (the storage cap), pt-BR, a long filename, an email address and a blank formatted transcript. At 320 points with accessibility text, the detail was blank even though History showed the original. Details, copy and subtitle/text export now fall back to the original. Empty sources lose the orphan separator and format choices use short labels. Rechecked the same record visually.
 
 A separate optimized run sampled 45 bilingual traces against both full indexes. The initial run matched 44 first choices. A failing case for olá showed rounding noise overriding dictionary order. Stable score bins restored 45 of 45 for this synthetic set.
+
+## 2. /fix-layout-shift
+
+Home → status → language and mode controls. Simulator video at 320 points showed the controls and latest transcript moving down when a delayed status wrapped. Reserved a two-line minimum with Dynamic Type, letting longer messages expand. Repeated the capture and checked the settled frame against the one-line frame. This is a native SwiftUI check, without browser CLS scoring.

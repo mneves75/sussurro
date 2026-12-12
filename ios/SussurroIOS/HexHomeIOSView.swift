@@ -315,6 +315,7 @@ struct HexHomeIOSView: View {
                  : model.statusText)
                 .font(.subheadline)
                 .monospacedDigit()
+                .lineLimit(2...)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
