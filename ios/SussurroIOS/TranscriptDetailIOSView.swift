@@ -19,7 +19,7 @@ struct TranscriptDetailIOSView: View {
     private var l: AppUILanguage { model.uiLanguage }
 
     private var displayedText: String {
-        showRaw ? entry.rawText : entry.finalText
+        showRaw || entry.finalText.isEmpty ? entry.rawText : entry.finalText
     }
 
     var body: some View {
@@ -33,12 +33,13 @@ struct TranscriptDetailIOSView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
-                if !entry.rawText.isEmpty && entry.rawText != entry.finalText {
+                if !entry.rawText.isEmpty && !entry.finalText.isEmpty && entry.rawText != entry.finalText {
                     Picker(l.resolvedIsPortuguese ? "Versão" : "Version", selection: $showRaw) {
                         Text(l.resolvedIsPortuguese ? "Final" : "Formatted").tag(false)
                         Text(l.resolvedIsPortuguese ? "Original" : "Raw").tag(true)
                     }
                     .pickerStyle(.segmented)
+                    .onChange(of: showRaw) { _, _ in rebuildExportFile() }
                 }
 
                 if entry.audioFileName != nil {
@@ -78,7 +79,8 @@ struct TranscriptDetailIOSView: View {
 
                 Picker(l.resolvedIsPortuguese ? "Formato" : "Export Format", selection: $exportFormat) {
                     ForEach(SubtitleExportFormat.allCases) { fmt in
-                        Text(fmt.displayName).tag(fmt)
+                        Text(fmt.fileExtension.uppercased()).tag(fmt)
+                            .accessibilityLabel(fmt.displayName)
                     }
                 }
                 .onChange(of: exportFormat) { _, _ in rebuildExportFile() }
@@ -94,7 +96,7 @@ struct TranscriptDetailIOSView: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
-        .navigationTitle(entry.sourceName)
+        .navigationTitle(entry.sourceName.isEmpty ? L10n.historyTitle(l) : entry.sourceName)
         .task {
             words = await model.loadWords(for: entry.id)
             await prepareAudioPlayer()
@@ -207,9 +209,9 @@ struct TranscriptDetailIOSView: View {
         case .txt:
             content = displayedText + "\n"
         case .srt:
-            content = SubtitleFormatter.formatSRT(words: words, fallbackText: displayedText)
+            content = SubtitleFormatter.formatSRT(words: showRaw ? [] : words, fallbackText: displayedText)
         case .vtt:
-            content = SubtitleFormatter.formatVTT(words: words, fallbackText: displayedText)
+            content = SubtitleFormatter.formatVTT(words: showRaw ? [] : words, fallbackText: displayedText)
         case .json:
             let fullEntry = HistoryEntry(
                 id: entry.id,
@@ -230,7 +232,11 @@ struct TranscriptDetailIOSView: View {
         }
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("sussurro-\(entry.id.uuidString).\(exportFormat.fileExtension)")
-        try? Data(content.utf8).write(to: tempURL, options: .atomic)
-        exportURL = tempURL
+        do {
+            try Data(content.utf8).write(to: tempURL, options: .atomic)
+            exportURL = tempURL
+        } catch {
+            exportURL = nil
+        }
     }
 }

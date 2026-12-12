@@ -34,7 +34,8 @@ struct HistoryIOSView: View {
                         .font(.subheadline.weight(.medium))
                         Text(entry.finalText.isEmpty ? entry.rawText : entry.finalText)
                             .lineLimit(3)
-                        Text("\(entry.sourceName) · \(entry.language.shortBadge) · \(entry.timing.totalMs, specifier: "%.0f") ms")
+                        let source = entry.sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Text("\(source.isEmpty ? "" : source + " · ")\(entry.language.shortBadge) · \(entry.timing.totalMs, specifier: "%.0f") ms")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
