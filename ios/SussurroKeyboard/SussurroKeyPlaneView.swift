@@ -696,23 +696,9 @@ final class SussurroKeyPlaneView: UIView {
     }
 
     private func setTrackpadAppearance(active: Bool) {
-        // State only affects the next `draw(_:)`, so the cross-dissolve captures old → new contents.
         keycapAlpha = active ? 0.6 : 1.0
         labelAlpha = active ? 0.0 : 1.0
-        guard window != nil, !UIAccessibility.isReduceMotionEnabled else {
-            setNeedsDisplay()
-            return
-        }
-        UIView.transition(
-            with: self,
-            duration: 0.18,
-            options: [.transitionCrossDissolve, .allowUserInteraction],
-            animations: { [weak self] in
-                self?.setNeedsDisplay()
-                self?.layer.displayIfNeeded()
-            },
-            completion: nil
-        )
+        setNeedsDisplay()
     }
 
     private func scheduleBackspaceRepeat(for id: ObjectIdentifier) {

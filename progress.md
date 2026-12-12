@@ -19,3 +19,7 @@ Home → status → language and mode controls. Simulator video at 320 points sh
 ## 3. /mobile-native
 
 Expanded timed word controls to 44-point hit regions. On the homepage, give touch controls room and press feedback, keep text selectable, preserve zoom, and scope hover to supported pointers. The hold-to-talk demo still owns its gesture.
+
+## 4. /review-animations
+
+Removed the repeated cross-dissolve when entering and leaving the keyboard trackpad. Capped the live refinement rim at 30 fps and kept the Reduce Motion behavior. Removed the homepage blur entrance and the 600 ms text highlight transition. Shortened panel exit and progress feedback.

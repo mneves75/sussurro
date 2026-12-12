@@ -824,7 +824,6 @@ h1 span {
 
 .dictated {
   border-radius: 4px;
-  transition: background-color 0.6s ease;
 }
 
 .dictated.is-fresh {
@@ -2077,7 +2076,7 @@ h1 span {
   }
 
   .js .panel.is-inactive {
-    transition: opacity 0.22s ease, visibility 0s linear 0.22s;
+    transition: opacity 0.14s ease-out, visibility 0s linear 0.14s;
   }
 
   .hud[data-state="listening"] .wave i,
@@ -2098,16 +2097,7 @@ h1 span {
   }
 
   .progress-fill {
-    transition: transform 0.3s linear;
-  }
-
-  /* One load entrance for the hero. Starts visible (no opacity), so LCP and CLS are untouched. */
-  .hero-inner > * {
-    animation: hero-in 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
-
-  .hero-inner > :nth-child(2) {
-    animation-delay: 60ms;
+    transition: transform 0.2s linear;
   }
 
   /* The one scroll moment: byte bars draw to scale inside their own section. */
@@ -2139,13 +2129,6 @@ h1 span {
 @keyframes blink {
   50% {
     opacity: 0;
-  }
-}
-
-@keyframes hero-in {
-  from {
-    translate: 0 14px;
-    filter: blur(6px);
   }
 }
 
