@@ -108,9 +108,15 @@ struct KeyboardSettingsIOSView: View {
                 }
             }
 
-            Section(l.resolvedIsPortuguese ? "Testar Teclado" : "Try the Keyboard") {
+            Section {
                 TextField(L10n.testKeyboardFieldPrompt(l), text: $practiceText, axis: .vertical)
                     .lineLimit(2...5)
+            } header: {
+                Text(l.resolvedIsPortuguese ? "Testar Teclado" : "Try the Keyboard")
+            } footer: {
+                Text(l.resolvedIsPortuguese
+                    ? "Segure 🌐 e escolha Sussurro. Deslize pelas letras de “café” e solte. Toque em outra sugestão para trocar a palavra."
+                    : "Hold 🌐 and choose Sussurro. Swipe through “hello” and lift. Tap another suggestion to change the word.")
             }
         }
         .scrollDismissesKeyboard(.interactively)

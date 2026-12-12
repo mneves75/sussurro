@@ -23,3 +23,9 @@ Expanded timed word controls to 44-point hit regions. On the homepage, give touc
 ## 4. /review-animations
 
 Removed the repeated cross-dissolve when entering and leaving the keyboard trackpad. Capped the live refinement rim at 30 fps and kept the Reduce Motion behavior. Removed the homepage blur entrance and the 600 ms text highlight transition. Shortened panel exit and progress feedback.
+
+## 5. /emil-design-eng
+
+The real keyboard practice prompt was truncated at normal size. Shortened it and moved the globe and swipe instructions into a wrapping footer. Removed the temporary simulator fixture from the app.
+
+iPhone 18 Pro simulator, installed keyboard without Full Access, ordinary practice field. A straight T→O swipe offered multiple interpretations. Choosing To, swiping twice, then tapping Delete yielded “To tio”. Tapping nao, ill, dont and Space in sequence yielded “não ill don't”. The field retained both languages without switching.
