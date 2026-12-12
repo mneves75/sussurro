@@ -11,7 +11,12 @@ struct KeyboardSettingsIOSView: View {
 
     var body: some View {
         Form {
-            Section(L10n.keyboardTitle(l)) {
+            Section {
+                SettingsSummary(
+                    symbol: model.keyboardPrefs.presentationMode == .full ? "keyboard" : "waveform",
+                    title: L10n.keyboardSubtitle(l, mode: model.keyboardPrefs.presentationMode, theme: model.keyboardPrefs.theme),
+                    detail: keyboardDescription
+                )
                 Picker(l.resolvedIsPortuguese ? "Modo do Teclado" : "Keyboard Mode", selection: Binding(
                     get: { model.keyboardPrefs.presentationMode },
                     set: {
@@ -23,7 +28,7 @@ struct KeyboardSettingsIOSView: View {
                         Text(L10n.presentationName(mode, l)).tag(mode)
                     }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
 
                 if model.keyboardPrefs.presentationMode == .dictationBar {
                     Picker(l.resolvedIsPortuguese ? "Início automático" : "Auto-start", selection: Binding(
@@ -53,6 +58,10 @@ struct KeyboardSettingsIOSView: View {
                         }
                     ))
                 }
+            }
+
+            if model.keyboardPrefs.presentationMode == .full {
+                typingSection
             }
 
             Section(l.resolvedIsPortuguese ? "Resposta e Visual" : "Feedback & Appearance") {
@@ -104,7 +113,49 @@ struct KeyboardSettingsIOSView: View {
                     .lineLimit(2...5)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.keyboardTitle(l))
+    }
+
+    private var keyboardDescription: String {
+        if model.keyboardPrefs.presentationMode == .full {
+            return l.resolvedIsPortuguese
+                ? "Digite, escolha sugestões ou dite sem trocar de teclado."
+                : "Type, pick suggestions or dictate without switching keyboards."
+        }
+        return l.resolvedIsPortuguese
+            ? "Use a barra compacta para ditar. Troque de teclado para digitar."
+            : "Dictate with the compact bar. Switch keyboards to type."
+    }
+
+    private var typingSection: some View {
+        let pt = l.resolvedIsPortuguese
+        return Section {
+            Picker(pt ? "Dicionário" : "Dictionary", selection: typingBinding(\.language)) {
+                Text(pt ? "Seguir o ditado" : "Match dictation").tag(KeyboardTypingPreferences.DictionaryLanguage.automatic)
+                Text("Português (Brasil)").tag(KeyboardTypingPreferences.DictionaryLanguage.ptBR)
+                Text("English (US)").tag(KeyboardTypingPreferences.DictionaryLanguage.enUS)
+            }
+            Toggle(pt ? "Correção automática" : "Autocorrect", isOn: typingBinding(\.autocorrection))
+            Toggle(pt ? "Sugerir com Apple Intelligence" : "Suggest with Apple Intelligence",
+                   isOn: typingBinding(\.predictWithAppleIntelligence))
+        } header: {
+            Text(pt ? "Digitação e sugestões" : "Typing and suggestions")
+        } footer: {
+            Text(pt
+                ? "O dicionário prioriza português ou inglês. Se disponível, a Apple Intelligence usa até seis palavras no aparelho para sugerir a próxima. Toque para inserir."
+                : "The dictionary prioritizes Portuguese or English. When available, Apple Intelligence uses up to six words on device to suggest the next one. Tap to insert.")
+        }
+    }
+
+    private func typingBinding<T>(_ key: WritableKeyPath<KeyboardTypingPreferences, T>) -> Binding<T> {
+        Binding(
+            get: { model.keyboardPrefs.typing[keyPath: key] },
+            set: {
+                model.keyboardPrefs.typing[keyPath: key] = $0
+                model.persistSettings()
+            }
+        )
     }
 
     private func playPreviewHaptic(_ strength: KeyboardHapticStrength) {

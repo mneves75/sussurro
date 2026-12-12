@@ -25,6 +25,14 @@ struct TranscriptDetailIOSView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Label {
+                    Text(entry.createdAt, format: .dateTime.day().month().year().hour().minute())
+                } icon: {
+                    Image(systemName: "clock")
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
                 if !entry.rawText.isEmpty && entry.rawText != entry.finalText {
                     Picker(l.resolvedIsPortuguese ? "Versão" : "Version", selection: $showRaw) {
                         Text(l.resolvedIsPortuguese ? "Final" : "Formatted").tag(false)
@@ -34,7 +42,9 @@ struct TranscriptDetailIOSView: View {
                 }
 
                 if entry.audioFileName != nil {
-                    HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ProgressView(value: min(currentTime, duration), total: max(duration, 0.001))
+                            .accessibilityLabel(l.resolvedIsPortuguese ? "Reprodução" : "Playback")
                         Button(
                             isPlaying
                                 ? (l.resolvedIsPortuguese ? "Pausar" : "Pause")
@@ -50,7 +60,8 @@ struct TranscriptDetailIOSView: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    .frame(minHeight: 44)
+                    .padding()
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
                 }
 
                 if !words.isEmpty && !showRaw {
@@ -58,6 +69,7 @@ struct TranscriptDetailIOSView: View {
                 } else {
                     Text(displayedText)
                         .font(.body)
+                        .lineSpacing(5)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -71,29 +83,17 @@ struct TranscriptDetailIOSView: View {
                 }
                 .onChange(of: exportFormat) { _, _ in rebuildExportFile() }
 
-                HStack {
-                    Button(L10n.copy(l), systemImage: "doc.on.doc") {
-                        ClipboardManager.writeText(displayedText)
-                    }
-                    .buttonStyle(.bordered)
-                    .frame(minHeight: 44)
-
-                    if let exportURL {
-                        ShareLink(item: exportURL) {
-                            Label(
-                                l.resolvedIsPortuguese
-                                    ? "Exportar \(exportFormat.fileExtension.uppercased())"
-                                    : "Export \(exportFormat.fileExtension.uppercased())",
-                                systemImage: "square.and.arrow.up"
-                            )
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .frame(minHeight: 44)
-                    }
+                ViewThatFits(in: .horizontal) {
+                    HStack { exportActions }
+                    VStack(alignment: .leading) { exportActions }
                 }
             }
-            .padding()
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(20)
+            .frame(maxWidth: .infinity)
         }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(entry.sourceName)
         .task {
             words = await model.loadWords(for: entry.id)
@@ -103,6 +103,28 @@ struct TranscriptDetailIOSView: View {
         .onDisappear {
             playbackTimer?.cancel()
             player?.stop()
+        }
+    }
+
+    @ViewBuilder
+    private var exportActions: some View {
+        Button(L10n.copy(l), systemImage: "doc.on.doc") {
+            ClipboardManager.writeText(displayedText)
+        }
+        .buttonStyle(.bordered)
+        .frame(minHeight: 44)
+
+        if let exportURL {
+            ShareLink(item: exportURL) {
+                Label(
+                    l.resolvedIsPortuguese
+                        ? "Exportar \(exportFormat.fileExtension.uppercased())"
+                        : "Export \(exportFormat.fileExtension.uppercased())",
+                    systemImage: "square.and.arrow.up"
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .frame(minHeight: 44)
         }
     }
 

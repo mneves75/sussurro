@@ -288,12 +288,12 @@
         <div class="release-grid">
           <article class="release-item">
             <h3 data-i18n="rel.kbdTitle">Dite direto no teclado</h3>
-            <p data-i18n="rel.kbdText">No iPhone ou iPad, toque em Ditar para transformar uma ideia em mensagem. Deslize para escolher um acento ou use a barra de espaço para mover o cursor.</p>
-            <p class="detail" data-i18n="rel.kbdDetail">Se o cursor mudou de lugar antes do texto chegar, ele não cai em outro campo; continua salvo no histórico. Requer Microfone e Acesso Total.</p>
+            <p data-i18n="rel.kbdText">No iPhone ou iPad, toque em Ditar para transformar uma ideia em mensagem. Escolha português ou inglês para as sugestões. Se ativar a Apple Intelligence, toque na palavra sugerida para inseri-la.</p>
+            <p class="detail" data-i18n="rel.kbdDetail">Se o cursor mudar de lugar, recupere o ditado pelo histórico do teclado. Requer Microfone e Acesso Total.</p>
           </article>
           <article class="release-item">
             <h3 data-i18n="rel.srbTitle">Use o Mac para transcrever</h3>
-            <p data-i18n="rel.srbText">Se preferir, o Mac Companion recebe o áudio do iPhone pela rede local e devolve o texto. A versão 0.3.0 comprime o áudio antes do envio quando o Mac aceita o formato SRB1.</p>
+            <p data-i18n="rel.srbText">Se preferir, o Mac Companion recebe o áudio do iPhone pela rede local e devolve o texto. O Sussurro comprime o áudio antes do envio quando o Mac aceita o formato SRB1.</p>
             <dl class="bytes">
               <div class="bytes-row">
                 <dt data-i18n="rel.barJson">JSON com Float32</dt>
@@ -435,7 +435,7 @@
           <p class="lead-small" data-i18n="inst.lead">O Sussurro é distribuído como código-fonte. Um script instala no Mac, e o XcodeGen gera o projeto assinado para iOS e iPadOS.</p>
           <dl class="reqs">
             <div><dt data-i18n="inst.reqSystem">Sistema</dt><dd data-i18n="inst.reqSystemVal">macOS 26+ (Apple Silicon) · iOS e iPadOS 26+</dd></div>
-            <div><dt data-i18n="inst.reqTools">Ferramentas</dt><dd data-i18n="inst.reqToolsVal">Xcode 26/27 ou mais recente (+ xcodegen para iOS)</dd></div>
+            <div><dt data-i18n="inst.reqTools">Ferramentas</dt><dd data-i18n="inst.reqToolsVal">Xcode 27 ou mais recente (+ xcodegen para iOS)</dd></div>
             <div><dt data-i18n="inst.reqModel">Modelo</dt><dd data-i18n="inst.reqModelVal">Baixa o Cohere Transcribe 2.0 Nano: 871 MB no Mac e 463 MB Q8/Q4 embutidos no iOS</dd></div>
             <div><dt data-i18n="inst.reqLicense">Licença</dt><dd data-i18n="inst.reqLicenseVal">MIT. Pesos do modelo sob Apache 2.0, da Cohere Labs.</dd></div>
           </dl>
@@ -485,7 +485,7 @@ open ios/SussurroIOS.xcodeproj</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p class="footer-brand"><img src="./assets/icon-64.png" alt="" width="20" height="20" loading="lazy" decoding="async"> <span data-i18n="footer.license">Sussurro v0.3.0 · Licença MIT</span></p>
+      <p class="footer-brand"><img src="./assets/icon-64.png" alt="" width="20" height="20" loading="lazy" decoding="async"> <span data-i18n="footer.license">Sussurro v0.4.0 · Licença MIT</span></p>
       <ul class="footer-links">
         <li><a href="https://github.com/mneves75/sussurro" target="_blank" rel="noopener noreferrer">GitHub</a></li>
         <li><a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer" data-i18n="footer.cohereMetal">Motor Metal: BradleyFarquharson/cohere-metal</a></li>

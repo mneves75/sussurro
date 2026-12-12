@@ -4,6 +4,24 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-11
+
+### Added
+- About on iOS and iPadOS, plus a redesigned Mac About window. Both read the installed version and build from the bundle and link to the website and GitHub.
+- Brazilian Portuguese and US English keyboard preferences, a grouped emoji picker with recent choices, and optional on-device next-word suggestions using Apple Foundation Models. A tap inserts the suggested word.
+- The keyboard history menu offers five recent transcripts on demand. An opt-in Mac shortcut pastes the latest transcript without submitting it.
+
+### Changed
+- Mac Studio, the menu bar, capture HUD, History and playback now separate recording controls from text. Settings uses a sidebar.
+- The iPhone and iPad host keeps dictation controls accessible while scrolling. Onboarding, setup, history, transcript export, settings, models and diagnostics adapt to available space.
+- The share extension reports import progress and failure. Live Activities distinguish recording, processing and completion.
+- The bilingual website includes the launch video, captions and GitHub link. Swift CI uses the Xcode 27 runner to match the Swift 6.4 toolchain.
+
+### Fixed
+- Coordinated app and keyboard writes to shared history. Media cleanup follows a successful save. Recovery keeps audio when transcription fails.
+- Prevented a cancelled tail drain from stopping a subsequent recording and respected per-app settings that disable automatic Return.
+- Preserved warm-session results and protected URL fragments from keyboard autocorrection.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

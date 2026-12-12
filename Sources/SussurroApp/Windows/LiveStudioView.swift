@@ -14,6 +14,21 @@ struct LiveStudioView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 12) {
+                    Image(systemName: "waveform")
+                        .font(.largeTitle)
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Estúdio ao vivo")
+                            .font(.title.bold())
+                            .accessibilityAddTraits(.isHeader)
+                        engineStatusPill
+                    }
+                    Spacer()
+                    Button("Ajustes", systemImage: "slider.horizontal.3", action: openSettingsWindow)
+                        .buttonStyle(.bordered)
+                }
                 studioControlBar
 
                 switch coordinator.phase {
@@ -35,7 +50,9 @@ struct LiveStudioView: View {
                     )
                 }
             }
+            .frame(maxWidth: 900, alignment: .leading)
             .padding(24)
+            .frame(maxWidth: .infinity)
         }
         .alert("Arquivo não suportado", isPresented: $invalidDropAlert) {
             Button("OK", role: .cancel) {}
@@ -45,20 +62,10 @@ struct LiveStudioView: View {
     }
 
     private var studioControlBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                engineStatusPill
-                Spacer()
-                quickEngineControls
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                engineStatusPill
-                quickEngineControls
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            quickEngineControls
+            Divider()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
     }
 
     private var engineStatusPill: some View {
@@ -85,7 +92,7 @@ struct LiveStudioView: View {
                 }
             }
             .labelsHidden()
-            .frame(width: 118)
+            .frame(minWidth: 94, maxWidth: 178)
             .disabled(coordinator.phase.isBusy)
 
             Picker("Precisão", selection: $coordinator.settings.quantization) {
@@ -95,7 +102,7 @@ struct LiveStudioView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 210)
+            .frame(minWidth: 156, maxWidth: 250)
             .disabled(coordinator.phase.isBusy || !coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
             .help("INT4 acelera arquivos longos; Balanced usa 8-bit na saída/MLP e 4-bit no restante; INT8 prioriza precisão máxima.")
 
@@ -155,8 +162,9 @@ struct LiveStudioView: View {
 
         if !coordinator.history.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Últimas Transcrições")
-                    .font(.headline)
+                Label("Recentes", systemImage: "clock")
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
 
                 VStack(spacing: 8) {
                     ForEach(coordinator.history.prefix(4)) { entry in
@@ -194,8 +202,10 @@ struct LiveStudioView: View {
                             .controlSize(.small)
                             .help("Copiar texto completo")
                         }
-                        .padding(12)
-                        .background(.quaternary.opacity(0.28), in: .rect(cornerRadius: 10))
+                        .padding(.vertical, 6)
+                        if entry.id != coordinator.history.prefix(4).last?.id {
+                            Divider()
+                        }
                     }
                 }
             }
@@ -204,33 +214,32 @@ struct LiveStudioView: View {
 
     private var dictationActionCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Ditar por Microfone", systemImage: "mic.fill")
-                .font(.headline)
+            Label("Microfone", systemImage: "mic.fill")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.tint)
 
-            Text("Segure \(coordinator.settings.modifierPTTKey.displayName) ou pressione ⌥Space em qualquer aplicativo.")
+            Text(coordinator.dictationHint)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 8)
 
-            HStack {
-                Button("Iniciar Ditado", systemImage: "mic.fill") {
+            if !coordinator.engineStatus.isReady && !coordinator.modelFolderStatus.hasRequiredWeights {
+                Button("Configurar modelo", systemImage: "cpu", action: openSettingsWindow)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            } else {
+                Button("Iniciar ditado", systemImage: "waveform") {
                     coordinator.startRecording(handsFree: true)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(coordinator.engineStatus.isReady == false && coordinator.modelFolderStatus.hasRequiredWeights == false)
-
-                Spacer()
-
-                Text(coordinator.settings.quantization.shortLabel)
-                    .font(.caption.monospaced().weight(.semibold))
-                    .foregroundStyle(.secondary)
+                .controlSize(.large)
             }
         }
         .padding(18)
         .frame(maxWidth: .infinity, minHeight: 164, alignment: .leading)
-        .background(.quaternary.opacity(0.3), in: .rect(cornerRadius: 14))
+        .background(Color.accentColor.opacity(0.08), in: .rect(cornerRadius: 16))
     }
 
     private var fileDropActionCard: some View {
@@ -240,11 +249,11 @@ struct LiveStudioView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 12) {
-                Label("Transcrever Áudio ou Vídeo", systemImage: "waveform.badge.plus")
-                    .font(.headline)
+                Label("Áudio ou vídeo", systemImage: "doc.audio")
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(.primary)
 
-                Text("Arraste .m4a, .mp3, .wav, .mp4 ou .mov aqui para acompanhar o progresso em tempo real.")
+                Text("Solte um arquivo aqui ou use ⌘O para escolher no Finder.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
@@ -252,11 +261,9 @@ struct LiveStudioView: View {
                 Spacer(minLength: 8)
 
                 HStack {
-                    Label("Escolher Arquivo…", systemImage: "folder")
+                    Label("Escolher arquivo…", systemImage: "folder")
                         .font(.callout.weight(.medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.accentColor.opacity(0.14), in: .capsule)
+                        .frame(minHeight: 32)
                         .foregroundStyle(Color.accentColor)
                     Spacer()
                 }
@@ -265,10 +272,10 @@ struct LiveStudioView: View {
             .frame(maxWidth: .infinity, minHeight: 164, alignment: .leading)
             .background(
                 isDropTargeted ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05),
-                in: .rect(cornerRadius: 14)
+                in: .rect(cornerRadius: 16)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 16)
                     .strokeBorder(
                         isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.28),
                         style: StrokeStyle(lineWidth: 1.25, dash: [6, 4])
@@ -342,7 +349,7 @@ struct LiveStudioView: View {
             }
         }
         .padding(20)
-        .background(.quaternary.opacity(0.25), in: .rect(cornerRadius: 14))
+        .background(.quaternary.opacity(0.25), in: .rect(cornerRadius: 16))
     }
 
     private func activePipelineCard(progress: TranscriptionProgress, allowCancel: Bool) -> some View {
@@ -441,7 +448,7 @@ struct LiveStudioView: View {
             }
         }
         .padding(20)
-        .background(.quaternary.opacity(0.22), in: .rect(cornerRadius: 14))
+        .background(.quaternary.opacity(0.22), in: .rect(cornerRadius: 16))
     }
 
     private func stagePipelinePills(current: TranscriptionStage) -> some View {
@@ -530,5 +537,20 @@ struct LiveStudioView: View {
             return String(format: "%.1fs", ms / 1000.0)
         }
         return String(format: "%.0f ms", ms)
+    }
+}
+
+extension DictationCoordinator {
+    var dictationHint: String {
+        if !engineStatus.isReady && !modelFolderStatus.hasRequiredWeights {
+            return "Escolha um modelo instalado para começar a ditar."
+        }
+        if pttMonitorActive && settings.modifierPTTKey != .disabled {
+            return "Segure \(settings.modifierPTTKey.displayName) e solte para transcrever."
+        }
+        if carbonHotKeyActive && settings.carbonKeyCode == 49 && settings.carbonModifiers == 2048 {
+            return "Pressione ⌥Espaço para iniciar e parar o ditado."
+        }
+        return "Inicie o ditado e fale. Pare a gravação para transcrever."
     }
 }

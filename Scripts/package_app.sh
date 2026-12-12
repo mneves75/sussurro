@@ -33,8 +33,10 @@ if [[ "$CONF" == "release" && "${ALLOW_UNPINNED_COHERE:-0}" != "1" ]]; then
   fi
 fi
 
+# Resolve artifacts using the same backend that compiled them, even if both are cached.
+BUILD_SYSTEM=${SWIFTPM_BUILD_SYSTEM:-swiftbuild}
 for ARCH in "${ARCH_LIST[@]}"; do
-  swift build -c "$CONF" --arch "$ARCH"
+  swift build --build-system "$BUILD_SYSTEM" -c "$CONF" --arch "$ARCH"
 done
 
 APP="$ROOT/${APP_NAME}.app"
@@ -101,12 +103,9 @@ PLIST
 build_product_path() {
   local name="$1"
   local arch="$2"
-  local candidate=".build/${arch}-apple-macosx/$CONF/$name"
-  if [[ -e "$candidate" ]]; then
-    echo "$candidate"
-  else
-    echo ".build/$CONF/$name"
-  fi
+  local dir
+  dir=$(swift build --build-system "$BUILD_SYSTEM" -c "$CONF" --arch "$arch" --show-bin-path)
+  echo "$dir/$name"
 }
 
 install_binary() {

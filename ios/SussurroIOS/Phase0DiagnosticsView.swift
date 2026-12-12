@@ -28,7 +28,6 @@ struct Phase0DiagnosticsView: View {
     @State private var memory = MachMemoryTelemetry.sample()
     @State private var reportText = ""
     @State private var isRunning = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var l: AppUILanguage { model.uiLanguage }
 
@@ -57,15 +56,17 @@ struct Phase0DiagnosticsView: View {
             }
 
             Section(l.resolvedIsPortuguese ? "Telemetria Mach VM e Hardware" : "Mach VM & Device Telemetry") {
+                SettingsSummary(
+                    symbol: "memorychip",
+                    title: MTLCreateSystemDefaultDevice()?.name ?? "GPU",
+                    detail: String(format: l.resolvedIsPortuguese ? "%.1f MB disponíveis" : "%.1f MB available", memory.availableMB)
+                )
                 LabeledContent("RAM", value: String(format: "%.2f GB", Double(memory.physicalMemoryBytes) / 1_073_741_824))
                     .monospacedDigit()
-                LabeledContent("phys_footprint", value: String(format: "%.1f MB", memory.footprintMB))
-                    .monospacedDigit()
-                LabeledContent("os_proc_available_memory", value: String(format: "%.1f MB", memory.availableMB))
+                LabeledContent(l.resolvedIsPortuguese ? "Uso do app" : "App footprint", value: String(format: "%.1f MB", memory.footprintMB))
                     .monospacedDigit()
                 LabeledContent(l.resolvedIsPortuguese ? "Limite estimado" : "Estimated Limit", value: String(format: "%.1f MB", memory.limitMB))
                     .monospacedDigit()
-                LabeledContent("Metal GPU", value: MTLCreateSystemDefaultDevice()?.name ?? "Unavailable")
                 LabeledContent("Neural Engine", value: CohereCoreMLActor.hasNeuralEngine ? "Available" : "Unavailable")
                 LabeledContent("Apple Intelligence", value: FoundationModelsPolisher.availability().label)
                 Button(l.resolvedIsPortuguese ? "Atualizar Telemetria" : "Refresh Telemetry") {
@@ -74,7 +75,7 @@ struct Phase0DiagnosticsView: View {
                 .frame(minHeight: 44)
             }
 
-            Section(l.resolvedIsPortuguese ? "Benchmark Real no Aparelho" : "Hardware Falsification Bench") {
+            Section(l.resolvedIsPortuguese ? "Benchmark Real no Aparelho" : "On-device benchmark") {
                 Button(
                     isRunning
                         ? (l.resolvedIsPortuguese ? "Executando benchmark…" : "Running Bench…")
@@ -84,7 +85,9 @@ struct Phase0DiagnosticsView: View {
                 }
                 .disabled(isRunning)
 
-                if !reportText.isEmpty {
+                if isRunning {
+                    ProgressView()
+                } else if !reportText.isEmpty {
                     Text(reportText)
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
@@ -95,19 +98,15 @@ struct Phase0DiagnosticsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if !reportText.isEmpty {
-                    if #available(iOS 26.0, *), !reduceTransparency {
-                        Button(l.resolvedIsPortuguese ? "Copiar JSON" : "Copy JSON") {
-                            ClipboardManager.writeText(reportText)
-                        }
-                        .buttonStyle(.glass)
-                    } else {
-                        Button(l.resolvedIsPortuguese ? "Copiar JSON" : "Copy JSON") {
-                            ClipboardManager.writeText(reportText)
-                        }
+                    Button(l.resolvedIsPortuguese ? "Copiar JSON" : "Copy JSON", systemImage: "doc.on.doc") {
+                        ClipboardManager.writeText(reportText)
                     }
+                    .disabled(isRunning)
                 }
             }
         }
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func runBench() async {

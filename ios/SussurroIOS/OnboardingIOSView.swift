@@ -28,45 +28,54 @@ struct OnboardingIOSView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    Picker("", selection: Binding(
-                        get: { model.uiLanguage },
-                        set: { model.setUILanguage($0) }
-                    )) {
-                        ForEach(AppUILanguage.allCases) { opt in
-                            Text(opt.displayName(in: l)).tag(opt)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    Spacer()
-                    if step == .practice {
-                        Button(L10n.skip(l)) {
-                            step = .ready
-                        }
-                    }
-                }
-
-                Group {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    ProgressView(value: Double(step.rawValue + 1), total: Double(Step.allCases.count))
+                        .accessibilityLabel(l.resolvedIsPortuguese ? "Configuração" : "Setup")
                     switch step {
-                    case .welcome:
-                        welcomePage
-                    case .permissions:
-                        permissionsPage
-                    case .practice:
-                        practicePage
-                    case .ready:
-                        readyPage
+                    case .welcome: welcomePage
+                    case .permissions: permissionsPage
+                    case .practice: practicePage
+                    case .ready: readyPage
                     }
                 }
-
-                Spacer()
-
-                primaryButton
+                .frame(maxWidth: 520, alignment: .leading)
+                .padding(24)
+                .frame(maxWidth: .infinity)
             }
-            .padding(24)
-            .frame(maxWidth: 540)
-            .frame(maxWidth: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground))
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaBar(edge: .bottom) {
+                primaryButton
+                    .frame(maxWidth: 520)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 8)
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if step != .welcome {
+                        Button(L10n.back(l), systemImage: "chevron.backward") {
+                            step = Step(rawValue: step.rawValue - 1) ?? .welcome
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu(L10n.interfaceLanguageLabel(l), systemImage: "globe") {
+                        Picker(L10n.interfaceLanguageLabel(l), selection: Binding(
+                            get: { model.uiLanguage }, set: { model.setUILanguage($0) }
+                        )) {
+                            ForEach(AppUILanguage.allCases) { opt in
+                                Text(opt.displayName(in: l)).tag(opt)
+                            }
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if step == .practice {
+                        Button(L10n.skip(l)) { step = .ready }
+                    }
+                }
+            }
             .onAppear { model.startSetupMonitoring() }
             .onDisappear { model.stopSetupMonitoring() }
         }
@@ -75,8 +84,7 @@ struct OnboardingIOSView: View {
     private var welcomePage: some View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "waveform.circle.fill")
-                .font(.largeTitle)
-                .imageScale(.large)
+                .font(.system(size: 76))
                 .foregroundStyle(Color.accentColor)
                 .accessibilityHidden(true)
             Text(L10n.welcomeTitle(l))
@@ -173,16 +181,25 @@ struct OnboardingIOSView: View {
 
     private var readyPage: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.largeTitle)
-                .imageScale(.large)
-                .foregroundStyle(.green)
+            Image(systemName: model.missingSetupCount == 0 ? "checkmark.circle.fill" : "waveform.circle.fill")
+                .font(.system(size: 76))
+                .foregroundStyle(Color.accentColor)
                 .accessibilityHidden(true)
-            Text(L10n.setupCompleteTitle(l))
+            Text(model.missingSetupCount == 0 ? L10n.setupCompleteTitle(l) : L10n.appName())
                 .font(.largeTitle.bold())
-            Text(L10n.bundledModelSubtitle(l, sizeMB: model.bundledModelSizeMB))
+            Text(model.missingSetupCount == 0
+                 ? L10n.readyPill(l)
+                 : L10n.finishSetupPill(l, remaining: model.missingSetupCount))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private var primaryTitle: String {
+        switch step {
+        case .ready: L10n.done(l)
+        case .permissions: l.resolvedIsPortuguese ? "Avançar" : "Next"
+        case .welcome, .practice: L10n.continueCTA(l)
         }
     }
 
@@ -199,11 +216,11 @@ struct OnboardingIOSView: View {
                 onComplete()
             }
         } label: {
-            Text(step == .ready ? L10n.done(l) : L10n.continueCTA(l))
+            Text(primaryTitle)
                 .font(.headline)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+                .frame(minHeight: 44)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.glassProminent)
     }
 }

@@ -84,6 +84,8 @@ final class AppModel {
     var lastTranscript = ""
     var statusText = ""
     var history: [HistoryEntry] = []
+    private var entryTombstones: [SyncTombstone] = []
+    private var ruleTombstones: [SyncTombstone] = []
     var handoffBanner: String?
     var showSwipeBackCue = false
     var showSetupSheet = false
@@ -145,6 +147,8 @@ final class AppModel {
         self.selectedLanguage = savedSettings.language
         self.selectedMode = savedSettings.transcriptMode
         self.polishMode = savedSettings.polishMode
+        self.entryTombstones = savedSettings.entryTombstones
+        self.ruleTombstones = savedSettings.ruleTombstones
         self.replacementRules = savedSettings.replacementRules
         self.personalVocabulary = savedSettings.personalVocabulary
         self.learnedWordsCount = learnedWordsStore.count
@@ -201,12 +205,17 @@ final class AppModel {
         s.language = selectedLanguage
         s.transcriptMode = selectedMode
         s.polishMode = polishMode
+        s.entryTombstones = entryTombstones
+        s.ruleTombstones = ruleTombstones
         s.replacementRules = replacementRules
+        ruleTombstones = s.ruleTombstones
         s.personalVocabulary = personalVocabulary
         s.iCloudSyncEnabled = iCloudSyncEnabled
         s.save(to: defaults)
 
         var prefs = keyboardPrefs
+        // This list belongs to the extension and may have changed while the app was suspended.
+        prefs.recentEmojis = IOSKeyboardPreferences.load(from: defaults).recentEmojis
         prefs.formatting = formatting
         prefs.warmDuration = warmDuration
         prefs.uiLanguageCode = uiLanguage.rawValue
@@ -379,7 +388,18 @@ final class AppModel {
         warmSessionTask = nil
         warmSessionEndDate = nil
         warmRemainingSeconds = 0
-        if !isRecording {
+        if isRecording, warmRecordingJobID != nil {
+            captureEngine.cancel()
+            isRecording = false
+            warmRecordingJobID = nil
+            warmRecordingStartedAt = nil
+            audioLevels = Array(repeating: 0.05, count: 14)
+            if let id = activeActivityID {
+                activeActivityID = nil
+                let label = L10n.done(uiLanguage)
+                Task { await Self.endActivity(id: id, doneLabel: label) }
+            }
+        } else if !isRecording {
             _ = captureEngine.stop()
         }
         bridge.writeSnapshot(KeyboardSnapshot(
@@ -523,13 +543,14 @@ final class AppModel {
         }
     }
 
+    @discardableResult
     private func transcribeAndSave(
         samples: [Float],
         sourceName: String,
         keyboardJobID: String?,
         overrideLanguage: SupportedLanguage? = nil,
         overrideMode: TranscriptMode? = nil
-    ) async {
+    ) async -> Bool {
         let lang = overrideLanguage ?? selectedLanguage
         let mode = overrideMode ?? selectedMode
         isTranscribing = true
@@ -561,8 +582,7 @@ final class AppModel {
                 timing: result.timing
             )
             // Zero-Vanishing-Text: persist BEFORE updating handoff snapshot / pasteboard
-            history.insert(entry, at: 0)
-            try await historyStore.saveEntries(history, maxEntries: 200)
+            history = try await historyStore.prepend(entry, maxEntries: 200)
             lastTranscript = finalText
             persistSettings()
 
@@ -586,8 +606,10 @@ final class AppModel {
                 try? await AudioCaptureEngine.writeCompressedClipAsync(samples: samples, to: tempClipURL)
                 _ = await historyStore.commitClip(from: tempClipURL, entryID: entryID, fileName: clipDest.fileName)
             }
+            return true
         } catch {
             statusText = error.localizedDescription
+            return false
         }
     }
 
@@ -658,9 +680,9 @@ final class AppModel {
         for jobID in pending {
             if let samples = try? wal.readSamples(jobID: jobID), !samples.isEmpty {
                 handoffBanner = "WAL: \(samples.count) samples (\(jobID))."
-                await transcribeAndSave(samples: samples, sourceName: "WAL Recovery", keyboardJobID: jobID)
+                guard await transcribeAndSave(samples: samples, sourceName: "WAL Recovery", keyboardJobID: nil) else { continue }
+                wal.discard(jobID: jobID)
             }
-            wal.discard(jobID: jobID)
         }
     }
 
@@ -683,7 +705,7 @@ final class AppModel {
             do {
                 statusText = L10n.transcribingPill(uiLanguage)
                 let samples = try await AudioFileDecoder.decode16kMonoFloat(url: fileURL)
-                await transcribeAndSave(samples: samples, sourceName: fileURL.lastPathComponent, keyboardJobID: nil)
+                guard await transcribeAndSave(samples: samples, sourceName: fileURL.lastPathComponent, keyboardJobID: nil) else { continue }
                 try? FileManager.default.removeItem(at: fileURL)
                 handoffBanner = fileURL.lastPathComponent
             } catch {
@@ -702,10 +724,13 @@ final class AppModel {
 
     func deleteHistoryEntries(_ entries: [HistoryEntry]) async {
         let ids = Set(entries.map(\.id))
-        let remaining = history.filter { !ids.contains($0.id) }
-        history = remaining
-        for item in entries {
-            try? await historyStore.deleteEntryAndSave(item, remaining: remaining, maxEntries: 200)
+        entryTombstones += ids.map { SyncTombstone(id: $0) }
+        do {
+            history = try await historyStore.deleteEntries(ids: ids, maxEntries: 200)
+            persistSettings()
+        } catch {
+            entryTombstones.removeAll { ids.contains($0.id) }
+            statusText = error.localizedDescription
         }
     }
 
@@ -771,34 +796,34 @@ final class AppModel {
     }
 
     func syncWithICloud() async {
-        let snap = SyncSnapshot(
-            entries: history,
-            rules: replacementRules,
-            personalVocabulary: personalVocabulary,
-            vocabularyTombstones: loadVocabularyTombstones(),
-            vocabularyAddedAt: loadDateMap(forKey: Self.vocabAddedAtKey),
-            updatedAt: Date()
-        )
+        func snapshot() -> SyncSnapshot {
+            SyncSnapshot(
+                entries: history, entryTombstones: entryTombstones,
+                rules: replacementRules, ruleTombstones: ruleTombstones,
+                personalVocabulary: personalVocabulary,
+                vocabularyTombstones: loadVocabularyTombstones(),
+                vocabularyAddedAt: loadDateMap(forKey: Self.vocabAddedAtKey)
+            )
+        }
+        let snap = snapshot()
         let synced = await cloudSyncActor.sync(local: snap, enabled: iCloudSyncEnabled)
         cloudSyncStatus = await cloudSyncActor.status()
         if iCloudSyncEnabled {
             // `snap` predates the await: anything saved meanwhile must survive the sync (and a failed sync).
-            let current = SyncSnapshot(
-                entries: history,
-                rules: replacementRules,
-                personalVocabulary: personalVocabulary,
-                vocabularyTombstones: loadVocabularyTombstones(),
-                vocabularyAddedAt: loadDateMap(forKey: Self.vocabAddedAtKey),
-                updatedAt: Date()
-            )
-            let merged = CloudSyncMerger.reconcile(current: current, syncResult: synced)
-            history = merged.entries
+            let merged = CloudSyncMerger.reconcile(current: snapshot(), syncResult: synced)
+            entryTombstones = merged.entryTombstones
+            ruleTombstones = merged.ruleTombstones
             replacementRules = merged.rules
             personalVocabulary = merged.personalVocabulary
             saveVocabularyTombstones(merged.vocabularyTombstones)
             saveDateMap(merged.vocabularyAddedAt, forKey: Self.vocabAddedAtKey)
-            try? await historyStore.saveEntries(merged.entries, maxEntries: 200)
             persistSettings()
+            do {
+                history = try await historyStore.reconcileHistory(with: merged, maxEntries: 200)
+            } catch {
+                statusText = error.localizedDescription
+                return
+            }
         }
     }
 
@@ -869,7 +894,7 @@ final class AppModel {
                     mode: mode,
                     timestamps: false
                 ),
-                      self.isRecording, !res.text.isEmpty else { continue }
+                      !Task.isCancelled, self.isRecording, !res.text.isEmpty else { continue }
                 let clean = ReplacementDictionary.apply(res.text, rules: self.replacementRules, vocabulary: self.personalVocabulary)
                 let stabilized = self.livePreviewStabilizer.update(with: clean)
                 let confirmedText = (!self.lastAFMOutput.isEmpty && stabilized.confirmed == self.lastAFMInput)
@@ -881,6 +906,7 @@ final class AppModel {
                    stabilized.confirmed.count >= 12,
                    stabilized.confirmed != self.lastAFMInput {
                     self.lastAFMInput = stabilized.confirmed
+                    self.lastAFMOutput = ""
                     self.liveAFMTask?.cancel()
                     self.isLiveAFMRefining = true
                     let rawConfirmed = stabilized.confirmed
@@ -889,8 +915,9 @@ final class AppModel {
                     self.liveAFMTask = Task { @MainActor [weak self] in
                         let refined = await refiner.refineConfirmedPrefix(rawConfirmed, language: language, mode: liveMode)
                         guard !Task.isCancelled, let self, self.isRecording else { return }
-                        self.lastAFMOutput = refined
                         self.isLiveAFMRefining = false
+                        guard self.livePreviewTranscript?.confirmed == rawConfirmed else { return }
+                        self.lastAFMOutput = refined
                         let currentVolatile = self.livePreviewTranscript?.volatile ?? stabilized.volatile
                         self.livePreviewTranscript = LivePreviewTranscript(confirmed: refined, volatile: currentVolatile)
                     }
@@ -978,7 +1005,7 @@ final class AppModel {
         guard let activity = Activity<SussurroActivityAttributes>.activities.first(where: { $0.id == id }) else {
             return
         }
-        let state = SussurroActivityAttributes.ContentState(stateLabel: doneLabel, isRecording: false)
+        let state = SussurroActivityAttributes.ContentState(stateLabel: doneLabel, isRecording: false, isFinished: true)
         await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
     }
 

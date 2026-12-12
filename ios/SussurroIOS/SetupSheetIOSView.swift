@@ -15,7 +15,16 @@ struct SetupSheetIOSView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section(L10n.stepPermissionsTitle(l)) {
+                Section {
+                    let count = 4 - model.missingSetupCount
+                    ProgressView(value: Double(count), total: 4) {
+                        Label(l.resolvedIsPortuguese ? "\(count) de 4 itens prontos" : "\(count) of 4 items ready",
+                              systemImage: "checklist")
+                            .font(.headline)
+                    }
+                    .padding(.vertical, 8)
+                }
+                Section {
                     HStack {
                         Label(
                             L10n.micAccessTitle(l),
@@ -104,9 +113,11 @@ struct SetupSheetIOSView: View {
                 }
             }
             .navigationTitle(model.missingSetupCount == 0 ? L10n.setupCompleteTitle(l) : L10n.stepPermissionsTitle(l))
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L10n.done(l)) { dismiss() }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.done(l), systemImage: "checkmark") { dismiss() }
                 }
             }
             .onAppear { model.startSetupMonitoring() }

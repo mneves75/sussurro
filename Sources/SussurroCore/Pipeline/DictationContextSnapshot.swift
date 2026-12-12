@@ -38,11 +38,7 @@ public struct DictationContextSnapshot: Equatable, Sendable {
 
     public func resolvedAutoSubmitKey(defaultKey: AutoSubmitKey, overrides: [AppPolishOverride]) -> AutoSubmitKey {
         guard let bundleIdentifier else { return defaultKey }
-        if let overrideKey = overrides.first(where: { $0.bundleIdentifier == bundleIdentifier })?.autoSubmitKey,
-           overrideKey != .off {
-            return overrideKey
-        }
-        return defaultKey
+        return overrides.first(where: { $0.bundleIdentifier == bundleIdentifier })?.autoSubmitKey ?? defaultKey
     }
 
     /// Trims and bounds preceding cursor text strictly within `maxBeforeCursorCharacters` UTF-16 units and never past `caretUTF16Location`.

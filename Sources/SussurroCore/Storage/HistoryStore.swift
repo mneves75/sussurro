@@ -42,12 +42,26 @@ public actor HistoryStore {
         self.canonicalWordsPath = resolvedWords.hasSuffix("/") ? resolvedWords : resolvedWords + "/"
     }
 
+    // App and keyboard have independent actors. Lock a stable sibling, since an atomic
+    // history.json replacement changes the inode while another process is waiting.
+    private func withHistoryLock<T>(_ operation: () throws -> T) throws -> T {
+        let fd = open(baseDirectory.appendingPathComponent(".history.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return try operation()
+    }
+
     public func loadEntries() -> [HistoryEntry] {
+        (try? withHistoryLock { try readEntries() }) ?? []
+    }
+
+    private func readEntries() throws -> [HistoryEntry] {
         guard FileManager.default.fileExists(atPath: historyFileURL.path) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let data = try? Data(contentsOf: historyFileURL),
-              let slots = try? decoder.decode([LossyHistorySlot].self, from: data) else {
+        let data = try Data(contentsOf: historyFileURL)
+        guard let slots = try? decoder.decode([LossyHistorySlot].self, from: data) else {
             // Unreadable or not a JSON array: move it aside so the next save cannot overwrite the user's history.
             quarantineHistoryFile()
             knownEntryIDs = []
@@ -64,7 +78,7 @@ public actor HistoryStore {
         // Transparently migrate legacy inline `words` into per-entry sidecars so future saves stay < 1 ms.
         if entries.contains(where: { !$0.words.isEmpty }) {
             for entry in entries where !entry.words.isEmpty {
-                try? saveWords(entry.words, for: entry.id)
+                do { try saveWords(entry.words, for: entry.id) } catch { return entries }
             }
             let compacted = entries.map { $0.strippingInlineWords() }
             try? writeCompactHistoryFile(compacted)
@@ -74,19 +88,50 @@ public actor HistoryStore {
     }
 
     public func saveEntries(_ entries: [HistoryEntry], maxEntries: Int) throws {
+        _ = try withHistoryLock { try commitEntries(entries, maxEntries: maxEntries) }
+    }
+
+    @discardableResult
+    public func prepend(_ entry: HistoryEntry, maxEntries: Int) throws -> [HistoryEntry] {
+        try withHistoryLock {
+            try commitEntries([entry] + readEntries().filter { $0.id != entry.id }, maxEntries: maxEntries)
+        }
+    }
+
+    public func reconcileHistory(with snapshot: SyncSnapshot, maxEntries: Int) throws -> [HistoryEntry] {
+        try withHistoryLock {
+            let current = SyncSnapshot(entries: try readEntries(), updatedAt: Date())
+            let merged = CloudSyncMerger.reconcile(current: current, syncResult: snapshot, maxEntries: maxEntries)
+            return try commitEntries(merged.entries, maxEntries: maxEntries)
+        }
+    }
+
+    public func deleteEntries(ids: Set<UUID>, maxEntries: Int) throws -> [HistoryEntry] {
+        try withHistoryLock {
+            let entries = try readEntries()
+            let kept = try commitEntries(entries.filter { !ids.contains($0.id) }, maxEntries: maxEntries)
+            for item in entries where ids.contains(item.id) {
+                removeAudioIfPresent(for: item)
+                removeWordsIfPresent(for: item.id)
+            }
+            return kept
+        }
+    }
+
+    @discardableResult
+    private func commitEntries(_ entries: [HistoryEntry], maxEntries: Int) throws -> [HistoryEntry] {
         let limit = max(1, maxEntries)
         let kept = Array(entries.prefix(limit))
-        knownEntryIDs = Set(kept.map(\.id))
-        let dropped = entries.dropFirst(limit)
-        for item in dropped {
-            removeAudioIfPresent(for: item)
-            removeWordsIfPresent(for: item.id)
-        }
-
         for item in kept where !item.words.isEmpty {
             try saveWords(item.words, for: item.id)
         }
         try writeCompactHistoryFile(kept.map { $0.strippingInlineWords() })
+        knownEntryIDs = Set(kept.map(\.id))
+        for item in entries.dropFirst(limit) where !knownEntryIDs.contains(item.id) {
+            removeAudioIfPresent(for: item)
+            removeWordsIfPresent(for: item.id)
+        }
+        return kept
     }
 
     public func deleteEntryAndSave(_ entry: HistoryEntry, remaining: [HistoryEntry], maxEntries: Int) throws {

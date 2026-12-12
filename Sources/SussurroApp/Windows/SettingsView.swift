@@ -6,31 +6,63 @@ import SwiftUI
 struct SettingsView: View {
     let coordinator: DictationCoordinator
 
-    var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") {
-                GeneralSettingsTab(coordinator: coordinator)
-            }
-            Tab("Hotkeys", systemImage: "command") {
-                HotkeysSettingsTab(coordinator: coordinator)
-            }
-            Tab("Audio", systemImage: "mic") {
-                AudioSettingsTab(coordinator: coordinator)
-            }
-            Tab("Engine & AI", systemImage: "cpu") {
-                EngineSettingsTab(coordinator: coordinator)
-            }
-            Tab("Dictionary", systemImage: "text.book.closed") {
-                DictionarySettingsTab(coordinator: coordinator)
-            }
-            Tab("Companion & Sync", systemImage: "iphone.and.arrow.forward") {
-                CompanionSyncSettingsTab(coordinator: coordinator)
-            }
-            Tab("Permissions", systemImage: "lock.shield") {
-                PermissionsSettingsTab(coordinator: coordinator)
+    @State private var selection: Pane? = .general
+    @Environment(\.openWindow) private var openWindow
+
+    private enum Pane: String, CaseIterable {
+        case general = "General"
+        case hotkeys = "Hotkeys"
+        case audio = "Audio"
+        case engine = "Engine & AI"
+        case dictionary = "Dictionary"
+        case companion = "Companion & Sync"
+        case permissions = "Permissions"
+
+        var symbol: String {
+            switch self {
+            case .general: "gearshape"
+            case .hotkeys: "command"
+            case .audio: "mic"
+            case .engine: "cpu"
+            case .dictionary: "text.book.closed"
+            case .companion: "iphone.and.arrow.forward"
+            case .permissions: "lock.shield"
             }
         }
-        .frame(minWidth: 580, idealWidth: 620, minHeight: 460)
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(Pane.allCases, id: \.self, selection: $selection) { pane in
+                Label(pane.rawValue, systemImage: pane.symbol)
+                    .padding(.vertical, 3)
+            }
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom) {
+                Button("Sobre o Sussurro", systemImage: "info.circle") {
+                    openWindow(id: "about")
+                }
+                .buttonStyle(.borderless)
+                .padding()
+            }
+            .navigationSplitViewColumnWidth(min: 186, ideal: 202, max: 260)
+        } detail: {
+            let pane = selection ?? .general
+            Group {
+                switch pane {
+                case .general: GeneralSettingsTab(coordinator: coordinator)
+                case .hotkeys: HotkeysSettingsTab(coordinator: coordinator)
+                case .audio: AudioSettingsTab(coordinator: coordinator)
+                case .engine: EngineSettingsTab(coordinator: coordinator)
+                case .dictionary: DictionarySettingsTab(coordinator: coordinator)
+                case .companion: CompanionSyncSettingsTab(coordinator: coordinator)
+                case .permissions: PermissionsSettingsTab(coordinator: coordinator)
+                }
+            }
+            .navigationTitle(pane.rawValue)
+            .frame(minWidth: 564)
+        }
+        .frame(minWidth: 770, idealWidth: 868, minHeight: 510, idealHeight: 620)
         .onDisappear {
             coordinator.flushPendingSettingsSave()
         }
@@ -147,7 +179,11 @@ private struct HotkeysSettingsTab: View {
                 )
             }
 
-            Section("Standard Shortcut (Zero Permissions Needed)") {
+            Section("Global Shortcuts") {
+                Toggle("Paste Last Transcript (⌃⌘V)", isOn: $coordinator.settings.pasteLastShortcutEnabled)
+                if coordinator.settings.pasteLastShortcutEnabled && !coordinator.pasteShortcutActive {
+                    Text("Shortcut unavailable. Check for a conflict with another app.").foregroundStyle(.secondary)
+                }
                 Toggle("Enable Global Toggle Shortcut (⌥ Space)", isOn: $coordinator.settings.carbonHotKeyEnabled)
             }
 
@@ -173,7 +209,7 @@ private struct AudioSettingsTab: View {
 
     var body: some View {
         Form {
-            Section("Microphone Input (Prevents AirPods HFP Audio Drop)") {
+            Section("Microphone Input") {
                 Picker("Input Device", selection: Binding(
                     get: { coordinator.settings.pinnedInputDeviceUID ?? "" },
                     set: { coordinator.settings.pinnedInputDeviceUID = $0.isEmpty ? nil : $0 }
@@ -333,7 +369,7 @@ private struct EngineSettingsTab: View {
                 }
             }
 
-            Section("On-Device Apple Intelligence Post-Processing") {
+            Section("Apple Intelligence on This Mac") {
                 Picker("Polish Mode", selection: $coordinator.settings.polishMode) {
                     ForEach(PolishMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
@@ -441,13 +477,14 @@ private struct DictionarySettingsTab: View {
                 TextField("Replace with (e.g. cohere-metal)", text: $newReplace)
                     .onSubmit(addRule)
                 Button("Add Rule", action: addRule)
+                    .buttonStyle(.borderedProminent)
                     .disabled(newFind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
             List {
                 ForEach($coordinator.settings.replacementRules) { $rule in
                     HStack(spacing: 10) {
-                        Toggle("", isOn: $rule.isEnabled)
+                        Toggle("Enable rule for \(rule.find)", isOn: $rule.isEnabled)
                             .labelsHidden()
                         TextField("Find", text: $rule.find)
                         Image(systemName: "arrow.right")
@@ -463,11 +500,20 @@ private struct DictionarySettingsTab: View {
                     }
                 }
             }
+            .overlay {
+                if coordinator.settings.replacementRules.isEmpty {
+                    ContentUnavailableView("No replacement rules", systemImage: "text.badge.plus",
+                                           description: Text("Add a phrase and its preferred spelling above."))
+                }
+            }
             .frame(minHeight: 150)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Personal Vocabulary (Fuzzy Phonetic & N-Gram Correction · Synced with iOS)")
-                    .font(.caption.weight(.semibold))
+                Label("Personal Vocabulary", systemImage: "text.book.closed")
+                    .font(.headline)
+                Text("Add names and terms for phonetic correction. Sync with iOS in Companion & Sync.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     TextField("Add term (e.g. Sussurro, ChargeBee, GraphQL)", text: $newVocabWord)
                         .onSubmit(addVocabularyWord)
@@ -498,7 +544,7 @@ private struct DictionarySettingsTab: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Toggle("Auto-Learn Corrections After Paste (15s bounded watcher, 0% idle CPU)", isOn: $coordinator.settings.autoLearnDictionaryEnabled)
+                Toggle("Learn corrections made within 15 seconds of pasting", isOn: $coordinator.settings.autoLearnDictionaryEnabled)
                 Text("URLs, emails, and backtick code spans (`...`) are protected from replacement automatically.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -632,7 +678,7 @@ private struct CompanionSyncSettingsTab: View {
                 }
             }
 
-            Section("Local OpenAI-Compatible API (127.0.0.1 Only, CSRF-Hardened)") {
+            Section("Local OpenAI-Compatible API · 127.0.0.1") {
                 Toggle("Enable Local /v1/audio/transcriptions Endpoint", isOn: $coordinator.settings.localOpenAIAPIEnabled)
                 LabeledContent(
                     "Loopback API Status",

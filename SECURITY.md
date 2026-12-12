@@ -10,6 +10,11 @@ Sussurro runs **100% locally on your Mac**:
 - Accessibility queries are bounded by `AccessibilityTimeoutGuard` (`2.0 s` system-wide / `0.05 s` per-element probe without mutating the system-wide element), and `DeliveryTargetAssessment` avoids firing `⌘V` into guaranteed non-editable controls.
 - `ProtectedSpanScanner` protects URLs, email addresses, and backtick code spans from replacement-rule mutation.
 
+## Keyboard suggestions and recent items
+- Optional Apple Foundation Models prediction is off by default. It uses up to six words on the device and only offers a word for manual insertion. The keyboard checks field eligibility, selection, memory and document context. It skips protected input and fields that disable predictions.
+- The recent dictations menu reads up to five entries on demand with Full Access. It does not maintain a clipboard history. Recent emoji and dictionary preferences are stored separately from transcripts.
+- The host and keyboard coordinate history changes with a lock in the shared container. An import may remain in the inbox for recovery if processing fails.
+
 ## Media & File Input Hardening
 - `AudioFileDecoder` accepts local regular files only (`url.isFileURL`, symlink resolution, 512 MB file limit, 2-hour 16 kHz decoded sample cap).
 - `AVURLAsset` opens media with `AVAssetReferenceRestrictions.forbidAll`, preventing disguised `.mp4`/`.mov` reference manifests from making internal network (SSRF) or arbitrary file requests.

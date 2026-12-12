@@ -6,7 +6,11 @@ public struct SussurroActivityAttributes: ActivityAttributes {
         public var stateLabel: String
         public var isRecording: Bool
 
-        public init(stateLabel: String, isRecording: Bool) {
+        // Optional so an existing activity can still be decoded after an update.
+        public var isFinished: Bool?
+
+        public init(stateLabel: String, isRecording: Bool, isFinished: Bool = false) {
+            self.isFinished = isFinished
             self.stateLabel = stateLabel
             self.isRecording = isRecording
         }

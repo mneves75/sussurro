@@ -65,7 +65,9 @@ struct SussurroApp: App {
         Window("Sobre o Sussurro", id: "about") {
             AboutView(coordinator: coordinator)
         }
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
+        .defaultPosition(.center)
 
         Settings {
             SettingsView(coordinator: coordinator)

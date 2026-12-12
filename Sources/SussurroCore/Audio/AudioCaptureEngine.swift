@@ -258,6 +258,7 @@ public final class AudioCaptureEngine: Sendable {
     }
 
     /// Waits briefly (`maxDrainMs`, cancellable in 30 ms steps) for trailing hardware audio frames before stopping capture.
+    @MainActor
     public func stopWithTailDrain(maxDrainMs: Int = 120) async -> CapturedAudio {
         let clampedMs = max(0, min(maxDrainMs, 300))
         if clampedMs > 0 {
@@ -268,6 +269,9 @@ public final class AudioCaptureEngine: Sendable {
                 if !stillCapturing { break }
                 try? await Task.sleep(for: .milliseconds(30))
             }
+        }
+        guard !Task.isCancelled else {
+            return CapturedAudio(samples: [], durationSeconds: 0, peakLevel: 0)
         }
         return stop()
     }

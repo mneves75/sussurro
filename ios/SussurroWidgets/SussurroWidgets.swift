@@ -21,35 +21,52 @@ struct StartSussurroDictationIntent: AppIntent {
     }
 }
 
+private struct ActivityStatusIcon: View {
+    let state: SussurroActivityAttributes.ContentState
+
+    var body: some View {
+        Image(systemName: state.isRecording ? "mic.fill" : (state.isFinished == true ? "checkmark.circle.fill" : "waveform"))
+            .foregroundStyle(state.isRecording ? Color.red : .primary)
+            .accessibilityLabel(state.stateLabel)
+    }
+}
+
 struct SussurroLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
-        let l = resolvedWidgetLanguage()
-        return ActivityConfiguration(for: SussurroActivityAttributes.self) { context in
-            HStack {
-                Image(systemName: context.state.isRecording ? "mic.fill" : "waveform")
+        ActivityConfiguration(for: SussurroActivityAttributes.self) { context in
+            HStack(spacing: 14) {
+                ActivityStatusIcon(state: context.state)
+                    .font(.title2.weight(.medium))
+                    .frame(width: 44, height: 44)
+                    .background(.quaternary, in: Circle())
                     .accessibilityHidden(true)
-                Text(context.state.stateLabel)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Sussurro").font(.subheadline).foregroundStyle(.secondary)
+                    Text(context.state.stateLabel).font(.headline)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
+            .accessibilityElement(children: .combine)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: "waveform")
+                    ActivityStatusIcon(state: context.state)
+                        .font(.title2)
                         .accessibilityHidden(true)
                 }
-                DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.state.stateLabel)
-                        .font(.caption)
+                DynamicIslandExpandedRegion(.center) {
+                    VStack(spacing: 2) {
+                        Text("Sussurro").font(.caption).foregroundStyle(.secondary)
+                        Text(context.state.stateLabel).font(.headline)
+                    }
                 }
             } compactLeading: {
-                Image(systemName: context.state.isRecording ? "mic.fill" : "waveform")
-                    .accessibilityLabel(context.state.stateLabel)
+                Image(systemName: "waveform").accessibilityLabel("Sussurro")
             } compactTrailing: {
-                Text(context.state.isRecording ? "REC" : L10n.done(l))
-                    .font(.caption2.monospacedDigit())
+                ActivityStatusIcon(state: context.state)
             } minimal: {
-                Image(systemName: "waveform")
-                    .accessibilityLabel(context.state.stateLabel)
+                ActivityStatusIcon(state: context.state)
             }
         }
     }

@@ -3,6 +3,24 @@ import SussurroCore
 import Testing
 
 struct DictionaryAndContextTests {
+    @Test func explicitOffSuppressesGlobalReturn() {
+        let context = DictationContextSnapshot(frontmostPID: nil, bundleIdentifier: "editor", appName: nil, textBeforeCursor: nil)
+        let override = AppPolishOverride(bundleIdentifier: "editor", appName: "Editor", polishMode: .off, autoSubmitKey: .off)
+        #expect(context.resolvedAutoSubmitKey(defaultKey: .returnKey, overrides: [override]) == .off)
+        #expect(context.resolvedAutoSubmitKey(defaultKey: .returnKey, overrides: []) == .returnKey)
+    }
+
+    @Test func deletedRulesStayDeletedAfterSettingsRoundTrip() throws {
+        var settings = AppSettings()
+        let rule = ReplacementRule(find: "foo", replace: "bar")
+        settings.replacementRules = [rule]
+        let stale = SyncSnapshot(rules: [rule])
+        settings.replacementRules.removeAll()
+        let restored = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        let current = SyncSnapshot(rules: restored.replacementRules, ruleTombstones: restored.ruleTombstones)
+        #expect(CloudSyncMerger.reconcile(current: current, syncResult: stale).rules.isEmpty)
+    }
+
     @Test func replacementDictionaryProtectsURLsEmailsAndCodeSpans() {
         let rules = [
             ReplacementRule(find: "coerimetal", replace: "cohere-metal"),

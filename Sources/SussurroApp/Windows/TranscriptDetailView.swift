@@ -143,6 +143,7 @@ struct TranscriptDetailView: View {
     let entry: HistoryEntry
     let coordinator: DictationCoordinator
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var playback = AudioPlaybackModel()
     @State private var loadedWords: [TimedWord] = []
     @State private var cachedSegments: [TimedSegment] = []
@@ -203,7 +204,11 @@ struct TranscriptDetailView: View {
                         .padding(.vertical, 8)
                     }
 
-                    if viewMode == .segments, !filteredSegments.isEmpty {
+                    if viewMode == .segments, !cachedSegments.isEmpty, filteredSegments.isEmpty {
+                        ContentUnavailableView.search(text: inlineSearch)
+                        Button("Limpar filtro") { inlineSearch = "" }
+                            .frame(maxWidth: .infinity)
+                    } else if viewMode == .segments, !filteredSegments.isEmpty {
                         LazyVStack(alignment: .leading, spacing: 8) {
                             ForEach(filteredSegments) { segment in
                                 let isActive = activeSegmentID == segment.id
@@ -264,18 +269,15 @@ struct TranscriptDetailView: View {
                         }
                     } else {
                         Text(entry.finalText)
-                            .font(.body)
+                            .font(.system(.title3, design: .default))
+                            .lineSpacing(5)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                            .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
+                            .padding(.vertical, 12)
                     }
 
                     if entry.rawText != entry.finalText {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Saída Acústica Bruta (Antes do Dicionário / Polimento)")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                        DisclosureGroup("Original antes das correções") {
                             Text(entry.rawText)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
@@ -286,7 +288,9 @@ struct TranscriptDetailView: View {
                         }
                     }
                 }
-                .padding(20)
+                .frame(maxWidth: 860, alignment: .leading)
+                .padding(24)
+                .frame(maxWidth: .infinity)
             }
             // Playback chrome floats above the transcript (outside ScrollView content),
             // so it can carry Liquid Glass while segments scroll beneath it.
@@ -330,7 +334,7 @@ struct TranscriptDetailView: View {
                     triggerCopy()
                 } label: {
                     Label(copiedFeedback ? "Copiado" : "Copiar", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 }
                 Button("Colar", systemImage: "arrow.up.doc") {
                     coordinator.pasteEntry(entry)
@@ -445,41 +449,49 @@ struct TranscriptDetailView: View {
     }
 
     private var metricsHeader: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(entry.sourceName == "Microphone" ? "Microfone" : entry.sourceName,
+                  systemImage: entry.sourceName == "Microphone" ? "mic.fill" : "doc.audio")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    summaryPills
+                    summaryMetadata
                     Spacer()
                     Text(entry.createdAt, format: .dateTime.month().day().hour().minute())
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    summaryPills
+                    summaryMetadata
                     Text(entry.createdAt, format: .dateTime.month().day().hour().minute())
                 }
             }
-            Text(
-                String(
-                    format: "mel %.0f ms · enc %.0f ms · dec %.0f ms · align %.0f ms · %d tokens · %d palavras",
-                    entry.timing.melMs,
-                    entry.timing.encoderMs,
-                    entry.timing.decoderMs,
-                    entry.timing.alignMs,
-                    entry.timing.tokenCount,
-                    max(entry.wordCount, loadedWords.count)
+            DisclosureGroup("Detalhes do processamento") {
+                Text(
+                    String(
+                        format: "mel %.0f ms · enc %.0f ms · dec %.0f ms · align %.0f ms · %d tokens · %d palavras",
+                        entry.timing.melMs,
+                        entry.timing.encoderMs,
+                        entry.timing.decoderMs,
+                        entry.timing.alignMs,
+                        entry.timing.tokenCount,
+                        max(entry.wordCount, loadedWords.count)
+                    )
                 )
-            )
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(.tertiary)
+                .font(.caption.monospacedDigit())
+                .textSelection(.enabled)
+            }
+            Divider()
         }
         .font(.caption)
         .foregroundStyle(.secondary)
     }
 
     @ViewBuilder
-    private var summaryPills: some View {
+    private var summaryMetadata: some View {
         HStack(spacing: 8) {
-            Label(entry.sourceName, systemImage: entry.sourceName == "Microphone" ? "mic.fill" : "doc.audio")
-            Text("·")
             Text(entry.language.displayName)
             Text("·")
             Text(entry.quantization.shortLabel)
@@ -532,6 +544,7 @@ struct TranscriptDetailView: View {
 }
 
 private struct PlaybackControlsBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let playback: AudioPlaybackModel
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -578,10 +591,9 @@ private struct PlaybackControlsBar: View {
             playback.togglePlayPause()
         }
         .labelStyle(.iconOnly)
-        .contentTransition(.symbolEffect(.replace))
+        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         .buttonBorderShape(.circle)
         .controlSize(.large)
-        .help(playback.isPlaying ? "Pausar (Espaço)" : "Reproduzir (Espaço)")
 
         if reduceTransparency {
             button.buttonStyle(.borderedProminent)

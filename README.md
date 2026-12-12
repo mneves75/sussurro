@@ -6,18 +6,24 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> Release `v0.3.0` — open-source native macOS 26+ (Apple Silicon) dictation, live streaming studio, hardened local OpenAI API, and the **iOS/iPadOS 26+ Sussurro Keyboard** with the `SRB1` binary Mac Companion protocol.
+> **Sussurro v0.4.0 (build 4)** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later. [Read the changes](CHANGELOG.md#040---2026-12-11).
 
----
+## Find your way around
+
+- **Mac.** Open the menu bar waveform for recording, Studio, History and Settings. The Settings sidebar groups preferences by task. Choose **Sobre o Sussurro** for the installed build, active engine, model and project links.
+- **iPhone and iPad.** The dictation button stays within reach when you scroll. Tap the information button on Home for **About Sussurro**. In History, open a recording to play it, compare original and formatted text, or export it.
+- **Typing.** Under **Keyboard → Typing and suggestions**, follow the dictation language or choose Brazilian Portuguese or US English. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.
+- **Optional next word.** Enable autocorrect and **Suggest with Apple Intelligence** on a supported device. After two or more words and a space, pause briefly. Tap the suggestion to insert it. Standard dictionary suggestions remain available when the model is unavailable.
 
 ## Highlights
 
 - **In-Process Metal Inference (`~20–35 ms`):** Links `CohereMetal` directly inside `actor CohereMetalActor`, keeping 871 MB weights mmap'd once. Calls `engine.keepWarm()` strictly while recording so M5 Pro GPU clocks stay hot without idle battery drain.
 - **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff, keyboard interaction, and warm-session state machines are modeled in `Specs/` (`DictationLifecycle.tla`, `PTTStateMachine.tla`, `IOSCaptureHandoff.tla`, `KeyboardInteraction.tla`, `WarmSession.tla`), model-checked, and trace-verified (`everystate conform`) in CI.
+- **Recover dictation on iOS.** With Full Access enabled, tap the history icon beside the voice key to choose from five recent transcripts. The menu loads saved text on demand. Returning from a recording in the app offers Paste so you can confirm the destination. It does not collect clipboard history.
 - **iOS/iPadOS 26+ Keyboard & `-88%` Wire Companion:** `SussurroKeyboard` ships a full custom keyboard (single CoreGraphics multi-touch key plane, callout magnifier, slide diacritics, spacebar trackpad, 3-slot predictive strip with autocorrect context, and a Liquid Glass recording drawer) backed by `LoadGuard` Jetsam headroom accounting. Delegating a dictation to the Mac Companion now posts `SRB1` (Int16 little-endian PCM + LZFSE) instead of JSON float arrays: **856,851 → 98,965 bytes (−88.45%)** on the same audio segment.
 - **Tuned for `pt-BR` Out of the Box:** Defaults to Portuguese (`pt`), Clean mode, and **4-bit decoder precision (`INT4`)** for fast long-file throughput and real-time responsiveness, with 1-click switching to `INT8` (max precision), `EN`, `Auto`, or Neural Engine (`ANE`).
 - **Live Streaming Studio & Virtualized Reader:** Opens straight into the **Sussurro Studio** (`1060×680`) with chunk-by-chunk live text streaming (`AudioChunker`), real-time `%`, `× RT`, ETA, instant cancellation, and a lazy `LazyVStack` segmented transcript reader capable of scrolling 12,000+ timed words smoothly.
-- **Authentic macOS 26/27 Liquid Glass UI:** Non-activating floating `NSPanel` HUD (`GlassEffectContainer` + `.glassEffect`) over full-screen apps, `LSUIElement` menu bar popover, native multi-tab Settings, and `NavigationSplitView` History.
+- **Authentic macOS 26/27 Liquid Glass UI:** Non-activating floating `NSPanel` HUD (`GlassEffectContainer` + `.glassEffect`) over full-screen apps, `LSUIElement` menu bar popover, native sidebar Settings, and `NavigationSplitView` History.
 - **Zero-Vanishing-Text Verified Paste:** Atomically persists `HistoryEntry` to the `HistoryStore` actor (`0o600`) *before* pasting, detects `IsSecureEventInputEnabled()`, guards AX IPC with `AccessibilityTimeoutGuard`, resolves `⌘V` across Dvorak/ABNT2/non-Latin layouts (`UCKeyTranslate`), skips definitely non-editable controls, snapshots **all** `NSPasteboardItem` types (up to 25 MB), restores via `Mutex`-backed `NSPasteboardItemDataProvider` read receipts + `changeCount` guard, and runs bounded non-blocking paste verification.
 - **AirPods A2DP Protection, All-Format Audio & Tail Drain:** Opens `AVAudioEngine` strictly on demand with `kAudioDevicePropertyDeviceIsAlive` CoreAudio UID pinning, supports `Float32`/`Float64`/`Int16`/`Int32` planar & interleaved mics, retires engines off `@MainActor` via `AudioEngineRetirementDrain`, adds cancellable PTT tail-drain (`120 ms`), and saves compact 32 kbps `.m4a` clips (~90% smaller than WAV).
 - **Word-Synced Karaoke Player & Hardened File Transcription:** Drag and drop `.wav`, `.m4a`, `.mp3`, `.flac`, `.aiff`, `.mp4`, or `.mov` files (guarded with `AVAssetReferenceRestrictions.forbidAll` + size/duration caps), click any 10 ms timestamped word (`O(log N)` binary search scrub), and export `.txt`, `.srt`, `.vtt`, or `.json`.
@@ -31,6 +37,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 | --- | --- | --- |
 | **Hold Right Option (`⌥`)** | Push-to-Talk (cancels automatically if chorded with another key) | Accessibility |
 | **Double-tap Right Option (`⌥`)** | Hands-free toggle (tap again to stop) | Accessibility |
+| **`⌃⌘V`** | Paste the most recent transcript without submitting it. Enable in Settings. | Opt-in + Accessibility |
 | **`⌥ Space`** | Standard Carbon global toggle | None |
 | **`sussurro://toggle` \| `start` \| `stop` \| `cancel`** | URL scheme IPC (`open -g sussurro://toggle`) | None |
 | **`sussurro://history` \| `settings`** | Open Sussurro windows directly | None |
@@ -40,7 +47,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 ## Requirements & Setup
 
-1. **macOS 26+** on Apple Silicon + **Xcode 26/27+** (tested on macOS 27.3, Apple M5 Pro, Xcode 27.3 / Swift 6.4.4).
+1. **macOS 26+** on Apple Silicon + **Xcode 27+ with Swift 6.4** (tested on macOS 27.3, Apple M5 Pro, Xcode 27.3 / Swift 6.4.4).
 2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `03ee5b8c0597c8bd414875944ddacbac96985d58` automatically — no sibling checkout needed to build) and export the Cohere Transcribe 2.0 Nano weights once to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`.
 3. Build, sign with Developer ID, and install into `/Applications/Sussurro.app`:
 
@@ -48,10 +55,14 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 INSTALL_APPS=1 ./Scripts/package_app.sh release
 ```
 
-Run tests:
+If SDK cache validation stalls in SwiftPM, run `swift test --build-system native` and prefix the packaging command with `SWIFTPM_BUILD_SYSTEM=native`. The script queries the selected backend for the binary and resource bundle paths.
+
+For iOS, open the generated project, select your development team and a paired device, then run the SussurroIOS scheme. See [iOS architecture](docs/ios-architecture.md) for keyboard, model and App Group requirements.
 
 ```sh
 swift test
+xcodegen generate --spec ios/project.yml
+xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
 ```
 
 ---

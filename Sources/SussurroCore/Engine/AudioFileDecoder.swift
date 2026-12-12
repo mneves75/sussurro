@@ -102,6 +102,7 @@ public enum AudioFileDecoder {
         while true {
             try Task.checkCancellation()
             outBuffer.frameLength = 0
+            var inputError: Error?
             var readError: NSError?
             let status = converter.convert(to: outBuffer, error: &readError) { _, outStatus in
                 if finished {
@@ -118,12 +119,15 @@ public enum AudioFileDecoder {
                     outStatus.pointee = .haveData
                     return inputBuffer
                 } catch {
+                    inputError = error
                     finished = true
                     outStatus.pointee = .endOfStream
                     return nil
                 }
             }
+            if let inputError { throw inputError }
             if let readError { throw readError }
+            guard status != .error else { throw AudioDecodeError.unreadableTrack(url.lastPathComponent) }
 
             let count = Int(outBuffer.frameLength)
             if count > 0, let ptr = outBuffer.floatChannelData?[0] {
@@ -139,7 +143,7 @@ public enum AudioFileDecoder {
                     }
                 }
             }
-            if status == .endOfStream || status == .error { break }
+            if status == .endOfStream { break }
         }
 
         onProgress?(1.0)
@@ -246,7 +250,7 @@ public enum AudioFileDecoder {
         maxDecodedSamples: Int,
         fileName: String
     ) throws {
-        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
+        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { throw AudioDecodeError.unreadableTrack(fileName) }
         let floatSize = MemoryLayout<Float>.size
         let sampleCount = CMBlockBufferGetDataLength(blockBuffer) / floatSize
         guard sampleCount > 0 else { return }
@@ -278,8 +282,7 @@ public enum AudioFileDecoder {
             guard let base = rawPtr.baseAddress else { return -1 }
             return CMBlockBufferCopyDataBytes(blockBuffer, atOffset: 0, dataLength: sampleCount * floatSize, destination: base)
         }
-        if copyStatus == kCMBlockBufferNoErr {
-            samples.append(contentsOf: scratch[..<sampleCount])
-        }
+        guard copyStatus == kCMBlockBufferNoErr else { throw AudioDecodeError.unreadableTrack(fileName) }
+        samples.append(contentsOf: scratch[..<sampleCount])
     }
 }

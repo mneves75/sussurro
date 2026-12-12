@@ -7,6 +7,7 @@ struct MenuBarPopoverView: View {
     let openSettingsWindow: () -> Void
     let openAboutWindow: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copiedEntryID: UUID?
     @State private var copyResetTask: Task<Void, Never>?
 
@@ -23,9 +24,10 @@ struct MenuBarPopoverView: View {
             footerActions
         }
         .padding(14)
-        .frame(width: 364)
+        .frame(width: 380)
         .onDisappear {
             copyResetTask?.cancel()
+            copiedEntryID = nil
         }
     }
 
@@ -39,9 +41,13 @@ struct MenuBarPopoverView: View {
 
     private var headerSection: some View {
         HStack(spacing: 10) {
+            Image(systemName: "waveform")
+                .font(.title)
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Sussurro")
-                    .font(.headline)
+                    .font(.title3.weight(.semibold))
                 HStack(spacing: 6) {
                     Circle()
                         .fill(statusColor)
@@ -57,20 +63,20 @@ struct MenuBarPopoverView: View {
             Spacer()
 
             if case .missingModel = coordinator.engineStatus {
-                Button("Settings") {
+                Button("Ajustes") {
                     openSettingsWindow()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             } else if coordinator.phase.isRecording {
-                Button("Stop", systemImage: "stop.fill") {
+                Button("Parar", systemImage: "stop.fill") {
                     coordinator.stopRecording()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .controlSize(.small)
             } else {
-                Button("Dictate", systemImage: "mic.fill") {
+                Button("Ditar", systemImage: "mic.fill") {
                     coordinator.startRecording(handsFree: true)
                 }
                 .buttonStyle(.borderedProminent)
@@ -83,7 +89,7 @@ struct MenuBarPopoverView: View {
     private var quickControlsSection: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Picker("Language", selection: languageBinding) {
+                Picker("Idioma", selection: languageBinding) {
                     Text("PT").tag(SupportedLanguage.pt)
                     Text("EN").tag(SupportedLanguage.en)
                     Text("Auto").tag(SupportedLanguage.auto)
@@ -94,9 +100,9 @@ struct MenuBarPopoverView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
 
-                Picker("Mode", selection: modeBinding) {
-                    Text("Clean").tag(TranscriptMode.clean)
-                    Text("Verbatim").tag(TranscriptMode.verbatim)
+                Picker("Modo", selection: modeBinding) {
+                    Text("Limpo").tag(TranscriptMode.clean)
+                    Text("Literal").tag(TranscriptMode.verbatim)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -112,7 +118,7 @@ struct MenuBarPopoverView: View {
                     }
                 } label: {
                     Label(
-                        "Polish: \(coordinator.settings.polishMode.displayName)",
+                        "Polimento · \(coordinator.settings.polishMode.displayName)",
                         systemImage: "sparkles"
                     )
                     .font(.caption)
@@ -138,7 +144,7 @@ struct MenuBarPopoverView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(!coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
-                .help("Cycle decoder precision: INT4 / Balanced / INT8")
+                .help("Alternar precisão do decodificador entre INT4 / Balanced / INT8")
             }
         }
     }
@@ -146,12 +152,15 @@ struct MenuBarPopoverView: View {
     private var recentTranscriptsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Recent Transcripts")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                Button("Histórico", systemImage: "clock.arrow.circlepath") {
+                    coordinator.showingLiveStudio = false
+                    openHistoryWindow()
+                }
+                .buttonStyle(.borderless)
+                .font(.headline)
                 Spacer()
                 if let latest = coordinator.history.first {
-                    Button("Paste Last") {
+                    Button("Colar última") {
                         coordinator.pasteEntry(latest)
                     }
                     .buttonStyle(.link)
@@ -161,7 +170,7 @@ struct MenuBarPopoverView: View {
             }
 
             if coordinator.history.isEmpty {
-                Text("Hold \(coordinator.settings.modifierPTTKey.displayName) or press ⌥Space anywhere to dictate.")
+                Text(coordinator.dictationHint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
@@ -176,6 +185,7 @@ struct MenuBarPopoverView: View {
     private func recentRow(_ entry: HistoryEntry) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Button {
+                coordinator.showingLiveStudio = false
                 coordinator.selectedHistoryID = entry.id
                 openHistoryWindow()
             } label: {
@@ -206,18 +216,18 @@ struct MenuBarPopoverView: View {
                 triggerCopy(entry)
             } label: {
                 Image(systemName: copiedEntryID == entry.id ? "checkmark" : "doc.on.doc")
-                    .frame(width: 18, height: 18)
-                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 24, height: 24)
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(copiedEntryID == entry.id ? "Copied" : "Copy transcript")
-            .help("Copy transcript")
+            .accessibilityLabel(copiedEntryID == entry.id ? "Copiado" : "Copiar transcrição")
+            .help("Copiar transcrição")
         }
     }
 
     private var footerActions: some View {
         HStack {
-            Button("Transcribe File…", systemImage: "waveform.badge.plus") {
+            Button("Transcrever arquivo…", systemImage: "waveform.badge.plus") {
                 if let url = AudioFilePicker.pickMediaFile() {
                     coordinator.transcribeFile(url: url)
                 }
@@ -228,7 +238,7 @@ struct MenuBarPopoverView: View {
 
             Spacer()
 
-            Button("Estúdio", systemImage: "sparkles.rectangle.stack") {
+            Button("Estúdio", systemImage: "waveform") {
                 coordinator.showingLiveStudio = true
                 openHistoryWindow()
             }
@@ -251,13 +261,13 @@ struct MenuBarPopoverView: View {
             .font(.caption)
             .help("Sobre o Sussurro")
 
-            Button("Quit", systemImage: "power") {
+            Button("Sair", systemImage: "power") {
                 NSApp.terminate(nil)
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .font(.caption)
-            .help("Quit Sussurro")
+            .help("Sair do Sussurro")
         }
     }
 

@@ -399,7 +399,15 @@ public struct KeyboardBridgeStore: Sendable {
     }
 
     public func writeSnapshot(_ snapshot: KeyboardSnapshot) {
-        guard let defaults = sharedDefaults, let data = try? JSONEncoder().encode(snapshot) else { return }
+        // Warm teardown and reactivation can both finish before the keyboard's next poll.
+        // Keep the original delivery timestamp so heartbeats never extend the paste window.
+        var value = snapshot
+        if snapshot.state == .ready, snapshot.jobID == nil, snapshot.transcript == nil,
+           let previous = readSnapshot(), Self.isDeliverable(previous, at: snapshot.updatedAt) {
+            value = KeyboardSnapshot(state: .ready, jobID: previous.jobID, transcript: previous.transcript,
+                                     updatedAt: previous.updatedAt, warmUntil: snapshot.warmUntil)
+        }
+        guard let defaults = sharedDefaults, let data = try? JSONEncoder().encode(value) else { return }
         defaults.set(data, forKey: "sussurro.keyboard.snapshot")
     }
 
@@ -435,8 +443,8 @@ public struct KeyboardBridgeStore: Sendable {
     }
 
     public static func isDeliverable(_ snapshot: KeyboardSnapshot, at now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
-        guard let text = snapshot.transcript, !text.isEmpty else { return false }
-        return (now - snapshot.updatedAt) <= postCloseDeliveryWindowSeconds
+        guard snapshot.state == .ready, snapshot.jobID != nil, let text = snapshot.transcript, !text.isEmpty else { return false }
+        return (-1...postCloseDeliveryWindowSeconds).contains(now - snapshot.updatedAt)
     }
 
     public func writePresence(_ report: KeyboardPresenceReport) {
@@ -520,6 +528,26 @@ public struct KeyboardPresenceReport: Codable, Equatable, Sendable {
     }
 }
 
+public struct KeyboardTypingPreferences: Codable, Equatable, Sendable {
+    public enum DictionaryLanguage: String, Codable, Sendable {
+        case automatic, ptBR, enUS
+
+        public func resolve(dictation: SupportedLanguage) -> SupportedLanguage {
+            switch self {
+            case .automatic: dictation == .en ? .en : .pt
+            case .ptBR: .pt
+            case .enUS: .en
+            }
+        }
+    }
+
+    public var language: DictionaryLanguage = .automatic
+    public var autocorrection = true
+    public var predictWithAppleIntelligence = false
+
+    public init() {}
+}
+
 /// Cross-process iOS/iPadOS keyboard & Hex-inspired formatting preferences persisted in App Group UserDefaults.
 public struct IOSKeyboardPreferences: Codable, Equatable, Sendable {
     public static let storageKey = "dev.mneves.Sussurro.iosKeyboardPreferences"
@@ -532,6 +560,12 @@ public struct IOSKeyboardPreferences: Codable, Equatable, Sendable {
     public var hapticStrength: KeyboardHapticStrength = .light
     public var showEmojiKey: Bool = true
     public var recentEmojis: [String] = []
+    // Keep older app-group payloads decodable without resetting the rest of the settings.
+    private var typingOptions: KeyboardTypingPreferences?
+    public var typing: KeyboardTypingPreferences {
+        get { typingOptions ?? KeyboardTypingPreferences() }
+        set { typingOptions = newValue }
+    }
     public var theme: KeyboardColorTheme = .automatic
     public var uiLanguageCode: String = "system"
     public var formatting: DictationFormattingOptions = DictationFormattingOptions()
@@ -598,6 +632,14 @@ public struct KeyboardDocumentSnapshot: Equatable, Sendable {
         self.beforeInputTail = String((beforeInput ?? "").suffix(80))
         self.selectedText = selectedText ?? ""
         self.afterInputHead = String((afterInput ?? "").prefix(40))
+    }
+
+    /// UITextDocumentProxy may truncate context. Refuse destructive undo without the full insertion.
+    public func canUndo(_ text: String, current: KeyboardDocumentSnapshot, beforeInput: String?) -> Bool {
+        guard !text.isEmpty, let documentID, current.documentID == documentID,
+              selectedText.isEmpty, current.selectedText.isEmpty, afterInputHead == current.afterInputHead,
+              let beforeInput, beforeInput.hasSuffix(text) else { return false }
+        return beforeInput.dropLast(text.count).hasSuffix(beforeInputTail)
     }
 
     public func matchesForInsertion(_ current: KeyboardDocumentSnapshot) -> Bool {

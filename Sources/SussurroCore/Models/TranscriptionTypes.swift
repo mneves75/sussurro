@@ -555,6 +555,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
 
     public var modifierPTTKey: ModifierPTTKey = .rightOption
     public var doubleTapHandsFree: Bool = true
+    public var pasteLastShortcutEnabled = false
     public var carbonHotKeyEnabled: Bool = true
     public var carbonKeyCode: UInt32 = 49 // Space
     public var carbonModifiers: UInt32 = 2048 // optionKey
@@ -589,7 +590,17 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var localOpenAIAPIEnabled: Bool = false
     public var localOpenAIAPIPort: UInt16 = 8421
     public var settingsVersion: Int = 2
-    public var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
+    public var entryTombstones: [SyncTombstone] = []
+    public var ruleTombstones: [SyncTombstone] = []
+    public var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules {
+        didSet {
+            let current = Set(replacementRules.map(\.id))
+            let deleted = Set(oldValue.map(\.id)).subtracting(current)
+            guard !deleted.isEmpty else { return }
+            let known = Set(ruleTombstones.map(\.id))
+            ruleTombstones += deleted.subtracting(known).map { SyncTombstone(id: $0) }
+        }
+    }
     public var personalVocabulary: [String] = []
 
     public static let defaultStarterRules: [ReplacementRule] = [
@@ -612,6 +623,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         beamSearchEnabled = try c.decodeIfPresent(Bool.self, forKey: .beamSearchEnabled) ?? d.beamSearchEnabled
         modifierPTTKey = try c.decodeIfPresent(ModifierPTTKey.self, forKey: .modifierPTTKey) ?? d.modifierPTTKey
         doubleTapHandsFree = try c.decodeIfPresent(Bool.self, forKey: .doubleTapHandsFree) ?? d.doubleTapHandsFree
+        pasteLastShortcutEnabled = try c.decodeIfPresent(Bool.self, forKey: .pasteLastShortcutEnabled) ?? false
         carbonHotKeyEnabled = try c.decodeIfPresent(Bool.self, forKey: .carbonHotKeyEnabled) ?? d.carbonHotKeyEnabled
         carbonKeyCode = try c.decodeIfPresent(UInt32.self, forKey: .carbonKeyCode) ?? d.carbonKeyCode
         carbonModifiers = try c.decodeIfPresent(UInt32.self, forKey: .carbonModifiers) ?? d.carbonModifiers
@@ -632,6 +644,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         saveAudioInHistory = try c.decodeIfPresent(Bool.self, forKey: .saveAudioInHistory) ?? d.saveAudioInHistory
         maxHistoryEntries = try c.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? d.maxHistoryEntries
         idleUnloadMinutes = try c.decodeIfPresent(Int.self, forKey: .idleUnloadMinutes) ?? d.idleUnloadMinutes
+        entryTombstones = try c.decodeIfPresent([SyncTombstone].self, forKey: .entryTombstones) ?? []
+        ruleTombstones = try c.decodeIfPresent([SyncTombstone].self, forKey: .ruleTombstones) ?? []
         replacementRules = try c.decodeIfPresent([ReplacementRule].self, forKey: .replacementRules) ?? d.replacementRules
         personalVocabulary = try c.decodeIfPresent([String].self, forKey: .personalVocabulary) ?? d.personalVocabulary
 

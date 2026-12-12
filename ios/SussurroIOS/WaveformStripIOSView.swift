@@ -7,10 +7,11 @@ struct WaveformStripIOSView: View {
 
     var body: some View {
         Canvas { context, size in
-            let count = max(1, levels.count)
-            let spacing: CGFloat = 4
+            guard !levels.isEmpty else { return }
+            let count = levels.count
+            let spacing = min(4, size.width / CGFloat(count * 2))
             let totalSpacing = spacing * CGFloat(count - 1)
-            let barWidth = max(3.0, (size.width - totalSpacing) / CGFloat(count))
+            let barWidth = (size.width - totalSpacing) / CGFloat(count)
             let midY = size.height / 2.0
 
             for index in 0..<count {
@@ -23,7 +24,8 @@ struct WaveformStripIOSView: View {
                 context.fill(path, with: .color(.accentColor.opacity(0.85)))
             }
         }
-        .frame(height: 28)
+        .frame(maxWidth: 240)
+        .frame(height: 60)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(uiLanguage.resolvedIsPortuguese ? "Forma de onda do microfone" : "Live microphone waveform")
     }

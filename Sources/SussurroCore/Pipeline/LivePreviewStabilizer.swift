@@ -62,7 +62,7 @@ public struct LivePreviewTranscript: Equatable, Sendable {
             used += cost
         }
         if keptWords.isEmpty {
-            return LivePreviewTranscript(confirmed: "", volatile: volatile)
+            return LivePreviewTranscript(confirmed: "…" + confirmed.suffix(budgetForConfirmed), volatile: volatile)
         }
         let windowedConfirmed = "… " + keptWords.reversed().joined(separator: " ")
         return LivePreviewTranscript(confirmed: windowedConfirmed, volatile: volatile)

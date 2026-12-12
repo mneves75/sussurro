@@ -358,7 +358,7 @@ final class SussurroStyleMenuOverlay: UIView {
             let button = UIButton(type: .system)
             var config = UIButton.Configuration.plain()
             config.title = L10n.styleName(style, language)
-            config.cornerStyle = .capsule
+            config.cornerStyle = .large
             config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var out = incoming
@@ -454,24 +454,30 @@ final class SussurroRecordingPanel: UIView {
         backgroundColor = .clear
         isHidden = true
 
-        statusLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        statusLabel.font = UIFontMetrics(forTextStyle: .subheadline)
+            .scaledFont(for: .systemFont(ofSize: 15, weight: .semibold), maximumPointSize: 20)
+        statusLabel.adjustsFontForContentSizeCategory = true
+        statusLabel.accessibilityTraits.insert(.header)
         statusLabel.textAlignment = .center
         statusLabel.adjustsFontSizeToFitWidth = true
         statusLabel.minimumScaleFactor = 0.8
 
-        timerLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
+        timerLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
+        timerLabel.accessibilityTraits.insert(.updatesFrequently)
         timerLabel.textAlignment = .center
         timerLabel.text = "0:00"
 
         previewLabel.numberOfLines = 2
         previewLabel.textAlignment = .center
         previewLabel.lineBreakMode = .byTruncatingHead
-        previewLabel.font = .systemFont(ofSize: 15, weight: .regular)
+        previewLabel.font = UIFontMetrics(forTextStyle: .body)
+            .scaledFont(for: .systemFont(ofSize: 16), maximumPointSize: 20)
+        previewLabel.adjustsFontForContentSizeCategory = true
 
         spinner.hidesWhenStopped = true
 
-        configurePill(cancelButton, symbol: "xmark")
-        configurePill(doneButton, symbol: "checkmark")
+        configureAction(cancelButton, symbol: "xmark")
+        configureAction(doneButton, symbol: "checkmark")
         cancelButton.addAction(UIAction { [weak self] _ in self?.onCancel?() }, for: .touchUpInside)
         doneButton.addAction(UIAction { [weak self] _ in self?.onDone?() }, for: .touchUpInside)
 
@@ -507,7 +513,7 @@ final class SussurroRecordingPanel: UIView {
             waveform.heightAnchor.constraint(equalToConstant: 30),
             buttonsWidth,
             buttons.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
-            cancelButton.heightAnchor.constraint(equalToConstant: 40),
+            cancelButton.heightAnchor.constraint(equalToConstant: 44),
         ])
     }
 
@@ -525,9 +531,9 @@ final class SussurroRecordingPanel: UIView {
         }
     }
 
-    private func configurePill(_ button: UIButton, symbol: String) {
+    private func configureAction(_ button: UIButton, symbol: String) {
         var config = UIButton.Configuration.filled()
-        config.cornerStyle = .capsule
+        config.cornerStyle = .large
         config.image = UIImage(systemName: symbol)
         config.imagePadding = 6
         config.titleLineBreakMode = .byClipping
@@ -545,8 +551,8 @@ final class SussurroRecordingPanel: UIView {
 
     func apply(palette: SussurroKeyboardPalette, language: AppUILanguage) {
         self.palette = palette
-        statusLabel.textColor = palette.textMuted
-        timerLabel.textColor = palette.textBase
+        statusLabel.textColor = palette.textBase
+        timerLabel.textColor = palette.textMuted
         waveform.dotColor = palette.recordingTint
         spinner.color = palette.textMuted
 

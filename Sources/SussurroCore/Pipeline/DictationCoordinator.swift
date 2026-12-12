@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Carbon.HIToolbox
 #endif
 import AVFoundation
 import Foundation
@@ -89,6 +90,8 @@ public final class DictationCoordinator {
     private let engine: any TranscriptionEngine
     private let captureEngine: AudioCaptureEngine
     private let historyStore: HistoryStore
+    public private(set) var pasteShortcutActive = false
+    private let pasteShortcut = CarbonHotKeyManager(id: 2)
     private let hotKeyManager = CarbonHotKeyManager()
     private let pttMonitor = ModifierPTTMonitor()
     private let companionServer: CompanionServer
@@ -104,6 +107,7 @@ public final class DictationCoordinator {
     private var lastAFMInput: String = ""
     private var lastAFMOutput: String = ""
     private var activeTranscriptionTask: Task<Void, Never>?
+    private var pendingMicRequest: UUID?
     private var stopDrainTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
     private var suggestionDismissTask: Task<Void, Never>?
@@ -242,6 +246,16 @@ public final class DictationCoordinator {
             carbonHotKeyActive = false
         }
 
+        if settings.pasteLastShortcutEnabled {
+            pasteShortcutActive = pasteShortcut.register(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(controlKey | cmdKey)) { [weak self] in
+                guard let self, let latest = self.history.first else { return }
+                self.pasteEntry(latest)
+            }
+        } else {
+            pasteShortcut.unregister()
+            pasteShortcutActive = false
+        }
+
         pttMonitor.configure(
             key: settings.modifierPTTKey,
             doubleTapHandsFree: settings.doubleTapHandsFree,
@@ -289,10 +303,15 @@ public final class DictationCoordinator {
         lastPasteVerificationVerdict = nil
 
         let auth = AVCaptureDevice.authorizationStatus(for: .audio)
+        pendingMicRequest = nil
         if auth == .notDetermined {
+            let request = UUID()
+            pendingMicRequest = request
             Task { [weak self] in
                 guard let self else { return }
                 let granted = await self.requestMicrophoneAccess()
+                guard self.pendingMicRequest == request else { return }
+                self.pendingMicRequest = nil
                 if granted {
                     self.startRecording(handsFree: handsFree, forcePolish: forcePolish)
                 } else {
@@ -374,6 +393,7 @@ public final class DictationCoordinator {
     }
 
     public func stopRecording() {
+        pendingMicRequest = nil
         guard case .recording = phase, !isDrainingStop else { return }
         stopRecordingLoops()
         let gen = lifecycle.state.generation
@@ -390,10 +410,7 @@ public final class DictationCoordinator {
                 let captured = await self.captureEngine.stopWithTailDrain(maxDrainMs: tailDrainMs)
                 guard !Task.isCancelled,
                       gen == self.lifecycle.state.generation,
-                      case .recording = self.phase else {
-                    self.isDrainingStop = false
-                    return
-                }
+                      case .recording = self.phase else { return }
                 self.isDrainingStop = false
                 self.stopDrainTask = nil
                 self.completeStopRecording(
@@ -506,6 +523,11 @@ public final class DictationCoordinator {
     }
 
     public func cancelRecording() {
+        cancelRecording(preserveTap: false)
+    }
+
+    private func cancelRecording(preserveTap: Bool) {
+        pendingMicRequest = nil
         guard phase.isRecording else { return }
         systemAudioMuter.restoreIfNeeded()
         forcePolishCurrentRecording = false
@@ -517,7 +539,7 @@ public final class DictationCoordinator {
         recordingTargetPID = nil
         recordingContext = nil
         audioLevels = Array(repeating: 0.05, count: 12)
-        pttMonitor.resetState()
+        if !preserveTap { pttMonitor.resetState() }
         let effects = lifecycle.send(.cancelRecording)
         activeCaretAnchor = nil
         phase = .idle
@@ -720,6 +742,7 @@ public final class DictationCoordinator {
     public func deleteHistoryEntry(_ id: UUID) {
         guard let idx = history.firstIndex(where: { $0.id == id }) else { return }
         let removed = history.remove(at: idx)
+        settings.entryTombstones.append(SyncTombstone(id: id))
         let snapshot = history
         let maxEntries = settings.maxHistoryEntries
         if selectedHistoryID == id {
@@ -731,6 +754,7 @@ public final class DictationCoordinator {
                 try await self.historyStore.deleteEntryAndSave(removed, remaining: snapshot, maxEntries: maxEntries)
                 self.totalClipsBytes = await self.historyStore.totalClipsBytes()
             } catch {
+                self.settings.entryTombstones.removeAll { $0.id == id }
                 self.history = await self.historyStore.loadEntries()
                 self.showTransientError("Failed to delete history entry: \(error.localizedDescription)")
             }
@@ -738,6 +762,8 @@ public final class DictationCoordinator {
     }
 
     public func clearHistory() {
+        let deleted = history.map { SyncTombstone(id: $0.id) }
+        settings.entryTombstones += deleted
         history.removeAll()
         selectedHistoryID = nil
         totalClipsBytes = 0
@@ -745,8 +771,14 @@ public final class DictationCoordinator {
         Task { [weak self] in
             guard let self else { return }
             do {
+                do {
+                    try await self.historyStore.saveEntries([], maxEntries: maxEntries)
+                } catch {
+                    let ids = Set(deleted.map(\.id))
+                    self.settings.entryTombstones.removeAll { ids.contains($0.id) }
+                    throw error
+                }
                 try await self.historyStore.clearAllAudio()
-                try await self.historyStore.saveEntries([], maxEntries: maxEntries)
                 await self.historyStore.removeRecoveryCopies()
             } catch {
                 self.history = await self.historyStore.loadEntries()
@@ -848,7 +880,7 @@ public final class DictationCoordinator {
         case .stopPTT, .stopHandsFree:
             stopRecording()
         case .cancelPTT:
-            cancelRecording()
+            cancelRecording(preserveTap: true)
         case .startHandsFree:
             startRecording(handsFree: true)
         }
@@ -918,7 +950,7 @@ public final class DictationCoordinator {
                 let polished = await FoundationModelsPolisher.polish(replaced, mode: polishMode, language: language, context: context)
                 try Task.checkCancellation()
                 guard generation == lifecycle.state.generation else { return }
-                postPolishText = ReplacementDictionary.apply(polished, rules: rules, vocabulary: vocabulary)
+                postPolishText = polished == replaced ? replaced : ReplacementDictionary.apply(polished, rules: rules, vocabulary: vocabulary)
             } else {
                 postPolishText = replaced
             }
@@ -959,20 +991,22 @@ public final class DictationCoordinator {
             if !result.words.isEmpty {
                 try? await historyStore.saveWords(result.words, for: entryID)
             }
-            history.insert(entry, at: 0)
-            if history.count > settings.maxHistoryEntries {
-                let overflow = history.dropFirst(settings.maxHistoryEntries)
-                for item in overflow {
-                    await historyStore.removeAudioIfPresent(for: item)
-                    await historyStore.removeWordsIfPresent(for: item.id)
-                }
-                history = Array(history.prefix(settings.maxHistoryEntries))
-            }
-            let snapshot = history
-            let maxEntries = settings.maxHistoryEntries
+            guard !Task.isCancelled, generation == lifecycle.state.generation else { return }
+            let maxEntries = max(1, settings.maxHistoryEntries)
+            let previous = history
+            let snapshot = [entry] + previous
+            // A delete or sync can run during the save. Never replace its edits on resumption.
+            history = Array(snapshot.prefix(maxEntries))
             do {
                 try await historyStore.saveEntries(snapshot, maxEntries: maxEntries)
+                guard !Task.isCancelled, generation == lifecycle.state.generation else { return }
             } catch {
+                if history.elementsEqual(snapshot.prefix(maxEntries)) {
+                    history = previous
+                } else {
+                    history.removeAll { $0.id == entryID }
+                }
+                guard !Task.isCancelled, generation == lifecycle.state.generation else { return }
                 // If history disk save fails, fall back to copying text and transition lifecycle cleanly out of busy state.
                 ClipboardManager.writeText(finalText, transient: false)
                 let errEffects = lifecycle.send(.finishTranscribeError(generation: generation))
@@ -1164,6 +1198,7 @@ public final class DictationCoordinator {
         }
 
         lastAFMInput = confirmed
+        lastAFMOutput = ""
         liveAFMTask?.cancel()
         isLiveAFMRefining = true
         let refiner = liveAFMRefiner
@@ -1184,8 +1219,9 @@ public final class DictationCoordinator {
                   self.phase.isRecording else {
                 return
             }
-            self.lastAFMOutput = refined
             self.isLiveAFMRefining = false
+            guard self.livePreviewTranscript?.confirmed == confirmed else { return }
+            self.lastAFMOutput = refined
             let currentVolatile = self.livePreviewTranscript?.volatile ?? snapshotVolatile
             let merged = LivePreviewTranscript(confirmed: refined, volatile: currentVolatile)
             self.livePreviewTranscript = merged
@@ -1283,6 +1319,7 @@ public final class DictationCoordinator {
     private func handleSettingsChanged(from old: AppSettings, to new: AppSettings) {
         if old.modifierPTTKey != new.modifierPTTKey ||
             old.doubleTapHandsFree != new.doubleTapHandsFree ||
+            old.pasteLastShortcutEnabled != new.pasteLastShortcutEnabled ||
             old.carbonHotKeyEnabled != new.carbonHotKeyEnabled ||
             old.carbonKeyCode != new.carbonKeyCode ||
             old.carbonModifiers != new.carbonModifiers {
@@ -1359,20 +1396,22 @@ public final class DictationCoordinator {
     }
 
     public func syncWithICloudNow() async {
-        let local = SyncSnapshot(
-            entries: history,
-            rules: settings.replacementRules,
-            updatedAt: Date()
-        )
+        func snapshot() -> SyncSnapshot {
+            SyncSnapshot(entries: history, entryTombstones: settings.entryTombstones,
+                         rules: settings.replacementRules, ruleTombstones: settings.ruleTombstones)
+        }
+        let local = snapshot()
         let synced = await cloudSyncActor.sync(local: local, enabled: settings.iCloudSyncEnabled)
         cloudSyncStatus = await cloudSyncActor.status()
         if settings.iCloudSyncEnabled {
             // `local` predates the await: a dictation saved meanwhile must survive the sync (and a failed sync).
-            let current = SyncSnapshot(entries: history, rules: settings.replacementRules, updatedAt: Date())
+            let current = snapshot()
             let merged = CloudSyncMerger.reconcile(
                 current: current, syncResult: synced, maxEntries: settings.maxHistoryEntries
             )
             history = merged.entries
+            settings.entryTombstones = merged.entryTombstones
+            settings.ruleTombstones = merged.ruleTombstones
             settings.replacementRules = merged.rules
             try? await historyStore.saveEntries(merged.entries, maxEntries: settings.maxHistoryEntries)
         }

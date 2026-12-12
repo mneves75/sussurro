@@ -18,12 +18,44 @@ struct HistoryIOSView: View {
     }
 
     var body: some View {
+        let results = filteredEntries
         List {
-            if filteredEntries.isEmpty {
+            ForEach(results) { entry in
+                NavigationLink {
+                    TranscriptDetailIOSView(entry: entry, model: model)
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label {
+                            Text(entry.createdAt, format: .dateTime.day().month().year().hour().minute())
+                        } icon: {
+                            Image(systemName: entry.audioFileName == nil ? "text.alignleft" : "waveform")
+                                .foregroundStyle(.tint)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        Text(entry.finalText.isEmpty ? entry.rawText : entry.finalText)
+                            .lineLimit(3)
+                        Text("\(entry.sourceName) · \(entry.language.shortBadge) · \(entry.timing.totalMs, specifier: "%.0f") ms")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                }
+                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                    Button(L10n.copy(l), systemImage: "doc.on.doc") {
+                        ClipboardManager.writeText(entry.finalText.isEmpty ? entry.rawText : entry.finalText)
+                    }
+                    .tint(.accentColor)
+                }
+            }
+            .onDelete { offsets in
+                let toDelete = offsets.map { results[$0] }
+                Task { await model.deleteHistoryEntries(toDelete) }
+            }
+        }
+        .overlay {
+            if model.history.isEmpty {
                 ContentUnavailableView(
-                    searchText.isEmpty
-                        ? (l.resolvedIsPortuguese ? "Sem Transcrições" : "No Transcripts Yet")
-                        : (l.resolvedIsPortuguese ? "Sem Resultados" : "No Matches"),
+                    l.resolvedIsPortuguese ? "Sem transcrições" : "No transcripts yet",
                     systemImage: "text.bubble",
                     description: Text(
                         l.resolvedIsPortuguese
@@ -31,37 +63,8 @@ struct HistoryIOSView: View {
                             : "Dictate in Sussurro, from Sussurro Keyboard, or share an audio file."
                     )
                 )
-            } else {
-                ForEach(filteredEntries) { entry in
-                    NavigationLink {
-                        TranscriptDetailIOSView(entry: entry, model: model)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(entry.finalText)
-                                .font(.body)
-                                .lineLimit(3)
-                            HStack(spacing: 8) {
-                                Text(entry.language.shortBadge)
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                Text(entry.sourceName)
-                                Spacer()
-                                Text(String(format: "%.0f ms", entry.timing.totalMs))
-                                    .monospacedDigit()
-                            }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                        .frame(minHeight: 44)
-                    }
-                }
-                .onDelete { offsets in
-                    let toDelete = offsets.map { filteredEntries[$0] }
-                    Task { await model.deleteHistoryEntries(toDelete) }
-                }
+            } else if results.isEmpty {
+                ContentUnavailableView.search(text: searchText)
             }
         }
         .searchable(

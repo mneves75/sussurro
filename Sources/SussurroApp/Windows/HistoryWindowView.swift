@@ -53,6 +53,18 @@ struct HistoryWindowView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
 
+                HStack {
+                    Text(searchText.isEmpty ? "Histórico" : "Resultados")
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Text(filteredEntries.count, format: .number)
+                        .monospacedDigit()
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 6)
+
                 if filteredEntries.isEmpty {
                     ContentUnavailableView(
                         searchText.isEmpty ? "Nenhuma Transcrição" : "Sem Resultados",
@@ -66,16 +78,25 @@ struct HistoryWindowView: View {
                     .frame(maxHeight: .infinity)
                 } else {
                     List(filteredEntries, selection: sidebarSelectionBinding) { entry in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Label(entry.sourceName == "Microphone" ? "Microfone" : entry.sourceName,
+                                      systemImage: entry.sourceName == "Microphone" ? "mic" : "doc.audio")
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                Text(entry.createdAt, format: .dateTime.day().month().hour().minute())
+                                    .monospacedDigit()
+                                    .layoutPriority(1)
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                             Text(entry.finalText)
                                 .font(.callout)
                                 .lineLimit(2)
                             HStack(spacing: 6) {
                                 Text(entry.language.shortBadge)
                                     .frame(minWidth: 26, alignment: .leading)
-                                Text("·")
-                                Text(entry.sourceName)
-                                    .lineLimit(1)
                                 Spacer()
                                 Text("\(formatDurationShort(entry.timing.audioSeconds)) · \(String(format: "%.0fx", entry.timing.rtfx))")
                                     .monospacedDigit()
@@ -83,7 +104,7 @@ struct HistoryWindowView: View {
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                         }
-                        .padding(.vertical, 3)
+                        .padding(.vertical, 6)
                         .tag(entry.id)
                         .contextMenu {
                             Button("Copiar") { coordinator.copyEntry(entry) }
@@ -121,15 +142,7 @@ struct HistoryWindowView: View {
                 .disabled(coordinator.phase.isBusy)
                 .help("Transcrever arquivo de áudio ou vídeo (⌘O)")
             }
-            if !coordinator.history.isEmpty {
-                ToolbarSpacer(.fixed)
-                ToolbarItem(placement: .automatic) {
-                    Button("Limpar Tudo", systemImage: "trash", role: .destructive) {
-                        showClearConfirmation = true
-                    }
-                    .help("Apagar todo o histórico de transcrições")
-                }
-            }
+
             ToolbarSpacer(.fixed)
             ToolbarItemGroup(placement: .automatic) {
                 Button("Ajustes", systemImage: "gearshape") {
@@ -138,11 +151,16 @@ struct HistoryWindowView: View {
                 .labelStyle(.iconOnly)
                 .help("Ajustes (⌘,)")
 
-                Button("Sobre o Sussurro", systemImage: "info.circle") {
-                    openAboutWindow()
+                Menu("Mais opções", systemImage: "ellipsis") {
+                    Button("Sobre o Sussurro", systemImage: "info.circle", action: openAboutWindow)
+                    if !coordinator.history.isEmpty {
+                        Divider()
+                        Button("Limpar histórico…", systemImage: "trash", role: .destructive) {
+                            showClearConfirmation = true
+                        }
+                    }
                 }
-                .labelStyle(.iconOnly)
-                .help("Sobre o Sussurro")
+                .help("Mais opções")
             }
         }
         .confirmationDialog(
@@ -170,7 +188,8 @@ struct HistoryWindowView: View {
             coordinator.showingLiveStudio = true
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: coordinator.phase.isBusy ? "waveform.circle.fill" : "sparkles.rectangle.stack")
+                Image(systemName: coordinator.phase.isBusy ? "waveform.circle.fill" : "waveform")
+                    .font(.title2)
                     .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
@@ -189,10 +208,6 @@ struct HistoryWindowView: View {
             .background(
                 isActive ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05),
                 in: .rect(cornerRadius: 10)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(isActive ? Color.accentColor.opacity(0.45) : .clear, lineWidth: 1)
             )
             .contentShape(.rect(cornerRadius: 10))
         }
@@ -224,7 +239,7 @@ struct HistoryWindowView: View {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.doc")
                     .accessibilityHidden(true)
-                Text("Solte áudio/vídeo ou clique aqui")
+                Text(isDropTargeted ? "Solte para transcrever" : "Importar áudio ou vídeo…")
                     .font(.caption)
             }
             .frame(maxWidth: .infinity)

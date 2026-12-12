@@ -14,16 +14,15 @@ struct CompanionSettingsIOSView: View {
     var body: some View {
         Form {
             Section {
-                Label(
-                    l.resolvedIsPortuguese
-                        ? "Todo áudio e transcrição permanecem neste iPhone/iPad (a menos que você conecte o seu próprio Mac Companion ou ative o iCloud)."
-                        : "All audio and transcripts stay on this iPhone/iPad unless you pair your own Mac Companion or enable iCloud Sync.",
-                    systemImage: "lock.shield.fill"
+                SettingsSummary(
+                    symbol: "lock.shield.fill",
+                    title: model.companionPreference == .localOnly
+                        ? (l.resolvedIsPortuguese ? "Ditado neste dispositivo" : "On-device dictation")
+                        : model.companionPreference.displayName,
+                    detail: l.resolvedIsPortuguese
+                        ? "O Mac pareado pode processar o áudio quando selecionado. O iCloud sincroniza o histórico e o dicionário se você ativar essa opção."
+                        : "A paired Mac can process audio when selected. Turn on iCloud to sync your history and dictionary."
                 )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            } header: {
-                Text(l.resolvedIsPortuguese ? "Privacidade Local" : "On-Device Privacy")
             }
 
             Section(l.resolvedIsPortuguese ? "Roteamento de Inferência" : "Inference Routing") {
@@ -57,11 +56,12 @@ struct CompanionSettingsIOSView: View {
                             companionStatusText = l.resolvedIsPortuguese ? "Despareado" : "Unpaired"
                         }
                     }
+                    .buttonStyle(.borderless)
                 } else {
                     Text(
                         l.resolvedIsPortuguese
-                            ? "Pareie com o Sussurro no macOS (Ajustes → Companion & Sync) para usar sua GPU M-series em ~15–30 ms."
-                            : "Pair with Sussurro on macOS (Settings -> Companion & Sync) for ~15–30 ms M-series GPU inference from iPhone."
+                            ? "Abra os ajustes do Sussurro no Mac e copie os dados de pareamento do Companion."
+                            : "Open Sussurro settings on your Mac and copy the Companion pairing details."
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -121,6 +121,8 @@ struct CompanionSettingsIOSView: View {
                 .disabled(!model.iCloudSyncEnabled)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(L10n.privacySyncTitle(l))
     }
 }

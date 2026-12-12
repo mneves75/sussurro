@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - name: Checkout Sussurro
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -48,9 +48,9 @@ jobs:
         with:
           path: |
             sussurro/.build
-          key: spm-${{ runner.os }}-${{ hashFiles('sussurro/Package.swift') }}-03ee5b8c0597c8bd414875944ddacbac96985d58
+          key: spm-xcode27-${{ runner.os }}-${{ hashFiles('sussurro/Package.swift') }}-03ee5b8c0597c8bd414875944ddacbac96985d58
           restore-keys: |
-            spm-${{ runner.os }}-
+            spm-xcode27-${{ runner.os }}-
 
       - name: Model-check all TLA+ specs, check Sendable invariant, and run Swift tests
         working-directory: sussurro

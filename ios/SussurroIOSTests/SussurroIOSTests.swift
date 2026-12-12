@@ -91,6 +91,26 @@ struct SussurroIOSTests {
         let withNumAndEmoji = engine.rowsForCurrentPlane(includeNumberRow: true, includeEmojiKey: true)
         #expect(withNumAndEmoji.count == 5)
         #expect(withNumAndEmoji.last?.contains("😀") == true)
+        for plane in [KeyboardLayoutEngine.Plane.numbers, .symbols] {
+            var keyboard = KeyboardLayoutEngine(plane: plane)
+            _ = keyboard.handleSpaceTap(contextBefore: "123", returnToLetters: false)
+            #expect(keyboard.plane == plane)
+            _ = keyboard.handleSpaceTap(contextBefore: "123")
+            #expect(keyboard.plane == .lettersLower)
+        }
+    }
+
+    @Test @MainActor func emojiGridPreservesRecentOrderAndFitsPhoneAndPad() {
+        let items = KeyboardLayoutEngine.EmojiGroup.all.orderedItems(recents: ["🚀", "❤️", "🚀", "invalid"])
+        #expect(Array(items.prefix(2)) == ["🚀", "❤️"])
+        #expect(Set(items) == Set(KeyboardLayoutEngine.emojiItems))
+        #expect(items.count == Set(items).count)
+        #expect(KeyboardLayoutEngine.EmojiGroup.gestures.items.contains("👍"))
+        for width: CGFloat in [307, 362, 380, 427, 756, 1012, 1354] {
+            let size = KeyboardLayoutEngine.emojiCellSize(availableWidth: width, isPad: width > 750)
+            #expect(size.width >= 44 && size.height >= 44)
+            #expect(width.truncatingRemainder(dividingBy: size.width) < 32)
+        }
     }
 
     @Test func localizationAndThemesCoverPtBRAndEnUS() {

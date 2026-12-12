@@ -9,9 +9,9 @@ public final class CarbonHotKeyManager {
     private var onTrigger: (() -> Void)?
 
     private static let signature: OSType = 0x53555352 // 'SUSR'
-    private static let hotKeyID: UInt32 = 1
+    private let hotKeyID: UInt32
 
-    public init() {}
+    public init(id: UInt32 = 1) { hotKeyID = id }
 
     isolated deinit {
         if let hotKeyRef {
@@ -36,13 +36,22 @@ public final class CarbonHotKeyManager {
         var installedHandler: EventHandlerRef?
         let installStatus = InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, userData -> OSStatus in
-                guard let userData else { return noErr }
-                MainActor.assumeIsolated {
-                    let manager = Unmanaged<CarbonHotKeyManager>.fromOpaque(userData).takeUnretainedValue()
-                    manager.onTrigger?()
+            { _, event, userData -> OSStatus in
+                guard let event, let userData else { return OSStatus(eventNotHandledErr) }
+                var key = EventHotKeyID()
+                guard GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                        EventParamType(typeEventHotKeyID), nil,
+                                        MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr else {
+                    return OSStatus(eventNotHandledErr)
                 }
-                return noErr
+                return MainActor.assumeIsolated {
+                    let manager = Unmanaged<CarbonHotKeyManager>.fromOpaque(userData).takeUnretainedValue()
+                    guard key.signature == CarbonHotKeyManager.signature, key.id == manager.hotKeyID else {
+                        return OSStatus(eventNotHandledErr)
+                    }
+                    manager.onTrigger?()
+                    return noErr
+                }
             },
             1,
             &eventSpec,
@@ -55,7 +64,7 @@ public final class CarbonHotKeyManager {
         }
         handlerRef = installedHandler
 
-        let hkID = EventHotKeyID(signature: Self.signature, id: Self.hotKeyID)
+        let hkID = EventHotKeyID(signature: Self.signature, id: hotKeyID)
         var ref: EventHotKeyRef?
         let regStatus = RegisterEventHotKey(
             keyCode,

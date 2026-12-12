@@ -109,7 +109,9 @@ private final class EmojiGridCell: UICollectionViewCell {
         label.frame = contentView.bounds
         label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         label.textAlignment = .center
-        label.font = .systemFont(ofSize: 26)
+        label.font = .systemFont(ofSize: 30)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
         contentView.addSubview(label)
     }
 
@@ -120,6 +122,7 @@ private final class EmojiGridCell: UICollectionViewCell {
 
     func configure(emoji: String) {
         label.text = emoji
+        accessibilityLabel = emoji
     }
 }
 
@@ -144,7 +147,7 @@ private final class KeyboardOverlayHostView: UIView {
 /// - Apple Intelligence prompt mode (✨ in the style menu): keys type into a prompt buffer; Return sends.
 final class KeyboardViewController: UIInputViewController {
     private static let nextControllerID = Mutex(0)
-    private static let audioSessionQueue = DispatchQueue(label: "dev.mneves.sussurro.keyboard.audiosession")
+    nonisolated private static let audioSessionQueue = DispatchQueue(label: "dev.mneves.sussurro.keyboard.audiosession")
 
     private final class WeakController {
         weak var controller: KeyboardViewController?
@@ -218,7 +221,7 @@ final class KeyboardViewController: UIInputViewController {
     private var lastInsertedSnapshotID: String?
     /// Jobs this keyboard started; only their transcripts are auto-inserted (SG-H3).
     private let issuedJobs = KeyboardIssuedJobLedger()
-    private var lastInsertedTextLength = 0
+    private var undoInsertion: (target: KeyboardDocumentSnapshot, text: String)?
     private var successfulDictations = 0
     private var dictationDocumentSnapshot: KeyboardDocumentSnapshot?
     private var pendingRedirectText: String?
@@ -237,6 +240,8 @@ final class KeyboardViewController: UIInputViewController {
     private var lexiconWords: [String] = []
     private var currentSuggestions: [KeyboardSuggestion] = []
     private var suggestionsToken = ""
+    private var suggestionTarget: KeyboardDocumentSnapshot?
+    private var predictionTask: Task<Void, Never>?
     private var lastAutocorrection: LastAutocorrection?
     private var suppressedAutocorrectWord: String?
     private var lastDocumentID: UUID?
@@ -251,8 +256,9 @@ final class KeyboardViewController: UIInputViewController {
     private let overlayHost = KeyboardOverlayHostView()
     private var emojiContainer: UIView?
     private var emojiPanel: UICollectionView?
-    private var emojiABCButton: UIButton?
-    private var emojiDeleteButton: UIButton?
+    private var emojiToolbar: UIStackView?
+    private var emojiButtons: [UIButton] = []
+    private var visibleEmojis: [String] = []
     private var keyboardHeightConstraint: NSLayoutConstraint?
     private var metrics = KeyboardMetrics.resolve(KeyboardMetrics.Environment(
         isPad: false, isFloating: false, isLandscape: false, containerWidth: 0, screenMaxDimension: 0
@@ -332,9 +338,12 @@ final class KeyboardViewController: UIInputViewController {
     private func retireAsSuperseded() {
         guard isShown else { return }
         isShown = false
+        undoInsertion = nil
+        pendingRedirectText = nil
+        stripView.hideChip(.fieldChanged)
+        stripView.hideChip(.undoDictation)
         cancelLaunchWork()
-        warmWaitTask?.cancel()
-        warmWaitTask = nil
+        abandonWarmWait()
         aiPromptTask?.cancel()
         aiPromptTask = nil
         stopPresenceTimer()
@@ -381,6 +390,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidAppear(animated)
         // Disable system side-edge touch delay (80 ms lag on q/a/p/l/shift/delete).
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
+        configureHistoryMenu()
         deliverPendingHostTranscriptIfFresh()
         refreshVoiceStatus()
         if SharedUITextCheckerBox.shared.isWarmed || autocorrectEngine.currentWordPrefix(in: textDocumentProxy.documentContextBeforeInput).isEmpty {
@@ -394,9 +404,12 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isShown = false
+        undoInsertion = nil
+        pendingRedirectText = nil
+        stripView.hideChip(.fieldChanged)
+        stripView.hideChip(.undoDictation)
         cancelLaunchWork()
-        warmWaitTask?.cancel()
-        warmWaitTask = nil
+        abandonWarmWait()
         aiPromptTask?.cancel()
         aiPromptTask = nil
         keyPlane.resetTouches()
@@ -437,6 +450,13 @@ final class KeyboardViewController: UIInputViewController {
         layoutChrome()
     }
 
+    override func selectionDidChange(_ textInput: UITextInput?) {
+        super.selectionDidChange(textInput)
+        if isShown, predictionTask != nil || suggestionTarget != nil {
+            refreshSuggestions()
+        }
+    }
+
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         let documentID = KeyboardDocumentProxySafety.documentIdentifier(of: textDocumentProxy)
@@ -463,7 +483,10 @@ final class KeyboardViewController: UIInputViewController {
         cancelLaunchWork()
         SharedUITextCheckerBox.shared.handleMemoryWarning()
         keyPlane.handleMemoryWarning()
-        tearDownEmojiPanel()
+        if showEmojiPanel {
+            tearDownEmojiPanel()
+            applyModeVisibility()
+        }
         if let styleMenu, styleMenu.isHidden {
             styleMenu.removeFromSuperview()
             self.styleMenu = nil
@@ -516,6 +539,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func cancelLaunchWork() {
+        cancelPrediction()
         launchTasks.forEach { $0.cancel() }
         launchTasks.removeAll()
     }
@@ -550,10 +574,11 @@ final class KeyboardViewController: UIInputViewController {
         )
     }
 
-    private func persistPreferences() {
+    private func persistStyle() {
         guard let defaults = bridge.sharedDefaults else { return }
-        prefs.save(to: defaults)
-        appSettings.save(to: defaults)
+        var latest = IOSKeyboardPreferences.load(from: defaults)
+        latest.formatting.style = prefs.formatting.style
+        latest.save(to: defaults)
     }
 
     private func reportPresence(isVisible: Bool, force: Bool = false) {
@@ -651,10 +676,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         let container = UIView()
         let flow = UICollectionViewFlowLayout()
-        flow.itemSize = CGSize(width: 38, height: 38)
-        flow.minimumInteritemSpacing = 6
-        flow.minimumLineSpacing = 6
-        flow.sectionInset = UIEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        flow.minimumInteritemSpacing = 0
+        flow.minimumLineSpacing = 0
         let collection = UICollectionView(frame: .zero, collectionViewLayout: flow)
         collection.backgroundColor = .clear
         collection.dataSource = self
@@ -662,29 +685,65 @@ final class KeyboardViewController: UIInputViewController {
         collection.register(EmojiGridCell.self, forCellWithReuseIdentifier: EmojiGridCell.reuseIdentifier)
         container.addSubview(collection)
 
+        let toolbar = UIStackView()
+        toolbar.distribution = .fillEqually
+        toolbar.tintColor = palette.textBase
+        container.addSubview(toolbar)
+        let pt = uiLanguage.resolvedIsPortuguese
         let abcButton = UIButton(type: .system)
         var abc = UIButton.Configuration.plain()
         abc.title = "ABC"
         abcButton.configuration = abc
-        abcButton.tintColor = palette.textBase
+        abcButton.accessibilityLabel = pt ? "Voltar às letras" : "Back to letters"
         abcButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.tearDownEmojiPanel()
+            self.layoutEngine.plane = .lettersLower
+            if self.prefs.autoCapitalization && !self.isAIPromptMode {
+                self.layoutEngine.applyAutoCapitalization(contextBefore: self.textDocumentProxy.documentContextBeforeInput)
+            }
             self.applyModeVisibility()
+            self.refreshSuggestions()
         }, for: .touchUpInside)
-        container.addSubview(abcButton)
+        toolbar.addArrangedSubview(abcButton)
+        if needsInputModeSwitchKey {
+            let globe = UIButton(type: .system)
+            globe.setImage(UIImage(systemName: "globe"), for: .normal)
+            globe.accessibilityLabel = pt ? "Mudar teclado" : "Switch keyboard"
+            globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+            toolbar.addArrangedSubview(globe)
+        }
+
+        for group in KeyboardLayoutEngine.EmojiGroup.allCases {
+            let (symbol, name) = switch group {
+            case .all: ("clock", pt ? "Recentes e todos" : "Recents and all")
+            case .faces: ("face.smiling", pt ? "Rostos" : "Faces")
+            case .gestures: ("hand.wave", pt ? "Gestos" : "Gestures")
+            case .symbols: ("heart", pt ? "Símbolos e objetos" : "Symbols and objects")
+            }
+            let button = UIButton(type: .system)
+            button.setImage(UIImage(systemName: symbol), for: .normal)
+            button.accessibilityLabel = name
+            button.layer.cornerRadius = 9
+            button.addAction(UIAction { [weak self, weak button] _ in
+                self?.selectEmojiGroup(group, button: button)
+            }, for: .touchUpInside)
+            emojiButtons.append(button)
+            toolbar.addArrangedSubview(button)
+        }
 
         let deleteButton = UIButton(type: .system)
         var delete = UIButton.Configuration.plain()
         delete.image = UIImage(systemName: "delete.left")
         deleteButton.configuration = delete
-        deleteButton.tintColor = palette.textBase
+        deleteButton.accessibilityIdentifier = "emoji.delete"
         deleteButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             if self.isAIPromptMode, self.handleAIPromptAction(.backspace(isRepeat: false)) { return }
             self.handleBackspace(isRepeat: false)
         }, for: .touchUpInside)
-        container.addSubview(deleteButton)
+        deleteButton.accessibilityLabel = pt ? "Apagar" : "Delete"
+        toolbar.addArrangedSubview(deleteButton)
 
         container.isHidden = true
         view.insertSubview(container, belowSubview: recordingPanel)
@@ -692,10 +751,21 @@ final class KeyboardViewController: UIInputViewController {
 
         emojiContainer = container
         emojiPanel = collection
-        emojiABCButton = abcButton
-        emojiDeleteButton = deleteButton
+        emojiToolbar = toolbar
+        selectEmojiGroup(.all, button: emojiButtons.first)
         layoutChrome()
         return container
+    }
+
+    private func selectEmojiGroup(_ group: KeyboardLayoutEngine.EmojiGroup, button: UIButton?) {
+        for item in emojiButtons {
+            item.isSelected = item === button
+            item.backgroundColor = item.isSelected ? palette.functionFill : .clear
+        }
+        // Freeze the order while typing so repeated taps insert the same emoji.
+        visibleEmojis = group.orderedItems(recents: prefs.recentEmojis)
+        emojiPanel?.reloadData()
+        emojiPanel?.setContentOffset(.zero, animated: false)
     }
 
     private func tearDownEmojiPanel() {
@@ -705,8 +775,9 @@ final class KeyboardViewController: UIInputViewController {
         emojiContainer?.removeFromSuperview()
         emojiContainer = nil
         emojiPanel = nil
-        emojiABCButton = nil
-        emojiDeleteButton = nil
+        emojiToolbar = nil
+        emojiButtons.removeAll()
+        visibleEmojis.removeAll()
     }
 
     private func resolveMetrics() -> KeyboardMetrics {
@@ -736,17 +807,16 @@ final class KeyboardViewController: UIInputViewController {
         recordingPanel.frame = keyArea
         overlayHost.frame = bounds
 
-        if let emojiContainer, let emojiPanel, let emojiABCButton, let emojiDeleteButton {
+        if let emojiContainer, let emojiPanel, let emojiToolbar {
             emojiContainer.frame = keyArea
-            let buttonHeight: CGFloat = 36
-            emojiPanel.frame = CGRect(x: 0, y: 0, width: keyArea.width, height: max(0, keyArea.height - buttonHeight - 4))
-            emojiABCButton.frame = CGRect(x: metrics.side, y: keyArea.height - buttonHeight - 2, width: 64, height: buttonHeight)
-            emojiDeleteButton.frame = CGRect(
-                x: keyArea.width - metrics.side - 64,
-                y: keyArea.height - buttonHeight - 2,
-                width: 64,
-                height: buttonHeight
-            )
+            let bottom = max(0, keyArea.height - 44 - metrics.keysBottom)
+            let width = max(0, keyArea.width - 2 * metrics.side)
+            let size = KeyboardLayoutEngine.emojiCellSize(availableWidth: width, isPad: metrics.isPad)
+            if let flow = emojiPanel.collectionViewLayout as? UICollectionViewFlowLayout, flow.itemSize != size {
+                flow.itemSize = size
+            }
+            emojiPanel.frame = CGRect(x: metrics.side, y: 0, width: width, height: bottom)
+            emojiToolbar.frame = CGRect(x: metrics.side, y: bottom, width: width, height: 44)
         }
 
         if let styleMenu {
@@ -866,8 +936,10 @@ final class KeyboardViewController: UIInputViewController {
         )
         stripView.apply(palette: palette)
         recordingPanel.apply(palette: palette, language: uiLanguage)
-        emojiABCButton?.tintColor = palette.textBase
-        emojiDeleteButton?.tintColor = palette.textBase
+        emojiToolbar?.tintColor = palette.textBase
+        for button in emojiButtons where button.isSelected {
+            button.backgroundColor = palette.functionFill
+        }
         if let styleMenu, !styleMenu.isHidden {
             styleMenu.configure(selected: prefs.formatting.style, language: uiLanguage, palette: palette)
         }
@@ -881,7 +953,6 @@ final class KeyboardViewController: UIInputViewController {
         if showEmojiPanel && !panelVisible {
             let container = ensureEmojiContainer()
             container.isHidden = false
-            emojiPanel?.reloadData()
         } else {
             emojiContainer?.isHidden = true
         }
@@ -895,6 +966,7 @@ final class KeyboardViewController: UIInputViewController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.lexiconWords = lexicon.entries.map(\.userInput).filter { !$0.isEmpty }
+                if self.isShown { self.refreshSuggestions() }
             }
         }
     }
@@ -913,13 +985,15 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func refreshSuggestions(forcePasteboardCheck: Bool = false) {
+        cancelPrediction()
         guard !keyPlane.isTrackpadActive else { return }
         let before = textDocumentProxy.documentContextBeforeInput
+        let language = prefs.typing.language.resolve(dictation: appSettings.language)
         suggestionsToken = autocorrectEngine.currentWordPrefix(in: before)
-        autocorrectEngine.isAutocorrectEnabled = autocorrectEnabledForField
+        autocorrectEngine.isAutocorrectEnabled = prefs.typing.autocorrection && autocorrectEnabledForField
         currentSuggestions = autocorrectEngine.suggestions(
             contextBefore: before,
-            primaryLanguage: appSettings.language,
+            primaryLanguage: language,
             checker: spellChecker,
             learnedWords: learnedWordsStore.allWords(),
             personalVocabulary: appSettings.personalVocabulary,
@@ -929,6 +1003,41 @@ final class KeyboardViewController: UIInputViewController {
         )
         stripView.setSuggestions(currentSuggestions)
         updatePasteChip(forceCheck: forcePasteboardCheck)
+        guard prefs.typing.predictWithAppleIntelligence, suggestionsToken.isEmpty,
+              lastAutocorrection == nil, canPredictNextWord else { return }
+        let target = currentDocumentSnapshot()
+        guard let context = KeyboardNextWord.context(from: target) else { return }
+        predictionTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
+            guard self?.canPredictNextWord == true,
+                  self?.currentDocumentSnapshot() == target,
+                  let output = await KeyboardNextWord.predict(context: context, language: language),
+                  !Task.isCancelled, let self, self.canPredictNextWord,
+                  self.currentDocumentSnapshot() == target else { return }
+            let updated = KeyboardNextWord.adding(output, to: self.currentSuggestions)
+            guard updated != self.currentSuggestions else { return }
+            self.suggestionTarget = target
+            self.currentSuggestions = updated
+            self.stripView.setSuggestions(updated)
+        }
+    }
+
+    private var canPredictNextWord: Bool {
+        isShown && !isDictationBarMode && !showEmojiPanel && !isAIPromptMode
+            && !isDictating && !isStoppingLocalCapture && !isTranscribing
+            && !keyPlane.isTrackpadActive && stripView.activeChip == nil
+            && canLearnTypedWords && textDocumentProxy.inlinePredictionType != .no
+            && KeyboardLaunchWork.allowsOptionalWork(headroomBytes: availableMemoryBytes(), memoryWarned: memoryWarned)
+    }
+
+    private func cancelPrediction() {
+        predictionTask?.cancel()
+        predictionTask = nil
+        if suggestionTarget != nil {
+            suggestionTarget = nil
+            currentSuggestions = Array(currentSuggestions.prefix(2))
+            stripView.setSuggestions(currentSuggestions)
+        }
     }
 
     private func updatePasteChip(forceCheck: Bool) {
@@ -1041,7 +1150,11 @@ final class KeyboardViewController: UIInputViewController {
     private func handleSpace() {
         dismissTransientChips()
         let proxy = textDocumentProxy
-        if layoutEngine.handleSpaceTap(contextBefore: proxy.documentContextBeforeInput) {
+        let returnToLetters: Bool = switch proxy.keyboardType {
+        case .numbersAndPunctuation?, .numberPad?, .phonePad?, .decimalPad?, .asciiCapableNumberPad?: false
+        default: true
+        }
+        if layoutEngine.handleSpaceTap(contextBefore: proxy.documentContextBeforeInput, returnToLetters: returnToLetters) {
             proxy.deleteBackward()
             proxy.insertText(". ")
             lastAutocorrection = nil
@@ -1112,6 +1225,11 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applySuggestion(_ suggestion: KeyboardSuggestion) {
+        if let suggestionTarget, !canPredictNextWord || currentDocumentSnapshot() != suggestionTarget {
+            refreshSuggestions()
+            return
+        }
+        cancelPrediction()
         dismissTransientChips()
         let proxy = textDocumentProxy
         switch suggestion.kind {
@@ -1146,7 +1264,7 @@ final class KeyboardViewController: UIInputViewController {
             proxy.insertText(suggestion.replacement + " ")
             lastAutocorrection = nil
         case .nextWord:
-            proxy.insertText(suggestion.replacement + " ")
+            proxy.insertText(autocorrectEngine.nextWordInsertion(suggestion.replacement, contextBefore: proxy.documentContextBeforeInput))
             lastAutocorrection = nil
         }
         suppressedAutocorrectWord = nil
@@ -1161,6 +1279,48 @@ final class KeyboardViewController: UIInputViewController {
         )
     }
 
+    private func configureHistoryMenu() {
+        let title = uiLanguage.resolvedIsPortuguese ? "Ditados recentes" : "Recent dictations"
+        guard hasFullAccess else {
+            stripView.setHistoryMenu(nil, title: title)
+            return
+        }
+        // Fetch only on an explicit tap. Never sample the system clipboard for history.
+        let recent = UIDeferredMenuElement.uncached { [weak self] completion in
+            Task { @MainActor in
+                guard let self, self.isShown, self.hasFullAccess, !self.isAIPromptMode,
+                      self.textDocumentProxy.isSecureTextEntry != true else { completion([]); return }
+                let target = self.currentDocumentSnapshot()
+                let entries = await self.historyStore.loadEntries()
+                guard self.isShown, target.matchesForInsertion(self.currentDocumentSnapshot()) else {
+                    completion([])
+                    return
+                }
+                let texts = entries.lazy.map(\.finalText).filter { !$0.isEmpty }.prefix(5)
+                let actions = Array(texts).map { self.historyAction(text: $0, target: target) }
+                let empty = self.uiLanguage.resolvedIsPortuguese ? "Nenhum ditado salvo" : "No saved dictations"
+                completion(actions.isEmpty ? [UIAction(title: empty, attributes: .disabled) { _ in }] : actions)
+            }
+        }
+        stripView.setHistoryMenu(UIMenu(title: title, children: [recent]), title: title)
+    }
+
+    private func historyAction(text: String, target: KeyboardDocumentSnapshot) -> UIAction {
+        let label = String(text.prefix(64)).replacingOccurrences(of: "\n", with: " ")
+        return UIAction(title: label + (text.count > 64 ? "…" : "")) { [weak self] _ in
+            guard let self, self.isShown, self.hasFullAccess, !self.isDictating,
+                  !self.isTranscribing, !self.isAIPromptMode,
+                  self.textDocumentProxy.isSecureTextEntry != true,
+                  target.matchesForInsertion(self.currentDocumentSnapshot()) else { return }
+            self.dismissTransientChips()
+            self.undoInsertion = (target, text)
+            self.textDocumentProxy.insertText(text)
+            self.lastAutocorrection = nil
+            self.refreshAfterEdit()
+            self.showUndoChip()
+        }
+    }
+
     private func handlePasteTap() {
         guard hasFullAccess, let text = UIPasteboard.general.string, !text.isEmpty else { return }
         stripView.hideChip(.paste)
@@ -1173,7 +1333,7 @@ final class KeyboardViewController: UIInputViewController {
             stripView.hideChip(.undoDictation)
             interactionMachine.apply(.clearUndoOrDismissHint)
         }
-        lastInsertedTextLength = 0
+        undoInsertion = nil
         if styleMenuVisible { closeStyleMenu() }
     }
 
@@ -1184,11 +1344,11 @@ final class KeyboardViewController: UIInputViewController {
     private func handleUndoDictation() {
         stripView.hideChip(.undoDictation)
         interactionMachine.apply(.clearUndoOrDismissHint)
-        guard lastInsertedTextLength > 0 else { return }
-        for _ in 0..<lastInsertedTextLength {
-            textDocumentProxy.deleteBackward()
-        }
-        lastInsertedTextLength = 0
+        guard let undo = undoInsertion else { return }
+        undoInsertion = nil
+        guard undo.target.canUndo(undo.text, current: currentDocumentSnapshot(),
+                                   beforeInput: textDocumentProxy.documentContextBeforeInput) else { return }
+        for _ in undo.text { textDocumentProxy.deleteBackward() }
         refreshAfterEdit()
     }
 
@@ -1208,6 +1368,7 @@ final class KeyboardViewController: UIInputViewController {
             closeAIPromptBar()
             return
         }
+        cancelPrediction()
         isAIPromptMode = true
         aiPromptStatus = nil
         showEmojiPanel = false
@@ -1264,6 +1425,10 @@ final class KeyboardViewController: UIInputViewController {
             rebuildKeys()
         case .space:
             aiPromptBuffer.append(" ")
+            if layoutEngine.plane == .numbers || layoutEngine.plane == .symbols {
+                layoutEngine.plane = .lettersLower
+                rebuildKeys()
+            }
         case .backspace:
             if !aiPromptBuffer.isEmpty { aiPromptBuffer.removeLast() }
         case .deleteWord:
@@ -1328,8 +1493,8 @@ final class KeyboardViewController: UIInputViewController {
                     )
                     return
                 }
+                self.undoInsertion = (targetSnapshot, generated)
                 self.textDocumentProxy.insertText(generated)
-                self.lastInsertedTextLength = generated.count
                 self.showUndoChip()
                 self.refreshAfterEdit()
             } else {
@@ -1438,7 +1603,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func selectStyle(_ style: DictationStyle) {
         prefs.formatting.style = style
-        persistPreferences()
+        persistStyle()
         triggerHaptic()
         closeStyleMenu()
     }
@@ -1513,14 +1678,15 @@ final class KeyboardViewController: UIInputViewController {
             )
             return
         }
+        undoInsertion = (currentDocumentSnapshot(), inserted)
         textDocumentProxy.insertText(inserted)
-        lastInsertedTextLength = inserted.count
         lastAutocorrection = nil
         refreshAfterEdit()
         showUndoChip()
     }
 
     private func startInKeyboardDictation() {
+        cancelPrediction()
         triggerHaptic()
         stripView.hideChip(.undoDictation)
         closeStyleMenu()
@@ -1807,7 +1973,6 @@ final class KeyboardViewController: UIInputViewController {
                 )
                 let text = styled.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty {
-                    var entries = await self.historyStore.loadEntries()
                     let entry = HistoryEntry(
                         rawText: result.text,
                         finalText: text,
@@ -1819,9 +1984,8 @@ final class KeyboardViewController: UIInputViewController {
                         words: result.words,
                         timing: result.timing
                     )
-                    entries.insert(entry, at: 0)
                     // Zero-Vanishing-Text: persist BEFORE any insertion attempt.
-                    try await self.historyStore.saveEntries(entries, maxEntries: 200)
+                    try await self.historyStore.prepend(entry, maxEntries: 200)
                     if let jobID { await self.walWriter.discard(jobID: jobID) }
                     self.isTranscribing = false
                     self.interactionMachine.apply(.transcriptionSucceeded(persistedBeforeInsert: true))
@@ -1846,6 +2010,15 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    private func abandonWarmWait() {
+        guard let task = warmWaitTask else { return }
+        task.cancel()
+        warmWaitTask = nil
+        isTranscribing = false
+        dictationDocumentSnapshot = nil
+        interactionMachine.apply(.transcriptionFailed)
+    }
+
     private func waitForWarmTranscript(jobID: String) {
         warmWaitTask?.cancel()
         warmWaitTask = Task { @MainActor [weak self] in
@@ -1857,6 +2030,7 @@ final class KeyboardViewController: UIInputViewController {
                    let text = snap.transcript,
                    !text.isEmpty,
                    snap.jobID != self.lastInsertedSnapshotID {
+                    self.warmWaitTask = nil
                     self.lastInsertedSnapshotID = jobID
                     // Consumed here, so a recreated keyboard does not insert the same transcript again.
                     _ = self.issuedJobs.claim(jobID: jobID)
@@ -1871,6 +2045,7 @@ final class KeyboardViewController: UIInputViewController {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             guard let self, !Task.isCancelled else { return }
+            self.warmWaitTask = nil
             self.isTranscribing = false
             self.dictationDocumentSnapshot = nil
             self.interactionMachine.apply(.transcriptionFailed)
@@ -1946,10 +2121,12 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         lastInsertedSnapshotID = jobID
-        let inserted = text + " "
-        textDocumentProxy.insertText(inserted)
-        lastInsertedTextLength = inserted.count
-        showUndoChip()
+        // After an app switch the destination may have changed. Require an explicit paste.
+        pendingRedirectText = text + " "
+        stripView.showChip(.fieldChanged,
+                           message: uiLanguage.resolvedIsPortuguese ? "Ditado pronto" : "Dictation ready",
+                           actionTitle: L10n.kbdPaste(uiLanguage), dismissible: true,
+                           autoHideAfter: .seconds(15))
     }
 
     private func openContainingApp(request: KeyboardLaunchRequest) {
@@ -1988,6 +2165,7 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
         case .globe:
             advanceToNextInputMode()
         case .emoji:
+            cancelPrediction()
             dismissTransientChips()
             showEmojiPanel = true
             applyModeVisibility()
@@ -2003,6 +2181,7 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
             textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
             lastAutocorrection = nil
         case .trackpadBegan:
+            cancelPrediction()
             dismissTransientChips()
         case .trackpadEnded:
             refreshAfterEdit()
@@ -2041,8 +2220,9 @@ extension KeyboardViewController: SussurroStripViewDelegate {
             strip.hideChip(.fieldChanged)
             if let text = pendingRedirectText {
                 pendingRedirectText = nil
+                undoInsertion = (currentDocumentSnapshot(), text)
                 textDocumentProxy.insertText(text)
-                lastInsertedTextLength = text.count
+                showUndoChip()
                 refreshAfterEdit()
             }
         case .message:
@@ -2138,13 +2318,8 @@ extension KeyboardViewController: SussurroStripViewDelegate {
 // MARK: - Emoji Panel
 
 extension KeyboardViewController: UICollectionViewDataSource, UICollectionViewDelegate {
-    private var combinedEmojis: [String] {
-        let recents = prefs.recentEmojis.filter { !KeyboardLayoutEngine.emojiItems.contains($0) }
-        return recents + KeyboardLayoutEngine.emojiItems
-    }
-
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        combinedEmojis.count
+        visibleEmojis.count
     }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
@@ -2154,12 +2329,14 @@ extension KeyboardViewController: UICollectionViewDataSource, UICollectionViewDe
         ) as? EmojiGridCell else {
             return collectionView.dequeueReusableCell(withReuseIdentifier: EmojiGridCell.reuseIdentifier, for: indexPath)
         }
-        cell.configure(emoji: combinedEmojis[indexPath.item])
+        cell.configure(emoji: visibleEmojis[indexPath.item])
         return cell
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        let emoji = combinedEmojis[indexPath.item]
+        guard visibleEmojis.indices.contains(indexPath.item) else { return }
+        let emoji = visibleEmojis[indexPath.item]
+        collectionView.deselectItem(at: indexPath, animated: false)
         if isAIPromptMode {
             aiPromptBuffer.append(emoji)
             refreshAIPromptBar()
@@ -2172,9 +2349,11 @@ extension KeyboardViewController: UICollectionViewDataSource, UICollectionViewDe
         if prefs.recentEmojis.count > 12 {
             prefs.recentEmojis = Array(prefs.recentEmojis.prefix(12))
         }
-        persistPreferences()
-        tearDownEmojiPanel()
-        applyModeVisibility()
+        if let defaults = bridge.sharedDefaults {
+            var latest = IOSKeyboardPreferences.load(from: defaults)
+            latest.recentEmojis = prefs.recentEmojis
+            latest.save(to: defaults)
+        }
         refreshSuggestions(forcePasteboardCheck: false)
     }
 }

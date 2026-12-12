@@ -38,6 +38,17 @@ struct KeyboardAutocorrectAndDictionaryTests {
         func completions(forPartialWord partial: String, language: String) -> [String] { [] }
     }
 
+    @Test func autocorrectionProtectsOnlyTheCurrentURL() {
+        let engine = KeyboardAutocorrectEngine()
+        func replaces(_ context: String) -> Bool {
+            engine.suggestions(contextBefore: context, primaryLanguage: .pt, checker: BilingualStubSpellChecker(),
+                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
+                .contains { $0.willAutoReplace }
+        }
+        #expect(!replaces("Visite https://exemplo.com/nao"))
+        #expect(replaces("Visite https://exemplo.com/ nao"))
+    }
+
     @Test func bilingualEngineRestoresPTDiacriticsPreservesEnglishAndRanksTypos() {
         let engine = KeyboardAutocorrectEngine()
         let checker = BilingualStubSpellChecker()
@@ -144,6 +155,60 @@ struct KeyboardAutocorrectAndDictionaryTests {
             lexiconTerms: []
         )
         #expect(prefixSlots.contains(where: { $0.replacement == "NeuralEngineX" }))
+    }
+
+    @Test func brazilianTypingDistinguishesAccentsAndPrioritizesTheTypedPrefix() {
+        let engine = KeyboardAutocorrectEngine()
+        func choices(_ input: String, custom: [String] = []) -> [KeyboardSuggestion] {
+            engine.suggestions(contextBefore: input, primaryLanguage: .pt, checker: BilingualStubSpellChecker(),
+                               learnedWords: [], personalVocabulary: custom, replacementRules: [], lexiconTerms: [])
+        }
+        #expect(choices("esta").contains { $0.replacement == "está" && !$0.willAutoReplace })
+        #expect(choices("publico").allSatisfy { !$0.willAutoReplace })
+        #expect(choices("ID").allSatisfy { !$0.willAutoReplace })
+        #expect(choices("sugestoes").contains { $0.replacement == "sugestões" && $0.willAutoReplace })
+        #expect(choices("Opcao").contains { $0.replacement == "Opção" && $0.willAutoReplace })
+        #expect(choices("sao", custom: ["São Paulo"]).contains { $0.replacement == "São Paulo" })
+        #expect(choices("tecaldo", custom: ["TecaldoX"]).contains { $0.replacement == "TecaldoX" })
+        #expect(choices("bom ").first?.replacement == "dia")
+        #expect(choices("bom.").first?.replacement != "dia")
+        #expect(choices("bom. ").first?.replacement != "dia")
+        #expect(engine.nextWordInsertion("dia", contextBefore: "bom.") == " dia ")
+        #expect(engine.nextWordInsertion("dia", contextBefore: "bom ") == "dia ")
+        #expect(choices("muito ").contains { $0.replacement == "obrigado" })
+    }
+
+    @Test func keyboardPredictionIsOptInBoundedAndNeverAutocorrects() throws {
+        let decoder = JSONDecoder()
+        var original = IOSKeyboardPreferences()
+        original.showNumberRow = true
+        var prefs = try decoder.decode(IOSKeyboardPreferences.self, from: JSONEncoder().encode(original))
+        #expect(prefs.showNumberRow)
+        #expect(!prefs.typing.predictWithAppleIntelligence)
+        #expect(prefs.typing.language.resolve(dictation: .en) == .en)
+        prefs.typing.language = .ptBR
+        prefs.typing.predictWithAppleIntelligence = true
+        let saved = try decoder.decode(IOSKeyboardPreferences.self, from: JSONEncoder().encode(prefs))
+        #expect(saved.typing.language.resolve(dictation: .en) == .pt)
+        #expect(saved.typing.predictWithAppleIntelligence)
+        func context(_ text: String, _ selection: String = "", _ after: String = "") -> String? {
+            KeyboardNextWord.context(from: .init(documentID: UUID(), beforeInput: text, selectedText: selection, afterInput: after))
+        }
+        #expect(context("eu quero saber se você pode ajudar ") == "quero saber se você pode ajudar")
+        #expect(context("eu quero") == nil)
+        #expect(context("eu quero ", "algo") == nil)
+        #expect(context("eu quero ", "", "algo") == nil)
+        #expect(context("meu código 12345 ") == nil)
+        #expect(context("veja https://example.com ") == nil)
+        let ordinary = ["de", "uma", "que"].map { KeyboardSuggestion(displayText: $0, replacement: $0, kind: .nextWord) }
+        for invalid in ["", "uma", "DE", "duas palavras", "texto.", "1234", String(repeating: "a", count: 25)] {
+            #expect(KeyboardNextWord.adding(invalid, to: ordinary) == ordinary)
+        }
+        let predicted = KeyboardNextWord.adding("amanhã", to: ordinary)
+        #expect(predicted.map(\.replacement) == ["de", "uma", "amanhã"])
+        #expect(predicted.allSatisfy { !$0.willAutoReplace })
+        let undo = [KeyboardSuggestion(displayText: "undo", replacement: "original", kind: .revert)]
+        #expect(KeyboardNextWord.adding("amanhã", to: undo) == undo)
     }
 
     @Test func brokenAcceptAllDictionaryDoesNotTriggerSpuriousAutocorrect() {

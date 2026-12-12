@@ -3,6 +3,48 @@ import Foundation
 import Testing
 
 struct IOSWarmAndKeyboardFixesTests {
+
+    @Test func undoRequiresUnchangedCursorAndFullText() {
+        let id = UUID()
+        func target(_ before: String, _ doc: UUID, selection: String? = nil) -> KeyboardDocumentSnapshot {
+            KeyboardDocumentSnapshot(documentID: doc, beforeInput: before, selectedText: selection, afterInput: "!")
+        }
+        let original = target("Oi ", id)
+        let inserted = "João 👋 "
+        let before = "Oi " + inserted
+        #expect(original.canUndo(inserted, current: target(before, id), beforeInput: before))
+        #expect(!original.canUndo(inserted, current: target(before, UUID()), beforeInput: before))
+        #expect(!original.canUndo(inserted, current: target(before, id, selection: "!"), beforeInput: before))
+        #expect(!original.canUndo(inserted, current: target("Oi ", id), beforeInput: "Oi "))
+        #expect(!original.canUndo(inserted, current: target(before, id), beforeInput: nil))
+    }
+
+    @Test func warmRestartPreservesResultWithoutExtendingDelivery() throws {
+        let suite = "warm.\(UUID())"
+        let bridge = KeyboardBridgeStore(appGroupID: suite)
+        defer { bridge.sharedDefaults?.removePersistentDomain(forName: suite) }
+        let now = Date().timeIntervalSince1970
+        bridge.writeSnapshot(KeyboardSnapshot(state: .ready, jobID: "job", transcript: "Olá", updatedAt: now - 25))
+        bridge.writeSnapshot(KeyboardSnapshot(state: .ready, updatedAt: now))
+        bridge.writeSnapshot(KeyboardSnapshot(state: .ready, updatedAt: now, warmUntil: now + 90))
+        let result = try #require(bridge.readSnapshot())
+        #expect(result.transcript == "Olá")
+        #expect(result.jobID == "job")
+        #expect(result.warmUntil == now + 90)
+        #expect(!KeyboardBridgeStore.isDeliverable(result, at: now + 6))
+        #expect(!KeyboardBridgeStore.isDeliverable(result, at: now - 90))
+    }
+
+    @Test func cancelledTailDrainLeavesNextBufferAlone() async {
+        let engine = AudioCaptureEngine()
+        engine.ingestConvertedSamplesForTesting([0.25])
+        await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = await engine.stopWithTailDrain(maxDrainMs: 0)
+        }.value
+        #expect(engine.snapshotSamples() == [0.25])
+    }
+
     // MARK: Warm session buffer
 
     @Test func discardBufferedSamplesDropsAmbientAudioAndPeak() {

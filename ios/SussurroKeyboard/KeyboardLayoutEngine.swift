@@ -85,12 +85,35 @@ public struct KeyboardLayoutEngine {
     private var lastShiftTapAt: TimeInterval = 0
     private var lastSpaceTapAt: TimeInterval = 0
 
-    public static let emojiItems: [String] = [
-        "😀", "😂", "🥹", "😊", "😉", "😍", "🤔", "😎", "🥳", "😭", "😅", "🤯",
-        "👍", "👎", "👏", "🙌", "🙏", "🤝", "✌️", "👌", "🫶", "💪", "👀", "❤️",
-        "🔥", "✨", "🎉", "✅", "❌", "⚡️", "💡", "📌", "🎙️", "🎧", "💻", "📱",
-        "🇧🇷", "🇺🇸", "☕️", "🚀",
-    ]
+    enum EmojiGroup: CaseIterable {
+        case all, faces, gestures, symbols
+
+        var items: [String] {
+            switch self {
+            case .all: return Self.faces.items + Self.gestures.items + Self.symbols.items
+            case .faces: return "😀😂🥹😊😉😍🤔😎🥳😭😅🤯😃😄😁🤣🙂🙃🥰😘😋😜🤗🤭🫠😌🤩🤨😐🙄😏😔😴😷🤒😬😮😢😡🥺😱😳🤓🥲🫡🤫😇🤪".map(String.init)
+            case .gestures: return "👍👎👏🙌🙏🤝✌️👌🫶💪👀👋🤞🤟🤘🤙👈👉👆👇☝️✋🖐️🤚✊👊🤛🤜👐🤲🫰🤌🤏✍️🤳🫂".map(String.init)
+            case .symbols: return "❤️🔥✨🎉✅❌⚡️💡📌🎙️🎧💻📱🇧🇷🇺🇸☕️🚀🧡💛💚💙💜🖤🤍🩷💔💕💯⭐️🌟🎂🎁🎈⚽️🏆📷📚📝🎵🔔🌈☀️🌙🌻🌹🐶🐱🍀🍕🍻🥂🍫✈️🚗🏠🌎".map(String.init)
+            }
+        }
+
+        func orderedItems(recents: [String]) -> [String] {
+            guard self == .all else { return items }
+            let catalog = items
+            var seen = Set<String>()
+            let recent = recents.prefix(12).filter { catalog.contains($0) && seen.insert($0).inserted }
+            return recent + catalog.filter { !seen.contains($0) }
+        }
+    }
+
+    public static let emojiItems = EmojiGroup.all.items
+
+    static func emojiCellSize(availableWidth: CGFloat, isPad: Bool) -> CGSize {
+        let width = max(1, availableWidth)
+        let minimum: CGFloat = isPad ? 52 : 44
+        let columns = max(1, floor(width / minimum))
+        return CGSize(width: floor(width / columns), height: minimum)
+    }
 
     public static let accentVariants: [String: [String]] = [
         "a": ["á", "à", "â", "ã", "ä", "å"],
@@ -213,8 +236,12 @@ public struct KeyboardLayoutEngine {
 
     public mutating func handleSpaceTap(
         contextBefore: String?,
+        returnToLetters: Bool = true,
         at now: TimeInterval = Date().timeIntervalSince1970
     ) -> Bool {
+        if returnToLetters, plane == .numbers || plane == .symbols {
+            plane = .lettersLower
+        }
         let shouldConvertToPeriod: Bool
         if (now - lastSpaceTapAt) <= 0.35,
            let before = contextBefore,

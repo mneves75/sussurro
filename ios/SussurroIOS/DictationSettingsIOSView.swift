@@ -18,6 +18,11 @@ struct DictationSettingsIOSView: View {
     var body: some View {
         Form {
             Section {
+                SettingsSummary(
+                    symbol: "waveform",
+                    title: L10n.dictationSubtitle(l, style: model.formatting.style, lang: model.selectedLanguage),
+                    detail: L10n.styleDescription(model.formatting.style, l)
+                )
                 Picker(l.resolvedIsPortuguese ? "Estilo" : "Style", selection: Binding(
                     get: { model.formatting.style },
                     set: {
@@ -29,9 +34,6 @@ struct DictationSettingsIOSView: View {
                         Text(L10n.styleName(style, l)).tag(style)
                     }
                 }
-                Text(L10n.styleDescription(model.formatting.style, l))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
 
                 Picker(l.resolvedIsPortuguese ? "Idioma do Ditado" : "Dictation Language", selection: Binding(
                     get: { model.selectedLanguage },
@@ -68,8 +70,6 @@ struct DictationSettingsIOSView: View {
                         Text(p.displayName).tag(p)
                     }
                 }
-            } header: {
-                Text(L10n.dictationTitle(l))
             }
 
             Section(l.resolvedIsPortuguese ? "Formatação" : "Formatting") {
@@ -111,7 +111,7 @@ struct DictationSettingsIOSView: View {
                         Text(L10n.warmLabel(dur, l)).tag(dur)
                     }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
             } header: {
                 Text(l.resolvedIsPortuguese ? "Sessão Contínua no Teclado" : "Warm Keyboard Session")
             } footer: {
@@ -139,7 +139,7 @@ struct DictationSettingsIOSView: View {
             personalVocabularySection
 
             Section(L10n.textReplacementsTitle(l)) {
-                HStack {
+                VStack(alignment: .leading, spacing: 14) {
                     TextField(l.resolvedIsPortuguese ? "Ouvido como" : "Heard as", text: $newFind)
                     TextField(l.resolvedIsPortuguese ? "Substituir por" : "Replace with", text: $newReplace)
                     Button(l.resolvedIsPortuguese ? "Adicionar" : "Add") {
@@ -173,6 +173,7 @@ struct DictationSettingsIOSView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.dictationTitle(l))
     }
 

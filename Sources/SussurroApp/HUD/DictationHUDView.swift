@@ -138,10 +138,10 @@ struct DictationHUDView: View {
 
     private func recordingCapsule(startedAt: Date) -> some View {
         HStack(spacing: 10) {
-            Circle()
-                .fill(.red)
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
+            Image(systemName: "mic.fill")
+                .font(.headline)
+                .foregroundStyle(.red)
+                .accessibilityLabel("Gravando")
 
             LiveWaveformStrip(coordinator: coordinator)
                 .frame(width: 82, height: 22)
@@ -149,17 +149,16 @@ struct DictationHUDView: View {
             TimelineView(.periodic(from: startedAt, by: 0.5)) { context in
                 let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
                 Text(String(format: "%d:%02d", elapsed / 60, elapsed % 60))
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(.callout.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.primary)
                     .frame(minWidth: 34, alignment: .trailing)
             }
 
+            Divider().frame(height: 16)
             Text(coordinator.settings.language.shortBadge)
-                .font(.caption2.monospaced().weight(.semibold))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
                 .frame(minWidth: 28)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(.primary.opacity(0.08), in: .capsule)
         }
         .frame(minHeight: 40)
         .padding(.horizontal, 14)
@@ -169,26 +168,26 @@ struct DictationHUDView: View {
 
     private var handsFreeActionsCapsule: some View {
         HStack(spacing: 6) {
-            Button("Stop Recording", systemImage: "stop.fill") {
+            Button("Parar gravação", systemImage: "stop.fill") {
                 coordinator.stopRecording()
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .foregroundStyle(.red)
-            .frame(width: 26, height: 26)
-            .help("Stop and transcribe")
+            .frame(width: 30, height: 30)
+            .help("Parar e transcrever")
 
             Divider()
                 .frame(height: 16)
 
-            Button("Cancel Recording", systemImage: "xmark") {
+            Button("Cancelar gravação", systemImage: "xmark") {
                 coordinator.cancelRecording()
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
-            .frame(width: 26, height: 26)
-            .help("Cancel dictation")
+            .frame(width: 30, height: 30)
+            .help("Cancelar ditado")
         }
         .frame(minHeight: 40)
         .padding(.horizontal, 10)
@@ -205,6 +204,7 @@ struct DictationHUDView: View {
         return HStack(spacing: 10) {
             ProgressView(value: progress.fractionCompleted, total: 1.0)
                 .progressViewStyle(.linear)
+                .accessibilityLabel(progress.stage.displayLabel)
                 .frame(width: 72)
 
             Text(progress.sourceName == "Microphone" ? "Transcrevendo…" : "\(pct)%")
@@ -229,7 +229,7 @@ struct DictationHUDView: View {
         .frame(minHeight: 40)
         .padding(.horizontal, 14)
         .accessibilityElement(children: .combine)
-        .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: Color.indigo.opacity(0.14), interactive: false, in: .capsule)
+        .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: Color.accentColor.opacity(0.12), interactive: false, in: .capsule)
     }
 
     private var transcribingActionsCapsule: some View {
@@ -240,7 +240,7 @@ struct DictationHUDView: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .foregroundStyle(.primary)
-            .frame(width: 26, height: 26)
+            .frame(width: 30, height: 30)
             .help("Abrir janela de acompanhamento ao vivo")
 
             Divider()
@@ -252,7 +252,7 @@ struct DictationHUDView: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .foregroundStyle(.red)
-            .frame(width: 26, height: 26)
+            .frame(width: 30, height: 30)
             .help("Cancelar transcrição")
         }
         .frame(minHeight: 40)
@@ -266,9 +266,9 @@ struct DictationHUDView: View {
     private func liveDictationCapsule(transcript: LivePreviewTranscript) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         let isRefining = coordinator.isLiveAFMRefining
-        let refiningValue: String = isRefining ? "Refining with Apple Intelligence" : ""
+        let refiningValue: String = isRefining ? "Revisando com Apple Intelligence" : ""
         return Text(twoToneAttributedString(for: transcript))
-            .font(.system(size: 15, weight: .medium))
+            .font(.title3.weight(.medium))
             .lineLimit(2)
             .truncationMode(.head)
             .multilineTextAlignment(.leading)
@@ -279,7 +279,9 @@ struct DictationHUDView: View {
             .frame(maxWidth: 460, alignment: .leading)
             .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: nil, interactive: false, in: shape)
             .overlay { liveCapsuleRim(in: shape, isRefining: isRefining) }
-            .background { liveCapsuleAmbientGlow(in: shape) }
+            .background {
+                if isRefining { liveCapsuleAmbientGlow(in: shape) }
+            }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(transcript.fullText)
             .accessibilityValue(refiningValue)
@@ -308,7 +310,7 @@ struct DictationHUDView: View {
 
                 // Iridescent Apple Intelligence rim (ice-cyan → periwinkle → lavender).
                 shape.strokeBorder(HUDIntelligencePalette.rim, lineWidth: 1)
-                    .opacity(isRefining ? 0.95 : 0.6)
+                    .opacity(isRefining ? 0.95 : 0)
 
                 // AFM refinement sheen: mounted only while refining, never under Reduce Motion.
                 if isRefining, !reduceMotion {
@@ -449,14 +451,14 @@ struct DictationHUDView: View {
             Text("Aprender \"\(suggestion.heard)\" → \"\(suggestion.corrected)\"?")
                 .font(.caption.weight(.medium))
                 .lineLimit(1)
-            Button("Save Dictionary Rule", systemImage: "checkmark") {
+            Button("Salvar no dicionário", systemImage: "checkmark") {
                 coordinator.acceptPendingDictionarySuggestion()
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .foregroundStyle(.green)
             .help("Adicionar ao dicionário")
-            Button("Dismiss Suggestion", systemImage: "xmark") {
+            Button("Dispensar sugestão", systemImage: "xmark") {
                 coordinator.dismissPendingDictionarySuggestion()
             }
             .labelStyle(.iconOnly)
@@ -476,7 +478,7 @@ struct DictationHUDView: View {
             Text(message)
                 .font(.callout)
                 .lineLimit(2)
-            Button("Dismiss", systemImage: "xmark") {
+            Button("Dispensar", systemImage: "xmark") {
                 coordinator.dismissHUD()
             }
             .labelStyle(.iconOnly)

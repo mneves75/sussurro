@@ -3,6 +3,12 @@ import Foundation
 import Testing
 
 struct LivePreviewStabilizerTests {
+
+    @Test func confirmedLongTokenRemainsVisible() {
+        let preview = LivePreviewTranscript(confirmed: String(repeating: "a", count: 200), volatile: "")
+        #expect(preview.windowed(maxCharacters: 40).fullText.hasSuffix("aaaa"))
+    }
+
     @Test func emptyAndWhitespaceHypothesesProduceEmptyTranscript() {
         var stabilizer = LivePreviewStabilizer()
         #expect(stabilizer.update(with: "").isEmpty)

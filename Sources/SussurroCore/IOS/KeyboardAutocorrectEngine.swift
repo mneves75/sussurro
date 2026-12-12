@@ -60,6 +60,26 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
     private static let portugueseDiacritics: [String: String] = [
         "nao": "não",
+        "ola": "olá",
+        "opcao": "opção",
+        "opcoes": "opções",
+        "sugestao": "sugestão",
+        "sugestoes": "sugestões",
+        "dicionario": "dicionário",
+        "portugues": "português",
+        "ingles": "inglês",
+        "correcao": "correção",
+        "correcoes": "correções",
+        "automatico": "automático",
+        "automatica": "automática",
+        "acao": "ação",
+        "acoes": "ações",
+        "obrigacao": "obrigação",
+        "conexao": "conexão",
+        "endereco": "endereço",
+        "notificacao": "notificação",
+        "notificacoes": "notificações",
+        "audio": "áudio",
         "voce": "você",
         "voces": "vocês",
         "tambem": "também",
@@ -111,6 +131,10 @@ public struct KeyboardAutocorrectEngine: Sendable {
         "paulo": "Paulo",
         "marcus": "Marcus",
     ]
+
+    // These forms can be correct with or without an accent. Never decide on Space.
+    private static let manualAccents: Set<String> = ["esta", "publico", "so", "ate", "sao", "sera", "audio"]
+    private static let portugueseCompletions = portugueseDiacritics.sorted { $0.key < $1.key }
 
     private static let englishContractions: [String: String] = [
         "im": "I'm",
@@ -204,11 +228,13 @@ public struct KeyboardAutocorrectEngine: Sendable {
                     )
                 ]
             }
-            return nextWordSuggestions(primaryLanguage: primaryLanguage, lexiconTerms: lexiconTerms, personalVocabulary: personalVocabulary)
+            return nextWordSuggestions(context: contextBefore, primaryLanguage: primaryLanguage)
         }
 
         let lower = token.lowercased()
-        let isURLOrCode = !ProtectedSpanScanner.protectedRanges(in: token).isEmpty
+        let context = contextBefore ?? ""
+        let end = context.utf16.count
+        let isURLOrCode = ProtectedSpanScanner.protectedRanges(in: context).contains { NSMaxRange($0) == end }
         let isCustomTerm = isCustomProtectedTerm(
             token,
             learnedWords: learnedWords,
@@ -234,7 +260,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
                 + lexiconTerms
         )
         let customPrefixMatches = customPool.filter {
-            $0.lowercased().hasPrefix(lower) && $0.lowercased() != lower
+            $0.range(of: token, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+                && $0.lowercased() != lower
         }
 
         // Guard against system dictionaries that accept every garbage string (e.g. broken simulator locale)
@@ -262,7 +289,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
             let secondary = completions.first(where: { $0.lowercased() != deterministic.lowercased() })
             var out: [KeyboardSuggestion] = [
                 KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral),
-                KeyboardSuggestion(displayText: deterministic, replacement: deterministic, kind: .primary(autoReplace: isAutocorrectEnabled)),
+                KeyboardSuggestion(displayText: deterministic, replacement: deterministic,
+                                   kind: .primary(autoReplace: isAutocorrectEnabled && !Self.manualAccents.contains(lower))),
             ]
             if let secondary {
                 out.append(KeyboardSuggestion(displayText: secondary, replacement: secondary, kind: .secondary))
@@ -310,7 +338,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
                 KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral),
                 KeyboardSuggestion(displayText: matchedCaseGuess, replacement: matchedCaseGuess, kind: .primary(autoReplace: autoReplace)),
             ]
-            if let runnerUp = (rankedGuesses.dropFirst().first ?? completions.first) {
+            let alternatives = customPrefixMatches + rankedGuesses.dropFirst() + completions
+            if let runnerUp = alternatives.first(where: { $0.lowercased() != bestGuess.lowercased() }) {
                 slots.append(KeyboardSuggestion(displayText: runnerUp, replacement: runnerUp, kind: .secondary))
             }
             return slots
@@ -328,13 +357,27 @@ public struct KeyboardAutocorrectEngine: Sendable {
         return fallback
     }
 
-    private func nextWordSuggestions(
-        primaryLanguage: SupportedLanguage,
-        lexiconTerms: [String],
-        personalVocabulary: [String]
-    ) -> [KeyboardSuggestion] {
-        let base = primaryLanguage == .en ? Self.commonNextWordsEN : Self.commonNextWordsPT
-        let pool = deduplicatedPreservingOrder(personalVocabulary + lexiconTerms + base)
+    public func nextWordInsertion(_ word: String, contextBefore: String?) -> String {
+        let needsSpace = contextBefore?.last.map { ".,;:!?…".contains($0) } ?? false
+        return (needsSpace ? " " : "") + word + " "
+    }
+
+    private func nextWordSuggestions(context: String?, primaryLanguage: SupportedLanguage) -> [KeyboardSuggestion] {
+        let last = context?.last == " " ? context?.suffix(32).split(whereSeparator: \.isWhitespace).last?.lowercased() : nil
+        let pool: [String] = switch (primaryLanguage, last) {
+        case (.en, "good"): ["morning", "afternoon", "evening"]
+        case (.en, "thank"): ["you", "them", "everyone"]
+        case (.en, _): Self.commonNextWordsEN
+        case (_, "bom"): ["dia", "trabalho", "fim"]
+        case (_, "boa"): ["tarde", "noite", "sorte"]
+        case (_, "muito"): ["obrigado", "obrigada", "bem"]
+        case (_, "tudo"): ["bem", "certo", "bom"]
+        case (_, "até"): ["amanhã", "logo", "mais"]
+        case (_, "por"): ["favor", "isso", "aqui"]
+        case (_, "eu"): ["vou", "quero", "preciso"]
+        case (_, "você"): ["pode", "está", "quer"]
+        default: Self.commonNextWordsPT
+        }
         return pool.prefix(3).map {
             KeyboardSuggestion(displayText: $0, replacement: $0, kind: .nextWord)
         }
@@ -357,6 +400,11 @@ public struct KeyboardAutocorrectEngine: Sendable {
             candidates.append(contentsOf: checker.completions(forPartialWord: prefix, language: partnerCode))
         }
         let lower = prefix.lowercased()
+        if primaryCode == Self.ptBRLocale, lower.count >= 2 {
+            for (key, word) in Self.portugueseCompletions where key.hasPrefix(lower) {
+                candidates.append(applyCaseShape(word, matching: prefix))
+            }
+        }
         return deduplicatedPreservingOrder(candidates).filter { $0.lowercased() != lower }
     }
 
@@ -365,7 +413,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         if primaryLanguage != .en, let pt = Self.portugueseDiacritics[lower] {
             return applyCaseShape(pt, matching: token)
         }
-        if let en = Self.englishContractions[lower] {
+        if !hasInnerCapitalizationOrAcronym(token), let en = Self.englishContractions[lower] {
             if lower == "im" && token == "im" { return "I'm" }
             if lower == "well" { return nil }
             return applyCaseShape(en, matching: token)

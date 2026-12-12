@@ -59,8 +59,8 @@ public enum L10n {
     public static func readyPill(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Pronto" : "Ready" }
     public static func finishSetupPill(_ l: AppUILanguage, remaining: Int) -> String {
         l.resolvedIsPortuguese
-            ? "Concluir ajustes · \(remaining) ›"
-            : "Finish setup · \(remaining) ›"
+            ? "Concluir ajustes · \(remaining)"
+            : "Finish setup · \(remaining)"
     }
     public static func recordingPill(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Gravando" : "Recording" }
     public static func transcribingPill(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Transcrevendo" : "Transcribing" }

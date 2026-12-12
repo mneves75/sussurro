@@ -3,8 +3,14 @@
 ## Architecture & Boundaries
 - **Package layout:** Swift 6.4 / SwiftPM (`swift-tools-version: 6.2`, `macOS("26.0")` + `iOS("26.0")` minimum) depending via SwiftPM on `BradleyFarquharson/cohere-metal` (`CohereMetal`, pinned at revision `03ee5b8c0597c8bd414875944ddacbac96985d58`).
 - **`SussurroCore`:** Pure headless Swift library (`Models`, `Engine` incl. `AudioChunker`, `CohereCoreML*`, `AppleSpeechActor`, `Audio` incl. `AudioEngineRetirementDrain`, `Pipeline` incl. `ProtectedSpanScanner`, `DictationContextSnapshot`, `DictionaryCorrectionDetector`, `Injection` incl. `AccessibilityTimeoutGuard`, `PasteKeyCodeResolver`, `DeliveryTargetAssessment`, `PasteVerifier`, `Companion` incl. `LocalAPIRequestGuard`, `IOS`, `Sync`, `Storage` incl. `words/` sidecars, `Hotkeys`). Keep UI imports (`SwiftUI`) out of `SussurroCore`.
-- **`SussurroApp`:** Thin macOS 26/27 Liquid Glass UI (`MenuBarExtra`, non-activating `NSPanel` HUD, **Live Studio**, History window with virtualized segment/word playback, Settings, `AppIntents`).
+- **`SussurroApp`:** Thin macOS 26/27 Liquid Glass UI (`MenuBarExtra`, non-activating `NSPanel` HUD, **Live Studio**, History window with virtualized segment/word playback, sidebar Settings, About, `AppIntents`).
 - **`ios/`:** Cross-platform iOS/iPadOS 26 host app, `SussurroKeyboard`, `SussurroWidgets`, and `SussurroShare` targets sharing `SussurroCore`.
+
+## Interface and release checks
+
+- Use Xcode 27 and Swift 6.4 to build for system version 26 or later. CI runs on `xcode-27`.
+- Keep About version and build derived from the host bundle. Check Mac Settings → Sobre o Sussurro and the iOS Home info button. Verify pt-BR and en-US labels, large text, reduced motion and reduced transparency. Follow [Apple’s Liquid Glass guidance](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass).
+- Keyboard prediction must remain opt-in and tap-only. Keep the field eligibility, memory and document checks before and after inference. Use synthetic text for tests.
 
 ## Hard Invariants
 1. **Strict Concurrency:** Never add `@unchecked Sendable` anywhere in `Sources/` or `ios/` (use `Synchronization.Mutex`, Swift 6.4 `isolated deinit`, `sending`, or actors); isolate `CohereMetal.Engine` exclusively inside `actor CohereMetalActor` and serialize local history I/O inside `actor HistoryStore`. Offload file decode/encode with `@concurrent` and engine teardown via `AudioEngineRetirementDrain`.
@@ -15,7 +21,7 @@
    - Always honor `accessibilityReduceTransparency` and `accessibilityReduceMotion`.
 4. **SwiftUI 27 `@State` macro:** Never provide an inline initial value on `@State` and reassign it inside `init()`.
 5. **Audio / AirPods safety:** Open `AVAudioEngine` strictly on demand during active recording/mic test; never leave an input session open while idle. On iOS the retirement drain deactivates the shared `AVAudioSession` off-main, so every capture start must `await captureEngine.prepareForNextCapture()` first or the next dictation records silence. The only exception to "closed while idle" is the opt-in iOS warm session: while idle it retains at most a 500 ms pre-roll (`setIdleRetentionLimit`) and must `discardBufferedSamples()` when a dictation starts or is cancelled.
-6. **Zero-Vanishing-Text:** `await historyStore.saveEntries(...)` BEFORE calling `TextInjector.inject(...)`; audio clips write asynchronously as `.m4a` (32 kbps AAC) off the paste critical path. Pending restore/submit work in `TextInjector` is keyed per `NSPasteboard.name`; never reintroduce process-global pending task state.
+6. **Zero-Vanishing-Text:** Commit history with `try await historyStore.prepend(...)` or `saveEntries(...)` BEFORE calling `TextInjector.inject(...)`; audio clips write asynchronously as `.m4a` (32 kbps AAC) off the paste critical path. Pending restore/submit work in `TextInjector` is keyed per `NSPasteboard.name`; never reintroduce process-global pending task state.
 7. **Signing & Bundling:** Always build/install via `./Scripts/package_app.sh release` so `cohere-metal_CohereMetal.bundle` is copied to `Contents/Resources/` and signed with Developer ID + Hardened Runtime (`com.apple.security.device.audio-input`).
 
 ## Verification Gates

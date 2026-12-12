@@ -44,6 +44,7 @@ final class SussurroStripView: UIView {
     private let chipLabel = UILabel()
     private let chipActionButton = UIButton(type: .system)
     private let chipDismissButton = UIButton(type: .system)
+    private let historyButton = UIButton(type: .system)
     private let voiceKey = SussurroVoiceKeyView()
     private var slotSuggestions: [KeyboardSuggestion?] = [nil, nil, nil]
     private var palette: SussurroKeyboardPalette?
@@ -75,6 +76,10 @@ final class SussurroStripView: UIView {
             addSubview(divider)
         }
 
+        historyButton.setImage(UIImage(systemName: "clock.arrow.circlepath"), for: .normal)
+        historyButton.showsMenuAsPrimaryAction = true
+        historyButton.isHidden = true
+        addSubview(historyButton)
         setupChip()
         addSubview(voiceKey)
         wireVoiceKey()
@@ -100,8 +105,17 @@ final class SussurroStripView: UIView {
 
     // MARK: Layout
 
+    func setHistoryMenu(_ menu: UIMenu?, title: String) {
+        historyButton.menu = menu
+        historyButton.accessibilityLabel = title
+        historyButton.isHidden = menu == nil || activeChip != nil
+        setNeedsLayout()
+    }
+
+    private var historyWidth: CGFloat { historyButton.isHidden ? 0 : 44 }
+
     private var suggestionArea: CGRect {
-        CGRect(x: 0, y: 0, width: max(0, bounds.width - Self.voiceCellWidth), height: bounds.height)
+        CGRect(x: 0, y: 0, width: max(0, bounds.width - Self.voiceCellWidth - historyWidth), height: bounds.height)
     }
 
     override func layoutSubviews() {
@@ -127,7 +141,8 @@ final class SussurroStripView: UIView {
         autocorrectPill.layer.cornerRadius = pillHeight / 2
 
         chipContainer.frame = area
-        voiceKey.frame = CGRect(x: area.maxX, y: 0, width: Self.voiceCellWidth, height: bounds.height)
+        historyButton.frame = CGRect(x: area.maxX, y: 0, width: historyWidth, height: bounds.height)
+        voiceKey.frame = CGRect(x: area.maxX + historyWidth, y: 0, width: Self.voiceCellWidth, height: bounds.height)
     }
 
     // MARK: Appearance
@@ -145,6 +160,7 @@ final class SussurroStripView: UIView {
         chipLabel.textColor = palette.textBase
         chipActionButton.tintColor = palette.actionFill
         chipDismissButton.tintColor = palette.textMuted
+        historyButton.tintColor = palette.textBase
         voiceKey.apply(palette: palette)
         refreshHighlight()
     }
@@ -201,6 +217,8 @@ final class SussurroStripView: UIView {
         let autoReplace = slotSuggestions[1]?.willAutoReplace ?? false
         autocorrectPill.isHidden = !autoReplace || activeChip != nil
         let suggestionsVisible = activeChip == nil
+        historyButton.isHidden = !suggestionsVisible || historyButton.menu == nil
+        setNeedsLayout()
         for divider in dividers {
             divider.isHidden = autoReplace || !suggestionsVisible
         }

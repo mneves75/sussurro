@@ -1,0 +1,59 @@
+import SussurroCore
+import SwiftUI
+
+struct AboutIOSView: View {
+    let uiLanguage: AppUILanguage
+    @Environment(\.dismiss) private var dismiss
+
+    private var pt: Bool { uiLanguage.resolvedIsPortuguese }
+
+    private var release: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+        return "\(version) (\(build))"
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                VStack(spacing: 10) {
+                    Image(systemName: "waveform.circle.fill")
+                        .font(.system(size: 76))
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                    Text(L10n.appName())
+                        .font(.largeTitle.bold())
+                    Text(pt ? "Versão \(release)" : "Version \(release)")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+
+                Section {
+                    Link(destination: URL(string: "https://mneves75.github.io/sussurro/")!) {
+                        Label(pt ? "Site do Sussurro" : "Sussurro website", systemImage: "globe")
+                    }
+                    Link(destination: URL(string: "https://github.com/mneves75/sussurro")!) {
+                        Label(pt ? "Código no GitHub" : "Source on GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                }
+
+                Section(L10n.acknowledgements(uiLanguage)) {
+                    LabeledContent("Sussurro", value: "MIT")
+                    LabeledContent("BradleyFarquharson/cohere-metal", value: "MIT")
+                    LabeledContent("Cohere Transcribe 2.0 Nano", value: "Apache 2.0")
+                    LabeledContent("anomalyco/hex", value: "MIT")
+                }
+            }
+            .navigationTitle(pt ? "Sobre" : "About")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.done(uiLanguage), systemImage: "checkmark") { dismiss() }
+                }
+            }
+        }
+    }
+}

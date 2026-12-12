@@ -16,7 +16,14 @@ struct ModelManagerIOSView: View {
 
     var body: some View {
         List {
-            Section(l.resolvedIsPortuguese ? "Modelo Embarcado (Cohere Nano Metal 4)" : "Bundled Model (Cohere Nano Metal 4)") {
+            Section {
+                SettingsSummary(
+                    symbol: "cpu",
+                    title: "Cohere Nano · Metal 4",
+                    detail: model.bundledModelReady
+                        ? L10n.bundledModelSubtitle(l, sizeMB: model.bundledModelSizeMB)
+                        : (l.resolvedIsPortuguese ? "Modelo ausente no app." : "No model bundled with this app.")
+                )
                 LabeledContent(
                     l.resolvedIsPortuguese ? "Embarcado no App" : "Bundled in App",
                     value: CohereMetalActor.bundledModelFolder() != nil
@@ -74,6 +81,7 @@ struct ModelManagerIOSView: View {
 
                 HStack {
                     TextField(l.resolvedIsPortuguese ? "URL HTTPS opcional (.zip)" : "Optional HTTPS .zip URL", text: $customZipURLString)
+                        .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Button(l.resolvedIsPortuguese ? "Baixar" : "Download") {
@@ -82,6 +90,9 @@ struct ModelManagerIOSView: View {
                     .disabled(isInstalling || URL(string: customZipURLString) == nil)
                 }
 
+                if isInstalling {
+                    ProgressView(installMessage)
+                }
                 if coreMLInstalled {
                     Button(l.resolvedIsPortuguese ? "Remover pacote Core ML" : "Remove Core ML Bundle", role: .destructive) {
                         try? FileManager.default.removeItem(at: CohereCoreMLModelStore.defaultDirectory())
@@ -97,7 +108,7 @@ struct ModelManagerIOSView: View {
                 )
             }
 
-            if !installMessage.isEmpty {
+            if !isInstalling && !installMessage.isEmpty {
                 Section(l.resolvedIsPortuguese ? "Registro" : "Installer Log") {
                     Text(installMessage)
                         .font(.caption)
@@ -105,6 +116,7 @@ struct ModelManagerIOSView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.speechModelTitle(l))
         .onAppear(perform: refreshStatuses)
         .fileImporter(isPresented: $showZipImporter, allowedContentTypes: [.zip]) { result in

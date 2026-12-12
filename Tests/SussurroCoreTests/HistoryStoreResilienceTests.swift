@@ -5,6 +5,40 @@ import Testing
 /// A single undecodable entry (schema drift, partial write, manual edit) must never cause the next save to
 /// overwrite the whole history file with one entry.
 struct HistoryStoreResilienceTests {
+
+    @Test func appAndKeyboardShareHistoryAcrossConcurrentWritesAndStaleSync() async throws {
+        let base = makeBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let app = HistoryStore(baseDirectory: base)
+        let keyboard = HistoryStore(baseDirectory: base)
+        let a = makeEntry("app")
+        let b = makeEntry("keyboard")
+        async let first = app.prepend(a, maxEntries: 10)
+        async let second = keyboard.prepend(b, maxEntries: 10)
+        _ = try await (first, second)
+        let stale = SyncSnapshot(entries: [a], updatedAt: Date())
+        let saved = try await app.reconcileHistory(with: stale, maxEntries: 10)
+        #expect(Set(saved.map(\.id)) == [a.id, b.id])
+        _ = try await app.deleteEntries(ids: [a.id], maxEntries: 10)
+        #expect(await keyboard.loadEntries().map(\.id) == [b.id])
+    }
+
+    @Test func failedSaveKeepsPreviousMedia() async throws {
+        let base = makeBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = HistoryStore(baseDirectory: base)
+        let old = makeEntry("old")
+        let words = store.wordsDirectory.appendingPathComponent("\(old.id.uuidString).json")
+        try Data([1]).write(to: words)
+        try FileManager.default.createDirectory(at: base.appendingPathComponent("history.json"), withIntermediateDirectories: false)
+        do {
+            try await store.saveEntries([makeEntry("new"), old], maxEntries: 1)
+            Issue.record("Expected history write failure")
+        } catch {
+            #expect(FileManager.default.fileExists(atPath: words.path))
+        }
+    }
+
     private func makeEntry(_ text: String) -> HistoryEntry {
         HistoryEntry(
             rawText: text,
