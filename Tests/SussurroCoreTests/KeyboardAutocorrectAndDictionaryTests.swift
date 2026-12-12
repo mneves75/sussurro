@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct KeyboardAutocorrectAndDictionaryTests {
     private struct BilingualStubSpellChecker: KeyboardSpellChecking {
-        let ptWords: Set<String> = ["olá", "casa", "obrigado", "teclado", "computador", "bom", "dia", "não", "você"]
+        let ptWords: Set<String> = ["faca", "esta", "sao", "olá", "casa", "obrigado", "teclado", "computador", "bom", "dia", "não", "você"]
         let enWords: Set<String> = ["hello", "world", "swift", "keyboard", "build", "test", "review", "thanks", "ill", "lets", "cant"]
 
         func isWordValid(_ word: String, language: String) -> Bool {
@@ -174,6 +174,49 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(choices("I dont").contains { $0.replacement == "don't" && $0.willAutoReplace })
         #expect(choices("Eu nao").contains { $0.replacement == "não" && $0.willAutoReplace })
         #expect(choices("sugest").contains { $0.replacement == "sugestão" && !$0.willAutoReplace })
+    }
+
+    @Test(arguments: [SupportedLanguage.pt, .en])
+    func contextualCorrections(_ language: SupportedLanguage) {
+        var engine = KeyboardAutocorrectEngine()
+        let checker = BilingualStubSpellChecker()
+        func correction(_ text: String, learned: [String] = []) -> String? {
+            engine.suggestions(contextBefore: text, primaryLanguage: language, checker: checker,
+                               learnedWords: learned, personalVocabulary: [], replacementRules: [], lexiconTerms: [])
+                .first(where: \.willAutoReplace)?.replacement
+        }
+        for (text, expected) in [("Agora faca", "faça"), ("Agora,  faca", "faça"),
+                                 ("Por favor, faca", "faça"), ("Não faca", "faça"),
+                                 ("Você esta", "está"), ("Como esta", "está"), ("Eles sao", "são"),
+                                 ("Ela sera", "será"), ("Eles serao", "serão"), ("Vocês estao", "estão"),
+                                 ("I cant", "can't"), ("They wont", "won't"), ("Agora Faca", "Faça")] {
+            #expect(correction(text) == expected, "Input \(text)")
+        }
+        for text in ["uma faca", "Pegue a faca", "faca", "Agora. faca", "Agora\nfaca",
+                     "desagora faca", "Agora FACA", "Agora fAca", "Agora #faca", "Agora /faca",
+                     "Esta", "Quero esta", "Quero uma como esta", "Sao", "technical cant",
+                     "favor faca", "agora_faca", "https://exemplo.com/agora faca", "`Agora faca"] {
+            #expect(correction(text) == nil, "Input \(text)")
+        }
+        #expect(correction("Agora faca", learned: ["faca"]) == nil)
+        engine.isAutocorrectEnabled = false
+        #expect(correction("Agora faca") == nil)
+    }
+
+    @Test func contextualReplay() {
+        var engine = KeyboardAutocorrectEngine()
+        let checker = BilingualStubSpellChecker()
+        var samples = [UInt64]()
+        for i in 0..<2100 {
+            let text = ["Agora faca", "uma faca", "Você esta", "I cant", "bom dia"][i % 5]
+            let start = DispatchTime.now().uptimeNanoseconds
+            let slots = engine.suggestions(contextBefore: text, primaryLanguage: .pt, checker: checker,
+                                           learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
+            if i >= 100 { samples.append(DispatchTime.now().uptimeNanoseconds - start) }
+            #expect(!slots.isEmpty)
+        }
+        samples.sort()
+        print("contextual replay ns p50=\(samples[1000]) p95=\(samples[1900])")
     }
 
     @Test func customDictionaryExpansionAndLearnedWordsProtectionWork() {

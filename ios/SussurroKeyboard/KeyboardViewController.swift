@@ -6,99 +6,6 @@ import Synchronization
 import UIKit
 import UniformTypeIdentifiers
 
-/// Single lazily-allocated `UITextChecker` reused across keystrokes and evicted on memory warning.
-@MainActor
-private final class SharedUITextCheckerBox {
-    static let shared = SharedUITextCheckerBox()
-    private static let healthProbeWord = "qzxjvkq"
-
-    private var checker: UITextChecker?
-    private var localeHealth: [String: Bool] = [:]
-    private(set) var isWarmed = false
-
-    func warmUp() {
-        _ = ensureChecker()
-    }
-
-    func handleMemoryWarning() {
-        checker = nil
-        localeHealth.removeAll()
-        isWarmed = false
-    }
-
-    func isWordValid(_ word: String, language: String) -> Bool {
-        if word == Self.healthProbeWord, let cached = localeHealth[language] {
-            return cached
-        }
-        let length = (word as NSString).length
-        guard length > 0 else { return false }
-        let misspelled = ensureChecker().rangeOfMisspelledWord(
-            in: word,
-            range: NSRange(location: 0, length: length),
-            startingAt: 0,
-            wrap: false,
-            language: language
-        )
-        let valid = misspelled.location == NSNotFound
-        if word == Self.healthProbeWord {
-            localeHealth[language] = valid
-        }
-        return valid
-    }
-
-    func guesses(forWord word: String, language: String) -> [String] {
-        let length = (word as NSString).length
-        guard length > 0 else { return [] }
-        return ensureChecker().guesses(
-            forWordRange: NSRange(location: 0, length: length),
-            in: word,
-            language: language
-        ) ?? []
-    }
-
-    func completions(forPartialWord partial: String, language: String) -> [String] {
-        let length = (partial as NSString).length
-        guard length > 0 else { return [] }
-        return ensureChecker().completions(
-            forPartialWordRange: NSRange(location: 0, length: length),
-            in: partial,
-            language: language
-        ) ?? []
-    }
-
-    private func ensureChecker() -> UITextChecker {
-        if let checker {
-            return checker
-        }
-        let created = UITextChecker()
-        checker = created
-        isWarmed = true
-        return created
-    }
-}
-
-/// Value-type `UITextChecker` bridge backed by `SharedUITextCheckerBox` (no unchecked sendability escape hatch).
-/// Precondition: only call synchronously from `@MainActor` code.
-struct UITextCheckerBridge: KeyboardSpellChecking {
-    func isWordValid(_ word: String, language: String) -> Bool {
-        MainActor.assumeIsolated {
-            SharedUITextCheckerBox.shared.isWordValid(word, language: language)
-        }
-    }
-
-    func guesses(forWord word: String, language: String) -> [String] {
-        MainActor.assumeIsolated {
-            SharedUITextCheckerBox.shared.guesses(forWord: word, language: language)
-        }
-    }
-
-    func completions(forPartialWord partial: String, language: String) -> [String] {
-        MainActor.assumeIsolated {
-            SharedUITextCheckerBox.shared.completions(forPartialWord: partial, language: language)
-        }
-    }
-}
-
 private final class EmojiGridCell: UICollectionViewCell {
     static let reuseIdentifier = "EmojiCell"
 
@@ -997,6 +904,8 @@ final class KeyboardViewController: UIInputViewController {
         let language = prefs.typing.language.resolve(dictation: appSettings.language)
         suggestionsToken = autocorrectEngine.currentWordPrefix(in: before)
         autocorrectEngine.isAutocorrectEnabled = prefs.typing.autocorrection && autocorrectEnabledForField
+            && target.selectedText.isEmpty && !target.cursorInsideWord
+            && suppressedAutocorrectWord?.lowercased() != suggestionsToken.lowercased()
         currentSuggestions = autocorrectEngine.suggestions(
             contextBefore: before,
             primaryLanguage: language,
@@ -1088,23 +997,12 @@ final class KeyboardViewController: UIInputViewController {
         let suppressed = suppressedAutocorrectWord?.lowercased() == token.lowercased()
         suppressedAutocorrectWord = nil
 
-        if !token.isEmpty,
-           (proxy.selectedText ?? "").isEmpty,
-           !suppressed,
-           autocorrectEnabledForField,
-           token == suggestionsToken,
-           stripTarget == currentDocumentSnapshot(),
-           let primary = currentSuggestions.first(where: \.willAutoReplace),
-           primary.replacement != token {
-            for _ in 0..<token.count {
-                proxy.deleteBackward()
-            }
-            proxy.insertText(primary.replacement + boundary)
-            lastAutocorrection = LastAutocorrection(
-                originalWord: token,
-                correctedWord: primary.replacement,
-                trailingText: boundary
-            )
+        if let primary = currentSuggestions.first(where: \.willAutoReplace),
+           !suppressed, prefs.typing.autocorrection, autocorrectEnabledForField,
+           token == suggestionsToken, let target = stripTarget,
+           let correction = primary.commit(token: token, boundary: boundary, target: target,
+                                           current: currentDocumentSnapshot(), input: proxy) {
+            lastAutocorrection = correction
             return
         }
 
@@ -1197,14 +1095,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         if !isRepeat,
            let correction = lastAutocorrection,
-           let before = proxy.documentContextBeforeInput,
-           before.hasSuffix(correction.correctedWord + correction.trailingText) {
-            // One-Backspace revert: restore exactly what the user typed and don't re-correct it.
-            let count = (correction.correctedWord + correction.trailingText).count
-            for _ in 0..<count {
-                proxy.deleteBackward()
-            }
-            proxy.insertText(correction.originalWord)
+           (proxy.selectedText ?? "").isEmpty,
+           correction.revert(before: proxy.documentContextBeforeInput, input: proxy) {
             lastAutocorrection = nil
             suppressedAutocorrectWord = correction.originalWord
             refreshAfterEdit()

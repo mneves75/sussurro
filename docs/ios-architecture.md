@@ -25,6 +25,10 @@
 
 Home uses one column on compact displays and at accessibility text sizes, and two columns when space permits. The bottom safe-area bar holds the dictation action. The information button opens `AboutIOSView`, which reads both version keys from the app bundle. Settings summaries use the current model values. The share extension copies provider data during the provider callback and tells the user to open Sussurro if the system declines the handoff.
 
+The keyboard resolves ambiguous spellings locally in either language priority. Short cues such as “Agora faca”, “Por favor, faca”, “Você esta” and “I cant” select the automatic correction. “Uma faca” and “Quero uma como esta” keep the literal. This is a small set of rules, separate from model predictions. Custom expansions and protected words take precedence. No context leaves the keyboard for this decision.
+
+On a word boundary the controller checks the field policy and the original document snapshot again. A selection, a changed document or a cursor inside a word blocks the edit. Backspace immediately after a corrected space or punctuation restores the original spelling and suppresses the next replacement. Run `contextualCorrections` in SwiftPM and `contextualCorrectionCommitsAndRevertsInUIKit` in the iOS scheme.
+
 `IOSKeyboardPreferences` stores dictionary choice, autocorrection, recent emoji and the opt-in model switch. `KeyboardNextWord` accepts up to six words at the end of an eligible field. After a 420 ms pause the controller checks the document again, requests one local suggestion, and checks the snapshot again on display and insertion. The model never replaces text automatically. The standard suggestion engine handles unavailable models and memory pressure.
 
 ### Keyboard planes and feedback

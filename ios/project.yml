@@ -199,6 +199,7 @@ targets:
       - path: SussurroKeyboard/SussurroKeyPlaneView.swift
       - path: SussurroKeyboard/KeyboardInputView.swift
       - path: SussurroKeyboard/SussurroStripView.swift
+      - path: SussurroKeyboard/KeyboardCorrection.swift
       - path: SussurroKeyboard/KeyboardLayoutEngine.swift
       - path: SussurroKeyboard/WebKitKeyboardCapture.swift
       - path: Shared/SussurroL10n.swift
