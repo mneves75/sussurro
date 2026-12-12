@@ -408,7 +408,7 @@ struct LiveStudioView: View {
                         Spacer()
                         Toggle("Acompanhar fim", isOn: $autoScrollStream)
                             .toggleStyle(.switch)
-                .controlSize(.small)
+                            .controlSize(.small)
                             .font(.caption)
                     }
 
