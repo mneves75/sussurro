@@ -2,6 +2,7 @@ import Foundation
 import SussurroCore
 import Testing
 
+@Suite(.serialized)
 struct CompanionAndSyncTests {
     private actor StubCompanionEngine: TranscriptionEngine {
         var calls = 0
@@ -413,28 +414,37 @@ struct CompanionAndSyncTests {
     }
 
     private static func rawStatusLine(port: UInt16, request: String, receiveTimeoutSeconds: Int = 5) async -> String {
-        await Task.detached {
-            let fd = socket(AF_INET, SOCK_STREAM, 0)
-            guard fd >= 0 else { return "socket failed" }
-            defer { close(fd) }
-            var timeout = timeval(tv_sec: receiveTimeoutSeconds, tv_usec: 0)
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-            var addr = sockaddr_in()
-            addr.sin_family = sa_family_t(AF_INET)
-            addr.sin_port = port.bigEndian
-            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-            let connected = withUnsafePointer(to: &addr) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                }
+        // The server also uses Swift concurrency. Never occupy its executor waiting for a reply.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: blockingStatusLine(
+                    port: port, request: request, receiveTimeoutSeconds: receiveTimeoutSeconds
+                ))
             }
-            guard connected == 0 else { return "connect failed" }
-            let bytes = Array(request.utf8)
-            _ = bytes.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) }
-            var buffer = [UInt8](repeating: 0, count: 512)
-            let n = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
-            guard n > 0 else { return "no response" }
-            return String(decoding: buffer[0..<n], as: UTF8.self)
-        }.value
+        }
+    }
+
+    private static func blockingStatusLine(port: UInt16, request: String, receiveTimeoutSeconds: Int) -> String {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return "socket failed" }
+        defer { close(fd) }
+        var timeout = timeval(tv_sec: receiveTimeoutSeconds, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let connected = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { return "connect failed" }
+        let bytes = Array(request.utf8)
+        _ = bytes.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) }
+        var buffer = [UInt8](repeating: 0, count: 512)
+        let n = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
+        guard n > 0 else { return "no response" }
+        return String(decoding: buffer[0..<n], as: UTF8.self)
     }
 }

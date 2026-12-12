@@ -67,6 +67,8 @@ xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destinat
 
 ---
 
+The full local suite requires the exported weights. Hosted CI runs the same test suite excluding `CohereMetalIntegrationTests`, which runs real inference on the Mac. Language mapping and locale tests still run in CI.
+
 ## Architecture
 
 ```text
