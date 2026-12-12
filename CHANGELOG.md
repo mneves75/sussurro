@@ -4,6 +4,33 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-12
+
+Build 9
+
+### Keyboard
+- Keep letter weight stable across Shift changes. Double-tapping Shift now locks capitals at sentence start too. Honor the field’s capitalization mode and explicit light or dark appearance. Keep the number row and bottom keys stationary across typing layers.
+- Add a key sound toggle alongside haptic strength. The settings preview uses the keyboard’s impact intensity.
+- Redraw only affected keys for ordinary taps. Reuse a dictionary index until its inputs change and compute each candidate’s typo score once during sorting.
+- Add [keyboard plane transitions](Specs/KeyboardPlane.tla), randomized trace checks, simulator render attachments and [synthetic performance results](docs/ios-benchmarks.md).
+
+### Website and CI
+- Reserve space for translations and reader states. Reduce cold response bodies by 55.7% in the [Chrome measurements](docs/web-benchmarks.md). The smaller on-demand video uses 720p30.
+- Refresh the SwiftPM build cache per version and verify all seven models with Everystate 0.4.10.
+
+## [0.5.0] - 2026-12-12
+
+Build 8
+
+### Added
+- Swipe to type in the full iOS keyboard. Lift to insert a word, tap an alternative or use Backspace immediately to undo. Two local [word indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes) cover 30,000 Brazilian Portuguese and 30,000 English entries.
+- Keyboard settings now show **Both** as the default language priority. Swipe typing, autocorrection and optional Apple Intelligence suggestions have separate switches.
+
+### Fixed
+- Check both iOS dictionaries before changing a word automatically. Keep ambiguous words such as “ill” and “lets” literal and offer contractions on tap. Discard stale suggestions after a field or cursor change.
+- History and transcript exports fall back to the original text when the formatted version is empty. Timed subtitles retain their cues. Export errors offer a retry.
+- Kept controls steady as dictation status wraps, expanded timed word tap targets, and shortened keyboard practice instructions. Trackpad feedback is immediate. The homepage has larger touch controls, simpler motion and updated bilingual guidance.
+
 ## [0.4.1] - 2026-12-12
 
 Build 7

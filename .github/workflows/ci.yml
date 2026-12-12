@@ -33,7 +33,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: swiftbuild-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          # Caches are immutable. Refresh once per release and seed from the last compatible build.
+          key: swiftbuild-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('version.env') }}
+          restore-keys: |
+            swiftbuild-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
 
       - name: Check concurrency and install Everystate
         run: |
@@ -41,12 +44,12 @@ jobs:
             exit 1
           fi
           case "$(uname -m)" in
-            arm64) arch=arm64; sha=8de0e7b50f270575f4e943e5fc699b2a8af81b1739d7d9db7860f94862767374 ;;
-            x86_64) arch=x64; sha=17526fa114bdbb9557fd068e954d31cea1410e0b852158c86ce7aeabaf1aa681 ;;
+            arm64) arch=arm64; sha=49fc985b57519767d215a3a6a1857dbdc64f7ff3606047bafd3119fa137d85be ;;
+            x86_64) arch=x64; sha=6f63286331b50f2ef26dd2992630a70881d96e1e8e5888bc47e444233ddb6a44 ;;
             *) exit 1 ;;
           esac
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 "https://github.com/mattzcarey/everystate/releases/download/v0.4.9/everystate-darwin-$arch.tar.gz" -o everystate.tar.gz
+          curl -fsSL --retry 3 "https://github.com/mattzcarey/everystate/releases/download/v0.4.10/everystate-darwin-$arch.tar.gz" -o everystate.tar.gz
           echo "$sha  everystate.tar.gz" | shasum -a 256 -c -
           mkdir -p checker
           tar -xzf everystate.tar.gz -C checker everystate

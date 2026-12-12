@@ -1,37 +1,47 @@
-# Sussurro 0.4.1 (7)
+# Sussurro 0.5.1
 
-[PR #5](https://github.com/mneves75/sussurro/pull/5) incorporates 0.4.0 build 6 (`63d87b0`). [tests.json](tests.json) records the measurements. Local runs use Swift 6.4.4 and Xcode 27.3.
+Build 9 builds on `7c47639` to preserve bilingual swipe typing. The Swift suite passed 162 tests across 29 suites. The iPhone 18 Pro simulator passed 13 tests, including synthetic WebKit audio, two-tap Caps Lock and 12 keyboard render attachments across six geometries. Everystate 0.4.10 accepted seven models and seven traces. The keyboard plane replay had 501 observations. Signed Release builds for macOS and iOS passed strict signature checks locally.
 
-## Keyboard
+See [keyboard results](docs/ios-benchmarks.md) and [web transfer and layout results](docs/web-benchmarks.md). CI caches now refresh with the release version. Local reuse varied from 2.95 to 3.34 seconds wall time on a 153-test subset, versus 16.78 seconds to rebuild changed sources. The test execution itself stayed near 1.3 seconds. The [PR 7 verification job](https://github.com/mneves75/sussurro/actions/runs/48992168244/job/150689002931) completed in 114 seconds on the first run. Physical sound, haptics, microphone routing and memory pressure require separate checks.
 
-The reported “Ouvindo…” state could appear before any audio arrived. A simulated failure in `createMediaStreamSource` left the microphone track running. The corrected page releases failed starts and ignores callbacks from a previous attempt. No matching crash or memory termination report was found for the reported time. The cause of the blank keyboard remains unconfirmed.
+## Historical 0.5.0 keyboard checks
 
-| Local phase | Event | Result |
-| --- | --- | --- |
-| Idle | Start | Wait for audio from this session |
-| Starting | Empty, invalid or silent input | Keep waiting |
-| Starting | Finite nonzero PCM | Show the live meter |
-| Starting | Stop | Return to idle without transcribing |
-| Listening | Valid PCM, including silence | Refresh the meter and deadline |
-| Starting or listening | 4.5 seconds without progress | End capture and process any saved samples |
-| Listening | Stop | Drain the final buffer |
-| Draining | Completion or 350 ms fallback | Finish once |
-| Active | Cancel or teardown | Release the page's track and ignore late callbacks |
+- Fetched and fast-forwarded against origin/main at 841441f. Installed and launched the 0.4.1 (7) baseline on macOS and iMarcus.
+- Chose bilingual by default. Both system dictionaries validate every ordinary word. The primary language orders results. Glide is optional and independent of autocorrection and Apple Intelligence.
+- The public iOS spelling API supplies guesses, not a gesture recognizer. Match finger paths locally against key centers and separate, attributed frequency data. No text or gestures go to a service.
+- Red-green seams measured with cccc before writing behavioral checks. KeyboardAutocorrectEngine.suggestions (34) protects legitimate mixed-language words and corrects typos. KeyboardGlideDecoder.suggestions (9) ranks sampled paths with noise, accents and repeated letters. These checks do not exercise hardware or live iOS dictionaries.
+- Independent improve reviews found ambiguous contractions, stale suggestions and competing pending taps. See plans/README.md.
 
-The warm host publishes a job ID and peak level every 150 ms when samples arrive. The keyboard cancels after five seconds without updates. Timing, session identity and rendering are checked separately from the four-state model. See [the architecture guide](docs/ios-architecture.md#inline-keyboard-dictation).
+## 1. /break-ui
 
-## Reproduction and evidence
+Simulator-only fixture toggles covered 0, 1, 3, 4 and 200 records (the storage cap), pt-BR, a long filename, an email address and a blank formatted transcript. At 320 points with accessibility text, the detail was blank even though History showed the original. Details, copy and subtitle/text export now fall back to the original. Empty sources lose the orphan separator and format choices use short labels. Rechecked the same record visually.
 
-- Run `swift test` with Everystate on PATH and the exported weights available. All 153 tests passed, including real Metal inference. Three subsequent runs with `--skip-build` took 2.048, 1.829 and 1.806 seconds of test time. The initial 149-test run took 2.412 seconds. The builds used different cache states.
-- Run `for s in Specs/*.tla; do everystate -workers auto "$s" || exit 1; done`. Six finite models cover 1,399 distinct states. All six Swift traces conformed. A trace labelled Finish directly from listening used to pass. It now fails. A deliberately failing checker on PATH previously went unused. All six tests now reject it.
-- Stage the bundled model and run the iOS scheme as described in [README](README.md#requirements--setup). Ten tests passed on the iPhone 18 Pro simulator. The generated project matched after accounting for the checkout directory name. The signed Mac package passed strict verification with its CohereMetal resource bundle.
-- The test-pruning review replaced `webKitEvaluateAsyncFunctionWithPrimitiveSuffixAvoidsUnsupportedResultError`, which exercised WebKit alone, with `keyboardWebKitDeliversOnlyCurrentAudiblePCM`. The real page and handler received synthetic 48 kHz input, ignored an old session and startup silence, and produced two 1,024-sample chunks at 16 kHz. Forcing the meter to zero failed the loudness assertion. Restoring it passed.
-- All 20 history limits failed the equal-time ordering check before the fix. Four unchanged vocabulary snapshots now transfer 3,995 encoded bytes instead of 7,990 across both directions. This excludes protocol overhead, changed records and other traffic.
-- The hosted workflow checks the pinned model package, all six models and 148 tests. [Build 5](https://github.com/mneves75/sussurro/actions/runs/48920739135) took 113 seconds. [The first run with the pinned checker](https://github.com/mneves75/sussurro/actions/runs/48924724751) took 130 seconds with an empty cache. Check the final PR run for the warm-cache result.
-- The bilingual site passed keyboard focus, tab selection, distinct button names, copy success and denied clipboard checks at 375 and 1,280 px. UI SDK keyboard and naming guidance was applied without adding a remote script to the static site.
+A separate optimized run sampled 45 bilingual traces against both full indexes. The initial run matched 44 first choices. A failing case for olá showed rounding noise overriding dictionary order. Stable score bins restored 45 of 45 for this synthetic set.
 
-## Coverage limits
+## 2. /fix-layout-shift
 
-`cccc 1.10.3` parsed 96 Swift files under Sources and ios without errors. Manual review focused on capture, UI lifecycle, audio conversion, storage, sync and test execution. Production Swift shrank by 117 lines. No 100× speedup, 50% application-wide traffic reduction or 50% code reduction was demonstrated.
+Home → status → language and mode controls. Simulator video at 320 points showed the controls and latest transcript moving down when a delayed status wrapped. Reserved a two-line minimum with Dynamic Type, letting longer messages expand. Repeated the capture and checked the settled frame against the one-line frame. This is a native SwiftUI check, without browser CLS scoring.
 
-The six models cover the named flows only. Pool ownership, WAL completion, inference and installation, clipboard restoration, sync retries and real process termination remain outside the complete model set. Historical bugs have partial property coverage. A physical run must still verify microphone routing, warm-host IPC, keyboard memory pressure and interruptions. No store submission, device install or Cloudflare deployment was performed.
+## 3. /mobile-native
+
+Expanded timed word controls to 44-point hit regions. On the homepage, give touch controls room and press feedback, keep text selectable, preserve zoom, and scope hover to supported pointers. The hold-to-talk demo still owns its gesture.
+
+## 4. /review-animations
+
+Removed the repeated cross-dissolve when entering and leaving the keyboard trackpad. Capped the live refinement rim at 30 fps and kept the Reduce Motion behavior. Removed the homepage blur entrance and the 600 ms text highlight transition. Shortened panel exit and progress feedback.
+
+## 5. /emil-design-eng
+
+The real keyboard practice prompt was truncated at normal size. Shortened it and moved the globe and swipe instructions into a wrapping footer. Removed the temporary simulator fixture from the app.
+
+iPhone 18 Pro simulator, installed keyboard without Full Access, ordinary practice field. A straight T→O swipe offered multiple interpretations. Choosing To, swiping twice, then tapping Delete yielded “To tio”. Tapping nao, ill, dont and Space in sequence yielded “não ill don't”. The field retained both languages without switching.
+
+## Review and pruning
+
+The spec and standards reviews identified lost drags in restricted fields, diagonal tap corrections on a floating iPad, an extra deletion on a short Backspace swipe, touch cancellation on field changes and lost subtitle timing. Adjusted those paths, moved index loading off the main actor, reused the default transcript and offered export retry.
+
+The new tests target suggestions in KeyboardGlideDecoder (cccc 11) and KeyboardAutocorrectEngine (35). Reviewed the new behavior against existing tests. Preserved the numerical tie reproduction, noise and refusal cases, spelling with either priority and the unhealthy checker case. No obsolete or unanchored test was found. The simulator tests and the 45-word trace sample cover different inputs.
+
+The local website passed both languages, theme and tab switches, and width checks at 320, 390 and 1440 pixels in Chrome. Touch emulation cannot establish physical Safari behavior.
+
+The final simulator gesture check produced “Tio tio” from two swipes. A 29-point left drag on Backspace left “Tio” as intended. The practice field could hide when the extension replaced the initial short input bar. Recenter the focused field on keyboard frame changes. The iPad Pro 13-inch simulator displayed the two-column home.

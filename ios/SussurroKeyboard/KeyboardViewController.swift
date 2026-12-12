@@ -176,7 +176,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     nonisolated private let keyboardID: Int
-    private var layoutEngine = KeyboardLayoutEngine(plane: .lettersUpper)
+    private var layoutEngine = KeyboardLayoutEngine()
     private var activeCapture: WebKitKeyboardCapture?
     private let bridge = KeyboardBridgeStore()
     private let walWriter = KeyboardWALWriter(wal: AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory()))
@@ -243,6 +243,9 @@ final class KeyboardViewController: UIInputViewController {
     private var lexiconWords: [String] = []
     private var currentSuggestions: [KeyboardSuggestion] = []
     private var suggestionsToken = ""
+    private var glideVocabulary: GlideVocabulary?
+    private var lastGlide: (target: KeyboardDocumentSnapshot, inserted: String, choices: [KeyboardSuggestion])?
+    private var stripTarget: KeyboardDocumentSnapshot?
     private var suggestionTarget: KeyboardDocumentSnapshot?
     private var predictionTask: Task<Void, Never>?
     private var lastAutocorrection: LastAutocorrection?
@@ -340,6 +343,8 @@ final class KeyboardViewController: UIInputViewController {
     private func retireAsSuperseded() {
         guard isShown else { return }
         isShown = false
+        lastGlide = nil
+        stripTarget = nil
         undoInsertion = nil
         pendingRedirectText = nil
         stripView.hideChip(.fieldChanged)
@@ -365,6 +370,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
         loadGuard.noteLaunch()
         reloadPreferences()
+        syncCapitalization()
         setupViews()
         registerForTraitChanges(
             [UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self,
@@ -382,8 +388,11 @@ final class KeyboardViewController: UIInputViewController {
         isShown = true
         Self.activeControllers[keyboardID] = WeakController(self)
         Self.registerSupersededRetirement(keeping: keyboardID)
+        lastDocumentID = KeyboardDocumentProxySafety.documentIdentifier(of: textDocumentProxy)
         keyboardSessionID = Int(Date().timeIntervalSince1970)
         reloadPreferences()
+        layoutEngine = KeyboardLayoutEngine()
+        syncCapitalization()
         learnedWordsStore.reload()
         applyPalette()
         applyModeVisibility()
@@ -407,6 +416,8 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isShown = false
+        lastGlide = nil
+        stripTarget = nil
         undoInsertion = nil
         pendingRedirectText = nil
         stripView.hideChip(.fieldChanged)
@@ -453,26 +464,34 @@ final class KeyboardViewController: UIInputViewController {
         layoutChrome()
     }
 
+    private func cancelTouchesIfDocumentChanged() {
+        let documentID = KeyboardDocumentProxySafety.documentIdentifier(of: textDocumentProxy)
+        guard documentID != lastDocumentID else { return }
+        lastDocumentID = documentID
+        layoutEngine = KeyboardLayoutEngine()
+        syncCapitalization()
+        rebuildKeys()
+        keyPlane.resetTouches()
+        lastGlide = nil
+        lastAutocorrection = nil
+        suppressedAutocorrectWord = nil
+        stripTarget = nil
+    }
+
     override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
-        if isShown, predictionTask != nil || suggestionTarget != nil {
+        cancelTouchesIfDocumentChanged()
+        if isShown, stripTarget != currentDocumentSnapshot() {
             refreshSuggestions()
         }
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        let documentID = KeyboardDocumentProxySafety.documentIdentifier(of: textDocumentProxy)
-        if let documentID, documentID != lastDocumentID {
-            lastDocumentID = documentID
-            lastAutocorrection = nil
-            suppressedAutocorrectWord = nil
-        }
-        if prefs.autoCapitalization, !isAIPromptMode {
-            layoutEngine.applyAutoCapitalization(contextBefore: textDocumentProxy.documentContextBeforeInput)
-        }
-        let hostWantsDark = textDocumentProxy.keyboardAppearance == .dark
-        if hostWantsDark != palette.isDark, hostWantsDark || traitCollection.userInterfaceStyle != .dark {
+        cancelTouchesIfDocumentChanged()
+        syncCapitalization()
+        if SussurroKeyboardPalette.isDark(appearance: textDocumentProxy.keyboardAppearance,
+                                           traits: traitCollection) != palette.isDark {
             applyPalette()
         }
         rebuildKeys(force: false)
@@ -484,6 +503,8 @@ final class KeyboardViewController: UIInputViewController {
         memoryWarned = true
         memoryWarnedAt = Date()
         cancelLaunchWork()
+        glideVocabulary = nil
+        autocorrectEngine = KeyboardAutocorrectEngine()
         SharedUITextCheckerBox.shared.handleMemoryWarning()
         keyPlane.handleMemoryWarning()
         if showEmojiPanel {
@@ -539,6 +560,13 @@ final class KeyboardViewController: UIInputViewController {
             self.autoStartDictationBarIfEligible()
         }
         launchTasks = [lexiconTask, optionalTask, autoStartTask]
+        if prefs.typing.swipeTyping, !isDictationBarMode, glideVocabulary == nil {
+            launchTasks.append(Task { @MainActor [weak self] in
+                let vocabulary = await GlideVocabulary.readIndexes()
+                guard !Task.isCancelled, let self, self.isShown else { return }
+                self.glideVocabulary = vocabulary
+            })
+        }
     }
 
     private func cancelLaunchWork() {
@@ -571,7 +599,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         uiLanguage = AppUILanguage(rawValue: prefs.uiLanguageCode) ?? .system
         keyPlane.feedback = SussurroKeyPlaneView.Feedback(
-            inputClicks: true,
+            inputClicks: prefs.keySounds,
             hapticIntensity: hapticIntensity,
             keyPopups: prefs.keyPopups
         )
@@ -694,9 +722,7 @@ final class KeyboardViewController: UIInputViewController {
             guard let self else { return }
             self.tearDownEmojiPanel()
             self.layoutEngine.plane = .lettersLower
-            if self.prefs.autoCapitalization && !self.isAIPromptMode {
-                self.layoutEngine.applyAutoCapitalization(contextBefore: self.textDocumentProxy.documentContextBeforeInput)
-            }
+            self.syncCapitalization()
             self.applyModeVisibility()
             self.refreshSuggestions()
         }, for: .touchUpInside)
@@ -924,7 +950,7 @@ final class KeyboardViewController: UIInputViewController {
         palette = SussurroKeyboardPalette.make(
             theme: prefs.theme,
             traitCollection: traitCollection,
-            hostWantsDark: textDocumentProxy.keyboardAppearance == .dark
+            appearance: textDocumentProxy.keyboardAppearance
         )
         stripView.apply(palette: palette)
         emojiToolbar?.tintColor = palette.textBase
@@ -981,6 +1007,16 @@ final class KeyboardViewController: UIInputViewController {
     private func refreshSuggestions(forcePasteboardCheck: Bool = false) {
         cancelPrediction()
         guard !keyPlane.isTrackpadActive else { return }
+        let target = currentDocumentSnapshot()
+        stripTarget = target
+        if let lastGlide, lastGlide.target == target {
+            currentSuggestions = lastGlide.choices
+            suggestionsToken = ""
+            stripView.setSuggestions(currentSuggestions)
+            updatePasteChip(forceCheck: false)
+            return
+        }
+        lastGlide = nil
         let before = textDocumentProxy.documentContextBeforeInput
         let language = prefs.typing.language.resolve(dictation: appSettings.language)
         suggestionsToken = autocorrectEngine.currentWordPrefix(in: before)
@@ -1001,7 +1037,6 @@ final class KeyboardViewController: UIInputViewController {
         updatePasteChip(forceCheck: forcePasteboardCheck)
         guard prefs.typing.predictWithAppleIntelligence, suggestionsToken.isEmpty,
               lastAutocorrection == nil, canPredictNextWord else { return }
-        let target = currentDocumentSnapshot()
         guard let context = KeyboardNextWord.context(from: target) else { return }
         predictionTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
@@ -1057,11 +1092,15 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    /// Re-applies auto-capitalization and refreshes keys + strip after any edit.
+    private func syncCapitalization() {
+        guard !isAIPromptMode else { return }
+        let proxy = textDocumentProxy
+        let mode = prefs.autoCapitalization ? (proxy.autocapitalizationType ?? .sentences) : .none
+        layoutEngine.applyAutoCapitalization(contextBefore: proxy.documentContextBeforeInput, mode: mode)
+    }
+
     private func refreshAfterEdit() {
-        if prefs.autoCapitalization {
-            layoutEngine.applyAutoCapitalization(contextBefore: textDocumentProxy.documentContextBeforeInput)
-        }
+        syncCapitalization()
         rebuildKeys()
         refreshSuggestions()
     }
@@ -1078,6 +1117,7 @@ final class KeyboardViewController: UIInputViewController {
            !suppressed,
            autocorrectEnabledForField,
            token == suggestionsToken,
+           stripTarget == currentDocumentSnapshot(),
            let primary = currentSuggestions.first(where: \.willAutoReplace),
            primary.replacement != token {
             for _ in 0..<token.count {
@@ -1136,7 +1176,9 @@ final class KeyboardViewController: UIInputViewController {
         if [".", ",", "!", "?", ":", ";"].contains(character) {
             commitWordBoundary(character)
         } else {
-            textDocumentProxy.insertText(character)
+            let separate = character.first?.isLetter == true && lastGlide != nil
+                && lastGlide?.target == currentDocumentSnapshot()
+            textDocumentProxy.insertText(separate ? " " + character : character)
             lastAutocorrection = nil
         }
         layoutEngine.didTypeCharacter()
@@ -1171,6 +1213,12 @@ final class KeyboardViewController: UIInputViewController {
     private func handleBackspace(isRepeat: Bool) {
         dismissTransientChips()
         let proxy = textDocumentProxy
+        if !isRepeat, canUndoGlide, let glide = lastGlide {
+            lastGlide = nil
+            for _ in glide.inserted { proxy.deleteBackward() }
+            refreshAfterEdit()
+            return
+        }
         if !isRepeat,
            let correction = lastAutocorrection,
            let before = proxy.documentContextBeforeInput,
@@ -1221,7 +1269,8 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applySuggestion(_ suggestion: KeyboardSuggestion) {
-        if let suggestionTarget, !canPredictNextWord || currentDocumentSnapshot() != suggestionTarget {
+        guard currentSuggestions.contains(suggestion), stripTarget == currentDocumentSnapshot(),
+              suggestionTarget == nil || canPredictNextWord else {
             refreshSuggestions()
             return
         }
@@ -1503,13 +1552,7 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Voice Key, Status & Style Menu
 
     private var hapticIntensity: CGFloat? {
-        guard hasFullAccess else { return nil }
-        return switch prefs.hapticStrength {
-        case .off: nil
-        case .light: 0.5
-        case .medium: 0.8
-        case .strong: 1.0
-        }
+        hasFullAccess ? prefs.hapticStrength.intensity : nil
     }
 
     private func triggerHaptic() {
@@ -2105,6 +2148,48 @@ final class KeyboardViewController: UIInputViewController {
 // MARK: - Key Plane Delegate
 
 extension KeyboardViewController: SussurroKeyPlaneDelegate {
+    var canUndoGlide: Bool {
+        guard let lastGlide, lastGlide.target == currentDocumentSnapshot() else { return false }
+        return textDocumentProxy.documentContextBeforeInput?.hasSuffix(lastGlide.inserted) == true
+    }
+
+    var glideTarget: KeyboardDocumentSnapshot? {
+        guard prefs.typing.swipeTyping, isShown, !isDictationBarMode, !isAIPromptMode, !showEmojiPanel,
+              !isDictating, !isStoppingLocalCapture, !isTranscribing, !UIAccessibility.isVoiceOverRunning,
+              glideVocabulary != nil, let stripTarget, stripTarget.selectedText.isEmpty,
+              stripTarget.documentID != nil, stripTarget.afterInputHead.first?.isLetter != true,
+              canLearnTypedWords else { return nil }
+        return stripTarget
+    }
+
+    func finishGlide(_ path: [CGPoint], centers: [Character: CGPoint], target: KeyboardDocumentSnapshot) {
+        guard let glideVocabulary, glideTarget == target, currentDocumentSnapshot() == target else { return }
+        let language = prefs.typing.language.resolve(dictation: appSettings.language)
+        let words = glideVocabulary.suggestions(path: path, centers: centers, language: language)
+        let choices = words.enumerated().map { index, word in
+            let text = switch shiftState {
+            case .lower: word
+            case .upper: word.prefix(1).uppercased() + word.dropFirst()
+            case .capsLock: word.uppercased()
+            }
+            return KeyboardSuggestion(displayText: text, replacement: text,
+                                      kind: index == 0 ? .primary(autoReplace: false) : .secondary)
+        }
+        guard let word = choices.first?.replacement else { return }
+        dismissTransientChips()
+        let needsSpace = target.beforeInputTail.last.map { !$0.isWhitespace && !"([{“‘".contains($0) } ?? false
+        let insertion = needsSpace ? " " + word : word
+        lastAutocorrection = nil
+        suppressedAutocorrectWord = nil
+        textDocumentProxy.insertText(insertion)
+        let result = currentDocumentSnapshot()
+        if result.documentID == target.documentID, result.beforeInputTail.hasSuffix(insertion) {
+            lastGlide = (result, insertion, choices)
+        }
+        layoutEngine.didTypeCharacter()
+        refreshAfterEdit()
+    }
+
     func keyPlane(_ plane: SussurroKeyPlaneView, didPerform action: SussurroKeyPlaneView.Action) {
         if isAIPromptMode, handleAIPromptAction(action) {
             return
@@ -2119,9 +2204,7 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
             switch layer {
             case .letters:
                 layoutEngine.plane = .lettersLower
-                if prefs.autoCapitalization {
-                    layoutEngine.applyAutoCapitalization(contextBefore: textDocumentProxy.documentContextBeforeInput)
-                }
+                syncCapitalization()
             case .numbers:
                 layoutEngine.plane = .numbers
             case .symbols:

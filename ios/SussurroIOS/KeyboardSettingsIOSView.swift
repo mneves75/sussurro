@@ -1,3 +1,4 @@
+import Combine
 import SussurroCore
 import SwiftUI
 import UIKit
@@ -6,10 +7,21 @@ import UIKit
 struct KeyboardSettingsIOSView: View {
     @Bindable var model: AppModel
     @State private var practiceText = ""
+    @FocusState private var practicing: Bool
 
     private var l: AppUILanguage { model.uiLanguage }
 
     var body: some View {
+        ScrollViewReader { reader in
+            settingsForm
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { _ in
+                    // A third-party keyboard may replace the short system input bar after focus.
+                    if practicing { reader.scrollTo("practice", anchor: .center) }
+                }
+        }
+    }
+
+    private var settingsForm: some View {
         Form {
             Section {
                 SettingsSummary(
@@ -82,7 +94,14 @@ struct KeyboardSettingsIOSView: View {
                     ))
                 }
 
-                Picker(l.resolvedIsPortuguese ? "Vibração (Haptics)" : "Haptics", selection: Binding(
+                Toggle(l.resolvedIsPortuguese ? "Som das teclas" : "Key sounds", isOn: Binding(
+                    get: { model.keyboardPrefs.keySounds },
+                    set: {
+                        model.keyboardPrefs.keySounds = $0
+                        model.persistSettings()
+                    }
+                ))
+                Picker(l.resolvedIsPortuguese ? "Resposta tátil" : "Haptic feedback", selection: Binding(
                     get: { model.keyboardPrefs.hapticStrength },
                     set: { newVal in
                         model.keyboardPrefs.hapticStrength = newVal
@@ -108,9 +127,17 @@ struct KeyboardSettingsIOSView: View {
                 }
             }
 
-            Section(l.resolvedIsPortuguese ? "Testar Teclado" : "Try the Keyboard") {
+            Section {
                 TextField(L10n.testKeyboardFieldPrompt(l), text: $practiceText, axis: .vertical)
                     .lineLimit(2...5)
+                    .focused($practicing)
+                    .id("practice")
+            } header: {
+                Text(l.resolvedIsPortuguese ? "Testar Teclado" : "Try the Keyboard")
+            } footer: {
+                Text(l.resolvedIsPortuguese
+                    ? "Segure 🌐 e escolha Sussurro. Deslize pelas letras de “café” e solte. Toque em outra sugestão para trocar a palavra."
+                    : "Hold 🌐 and choose Sussurro. Swipe through “hello” and lift. Tap another suggestion to change the word.")
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -131,11 +158,12 @@ struct KeyboardSettingsIOSView: View {
     private var typingSection: some View {
         let pt = l.resolvedIsPortuguese
         return Section {
-            Picker(pt ? "Dicionário" : "Dictionary", selection: typingBinding(\.language)) {
-                Text(pt ? "Seguir o ditado" : "Match dictation").tag(KeyboardTypingPreferences.DictionaryLanguage.automatic)
+            Picker(pt ? "Prioridade" : "Priority", selection: typingBinding(\.language)) {
+                Text(pt ? "Ambos" : "Both").tag(KeyboardTypingPreferences.DictionaryLanguage.automatic)
                 Text("Português (Brasil)").tag(KeyboardTypingPreferences.DictionaryLanguage.ptBR)
                 Text("English (US)").tag(KeyboardTypingPreferences.DictionaryLanguage.enUS)
             }
+            Toggle(pt ? "Deslizar para digitar" : "Swipe to type", isOn: typingBinding(\.swipeTyping))
             Toggle(pt ? "Correção automática" : "Autocorrect", isOn: typingBinding(\.autocorrection))
             Toggle(pt ? "Sugerir com Apple Intelligence" : "Suggest with Apple Intelligence",
                    isOn: typingBinding(\.predictWithAppleIntelligence))
@@ -143,8 +171,8 @@ struct KeyboardSettingsIOSView: View {
             Text(pt ? "Digitação e sugestões" : "Typing and suggestions")
         } footer: {
             Text(pt
-                ? "O dicionário prioriza português ou inglês. Se disponível, a Apple Intelligence usa até seis palavras no aparelho para sugerir a próxima. Toque para inserir."
-                : "The dictionary prioritizes Portuguese or English. When available, Apple Intelligence uses up to six words on device to suggest the next one. Tap to insert.")
+                ? "O teclado consulta português do Brasil e inglês dos EUA. Em “Ambos”, o idioma do ditado desempata. A Apple Intelligence pode usar até seis palavras no aparelho para sugerir a próxima."
+                : "The keyboard checks Brazilian Portuguese and US English. With Both, dictation language breaks ties. Apple Intelligence can use up to six words on device to suggest the next one.")
         }
     }
 
@@ -159,14 +187,7 @@ struct KeyboardSettingsIOSView: View {
     }
 
     private func playPreviewHaptic(_ strength: KeyboardHapticStrength) {
-        let style: UIImpactFeedbackGenerator.FeedbackStyle? = switch strength {
-        case .off: nil
-        case .light: .light
-        case .medium: .medium
-        case .strong: .heavy
-        }
-        if let style {
-            UIImpactFeedbackGenerator(style: style).impactOccurred()
-        }
+        guard let intensity = strength.intensity else { return }
+        UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: intensity)
     }
 }

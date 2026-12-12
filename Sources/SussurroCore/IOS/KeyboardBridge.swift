@@ -493,6 +493,15 @@ public enum KeyboardHapticStrength: String, CaseIterable, Codable, Sendable, Ide
     case medium
     case strong
 
+    public var intensity: CGFloat? {
+        switch self {
+        case .off: nil
+        case .light: 0.5
+        case .medium: 0.8
+        case .strong: 1.0
+        }
+    }
+
     public var id: String { rawValue }
 }
 
@@ -535,6 +544,7 @@ public struct KeyboardTypingPreferences: Codable, Equatable, Sendable {
     public enum DictionaryLanguage: String, Codable, Sendable {
         case automatic, ptBR, enUS
 
+        /// Both dictionaries stay active. This only selects the first one consulted.
         public func resolve(dictation: SupportedLanguage) -> SupportedLanguage {
             switch self {
             case .automatic: dictation == .en ? .en : .pt
@@ -548,6 +558,13 @@ public struct KeyboardTypingPreferences: Codable, Equatable, Sendable {
     public var autocorrection = true
     public var predictWithAppleIntelligence = false
 
+    // Older typing payloads omit this key. Keep the default implicit when re-enabled.
+    private var swipeTypingEnabled: Bool?
+    public var swipeTyping: Bool {
+        get { swipeTypingEnabled ?? true }
+        set { swipeTypingEnabled = newValue ? nil : false }
+    }
+
     public init() {}
 }
 
@@ -560,6 +577,12 @@ public struct IOSKeyboardPreferences: Codable, Equatable, Sendable {
     public var showNumberRow: Bool = false
     public var autoCapitalization: Bool = true
     public var keyPopups: Bool = true
+    // Omitted in older payloads, which always used the system click.
+    private var clicksEnabled: Bool?
+    public var keySounds: Bool {
+        get { clicksEnabled ?? true }
+        set { clicksEnabled = newValue ? nil : false }
+    }
     public var hapticStrength: KeyboardHapticStrength = .light
     public var showEmojiKey: Bool = true
     public var recentEmojis: [String] = []

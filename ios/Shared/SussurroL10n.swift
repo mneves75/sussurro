@@ -267,8 +267,8 @@ public enum L10n {
     }
     public static func testKeyboardFieldPrompt(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Toque aqui e mude para o teclado 🌐 Sussurro para testar ou confirmar o Acesso Completo"
-            : "Tap here and switch to the 🌐 Sussurro keyboard to test or confirm Full Access"
+            ? "Digite ou deslize aqui"
+            : "Type or swipe here"
     }
     public static func testKeyboardReadyPrompt(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese

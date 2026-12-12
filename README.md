@@ -6,20 +6,22 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.4.1 (build 7)** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later. [Watch the 45-second film with Portuguese or English captions](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#041---2026-12-12).
+> **Sussurro v0.5.1 (build 9)** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later. [Watch the 45-second film with Portuguese or English captions](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#051---2026-12-12).
 
 ## Find your way around
 
 - **Mac.** Open the menu bar waveform for recording, Studio, History and Settings. The Settings sidebar groups preferences by task. Choose **Sobre o Sussurro** for the installed build, active engine, model and project links.
 - **iPhone and iPad.** The dictation button stays within reach when you scroll. Tap the information button on Home for **About Sussurro**. In History, open a recording to play it, compare original and formatted text, or export it.
 - **Dictating from the keyboard.** Allow Full Access and microphone access for dictation. Tap the blue **Dictate** button to start and the red **Stop** button to transcribe. Tap **×** to discard the recording. You can also hold to talk and release to transcribe, or slide up before the hold starts to choose a style. The keys stay visible while typing pauses. You can type without Full Access.
-- **Typing.** Under **Keyboard → Typing and suggestions**, follow the dictation language or choose Brazilian Portuguese or US English. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.
+- **Key feedback.** In Keyboard settings, turn **Key sounds** on or off independently from **Haptic feedback**. The system controls audible clicks. The extension requires Full Access for haptics. The optional number row stays visible on all typing layers. See the [keyboard measurements](docs/ios-benchmarks.md) and [website checks](docs/web-benchmarks.md).
+- **Bilingual typing.** In **Keyboard → Typing and suggestions**, **Both** checks the iOS Brazilian Portuguese and US English dictionaries by default. Dictation language breaks ties. Choosing one language gives it priority while protecting valid words from the other. Tap a suggested contraction if you meant “I’ll” instead of “ill”.
+- **Swipe to type.** In a normal text field, slide through the letters of a word and lift. Try “hello” and “coração”. The keyboard adds a space between words. Tap an alternative on the strip or press Backspace immediately to remove the last swipe. Short slides still correct a tap. Use taps for adjacent keys, names or words outside the [offline indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes). You can turn swiping off separately from autocorrect. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.
 - **Optional next word.** Enable autocorrect and **Suggest with Apple Intelligence** on a supported device. After two or more words and a space, pause briefly. Tap the suggestion to insert it. Standard dictionary suggestions remain available when the model is unavailable.
 
 ## Highlights
 
 - **In-Process Metal Inference (`~20–35 ms`):** Links `CohereMetal` directly inside `actor CohereMetalActor`, keeping 871 MB weights mmap'd once. Calls `engine.keepWarm()` strictly while recording so M5 Pro GPU clocks stay hot without idle battery drain.
-- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff, keyboard interaction, keyboard audio, and warm-session state machines are modeled in `Specs/` (`DictationLifecycle.tla`, `PTTStateMachine.tla`, `IOSCaptureHandoff.tla`, `KeyboardInteraction.tla`, `KeyboardAudioStream.tla`, `WarmSession.tla`), model-checked, and trace-verified (`everystate conform`) in CI.
+- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff, keyboard interaction, keyboard planes, keyboard audio, and warm-session state machines are modeled in `Specs/` (`DictationLifecycle.tla`, `PTTStateMachine.tla`, `IOSCaptureHandoff.tla`, `KeyboardInteraction.tla`, `KeyboardPlane.tla`, `KeyboardAudioStream.tla`, `WarmSession.tla`), model-checked, and trace-verified (`everystate conform`) in CI.
 - **Keyboard audio.** The local meter waits for a real microphone signal. If the stream stalls, the keyboard ends capture and processes any audio it received. Warm sessions send the keyboard a level every 150 ms while recording.
 - **Recover dictation on iOS.** With Full Access enabled, tap the history icon beside the voice key to choose from five recent transcripts. The menu loads saved text on demand. Returning from a recording in the app offers Paste so you can confirm the destination. It does not collect clipboard history.
 - **Keyboard and Mac Companion.** The keyboard supports slide-to-select accents, a spacebar trackpad and three suggestion slots. Its voice bar shows the dictation language and recent levels during local and app-assisted dictation. The Mac Companion receives compressed `SRB1` audio (Int16 little-endian PCM + LZFSE). A sample that took 856,851 bytes as JSON took 98,965 bytes with `SRB1`.
@@ -70,7 +72,7 @@ xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destinat
 
 ---
 
-Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `swift test`. All six trace checks require it. CI uses the checksum-verified 0.4.9 binary. The full local suite requires the exported weights. Hosted CI excludes only `CohereMetalIntegrationTests`, which runs real inference on the Mac. Language mapping and locale tests still run in CI.
+Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `swift test`. All seven trace checks require it. CI uses the checksum-verified 0.4.10 binary. The full local suite requires the exported weights. Hosted CI excludes only `CohereMetalIntegrationTests`, which runs real inference on the Mac. Language mapping and locale tests still run in CI.
 
 ## Architecture
 

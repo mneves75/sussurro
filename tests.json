@@ -1,47 +1,111 @@
 {
-  "version": "0.4.1",
-  "build": 7,
-  "base": "63d87b00f1ddf121cd442afc21e6647e5b37a9fc",
-  "toolchain": {"swift": "6.4.4", "xcode": "27.3", "everystate": "0.4.9", "cccc": "1.10.3"},
-  "swift": {
-    "baseline": {"commit": "5f6a675", "passed": 149, "wallSeconds": 24.038, "runSeconds": 2.412},
-    "final": {"passed": 153, "suites": 27, "incrementalWallSeconds": 4.439, "runSeconds": 2.009},
-    "skipBuildRunSeconds": [2.048, 1.829, 1.806],
-    "localCISelection": {"passed": 148, "runSeconds": 1.263, "excluded": ["CohereMetalIntegrationTests"]}
+  "version": "0.5.1",
+  "build": 9,
+  "originBaseline": "7c47639",
+  "status": "local validation",
+  "checks": {
+    "swift": {
+      "passed": 162,
+      "suites": 29
+    },
+    "ios": {
+      "passed": 13,
+      "simulator": "iPhone 18 Pro",
+      "keyPlanePNGs": 12,
+      "hardware": false
+    },
+    "specs": {
+      "passed": 7,
+      "traces": 7,
+      "checker": "0.4.10"
+    },
+    "browser": {
+      "engine": "Chrome",
+      "widths": [
+        375,
+        1440
+      ],
+      "locales": [
+        "pt-BR",
+        "en-US"
+      ],
+      "observedShifts": 0,
+      "coldBodyBytes": 56304
+    },
+    "signatures": [
+      "macOS",
+      "iOS"
+    ]
   },
-  "ios": {
-    "simulator": "iPhone 18 Pro",
-    "passed": 10,
-    "runSeconds": 5.008,
-    "syntheticWebKit": {"inputHz": 48000, "outputHz": 16000, "samplesPerChunk": [1024, 1024], "passed": true},
-    "physicalKeyboardTest": "not run",
-    "deviceCrashConfirmed": false
-  },
-  "macOS": {"releasePackage": "signed", "verifiedBuild": 7, "cohereBundlePresent": true},
-  "models": {
-    "DictationLifecycle": {"states": 190, "traceObservations": 19},
-    "PTTStateMachine": {"states": 1007, "traceObservations": 13},
-    "IOSCaptureHandoff": {"states": 147, "traceObservations": 11},
-    "KeyboardInteraction": {"states": 46, "traceObservations": 14},
-    "KeyboardAudioStream": {"states": 4, "traceObservations": 228},
-    "WarmSession": {"states": 5, "traceObservations": 8}
-  },
-  "controls": {
-    "webKitSetupFailureLeakedTrackBeforeFix": true,
-    "forcedZeroMeterFailedLoudnessAssertion": true,
-    "invalidRatesRejected": 7,
-    "equalTimestampRegressionFailedBeforeFixAtLimits": [1, 20],
-    "tracesRejectedByPlantedFailingChecker": {"before": 0, "after": 6},
-    "audioFinishWithoutDrainRejected": true
-  },
-  "sync": {"unchangedFixturePayloadBytesBefore": 7990, "unchangedFixturePayloadBytesAfter": 3995, "applicationWireBytes": null},
-  "ciSamples": [
-    {"run": 48920739135, "commit": "1a1bd78", "elapsedSeconds": 113},
-    {"run": 48922239175, "commit": "3c39ebb", "elapsedSeconds": 133},
-    {"run": 48924724751, "commit": "2660680", "elapsedSeconds": 130, "cacheHit": false}
-  ],
-  "cccc": {"files": 96, "functions": 2697, "parseErrors": 0, "cognitive": {"applyAudioEvent": 21, "appendSamples": 12, "webKitMessageHandler": 13, "planSync": 8, "mergeSync": 43}},
-  "productionSwiftLines": {"before": 28802, "after": 28685},
-  "site": {"languages": ["pt-BR", "en-US"], "widths": [375, 1280], "tabNavigation": true, "copyAndDeniedClipboard": true},
-  "uncheckedSendableMatches": 0
+  "previous": {
+    "version": "0.5.0",
+    "build": 8,
+    "originBaseline": "841441f",
+    "status": "local validation",
+    "checks": {
+      "glide": {
+        "isolated": 3,
+        "syntheticTraces": 45,
+        "firstChoiceBefore": 44,
+        "firstChoiceAfter": 45,
+        "hardware": false
+      },
+      "bilingual": {
+        "targeted": 9,
+        "checker": "deterministic doubles"
+      },
+      "mobilePasses": [
+        "break-ui",
+        "fix-layout-shift",
+        "mobile-native",
+        "review-animations",
+        "emil-design-eng"
+      ],
+      "swift": {
+        "passed": 157,
+        "suites": 28
+      },
+      "ios": {
+        "passed": 10,
+        "simulator": "iPhone 18 Pro",
+        "manual": [
+          "installed keyboard on simulator without Full Access",
+          "T to O swipe, alternative, two more swipes, single Backspace",
+          "nao → não, ill unchanged, dont → don't"
+        ]
+      },
+      "specs": {
+        "passed": 6
+      },
+      "review": {
+        "spec": "four findings addressed",
+        "standards": "touch cancellation, concurrent loading, export fallback and shared transcript selection addressed"
+      },
+      "browser": {
+        "engine": "Chrome",
+        "widths": [
+          320,
+          390,
+          1440
+        ],
+        "locales": [
+          "pt-BR",
+          "en-US"
+        ],
+        "checks": [
+          "version",
+          "copy",
+          "theme",
+          "tabs",
+          "overflow",
+          "page exceptions"
+        ]
+      },
+      "cccc": {
+        "version": "1.8.0",
+        "KeyboardGlideDecoder.suggestions": 11,
+        "KeyboardAutocorrectEngine.suggestions": 35
+      }
+    }
+  }
 }

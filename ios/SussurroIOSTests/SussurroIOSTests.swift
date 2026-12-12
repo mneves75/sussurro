@@ -8,7 +8,81 @@ import WebKit
 
 private final class TestBundleAnchor {}
 
+private struct LexiconOnlyChecker: KeyboardSpellChecking {
+    func isWordValid(_ word: String, language: String) -> Bool { false }
+    func guesses(forWord word: String, language: String) -> [String] { [] }
+    func completions(forPartialWord partial: String, language: String) -> [String] { [] }
+}
+
 struct SussurroIOSTests {
+    @MainActor @Test func keyboardKeepsTypeAndHeightAcrossPlanes() {
+        #expect(SussurroKeyPlaneView.characterFont("A") == SussurroKeyPlaneView.characterFont("a"))
+        var keyboard = KeyboardLayoutEngine(plane: .lettersUpper)
+        keyboard.applyAutoCapitalization(contextBefore: "meio da frase ")
+        #expect(keyboard.plane == .lettersLower)
+        for plane in [KeyboardLayoutEngine.Plane.lettersLower, .lettersUpper, .capsLock, .numbers, .symbols] {
+            keyboard.plane = plane
+            for numbers in [true, false] {
+                let rows = keyboard.rowsForCurrentPlane(includeNumberRow: numbers, includeEmojiKey: true)
+                #expect(rows.count == (numbers ? 5 : 4))
+                #expect(Set(rows).count == rows.count)
+            }
+        }
+    }
+
+    @MainActor @Test func shiftDoubleTapWorksAtSentenceStartAndNeverAcrossAnEdit() {
+        for context in ["", "mid sentence "] {
+            var keyboard = KeyboardLayoutEngine()
+            keyboard.applyAutoCapitalization(contextBefore: context)
+            keyboard.toggleShift(at: 100)
+            keyboard.applyAutoCapitalization(contextBefore: context)
+            keyboard.toggleShift(at: 100.2)
+            #expect(keyboard.plane == .capsLock)
+            keyboard.toggleShift(at: 101)
+            keyboard.toggleShift(at: 102)
+            keyboard.didTypeCharacter()
+            keyboard.toggleShift(at: 102.15)
+            #expect(keyboard.plane == .lettersUpper)
+        }
+    }
+
+    @MainActor @Test func keyboardFramesAndAppearance() throws {
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        #expect(!SussurroKeyboardPalette.make(theme: .automatic, traitCollection: dark, appearance: .light).isDark)
+        #expect(SussurroKeyboardPalette.make(theme: .automatic, traitCollection: light, appearance: .dark).isDark)
+        for (width, pad, landscape) in [(320, false, false), (430, false, false), (852, false, true),
+                                         (375, true, false), (1024, true, false), (1366, true, true)] {
+            let metrics = KeyboardMetrics.resolve(.init(isPad: pad, isFloating: pad && width < 520,
+                isLandscape: landscape, containerWidth: CGFloat(width), screenMaxDimension: 932))
+            for plane in KeyboardLayoutEngine.Plane.allCases {
+                let engine = KeyboardLayoutEngine(plane: plane)
+                let rows = engine.rowsForCurrentPlane(includeNumberRow: true, includeEmojiKey: true)
+                let keys = SussurroKeyboardLayout.layoutKeys(rows: rows, width: CGFloat(width), metrics: metrics, showGlobe: true)
+                let size = CGSize(width: CGFloat(width), height: metrics.keyPlaneHeight(rowCount: rows.count))
+                for key in keys {
+                    #expect(CGRect(origin: .zero, size: size).contains(key.frame))
+                    let center = CGPoint(x: key.frame.midX, y: key.frame.midY)
+                    #expect(SussurroKeyboardLayout.key(at: center, in: keys)?.id == key.id)
+                }
+                guard plane == .lettersLower || plane == .lettersUpper else { continue }
+                let view = SussurroKeyPlaneView(frame: CGRect(origin: .zero, size: size))
+                let isDark = plane == .lettersLower
+                view.configure(keys: keys, metrics: metrics, shiftState: isDark ? .lower : .upper,
+                    spaceLabel: "espaço", returnLabel: "Enviar", returnUsesAction: true,
+                    palette: .make(theme: .automatic, traitCollection: isDark ? dark : light), language: .system)
+                #expect(view.accessibilityElements?.count == keys.count)
+                let image = UIGraphicsImageRenderer(size: size).image { context in
+                    UIColor(white: isDark ? 0.14 : 0.86, alpha: 1).setFill()
+                    context.fill(view.bounds)
+                    view.layer.render(in: context.cgContext)
+                }
+                let data = try #require(image.pngData())
+                Attachment.record(data, named: "keys-\(width)-\(plane.rawValue).png")
+            }
+        }
+    }
+
     @Test func appGroupHandoffAndWALRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ios-wal-\(UUID().uuidString)", isDirectory: true)
@@ -121,13 +195,11 @@ struct SussurroIOSTests {
         #expect(KeyboardLayoutEngine.topClearancePoints(isPad: true, isFloating: true) == 0.0)
         #expect(KeyboardLayoutEngine.topClearancePoints(isPad: false, isFloating: false) == 0.0)
 
-        let suggestions = KeyboardLayoutEngine.offlineSuggestions(
-            prefix: "suss",
-            checker: UITextChecker(),
-            lexiconEntries: ["Sussurro", "Swift"],
-            language: "pt_BR"
-        )
-        #expect(suggestions.contains("Sussurro"))
+        var engineForSuggestions = KeyboardAutocorrectEngine()
+        let suggestions = engineForSuggestions.suggestions(
+            contextBefore: "suss", primaryLanguage: .pt, checker: LexiconOnlyChecker(),
+            learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: ["Sussurro", "Swift"])
+        #expect(suggestions.contains { $0.replacement == "Sussurro" })
 
         let withNumAndEmoji = engine.rowsForCurrentPlane(includeNumberRow: true, includeEmojiKey: true)
         #expect(withNumAndEmoji.count == 5)

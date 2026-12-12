@@ -1,6 +1,10 @@
 import SussurroCore
 import SwiftUI
 
+extension HistoryEntry {
+    var preferredTranscript: String { finalText.isEmpty ? rawText : finalText }
+}
+
 struct HistoryIOSView: View {
     @Bindable var model: AppModel
     @State private var searchText = ""
@@ -32,9 +36,10 @@ struct HistoryIOSView: View {
                                 .foregroundStyle(.tint)
                         }
                         .font(.subheadline.weight(.medium))
-                        Text(entry.finalText.isEmpty ? entry.rawText : entry.finalText)
+                        Text(entry.preferredTranscript)
                             .lineLimit(3)
-                        Text("\(entry.sourceName) · \(entry.language.shortBadge) · \(entry.timing.totalMs, specifier: "%.0f") ms")
+                        let source = entry.sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Text("\(source.isEmpty ? "" : source + " · ")\(entry.language.shortBadge) · \(entry.timing.totalMs, specifier: "%.0f") ms")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -42,7 +47,7 @@ struct HistoryIOSView: View {
                 }
                 .swipeActions(edge: .leading, allowsFullSwipe: false) {
                     Button(L10n.copy(l), systemImage: "doc.on.doc") {
-                        ClipboardManager.writeText(entry.finalText.isEmpty ? entry.rawText : entry.finalText)
+                        ClipboardManager.writeText(entry.preferredTranscript)
                     }
                     .tint(.accentColor)
                 }

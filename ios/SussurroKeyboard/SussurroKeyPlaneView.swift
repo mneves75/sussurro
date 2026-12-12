@@ -3,6 +3,9 @@ import UIKit
 
 @MainActor
 protocol SussurroKeyPlaneDelegate: AnyObject {
+    var canUndoGlide: Bool { get }
+    var glideTarget: KeyboardDocumentSnapshot? { get }
+    func finishGlide(_ path: [CGPoint], centers: [Character: CGPoint], target: KeyboardDocumentSnapshot)
     func keyPlane(_ plane: SussurroKeyPlaneView, didPerform action: SussurroKeyPlaneView.Action)
 }
 
@@ -41,6 +44,7 @@ final class SussurroKeyPlaneView: UIView {
 
     private enum TouchMode: Equatable {
         case key
+        case glide
         case accent
         case trackpad
         case backspaceRepeat
@@ -52,6 +56,10 @@ final class SussurroKeyPlaneView: UIView {
         var mode: TouchMode
         var startPoint: CGPoint
         var lastPoint: CGPoint
+        var glideTarget: KeyboardDocumentSnapshot?
+        var path: [CGPoint] = []
+        var travel: CGFloat = 0
+        var undidGlide = false
         var committed = false
         var trackpadAccumulatedX: CGFloat = 0
         var wordSwipeAnchorX: CGFloat = 0
@@ -180,6 +188,9 @@ final class SussurroKeyPlaneView: UIView {
         if self.palette?.isDark != palette.isDark || self.palette?.keyText != palette.keyText {
             symbolCache.removeAll()
         }
+        if self.keys != keys, tracked.values.contains(where: { $0.mode == .glide }) {
+            resetTouches()
+        }
         self.keys = keys
         self.metrics = metrics
         self.shiftState = shiftState
@@ -239,6 +250,18 @@ final class SussurroKeyPlaneView: UIView {
                 drawLabel(for: key, pressed: isPressed, palette: palette)
             }
         }
+        if !UIAccessibility.isReduceMotionEnabled,
+           let stroke = tracked.values.first(where: { $0.mode == .glide }) {
+            let tail = stroke.path.suffix(24)
+            let trail = UIBezierPath()
+            trail.move(to: tail.first ?? stroke.startPoint)
+            for point in tail.dropFirst() { trail.addLine(to: point) }
+            trail.lineWidth = 5
+            trail.lineCapStyle = .round
+            trail.lineJoinStyle = .round
+            UIColor.systemBlue.withAlphaComponent(UIAccessibility.isReduceTransparencyEnabled ? 1 : 0.62).setStroke()
+            trail.stroke()
+        }
     }
 
     private func fillColor(for key: KeyboardKeyModel, pressed: Bool, palette: SussurroKeyboardPalette) -> UIColor {
@@ -256,6 +279,12 @@ final class SussurroKeyPlaneView: UIView {
         }
     }
 
+    static func characterFont(_ value: String, landscape: Bool = false) -> UIFont {
+        let letter = value.first?.isLetter == true
+        return .systemFont(ofSize: landscape ? 19 : (letter ? 23 : 21.5),
+                           weight: UIAccessibility.isBoldTextEnabled ? .semibold : .regular)
+    }
+
     private func drawLabel(for key: KeyboardKeyModel, pressed: Bool, palette: SussurroKeyboardPalette) {
         let textColor: UIColor
         if key.kind == .returnKey, returnUsesAction {
@@ -268,8 +297,8 @@ final class SussurroKeyPlaneView: UIView {
         switch key.kind {
         case let .character(value):
             let isLetter = value.first?.isLetter ?? false
-            let weight: UIFont.Weight = isLetter && value == value.lowercased() ? .light : .regular
-            drawText(value, in: key.frame, font: .systemFont(ofSize: 22.5, weight: weight), color: color, nudgeUp: isLetter ? 1 : 0)
+            drawText(value, in: key.frame, font: Self.characterFont(value, landscape: metrics?.isPhoneLandscape == true),
+                     color: color, nudgeUp: isLetter && value.first?.isLowercase == true ? 2 : 1)
         case .shift:
             let name = switch shiftState {
             case .lower: "shift"
@@ -337,7 +366,7 @@ final class SussurroKeyPlaneView: UIView {
                 }
             case .accent:
                 ids.insert(touch.keyID)
-            case .trackpad:
+            case .trackpad, .glide:
                 break
             }
         }
@@ -357,12 +386,20 @@ final class SussurroKeyPlaneView: UIView {
 
     // MARK: Touches
 
+    private func invalidateKey(_ key: KeyboardKeyModel) {
+        setNeedsDisplay(key.frame.insetBy(dx: -1, dy: -2))
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard !isTrackpadActive else { return }
         for touch in touches {
             let point = touch.location(in: self)
             guard let key = SussurroKeyboardLayout.key(at: point, in: keys) else { continue }
             let id = ObjectIdentifier(touch)
+            if tracked.values.contains(where: { $0.mode == .glide }) {
+                resetTouches()
+                return
+            }
             rolloverCommitPendingTouches(except: id)
             prepareFeedback()
             playKeyFeedback()
@@ -375,11 +412,17 @@ final class SussurroKeyPlaneView: UIView {
             case .backspace:
                 record.mode = .backspaceRepeat
                 record.committed = true
+                record.undidGlide = delegate?.canUndoGlide == true
                 emit(.backspace(isRepeat: false))
                 scheduleBackspaceRepeat(for: id)
             case .space:
                 scheduleTrackpad(for: id)
             case let .character(value):
+                if tracked.isEmpty, touches.count == 1, value.first?.isLetter == true,
+                   let target = delegate?.glideTarget {
+                    record.glideTarget = target
+                    record.path = [point]
+                }
                 showKeyCallout(for: key, owner: id)
                 if accentVariants(for: value) != nil {
                     scheduleAccent(for: id)
@@ -388,9 +431,9 @@ final class SussurroKeyPlaneView: UIView {
                 break
             }
             tracked[id] = record
+            invalidateKey(key)
             if key.kind == .globe, let event { onInputModeListEvent?(event) }
         }
-        setNeedsDisplay()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -401,8 +444,12 @@ final class SussurroKeyPlaneView: UIView {
             if let event, keyModel(withID: record.keyID)?.kind == .globe { onInputModeListEvent?(event) }
             let point = touch.location(in: self)
             switch record.mode {
-            case .key:
-                needsDisplay = handleKeyDrag(&record, id: id, point: point) || needsDisplay
+            case .key, .glide:
+                if trackGlide(&record, id: id, point: point) {
+                    needsDisplay = true
+                } else {
+                    needsDisplay = handleKeyDrag(&record, id: id, point: point) || needsDisplay
+                }
             case .accent:
                 if let host = calloutHost, accentCallout.updateSelection(forHostPoint: convert(point, to: host)) {
                     selectionTick()
@@ -425,8 +472,10 @@ final class SussurroKeyPlaneView: UIView {
                     touchTasks[id] = nil
                     record.mode = .backspaceWordSwipe
                     record.wordSwipeAnchorX = point.x
-                    emit(.deleteWord)
-                    playKeyFeedback()
+                    if !record.undidGlide {
+                        emit(.deleteWord)
+                        playKeyFeedback()
+                    }
                 }
             case .backspaceWordSwipe:
                 while record.wordSwipeAnchorX - point.x >= Self.wordSwipeStep {
@@ -439,6 +488,39 @@ final class SussurroKeyPlaneView: UIView {
             tracked[id] = record
         }
         if needsDisplay { setNeedsDisplay() }
+    }
+
+    /// A one-key correction stays a tap. Once promoted, only release can commit the stroke.
+    private func trackGlide(_ record: inout TrackedTouch, id: ObjectIdentifier, point: CGPoint) -> Bool {
+        guard !record.committed, record.glideTarget != nil, let previous = record.path.last,
+              let metrics, let width = keys.first?.frame.width else { return false }
+        let distance = hypot(point.x - previous.x, point.y - previous.y)
+        if distance >= 3, record.path.count < 512 {
+            record.path.append(point)
+            record.travel += distance
+        }
+        if record.mode == .glide { return true }
+        // Horizontal and vertical pitches differ, especially on a floating iPad keyboard.
+        guard let start = SussurroKeyboardLayout.key(at: record.startPoint, in: keys),
+              let current = SussurroKeyboardLayout.key(at: point, in: keys),
+              current.character?.first?.isLetter == true,
+              abs(start.row - current.row) > 1 ||
+                abs(start.frame.midX - current.frame.midX) > (width + metrics.gap) * 1.25,
+              record.travel > min(width, metrics.keyHeight) * 1.65 else { return false }
+        record.mode = .glide
+        touchTasks.removeValue(forKey: id)?.cancel()
+        if calloutOwner == id { hideKeyCallout() }
+        return true
+    }
+
+    private func finishGlide(_ record: TrackedTouch, at point: CGPoint) {
+        guard let target = record.glideTarget, bounds.insetBy(dx: -8, dy: -8).contains(point) else { return }
+        var centers: [Character: CGPoint] = [:]
+        for key in keys {
+            guard let letter = key.character?.lowercased().first, letter.isLetter else { continue }
+            centers[letter] = CGPoint(x: key.frame.midX, y: key.frame.midY)
+        }
+        delegate?.finishGlide(record.path + [point], centers: centers, target: target)
     }
 
     /// Returns `true` when the highlighted key changed.
@@ -488,10 +570,13 @@ final class SussurroKeyPlaneView: UIView {
             touchTasks[id] = nil
             guard let record = tracked.removeValue(forKey: id) else { continue }
             let key = keyModel(withID: record.keyID)
+            if record.mode == .glide { setNeedsDisplay() } else if let key { invalidateKey(key) }
             let isGlobe = key?.kind == .globe && onInputModeListEvent != nil
             if isGlobe, let event { onInputModeListEvent?(event) }
 
             switch record.mode {
+            case .glide:
+                finishGlide(record, at: touch.location(in: self))
             case .key:
                 if !record.committed, let key, !isGlobe {
                     commit(key)
@@ -512,7 +597,6 @@ final class SussurroKeyPlaneView: UIView {
                 if let key { linger(key.id) }
             }
         }
-        setNeedsDisplay()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -543,6 +627,7 @@ final class SussurroKeyPlaneView: UIView {
             case .character, .space:
                 touchTasks[id]?.cancel()
                 touchTasks[id] = nil
+                invalidateKey(key)
                 commit(key)
                 var updated = record
                 updated.committed = true
@@ -632,23 +717,9 @@ final class SussurroKeyPlaneView: UIView {
     }
 
     private func setTrackpadAppearance(active: Bool) {
-        // State only affects the next `draw(_:)`, so the cross-dissolve captures old → new contents.
         keycapAlpha = active ? 0.6 : 1.0
         labelAlpha = active ? 0.0 : 1.0
-        guard window != nil, !UIAccessibility.isReduceMotionEnabled else {
-            setNeedsDisplay()
-            return
-        }
-        UIView.transition(
-            with: self,
-            duration: 0.18,
-            options: [.transitionCrossDissolve, .allowUserInteraction],
-            animations: { [weak self] in
-                self?.setNeedsDisplay()
-                self?.layer.displayIfNeeded()
-            },
-            completion: nil
-        )
+        setNeedsDisplay()
     }
 
     private func scheduleBackspaceRepeat(for id: ObjectIdentifier) {
@@ -674,7 +745,7 @@ final class SussurroKeyPlaneView: UIView {
             guard !Task.isCancelled, let plane = self else { return }
             plane.lingerTasks.removeValue(forKey: keyID)
             plane.lingeringKeyIDs.remove(keyID)
-            plane.setNeedsDisplay()
+            if let key = plane.keyModel(withID: keyID) { plane.invalidateKey(key) }
         }
     }
 

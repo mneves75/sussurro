@@ -1,8 +1,23 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
-## 0.4.1 validation scope
+## 0.5.1 keyboard measurements
 
-The [verification ledger](https://github.com/mneves75/sussurro/blob/main/progress.md) distinguishes simulator, synthetic audio and model checks. The hardware results below belong to earlier builds. They do not establish a physical keyboard reproduction on build 7.
+Local debug SwiftPM tests on Apple silicon with Swift 6.4.4. The baseline used `7c47639` and the same synthetic workloads. The checker is deterministic. These timings exclude UIKit, real dictionaries, IPC and finger-to-screen latency.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| 120 prefix queries, 3 dictionary terms, median | 29.54 µs | 25.21 µs |
+| Same queries with 2,000 additional terms, median | 2,628.92 µs | 25.00 µs |
+| Same larger vocabulary, 95th percentile | 16,562.96 µs | 82.50 µs |
+| 12 typo rankings with 16 guesses each | 55.09 ms | 6.54 ms |
+
+Run `swift test --filter keyboardVocabularyReplay` and `swift test --filter typoRankingKeepsBestCorrectionAndStableAlternatives`. Both returned zero errors. Ten additional runs of the larger workload produced medians of 13.58–25.92 µs. The extra terms start with a different letter from most queries. A vocabulary rebuild or a crowded initial can cost more. The first lookup builds the index and is included in each replay. Keep cold and incremental build timings separate.
+
+The iPhone 18 Pro simulator exposed a weight mismatch, stale uppercase and two four-row layouts with the five-row setting. The updated test renders both cases in six geometries and attaches 12 PNGs to the test result. These images cover the real key plane on synthetic backgrounds. They exclude the host’s glass and the voice strip. Real clicks, haptics, live microphone routing and extension memory pressure still require a device.
+
+## 0.5.0 validation scope
+
+The [verification ledger](https://github.com/mneves75/sussurro/blob/main/progress.md) distinguishes simulator, synthetic audio and model checks. The hardware results below belong to earlier builds. They do not establish a physical keyboard reproduction on build 8. An optimized local sample ranked the intended word first on 45 of 45 synthetic key-center paths after rounding numerical ties. This small fixture is not a prediction of user accuracy.
 
 **Historical status:** **Verified on physical `iMarcus` (`iPhone 18 Pro Max`, UDID `00008160-000E0C1234400036`, `Apple A20 Pro GPU`, iOS 27.3 Build 24C65, 11.32 GB RAM)** with bundled **Cohere Transcribe 2.0 Nano (Q8/Q4, 463 MB)**. Pending on-device install for `iPadProMN` (`iPad Pro 11" M1`, UDID `00008103-001E64121AEA001E`).
 

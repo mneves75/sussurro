@@ -315,6 +315,7 @@ struct HexHomeIOSView: View {
                  : model.statusText)
                 .font(.subheadline)
                 .monospacedDigit()
+                .lineLimit(2...)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -449,7 +450,7 @@ struct HexHomeIOSView: View {
 
                 // AFM refinement sheen: mounted only while refining, never under Reduce Motion.
                 if isRefining, !reduceMotion {
-                    TimelineView(.animation) { context in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
                         let period = 2.2
                         let phase = context.date.timeIntervalSinceReferenceDate
                             .truncatingRemainder(dividingBy: period) / period
