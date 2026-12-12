@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.4.1 (6) · host, keyboard, Live Activities and sharing
+**Status:** v0.4.1 (build 7) · host, keyboard, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -26,6 +26,14 @@
 Home uses one column on compact displays and at accessibility text sizes, and two columns when space permits. The bottom safe-area bar holds the dictation action. The information button opens `AboutIOSView`, which reads both version keys from the app bundle. Settings summaries use the current model values. The share extension copies provider data during the provider callback and tells the user to open Sussurro if the system declines the handoff.
 
 `IOSKeyboardPreferences` stores dictionary choice, autocorrection, recent emoji and the opt-in model switch. `KeyboardNextWord` accepts up to six words at the end of an eligible field. After a 420 ms pause the controller checks the document again, requests one local suggestion, and checks the snapshot again on display and insertion. The model never replaces text automatically. The standard suggestion engine handles unavailable models and memory pressure.
+
+### Inline keyboard dictation
+
+`SussurroStripView` shares one 44-point row between voice status, suggestions and temporary actions. `KeyboardVoiceLayout` reserves a fixed trailing target for Dictate and Stop at each width. The language badge shows the dictation setting, including `PT-BR` for Portuguese. The typing dictionary can differ.
+
+Starting capture keeps the key rows in place and pauses editing until cancellation or transcription finishes. Stop submits the recording. Cancel discards it and clears the pending touch so lifting a held finger cannot restart capture. The controller checks the destination before inserting a saved result.
+
+The meter shows recent levels from local samples or the warm host. Only levels cross the App Group bridge during warm recording. Reduce Motion keeps the bars at a fixed height and varies opacity. Use synthetic text to test both modes, including a moved cursor, a long press, cancellation and returning to typing.
 
 ## 2. Protocol-Isolated Transports & Inference Engines
 

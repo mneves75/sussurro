@@ -4,9 +4,9 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.1] - 2026-12-11
+## [0.4.1] - 2026-12-12
 
-Build 6
+Build 7
 
 ### Fixed
 - The keyboard shows live levels in the inline strip for both local and warm-host dictation. Quiet speech gets logarithmic gain. A WebKit startup message alone can no longer switch the UI to recording.
@@ -16,6 +16,12 @@ Build 6
 ### Changed
 - Updated the pinned CohereMetal revision and GitHub Actions. CI installs Everystate while building tests and checks every model in `Specs/`.
 - Added a sixth model for keyboard PCM, a real WebKit test using synthetic input, and distinct accessible labels for the website’s copy buttons.
+
+## [0.4.0+6] - 2026-12-11
+
+### Changed
+- Reconciled the launch-film branch with the published build 5. The Mac app, iOS app and extensions now use build 6. Runtime behavior is unchanged.
+- Updated the keyboard guide, architecture notes and release checks for inline dictation, cancellation, the language badge and the difference between local and app-assisted recording.
 
 ## [0.4.0+5] - 2026-12-11
 

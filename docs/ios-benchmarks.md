@@ -2,7 +2,7 @@
 
 ## 0.4.1 validation scope
 
-The [verification ledger](https://github.com/mneves75/sussurro/blob/main/progress.md) distinguishes simulator, synthetic audio and model checks. The hardware results below belong to earlier builds. They do not establish a physical keyboard reproduction on build 6.
+The [verification ledger](https://github.com/mneves75/sussurro/blob/main/progress.md) distinguishes simulator, synthetic audio and model checks. The hardware results below belong to earlier builds. They do not establish a physical keyboard reproduction on build 7.
 
 **Historical status:** **Verified on physical `iMarcus` (`iPhone 18 Pro Max`, UDID `00008160-000E0C1234400036`, `Apple A20 Pro GPU`, iOS 27.3 Build 24C65, 11.32 GB RAM)** with bundled **Cohere Transcribe 2.0 Nano (Q8/Q4, 463 MB)**. Pending on-device install for `iPadProMN` (`iPad Pro 11" M1`, UDID `00008103-001E64121AEA001E`).
 

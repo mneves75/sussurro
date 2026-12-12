@@ -1,5 +1,5 @@
 @AGENTS.md
 
-Use the shared interface and release checks above for both apps. See [iOS architecture](docs/ios-architecture.md) for the keyboard, widgets and share extension.
+Use the shared interface and release checks above for both apps. See [inline keyboard dictation](docs/ios-architecture.md#inline-keyboard-dictation) for the controls and capture indicators, and [target topology](docs/ios-architecture.md#1-target-topology) for the app and extensions.
 
 Keep the six TLA+ models and Swift traces aligned. See [verification results and limits](progress.md).
