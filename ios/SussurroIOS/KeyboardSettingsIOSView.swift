@@ -1,3 +1,4 @@
+import Combine
 import SussurroCore
 import SwiftUI
 import UIKit
@@ -6,10 +7,21 @@ import UIKit
 struct KeyboardSettingsIOSView: View {
     @Bindable var model: AppModel
     @State private var practiceText = ""
+    @FocusState private var practicing: Bool
 
     private var l: AppUILanguage { model.uiLanguage }
 
     var body: some View {
+        ScrollViewReader { reader in
+            settingsForm
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { _ in
+                    // A third-party keyboard may replace the short system input bar after focus.
+                    if practicing { reader.scrollTo("practice", anchor: .center) }
+                }
+        }
+    }
+
+    private var settingsForm: some View {
         Form {
             Section {
                 SettingsSummary(
@@ -111,6 +123,8 @@ struct KeyboardSettingsIOSView: View {
             Section {
                 TextField(L10n.testKeyboardFieldPrompt(l), text: $practiceText, axis: .vertical)
                     .lineLimit(2...5)
+                    .focused($practicing)
+                    .id("practice")
             } header: {
                 Text(l.resolvedIsPortuguese ? "Testar Teclado" : "Try the Keyboard")
             } footer: {

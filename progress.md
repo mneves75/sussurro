@@ -37,3 +37,5 @@ The spec and standards reviews identified lost drags in restricted fields, diago
 The new tests target suggestions in KeyboardGlideDecoder (cccc 11) and KeyboardAutocorrectEngine (35). Reviewed the new behavior against existing tests. Preserved the numerical tie reproduction, noise and refusal cases, spelling with either priority and the unhealthy checker case. No obsolete or unanchored test was found. The simulator tests and the 45-word trace sample cover different inputs.
 
 The local website passed both languages, theme and tab switches, and width checks at 320, 390 and 1440 pixels in Chrome. Touch emulation cannot establish physical Safari behavior.
+
+The final simulator gesture check produced “Tio tio” from two swipes. A 29-point left drag on Backspace left “Tio” as intended. The practice field could hide when the extension replaced the initial short input bar. Recenter the focused field on keyboard frame changes. The iPad Pro 13-inch simulator displayed the two-column home.
