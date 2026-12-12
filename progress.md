@@ -1,4 +1,8 @@
-# Sussurro 0.5.2
+# Sussurro 0.5.3
+
+Build 12 packages contextual keyboard corrections for both language priorities. The local preview used build 11. See [the regression cases and timing limits](docs/ios-benchmarks.md#053-contextual-autocorrection). Typing in the original third-party field remains unverified.
+
+## Historical 0.5.2 keyboard checks
 
 Build 10 fixes keyboard appearance changes while a field stays focused. The iPhone 18 Pro simulator passed the 14-test suite. Both the key plane and the suggestion strip returned to their original images after switching from light to dark and back. The Swift suite passed 162 tests and Everystate accepted all seven models and traces. [Verification details](docs/ios-benchmarks.md) distinguish the simulated surfaces from the physical host keyboard.
 

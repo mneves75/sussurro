@@ -1,5 +1,11 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.5.3 contextual autocorrection
+
+The iOS simulator test `contextualCorrectionCommitsAndRevertsInUIKit` uses the system spelling provider, suggestion strip and a text view. Check “Agora faca” → “Agora faça” on space, “uma faca” unchanged, immediate Backspace, disabled correction and edits inside a word. The simulator test does not exercise a third-party host or the physical keyboard.
+
+On the development Mac, a Swift `-O` replay compared 58e698c with ece4b66 across five alternating rounds of 20,000 calls after 1,000 warm-ups each. Median round p50 fell from 4.125 to 1.708 µs and p95 from 6.209 to 1.916 µs. The synthetic checker and five phrases in `contextualReplay` isolate engine work. These figures exclude UIKit, rendering and device input latency.
+
 ## 0.5.2 keyboard appearance regression
 
 On the iPhone 18 Pro simulator, `keyboardRepaintsInPlaceWhenWindowStyleChanges` switches a single window from light to dark and back. It compares the transparent key and suggestion layers separately, before adding a synthetic background for the three PNG attachments. Each layer must change in dark mode and return to its initial image byte for byte. The first VoiceOver element keeps its identity. The six fixed key themes keep their key colors. High contrast uses opaque dark keys.
