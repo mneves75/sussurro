@@ -12,8 +12,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     # Keep equal to version.env (ReleaseBlockerRegressionTests.iOSProjectVersionMatchesVersionEnv).
-    MARKETING_VERSION: "0.5.0"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "0.5.1"
+    CURRENT_PROJECT_VERSION: "9"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: Q96FUTC5G8
@@ -193,6 +193,10 @@ targets:
           - Fixtures
       - path: SussurroIOSTests/Fixtures
         buildPhase: resources
+      - path: SussurroKeyboard/SussurroKeyboardLayout.swift
+      - path: SussurroKeyboard/SussurroKeyboardPalette.swift
+      - path: SussurroKeyboard/SussurroKeyOverlays.swift
+      - path: SussurroKeyboard/SussurroKeyPlaneView.swift
       - path: SussurroKeyboard/KeyboardLayoutEngine.swift
       - path: SussurroKeyboard/WebKitKeyboardCapture.swift
       - path: Shared/SussurroL10n.swift

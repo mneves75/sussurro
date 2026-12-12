@@ -493,6 +493,15 @@ public enum KeyboardHapticStrength: String, CaseIterable, Codable, Sendable, Ide
     case medium
     case strong
 
+    public var intensity: CGFloat? {
+        switch self {
+        case .off: nil
+        case .light: 0.5
+        case .medium: 0.8
+        case .strong: 1.0
+        }
+    }
+
     public var id: String { rawValue }
 }
 
@@ -568,6 +577,12 @@ public struct IOSKeyboardPreferences: Codable, Equatable, Sendable {
     public var showNumberRow: Bool = false
     public var autoCapitalization: Bool = true
     public var keyPopups: Bool = true
+    // Omitted in older payloads, which always used the system click.
+    private var clicksEnabled: Bool?
+    public var keySounds: Bool {
+        get { clicksEnabled ?? true }
+        set { clicksEnabled = newValue ? nil : false }
+    }
     public var hapticStrength: KeyboardHapticStrength = .light
     public var showEmojiKey: Bool = true
     public var recentEmojis: [String] = []

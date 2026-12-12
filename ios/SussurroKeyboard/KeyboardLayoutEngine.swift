@@ -126,16 +126,17 @@ public struct KeyboardThemePalette {
 /// Works 100% offline without Full Access (App Review Guideline 4.4.1).
 @MainActor
 public struct KeyboardLayoutEngine {
-    public enum Plane: Equatable, Sendable {
-        case lettersLower
-        case lettersUpper
-        case capsLock
-        case numbers
-        case symbols
+    public typealias Plane = KeyboardPlaneMachine.Plane
+    private var machine = KeyboardPlaneMachine()
+    public var plane: Plane {
+        get { machine.plane }
+        set {
+            machine = KeyboardPlaneMachine(newValue)
+            lastShiftTapAt = nil
+            lastSpaceTapAt = 0
+        }
     }
-
-    public var plane: Plane = .lettersLower
-    private var lastShiftTapAt: TimeInterval = 0
+    private var lastShiftTapAt: TimeInterval?
     private var lastSpaceTapAt: TimeInterval = 0
 
     enum EmojiGroup: CaseIterable {
@@ -198,86 +199,48 @@ public struct KeyboardLayoutEngine {
     }
 
     public func rowsForCurrentPlane(includeNumberRow: Bool, includeEmojiKey: Bool) -> [[String]] {
-        var bottomRow = ["123", "🌐"]
-        if includeEmojiKey {
-            bottomRow.append("😀")
-        }
-        bottomRow.append(contentsOf: ["space", "return"])
+        let letters = plane != .numbers && plane != .symbols
+        var bottom = [letters ? "123" : "ABC", "🌐"]
+        if includeEmojiKey { bottom.append("😀") }
+        bottom += ["space", "return"]
 
-        var abcBottomRow = ["ABC", "🌐"]
-        if includeEmojiKey {
-            abcBottomRow.append("😀")
-        }
-        abcBottomRow.append(contentsOf: ["space", "return"])
-
+        let digits = "1234567890".map(String.init)
+        var rows = includeNumberRow ? [digits] : []
         switch plane {
-        case .lettersLower:
-            var rows: [[String]] = []
-            if includeNumberRow {
-                rows.append(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"])
+        case .lettersLower, .lettersUpper, .capsLock:
+            func row(_ text: String) -> [String] {
+                (plane == .lettersLower ? text : text.uppercased()).map(String.init)
             }
-            rows.append(contentsOf: [
-                ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
-                ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
-                ["⇧", "z", "x", "c", "v", "b", "n", "m", "⌫"],
-                bottomRow,
-            ])
-            return rows
-        case .lettersUpper, .capsLock:
-            var rows: [[String]] = []
-            if includeNumberRow {
-                rows.append(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"])
-            }
-            rows.append(contentsOf: [
-                ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
-                ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
-                [plane == .capsLock ? "⇪" : "⇧", "Z", "X", "C", "V", "B", "N", "M", "⌫"],
-                bottomRow,
-            ])
-            return rows
-        case .numbers:
-            return [
-                ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-                ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""],
-                ["#+=", ".", ",", "?", "!", "'", "⌫"],
-                abcBottomRow,
-            ]
-        case .symbols:
-            return [
-                ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="],
-                ["_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"],
-                ["123", ".", ",", "?", "!", "'", "⌫"],
-                abcBottomRow,
-            ]
-        }
-    }
-
-    public mutating func toggleShift(at now: TimeInterval = Date().timeIntervalSince1970) {
-        switch plane {
-        case .lettersLower:
-            plane = .lettersUpper
-            lastShiftTapAt = now
-        case .lettersUpper:
-            if (now - lastShiftTapAt) <= 0.35 {
-                plane = .capsLock
-            } else {
-                plane = .lettersLower
-            }
-            lastShiftTapAt = now
-        case .capsLock:
-            plane = .lettersLower
-            lastShiftTapAt = 0
+            rows += [row("qwertyuiop"), row("asdfghjkl"),
+                     [plane == .capsLock ? "⇪" : "⇧"] + row("zxcvbnm") + ["⌫"]]
         case .numbers, .symbols:
-            plane = .lettersUpper
-            lastShiftTapAt = now
+            if plane == .numbers {
+                rows += [includeNumberRow ? "[]{}#%^*+=".map(String.init) : digits,
+                         "-/:;()$&@\"".map(String.init)]
+            } else {
+                rows += ["[]{}#%^*+=".map(String.init), "_\\|~<>€£¥•".map(String.init)]
+            }
+            rows.append([plane == .numbers ? "#+=" : "123", ".", ",", "?", "!", "'", "⌫"])
         }
+        rows.append(bottom)
+        return rows
     }
 
-    public mutating func applyAutoCapitalization(contextBefore: String?) {
-        guard plane == .lettersLower || plane == .lettersUpper else { return }
-        if Self.shouldAutoCapitalize(contextBefore: contextBefore) {
-            plane = .lettersUpper
+    public mutating func toggleShift(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        let doubleTap = lastShiftTapAt.map { (0...0.35).contains(now - $0) } ?? false
+        let unlocking = plane == .capsLock
+        machine.shift(doubleTap: doubleTap)
+        lastShiftTapAt = unlocking || plane == .capsLock ? nil : now
+    }
+
+    public mutating func applyAutoCapitalization(contextBefore: String?, mode: UITextAutocapitalizationType = .sentences) {
+        let upper: Bool = switch mode {
+        case .none: false
+        case .allCharacters: true
+        case .words: contextBefore?.last?.isWhitespace ?? true
+        default: Self.shouldAutoCapitalize(contextBefore: contextBefore)
         }
+        machine.applyContext(uppercase: upper)
     }
 
     public static func shouldAutoCapitalize(contextBefore: String?) -> Bool {
@@ -310,48 +273,7 @@ public struct KeyboardLayoutEngine {
     }
 
     public mutating func didTypeCharacter() {
-        if plane == .lettersUpper {
-            plane = .lettersLower
-        }
-    }
-
-    public static func currentWordPrefix(in contextBefore: String?) -> String {
-        guard let contextBefore, !contextBefore.isEmpty else { return "" }
-        let suffix = contextBefore.reversed().prefix(while: { $0.isLetter || $0 == "'" || $0 == "-" })
-        return String(suffix.reversed())
-    }
-
-    public static func offlineSuggestions(
-        prefix: String,
-        checker: UITextChecker,
-        lexiconEntries: [String],
-        language: String = "pt_BR",
-        limit: Int = 3
-    ) -> [String] {
-        guard !prefix.isEmpty else { return [] }
-        var results: [String] = []
-        let lowered = prefix.lowercased()
-
-        for entry in lexiconEntries where entry.lowercased().hasPrefix(lowered) && entry != prefix {
-            if !results.contains(entry) {
-                results.append(entry)
-                if results.count >= limit { return results }
-            }
-        }
-
-        let range = NSRange(location: 0, length: (prefix as NSString).length)
-        if let completions = checker.completions(forPartialWordRange: range, in: prefix, language: language) {
-            for item in completions where !results.contains(item) {
-                results.append(item)
-                if results.count >= limit { return results }
-            }
-        }
-        if let guesses = checker.guesses(forWordRange: range, in: prefix, language: language) {
-            for item in guesses where !results.contains(item) {
-                results.append(item)
-                if results.count >= limit { return results }
-            }
-        }
-        return Array(results.prefix(limit))
+        lastShiftTapAt = nil
+        machine.didTypeCharacter()
     }
 }

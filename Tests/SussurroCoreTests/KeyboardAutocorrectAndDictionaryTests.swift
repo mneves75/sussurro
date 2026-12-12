@@ -38,8 +38,54 @@ struct KeyboardAutocorrectAndDictionaryTests {
         func completions(forPartialWord partial: String, language: String) -> [String] { [] }
     }
 
+    @Test func typoRankingKeepsBestCorrectionAndStableAlternatives() {
+        struct Guesses: KeyboardSpellChecking {
+            func isWordValid(_ word: String, language: String) -> Bool { false }
+            func completions(forPartialWord partial: String, language: String) -> [String] { [] }
+            func guesses(forWord word: String, language: String) -> [String] {
+                ["tecnologia", "atalho", "teclado", "teclados", "telhado", "mercado", "texto", "tecido",
+                 "tecla", "teclas", "recado", "ditado", "testado", "telados", "tocado", "teclando"]
+            }
+        }
+        var engine = KeyboardAutocorrectEngine()
+        let start = ContinuousClock.now
+        var errors = 0
+        for _ in 0..<12 {
+            let result = engine.suggestions(contextBefore: "tecaldo", primaryLanguage: .pt, checker: Guesses(),
+                learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
+            if result.count != 3 || result[1].replacement != "teclado" || !result[1].willAutoReplace { errors += 1 }
+        }
+        print("[RANK] keys=12 errors=\(errors) elapsed=\(start.duration(to: .now))")
+        #expect(errors == 0)
+    }
+
+    @Test func keyboardVocabularyReplay() {
+        let checker = BilingualStubSpellChecker()
+        let prefixes = ["s", "su", "sus", "suss", "sussu", "sussur", "sussurr", "sussurro", "nao", "ID"]
+        for count in [0, 2_000] {
+            var engine = KeyboardAutocorrectEngine()
+            let words = (0..<count).map { "entrada\($0)" } + ["Sussurro", "Sussurrar", "ID"]
+            var samples: [Double] = []
+            var errors = 0
+            for _ in 0..<12 {
+                for prefix in prefixes {
+                    let start = ContinuousClock.now
+                    let result = engine.suggestions(contextBefore: prefix, primaryLanguage: .pt,
+                        checker: checker, learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: words)
+                    samples.append(Double(start.duration(to: .now).components.attoseconds) / 1e12)
+                    if result.first?.replacement != prefix || result.contains(where: \.willAutoReplace) != (prefix == "nao") {
+                        errors += 1
+                    }
+                }
+            }
+            samples.sort()
+            print("[KEYS] extra=\(count) keys=\(samples.count) errors=\(errors) p50_us=\(samples[60]) p95_us=\(samples[114])")
+            #expect(errors == 0)
+        }
+    }
+
     @Test func autocorrectionProtectsOnlyTheCurrentURL() {
-        let engine = KeyboardAutocorrectEngine()
+        var engine = KeyboardAutocorrectEngine()
         func replaces(_ context: String) -> Bool {
             engine.suggestions(contextBefore: context, primaryLanguage: .pt, checker: BilingualStubSpellChecker(),
                                learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
@@ -50,7 +96,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
     }
 
     @Test func bilingualEngineRestoresPTDiacriticsPreservesEnglishAndRanksTypos() {
-        let engine = KeyboardAutocorrectEngine()
+        var engine = KeyboardAutocorrectEngine()
         let checker = BilingualStubSpellChecker()
 
         // 1. PT diacritics restore with matching capitalization
@@ -117,7 +163,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
 
     @Test(arguments: [SupportedLanguage.pt, .en])
     func bilingualCorrectionsRespectValidWordsInEitherDictionary(_ primary: SupportedLanguage) {
-        let engine = KeyboardAutocorrectEngine()
+        var engine = KeyboardAutocorrectEngine()
         func choices(_ input: String) -> [KeyboardSuggestion] {
             engine.suggestions(contextBefore: input, primaryLanguage: primary, checker: BilingualStubSpellChecker(),
                                learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
@@ -143,7 +189,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(store.contains("SussurroCore"))
         #expect(store.contains("iMarcus"))
 
-        let engine = KeyboardAutocorrectEngine()
+        var engine = KeyboardAutocorrectEngine()
         let checker = BilingualStubSpellChecker()
 
         // ReplacementRule takes highest priority
@@ -173,7 +219,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
     }
 
     @Test func brazilianTypingDistinguishesAccentsAndPrioritizesTheTypedPrefix() {
-        let engine = KeyboardAutocorrectEngine()
+        var engine = KeyboardAutocorrectEngine()
         func choices(_ input: String, custom: [String] = []) -> [KeyboardSuggestion] {
             engine.suggestions(contextBefore: input, primaryLanguage: .pt, checker: BilingualStubSpellChecker(),
                                learnedWords: [], personalVocabulary: custom, replacementRules: [], lexiconTerms: [])
@@ -191,6 +237,37 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(engine.nextWordInsertion("dia", contextBefore: "bom.") == " dia ")
         #expect(engine.nextWordInsertion("dia", contextBefore: "bom ") == "dia ")
         #expect(choices("muito ").contains { $0.replacement == "obrigado" })
+    }
+
+    @Test func feedbackPreferencesRoundTripIndependently() throws {
+        for strength in KeyboardHapticStrength.allCases {
+            for sounds in [true, false] {
+                var prefs = IOSKeyboardPreferences()
+                prefs.hapticStrength = strength
+                prefs.keySounds = sounds
+                prefs.theme = .navy
+                let data = try JSONEncoder().encode(prefs)
+                if sounds { #expect(!String(decoding: data, as: UTF8.self).contains("clicksEnabled")) }
+                let decoded = try JSONDecoder().decode(IOSKeyboardPreferences.self, from: data)
+                #expect(decoded == prefs)
+                #expect(decoded.keySounds == sounds)
+                #expect((decoded.hapticStrength.intensity == nil) == (strength == .off))
+            }
+        }
+    }
+
+    @Test func vocabularyInvalidatesWhenTermsChangeWithoutChangingCount() {
+        var engine = KeyboardAutocorrectEngine()
+        func choices(_ prefix: String, _ words: [String]) -> [KeyboardSuggestion] {
+            engine.suggestions(contextBefore: prefix, primaryLanguage: .pt, checker: BilingualStubSpellChecker(),
+                learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: words)
+        }
+        for _ in 0..<20 {
+            #expect(choices("a", ["Árvore", "árvore", "Abelha"]).map(\.replacement) == ["a", "Árvore", "Abelha"])
+            #expect(choices("a", ["Azul", "âmbar", "Ave"]).map(\.replacement) == ["a", "Azul", "âmbar"])
+            #expect(!choices("nao", ["nao"]).contains { $0.willAutoReplace })
+            #expect(choices("nao", ["ora"]).contains { $0.willAutoReplace })
+        }
     }
 
     @Test func keyboardPredictionIsOptInBoundedAndNeverAutocorrects() throws {
@@ -227,7 +304,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
     }
 
     @Test func brokenAcceptAllDictionaryDoesNotTriggerSpuriousAutocorrect() {
-        let engine = KeyboardAutocorrectEngine()
+        var engine = KeyboardAutocorrectEngine()
         let broken = BrokenSimulatorChecker()
         let slots = engine.suggestions(
             contextBefore: "Qualquer",

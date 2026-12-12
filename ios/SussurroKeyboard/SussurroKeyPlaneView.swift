@@ -279,6 +279,12 @@ final class SussurroKeyPlaneView: UIView {
         }
     }
 
+    static func characterFont(_ value: String, landscape: Bool = false) -> UIFont {
+        let letter = value.first?.isLetter == true
+        return .systemFont(ofSize: landscape ? 19 : (letter ? 23 : 21.5),
+                           weight: UIAccessibility.isBoldTextEnabled ? .semibold : .regular)
+    }
+
     private func drawLabel(for key: KeyboardKeyModel, pressed: Bool, palette: SussurroKeyboardPalette) {
         let textColor: UIColor
         if key.kind == .returnKey, returnUsesAction {
@@ -291,8 +297,8 @@ final class SussurroKeyPlaneView: UIView {
         switch key.kind {
         case let .character(value):
             let isLetter = value.first?.isLetter ?? false
-            let weight: UIFont.Weight = isLetter && value == value.lowercased() ? .light : .regular
-            drawText(value, in: key.frame, font: .systemFont(ofSize: 22.5, weight: weight), color: color, nudgeUp: isLetter ? 1 : 0)
+            drawText(value, in: key.frame, font: Self.characterFont(value, landscape: metrics?.isPhoneLandscape == true),
+                     color: color, nudgeUp: isLetter && value.first?.isLowercase == true ? 2 : 1)
         case .shift:
             let name = switch shiftState {
             case .lower: "shift"
@@ -380,6 +386,10 @@ final class SussurroKeyPlaneView: UIView {
 
     // MARK: Touches
 
+    private func invalidateKey(_ key: KeyboardKeyModel) {
+        setNeedsDisplay(key.frame.insetBy(dx: -1, dy: -2))
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard !isTrackpadActive else { return }
         for touch in touches {
@@ -421,9 +431,9 @@ final class SussurroKeyPlaneView: UIView {
                 break
             }
             tracked[id] = record
+            invalidateKey(key)
             if key.kind == .globe, let event { onInputModeListEvent?(event) }
         }
-        setNeedsDisplay()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -560,6 +570,7 @@ final class SussurroKeyPlaneView: UIView {
             touchTasks[id] = nil
             guard let record = tracked.removeValue(forKey: id) else { continue }
             let key = keyModel(withID: record.keyID)
+            if record.mode == .glide { setNeedsDisplay() } else if let key { invalidateKey(key) }
             let isGlobe = key?.kind == .globe && onInputModeListEvent != nil
             if isGlobe, let event { onInputModeListEvent?(event) }
 
@@ -586,7 +597,6 @@ final class SussurroKeyPlaneView: UIView {
                 if let key { linger(key.id) }
             }
         }
-        setNeedsDisplay()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -617,6 +627,7 @@ final class SussurroKeyPlaneView: UIView {
             case .character, .space:
                 touchTasks[id]?.cancel()
                 touchTasks[id] = nil
+                invalidateKey(key)
                 commit(key)
                 var updated = record
                 updated.committed = true
@@ -734,7 +745,7 @@ final class SussurroKeyPlaneView: UIView {
             guard !Task.isCancelled, let plane = self else { return }
             plane.lingerTasks.removeValue(forKey: keyID)
             plane.lingeringKeyIDs.remove(keyID)
-            plane.setNeedsDisplay()
+            if let key = plane.keyModel(withID: keyID) { plane.invalidateKey(key) }
         }
     }
 

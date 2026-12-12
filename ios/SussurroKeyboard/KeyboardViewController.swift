@@ -176,7 +176,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     nonisolated private let keyboardID: Int
-    private var layoutEngine = KeyboardLayoutEngine(plane: .lettersUpper)
+    private var layoutEngine = KeyboardLayoutEngine()
     private var activeCapture: WebKitKeyboardCapture?
     private let bridge = KeyboardBridgeStore()
     private let walWriter = KeyboardWALWriter(wal: AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory()))
@@ -370,6 +370,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
         loadGuard.noteLaunch()
         reloadPreferences()
+        syncCapitalization()
         setupViews()
         registerForTraitChanges(
             [UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self,
@@ -390,6 +391,8 @@ final class KeyboardViewController: UIInputViewController {
         lastDocumentID = KeyboardDocumentProxySafety.documentIdentifier(of: textDocumentProxy)
         keyboardSessionID = Int(Date().timeIntervalSince1970)
         reloadPreferences()
+        layoutEngine = KeyboardLayoutEngine()
+        syncCapitalization()
         learnedWordsStore.reload()
         applyPalette()
         applyModeVisibility()
@@ -465,6 +468,9 @@ final class KeyboardViewController: UIInputViewController {
         let documentID = KeyboardDocumentProxySafety.documentIdentifier(of: textDocumentProxy)
         guard documentID != lastDocumentID else { return }
         lastDocumentID = documentID
+        layoutEngine = KeyboardLayoutEngine()
+        syncCapitalization()
+        rebuildKeys()
         keyPlane.resetTouches()
         lastGlide = nil
         lastAutocorrection = nil
@@ -483,11 +489,9 @@ final class KeyboardViewController: UIInputViewController {
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         cancelTouchesIfDocumentChanged()
-        if prefs.autoCapitalization, !isAIPromptMode {
-            layoutEngine.applyAutoCapitalization(contextBefore: textDocumentProxy.documentContextBeforeInput)
-        }
-        let hostWantsDark = textDocumentProxy.keyboardAppearance == .dark
-        if hostWantsDark != palette.isDark, hostWantsDark || traitCollection.userInterfaceStyle != .dark {
+        syncCapitalization()
+        if SussurroKeyboardPalette.isDark(appearance: textDocumentProxy.keyboardAppearance,
+                                           traits: traitCollection) != palette.isDark {
             applyPalette()
         }
         rebuildKeys(force: false)
@@ -500,6 +504,7 @@ final class KeyboardViewController: UIInputViewController {
         memoryWarnedAt = Date()
         cancelLaunchWork()
         glideVocabulary = nil
+        autocorrectEngine = KeyboardAutocorrectEngine()
         SharedUITextCheckerBox.shared.handleMemoryWarning()
         keyPlane.handleMemoryWarning()
         if showEmojiPanel {
@@ -594,7 +599,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         uiLanguage = AppUILanguage(rawValue: prefs.uiLanguageCode) ?? .system
         keyPlane.feedback = SussurroKeyPlaneView.Feedback(
-            inputClicks: true,
+            inputClicks: prefs.keySounds,
             hapticIntensity: hapticIntensity,
             keyPopups: prefs.keyPopups
         )
@@ -717,9 +722,7 @@ final class KeyboardViewController: UIInputViewController {
             guard let self else { return }
             self.tearDownEmojiPanel()
             self.layoutEngine.plane = .lettersLower
-            if self.prefs.autoCapitalization && !self.isAIPromptMode {
-                self.layoutEngine.applyAutoCapitalization(contextBefore: self.textDocumentProxy.documentContextBeforeInput)
-            }
+            self.syncCapitalization()
             self.applyModeVisibility()
             self.refreshSuggestions()
         }, for: .touchUpInside)
@@ -947,7 +950,7 @@ final class KeyboardViewController: UIInputViewController {
         palette = SussurroKeyboardPalette.make(
             theme: prefs.theme,
             traitCollection: traitCollection,
-            hostWantsDark: textDocumentProxy.keyboardAppearance == .dark
+            appearance: textDocumentProxy.keyboardAppearance
         )
         stripView.apply(palette: palette)
         emojiToolbar?.tintColor = palette.textBase
@@ -1089,11 +1092,15 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    /// Re-applies auto-capitalization and refreshes keys + strip after any edit.
+    private func syncCapitalization() {
+        guard !isAIPromptMode else { return }
+        let proxy = textDocumentProxy
+        let mode = prefs.autoCapitalization ? (proxy.autocapitalizationType ?? .sentences) : .none
+        layoutEngine.applyAutoCapitalization(contextBefore: proxy.documentContextBeforeInput, mode: mode)
+    }
+
     private func refreshAfterEdit() {
-        if prefs.autoCapitalization {
-            layoutEngine.applyAutoCapitalization(contextBefore: textDocumentProxy.documentContextBeforeInput)
-        }
+        syncCapitalization()
         rebuildKeys()
         refreshSuggestions()
     }
@@ -1545,13 +1552,7 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Voice Key, Status & Style Menu
 
     private var hapticIntensity: CGFloat? {
-        guard hasFullAccess else { return nil }
-        return switch prefs.hapticStrength {
-        case .off: nil
-        case .light: 0.5
-        case .medium: 0.8
-        case .strong: 1.0
-        }
+        hasFullAccess ? prefs.hapticStrength.intensity : nil
     }
 
     private func triggerHaptic() {
@@ -2203,9 +2204,7 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
             switch layer {
             case .letters:
                 layoutEngine.plane = .lettersLower
-                if prefs.autoCapitalization {
-                    layoutEngine.applyAutoCapitalization(contextBefore: textDocumentProxy.documentContextBeforeInput)
-                }
+                syncCapitalization()
             case .numbers:
                 layoutEngine.plane = .numbers
             case .symbols:

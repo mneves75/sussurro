@@ -94,7 +94,14 @@ struct KeyboardSettingsIOSView: View {
                     ))
                 }
 
-                Picker(l.resolvedIsPortuguese ? "Vibração (Haptics)" : "Haptics", selection: Binding(
+                Toggle(l.resolvedIsPortuguese ? "Som das teclas" : "Key sounds", isOn: Binding(
+                    get: { model.keyboardPrefs.keySounds },
+                    set: {
+                        model.keyboardPrefs.keySounds = $0
+                        model.persistSettings()
+                    }
+                ))
+                Picker(l.resolvedIsPortuguese ? "Resposta tátil" : "Haptic feedback", selection: Binding(
                     get: { model.keyboardPrefs.hapticStrength },
                     set: { newVal in
                         model.keyboardPrefs.hapticStrength = newVal
@@ -180,14 +187,7 @@ struct KeyboardSettingsIOSView: View {
     }
 
     private func playPreviewHaptic(_ strength: KeyboardHapticStrength) {
-        let style: UIImpactFeedbackGenerator.FeedbackStyle? = switch strength {
-        case .off: nil
-        case .light: .light
-        case .medium: .medium
-        case .strong: .heavy
-        }
-        if let style {
-            UIImpactFeedbackGenerator(style: style).impactOccurred()
-        }
+        guard let intensity = strength.intensity else { return }
+        UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: intensity)
     }
 }

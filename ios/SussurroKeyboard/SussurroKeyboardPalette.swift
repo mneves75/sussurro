@@ -23,16 +23,24 @@ struct SussurroKeyboardPalette {
     let hairline: UIColor
     let recordingTint: UIColor
 
-    /// `hostWantsDark`: the focused field asked for `keyboardAppearance == .dark`, which must win even in light mode.
-    static func make(
+    static func isDark(appearance: UIKeyboardAppearance?, traits: UITraitCollection) -> Bool {
+        switch appearance {
+        case .light: false
+        case .dark: true
+        default: traits.userInterfaceStyle == .dark
+        }
+    }
+
+    @MainActor static func make(
         theme: KeyboardColorTheme,
         traitCollection: UITraitCollection,
-        hostWantsDark: Bool = false
+        appearance: UIKeyboardAppearance? = nil
     ) -> SussurroKeyboardPalette {
-        let isDark = hostWantsDark || traitCollection.userInterfaceStyle == .dark
+        let isDark = isDark(appearance: appearance, traits: traitCollection)
+        let solid = UIAccessibility.isReduceTransparencyEnabled || traitCollection.accessibilityContrast == .high
         switch theme {
         case .automatic:
-            return isDark ? darkAutomatic : lightAutomatic
+            return isDark ? darkAutomatic(solid: solid) : lightAutomatic
         case .black, .white, .navy, .forest, .ember, .burgundy:
             return themed(theme, traitCollection: traitCollection, isDark: isDark)
         }
@@ -42,27 +50,27 @@ struct SussurroKeyboardPalette {
     private static var lightAutomatic: SussurroKeyboardPalette { SussurroKeyboardPalette(
         isDark: false,
         keyFill: .white,
-        functionFill: UIColor(sussurroHex: 0xB8C3D3),
+        functionFill: UIColor(sussurroHex: 0xC4CAD3),
         keyPressedFill: UIColor(sussurroHex: 0xD8DCE4),
         keyHeldFill: UIColor(sussurroHex: 0xDEDEDE),
-        functionHeldFill: UIColor(sussurroHex: 0x9FAEC2),
+        functionHeldFill: UIColor(sussurroHex: 0xA5AFBE),
         spaceHeldFill: UIColor(sussurroHex: 0xF2F2F7),
         popupFill: .white,
         keyText: .black,
         textBase: .black,
         textMuted: UIColor(sussurroHex: 0x525763),
-        actionFill: UIColor(sussurroHex: 0x007AFF),
-        actionPressedFill: UIColor(sussurroHex: 0x0062CC),
+        actionFill: UIColor(sussurroHex: 0x0067D6),
+        actionPressedFill: UIColor(sussurroHex: 0x0053AD),
         actionText: .white,
         keyShadow: UIColor(sussurroHex: 0x374A60, alpha: 0.30),
         hairline: UIColor(white: 0, alpha: 0.16),
         recordingTint: UIColor(sussurroHex: 0xCE2E3A)
     ) }
 
-    private static var darkAutomatic: SussurroKeyboardPalette { SussurroKeyboardPalette(
+    private static func darkAutomatic(solid: Bool) -> SussurroKeyboardPalette { SussurroKeyboardPalette(
         isDark: true,
-        keyFill: UIColor(white: 1, alpha: 0.16),
-        functionFill: UIColor(white: 1, alpha: 0.09),
+        keyFill: solid ? UIColor(sussurroHex: 0x45464B) : UIColor(white: 1, alpha: 0.20),
+        functionFill: solid ? UIColor(sussurroHex: 0x303136) : UIColor(white: 1, alpha: 0.11),
         keyPressedFill: UIColor(white: 1, alpha: 0.28),
         keyHeldFill: UIColor(white: 1, alpha: 0.32),
         functionHeldFill: UIColor(white: 1, alpha: 0.44),
@@ -70,9 +78,9 @@ struct SussurroKeyboardPalette {
         popupFill: UIColor(sussurroHex: 0x4E5056),
         keyText: .white,
         textBase: .white,
-        textMuted: UIColor(white: 1, alpha: 0.56),
-        actionFill: UIColor(sussurroHex: 0x007AFF),
-        actionPressedFill: UIColor(sussurroHex: 0x0062CC),
+        textMuted: UIColor(white: 1, alpha: 0.74),
+        actionFill: UIColor(sussurroHex: 0x0067D6),
+        actionPressedFill: UIColor(sussurroHex: 0x0053AD),
         actionText: .white,
         keyShadow: UIColor(white: 0, alpha: 0.24),
         hairline: UIColor(white: 1, alpha: 0.20),

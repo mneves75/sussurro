@@ -209,7 +209,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
     /// Evaluates 3 strip suggestions for the word currently being typed before the cursor,
     /// uniting Custom Dictionary (`ReplacementRule` + `personalVocabulary` + `UILexicon`),
     /// learned words, and simultaneous bilingual `pt-BR` / `en-US` spellchecking.
-    public func suggestions(
+    public mutating func suggestions(
         contextBefore: String?,
         primaryLanguage: SupportedLanguage,
         checker: any KeyboardSpellChecking,
@@ -237,13 +237,6 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let context = contextBefore ?? ""
         let end = context.utf16.count
         let isURLOrCode = ProtectedSpanScanner.protectedRanges(in: context).contains { NSMaxRange($0) == end }
-        let isCustomTerm = isCustomProtectedTerm(
-            token,
-            learnedWords: learnedWords,
-            personalVocabulary: personalVocabulary,
-            lexiconTerms: lexiconTerms
-        )
-
         // 1. Explicit Custom Dictionary / ReplacementRule expansion (exact match -> autoReplace on Space)
         if !isURLOrCode,
            let exactRule = replacementRules.first(where: { $0.isEnabled && $0.find.lowercased() == lower && $0.replace != token }) {
@@ -254,25 +247,12 @@ public struct KeyboardAutocorrectEngine: Sendable {
             ]
         }
 
-        // Prefix matches from custom vocabulary, learned words, lexicon, and rule keys
-        let customPool = deduplicatedPreservingOrder(
-            replacementRules.filter(\.isEnabled).map(\.replace)
-                + personalVocabulary
-                + learnedWords
-                + lexiconTerms
-        )
-        let customPrefixMatches = customPool.filter {
-            $0.range(of: token, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
-                && $0.lowercased() != lower
-        }
+        let source = Vocabulary.Source(learned: learnedWords, personal: personalVocabulary,
+                                       rules: replacementRules, lexicon: lexiconTerms)
+        if vocabulary.source != source { vocabulary = Vocabulary(source) }
+        let customPrefixMatches = vocabulary.matches(token, excluding: lower)
 
-        // Guard against system dictionaries that accept every garbage string (e.g. broken simulator locale)
-        let primaryCode = localeCode(for: primaryLanguage)
-        let partnerCode = partnerLocaleCode(for: primaryLanguage)
-        let primaryHealthy = !checker.isWordValid("qzxjvkq", language: primaryCode)
-        let partnerHealthy = partnerCode.map { !checker.isWordValid("qzxjvkq", language: $0) } ?? false
-
-        if isURLOrCode || isCustomTerm {
+        if isURLOrCode || vocabulary.protected.contains(lower) {
             var slots: [KeyboardSuggestion] = [
                 KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral)
             ]
@@ -284,6 +264,12 @@ public struct KeyboardAutocorrectEngine: Sendable {
             }
             return slots
         }
+
+        // Guard against system dictionaries that accept every garbage string (e.g. broken simulator locale)
+        let primaryCode = localeCode(for: primaryLanguage)
+        let partnerCode = partnerLocaleCode(for: primaryLanguage)
+        let primaryHealthy = !checker.isWordValid("qzxjvkq", language: primaryCode)
+        let partnerHealthy = partnerCode.map { !checker.isWordValid("qzxjvkq", language: $0) } ?? false
 
         // An accent or contraction may be worth suggesting even when the literal is valid.
         let validInPrimary = primaryHealthy && checker.isWordValid(token, language: primaryCode)
@@ -427,17 +413,49 @@ public struct KeyboardAutocorrectEngine: Sendable {
         return nil
     }
 
-    private func isCustomProtectedTerm(
-        _ token: String,
-        learnedWords: [String],
-        personalVocabulary: [String],
-        lexiconTerms: [String]
-    ) -> Bool {
-        let lower = token.lowercased()
-        return learnedWords.contains(where: { $0.lowercased() == lower })
-            || personalVocabulary.contains(where: { $0.lowercased() == lower })
-            || lexiconTerms.contains(where: { $0.lowercased() == lower })
+    // Array equality takes the shared-storage fast path between vocabulary changes.
+    // Never cache a document, a typed prefix or a spell checker's answer here.
+    private struct Vocabulary: Sendable {
+        struct Source: Equatable, Sendable {
+            let learned, personal: [String]
+            let rules: [ReplacementRule]
+            let lexicon: [String]
+        }
+
+        let source: Source
+        let protected: Set<String>
+        private var byInitial: [Unicode.Scalar: [String]] = [:]
+
+        init(_ source: Source) {
+            self.source = source
+            let words = source.personal + source.learned + source.lexicon
+            protected = Set(words.map { $0.lowercased() })
+            var seen = Set<String>()
+            for item in source.rules.filter(\.isEnabled).map(\.replace) + words {
+                let word = item.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let initial = Self.initial(word), seen.insert(word.lowercased()).inserted else { continue }
+                byInitial[initial, default: []].append(word)
+            }
+        }
+
+        private static func initial(_ word: String) -> Unicode.Scalar? {
+            word.first.map(String.init)?.folding(options: [.caseInsensitive, .diacriticInsensitive],
+                                                 locale: nil).unicodeScalars.first
+        }
+
+        func matches(_ token: String, excluding lower: String) -> [String] {
+            guard let initial = Self.initial(token), let words = byInitial[initial] else { return [] }
+            var matches: [String] = []
+            for word in words where word.range(of: token, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+                && word.lowercased() != lower {
+                matches.append(word)
+                if matches.count == 2 { break }
+            }
+            return matches
+        }
     }
+
+    private var vocabulary = Vocabulary(.init(learned: [], personal: [], rules: [], lexicon: []))
 
     private func hasInnerCapitalizationOrAcronym(_ token: String) -> Bool {
         guard token.count >= 2 else { return false }
@@ -463,9 +481,10 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
     private func rankCandidates(_ candidates: [String], forTyped typed: String) -> [String] {
         let lowerTyped = typed.lowercased()
-        return candidates.sorted { a, b in
-            typoCost(from: lowerTyped, to: a.lowercased()) < typoCost(from: lowerTyped, to: b.lowercased())
-        }
+        guard candidates.count > 1 else { return candidates }
+        return candidates.map { (word: $0, cost: typoCost(from: lowerTyped, to: $0.lowercased())) }
+            .sorted { $0.cost < $1.cost }
+            .map(\.word)
     }
 
     private func isCloseKeyboardTypo(typed: String, candidate: String) -> Bool {
