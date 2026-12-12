@@ -439,15 +439,12 @@ final class SussurroRecordingPanel: UIView {
 
     private let statusLabel = UILabel()
     private let timerLabel = UILabel()
-    private let previewLabel = UILabel()
     private let waveform = RecordingDotsView()
     private let cancelButton = UIButton(type: .system)
     private let doneButton = UIButton(type: .system)
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var startInstant: ContinuousClock.Instant?
     private var tickTask: Task<Void, Never>?
-    private var palette: SussurroKeyboardPalette?
-    private var phase: Phase = .starting
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -467,13 +464,6 @@ final class SussurroRecordingPanel: UIView {
         timerLabel.textAlignment = .center
         timerLabel.text = "0:00"
 
-        previewLabel.numberOfLines = 2
-        previewLabel.textAlignment = .center
-        previewLabel.lineBreakMode = .byTruncatingHead
-        previewLabel.font = UIFontMetrics(forTextStyle: .body)
-            .scaledFont(for: .systemFont(ofSize: 16), maximumPointSize: 20)
-        previewLabel.adjustsFontForContentSizeCategory = true
-
         spinner.hidesWhenStopped = true
 
         configureAction(cancelButton, symbol: "xmark")
@@ -491,7 +481,7 @@ final class SussurroRecordingPanel: UIView {
         buttons.spacing = 12
         buttons.distribution = .fillEqually
 
-        let column = UIStackView(arrangedSubviews: [statusLabel, waveRow, previewLabel, buttons])
+        let column = UIStackView(arrangedSubviews: [statusLabel, waveRow, buttons])
         column.axis = .vertical
         column.alignment = .center
         column.spacing = 10
@@ -508,7 +498,6 @@ final class SussurroRecordingPanel: UIView {
             column.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
             column.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 4),
             column.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4),
-            previewLabel.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
             waveform.widthAnchor.constraint(equalToConstant: RecordingDotsView.preferredWidth),
             waveform.heightAnchor.constraint(equalToConstant: 30),
             buttonsWidth,
@@ -550,7 +539,6 @@ final class SussurroRecordingPanel: UIView {
     }
 
     func apply(palette: SussurroKeyboardPalette, language: AppUILanguage) {
-        self.palette = palette
         statusLabel.textColor = palette.textBase
         timerLabel.textColor = palette.textMuted
         waveform.dotColor = palette.recordingTint
@@ -574,13 +562,11 @@ final class SussurroRecordingPanel: UIView {
         startInstant = ContinuousClock.now
         timerLabel.text = "0:00"
         waveform.reset()
-        setPreview(confirmed: "", volatile: "")
         setPhase(phase, status: status)
         startTicking()
     }
 
     func setPhase(_ phase: Phase, status: String) {
-        self.phase = phase
         statusLabel.text = status
         switch phase {
         case .starting:
@@ -613,30 +599,12 @@ final class SussurroRecordingPanel: UIView {
         waveform.push(level: CGFloat(max(0, min(1, level))))
     }
 
-    /// Two-tone live preview: confirmed text solid, volatile tail muted.
-    func setPreview(confirmed: String, volatile: String) {
-        guard let palette else { return }
-        let text = NSMutableAttributedString(
-            string: confirmed,
-            attributes: [.foregroundColor: palette.textBase, .font: previewLabel.font as Any]
-        )
-        if !volatile.isEmpty {
-            let separator = confirmed.isEmpty ? "" : " "
-            text.append(NSAttributedString(
-                string: separator + volatile,
-                attributes: [.foregroundColor: palette.textMuted, .font: previewLabel.font as Any]
-            ))
-        }
-        previewLabel.attributedText = text
-        previewLabel.isHidden = text.length == 0
-    }
-
     private func startTicking() {
         tickTask?.cancel()
         tickTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(66))
-                guard let panel = self else { return }
+                guard !Task.isCancelled, let panel = self else { return }
                 panel.tick()
             }
         }
@@ -695,7 +663,7 @@ final class RecordingDotsView: UIView {
 
     func decay() {
         guard levels.contains(where: { $0 > 0.01 }) else { return }
-        levels = levels.map { $0 * 0.94 }
+        for index in levels.indices { levels[index] *= 0.94 }
         setNeedsDisplay()
     }
 

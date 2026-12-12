@@ -23,6 +23,54 @@ struct BugRegressionPropertyTests {
         mutating func nextInt(_ upper: Int) -> Int { Int(next() % UInt64(upper)) }
     }
 
+    @Test func keyboardAudioRequiresSignalAndRecoversFromStalls() throws {
+        struct Observation: Encodable {
+            let phase: KeyboardAudioStream.Phase
+            let heard: Bool
+        }
+        var stream = KeyboardAudioStream()
+        var trace = [Observation(phase: .idle, heard: false)]
+        var now = Duration.zero
+        var rng = SplitMix64(seed: 20261211)
+        for _ in 0..<80 {
+            stream.apply(.start, at: now)
+            trace.append(Observation(phase: stream.phase, heard: false))
+            for bad in [[Float](), [.nan], [.infinity], [0, 0]] {
+                #expect(stream.apply(.samples(bad), at: now) == .none)
+                #expect(stream.phase == .starting)
+            }
+            if rng.nextInt(3) != 0 {
+                let amplitude = Float(1 + rng.nextInt(32767)) / 32768
+                let signal = [Float](repeating: amplitude, count: 1 + rng.nextInt(128))
+                guard case let .display(level) = stream.apply(.samples(signal), at: now) else {
+                    Issue.record("First audio lost")
+                    return
+                }
+                #expect((0...1).contains(level) && level > 0)
+                #expect(stream.phase == .listening)
+                trace.append(Observation(phase: stream.phase, heard: true))
+                #expect(stream.apply(.samples([0]), at: now) == .display(0))
+            }
+            if rng.nextInt(2) == 0 {
+                now += .milliseconds(4499)
+                #expect(stream.apply(.tick, at: now) == .none)
+                now += .milliseconds(1)
+                #expect(stream.apply(.tick, at: now) == .timedOut)
+                #expect(stream.apply(.tick, at: now) == .none)
+            } else {
+                let heard = stream.phase == .listening
+                stream.apply(.stop, at: now)
+                trace.append(Observation(phase: stream.phase, heard: heard))
+                #expect(stream.phase == (heard ? .draining : .idle))
+                stream.apply(.finish, at: now)
+            }
+            #expect(stream.phase == .idle)
+            #expect(stream.apply(.samples([0.5]), at: now) == .none)
+            trace.append(Observation(phase: stream.phase, heard: false))
+        }
+        try checkTraceConformance(observations: trace, specName: "KeyboardAudioStream")
+    }
+
     // MARK: - 1. KeyboardInteractionMachine Properties & TLA+ Trace Conformance
 
     @Test func keyboardInteractionMachineHoldsAllInvariantsAcross1000RandomSteps() {

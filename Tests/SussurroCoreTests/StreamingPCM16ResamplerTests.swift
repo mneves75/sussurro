@@ -24,6 +24,16 @@ struct StreamingPCM16ResamplerTests {
         #expect(abs(decoded[3] + 0.5) < 0.0001)
     }
 
+    @Test func invalidRatesCannotCorruptTheNextAudioChunk() {
+        for rate in [Double.nan, .infinity, -.infinity, 0, -1, 1, 1e30] {
+            var converter = StreamingPCM16Resampler()
+            let samples: [Float] = [0.5, -0.2, 0.25, -0.75]
+            let invalid = converter.appendSamples(samples, inputSampleRate: rate)
+            #expect(invalid.isEmpty)
+            #expect(converter.appendSamples(samples, inputSampleRate: 48_000) == [0.5])
+        }
+    }
+
     @Test func passesThroughSixteenKilohertzUnchanged() {
         var resampler = StreamingPCM16Resampler(targetSampleRate: 16_000)
         let pcm = Self.makePCM16Data([0, 8192, -8192, 16384])

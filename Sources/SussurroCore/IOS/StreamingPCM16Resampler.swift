@@ -50,7 +50,8 @@ public struct StreamingPCM16Resampler: Sendable {
     /// Resamples normalized mono Float32 samples from `inputSampleRate` to `targetSampleRate`.
     public mutating func appendSamples(_ input: [Float], inputSampleRate: Double) -> [Float] {
         guard !input.isEmpty else { return [] }
-        guard inputSampleRate > 0 else { return input }
+        guard (8_000...384_000).contains(inputSampleRate),
+              (8_000...384_000).contains(targetSampleRate) else { return [] }
 
         if abs(inputSampleRate - targetSampleRate) < 1.0 {
             previousSample = input[input.count - 1]

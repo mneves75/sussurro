@@ -205,15 +205,18 @@ final class KeyboardViewController: UIInputViewController {
     private var lastKeyRebuildState: KeyRebuildState?
 
     // Dictation state
-    private var isDictating = false
-    private var isStartingDictation = false
-    private var isStoppingLocalCapture = false
-    private var isTranscribing = false
+    private var isStartingDictation: Bool { interactionMachine.state == .startingCapture }
+    private var isWarmRemoteActive: Bool { interactionMachine.state == .recordingWarmHost }
+    private var isDictating: Bool {
+        isStartingDictation || isWarmRemoteActive || interactionMachine.state == .recordingInKeyboard
+    }
+    private var isTranscribing: Bool { interactionMachine.state == .transcribing }
+    private var isStoppingLocalCapture: Bool { isTranscribing && activeCapture != nil }
     private var isTranscribingCoreML = false
     private var releaseCoreMLAfterTranscription = false
     private var verifiedCoreMLANE: Bool?
     private var activeJobID: String?
-    private var isWarmRemoteActive = false
+    private var warmMeterTask: Task<Void, Never>?
     private var warmWaitTask: Task<Void, Never>?
     private var walContinuation: AsyncStream<[Float]>.Continuation?
     private var walDrainTask: Task<Void, Never>?
@@ -416,7 +419,7 @@ final class KeyboardViewController: UIInputViewController {
         stripView.cancelPendingWork()
         closeStyleMenu()
         tearDownEmojiPanel()
-        if (isDictating || isStoppingLocalCapture) && !isWarmRemoteActive {
+        if isDictating || isStoppingLocalCapture {
             cancelDictation()
         } else {
             activeCapture = nil
@@ -836,7 +839,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private var desiredKeyboardHeight: CGFloat {
         var rowCount = currentRowCount
-        if isDictationBarMode, isDictating || isTranscribing || isStoppingLocalCapture {
+        if isDictationBarMode, isDictating || isTranscribing {
             // The recording panel needs room for status, waveform and buttons in Dictation Bar mode.
             rowCount = max(rowCount, 3)
         }
@@ -948,7 +951,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applyModeVisibility() {
-        let panelVisible = isDictating || isStoppingLocalCapture || isTranscribing
+        let panelVisible = isDictating || isTranscribing
         keyPlane.isHidden = panelVisible || showEmojiPanel
         if showEmojiPanel && !panelVisible {
             let container = ensureEmojiContainer()
@@ -1549,10 +1552,10 @@ final class KeyboardViewController: UIInputViewController {
 
     private func refreshVoiceStatus() {
         updateVoiceKey()
-        if isDictating || isStoppingLocalCapture || isTranscribing {
+        if isDictating || isTranscribing {
             let phase: SussurroRecordingPanel.Phase
             let status: String
-            if isTranscribing || isStoppingLocalCapture {
+            if isTranscribing {
                 phase = .transcribing
                 status = L10n.transcribingPill(uiLanguage)
             } else if isStartingDictation {
@@ -1664,6 +1667,7 @@ final class KeyboardViewController: UIInputViewController {
         let inserted = text + " "
         let startSnapshot = dictationDocumentSnapshot
         dictationDocumentSnapshot = nil
+        guard isShown, hasFullAccess else { return }
         if let startSnapshot, !startSnapshot.matchesForInsertion(currentDocumentSnapshot()) {
             pendingRedirectText = inserted
             if hasFullAccess {
@@ -1686,6 +1690,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func startInKeyboardDictation() {
+        guard isShown, hasFullAccess, !isDictating, !isTranscribing else { return }
         cancelPrediction()
         triggerHaptic()
         stripView.hideChip(.undoDictation)
@@ -1695,15 +1700,22 @@ final class KeyboardViewController: UIInputViewController {
         // Capture the target field BEFORE any async capture/transcription starts.
         dictationDocumentSnapshot = currentDocumentSnapshot()
 
-        // 1. Warm session active in host app -> capture inside SussurroIOS (bundled CohereMetal 485 MB) with zero app switch!
-        let now = Date().timeIntervalSince1970
-        if let snap = bridge.readSnapshot(), let warmUntil = snap.warmUntil, warmUntil > now {
+        let warm = (bridge.readSnapshot()?.warmUntil ?? 0) > Date().timeIntervalSince1970
+        let headroom = KeyboardMemoryBudget.allowsCaptureStart(
+            headroomBytes: availableMemoryBytes(),
+            isWarmCapture: KeyboardWebCapturePool.shared.hasWarmCapture,
+            memoryWarned: memoryWarned
+        )
+        // Recheck at commit, including hands-free starts and warm expiry during a hold.
+        interactionMachine.apply(.cancel)
+        interactionMachine.apply(.clearUndoOrDismissHint)
+        interactionMachine.apply(.updateEnv(hasFullAccess: true, availableMemOK: headroom, warmHostActive: warm))
+        interactionMachine.apply(.hexTouchDown)
+        interactionMachine.apply(isPushToTalkActive ? .hexHoldFired : .hexTapReleased)
+        if isWarmRemoteActive {
             let jobID = UUID().uuidString
             activeJobID = jobID
             issuedJobs.record(jobID: jobID)
-            isWarmRemoteActive = true
-            isDictating = true
-            isStartingDictation = false
             bridge.writeCommand(KeyboardCommand(
                 kind: .start,
                 jobID: jobID,
@@ -1711,17 +1723,12 @@ final class KeyboardViewController: UIInputViewController {
                 mode: appSettings.transcriptMode
             ))
             bridge.postDarwinNotification(KeyboardBridgeStore.commandIssuedNotification)
+            monitorWarmAudio(jobID: jobID)
             refreshVoiceStatus()
             return
         }
 
-        // 2. Standalone in-keyboard dictation (WebKit capture + ANE / Companion / AppleSpeech)
-        let headroom = availableMemoryBytes()
-        guard KeyboardMemoryBudget.allowsCaptureStart(
-            headroomBytes: headroom,
-            isWarmCapture: KeyboardWebCapturePool.shared.hasWarmCapture,
-            memoryWarned: memoryWarned
-        ) else {
+        guard isStartingDictation else {
             dictationDocumentSnapshot = nil
             interactionMachine.apply(.cancel)
             showStatusMessage(L10n.kbdLowMemory(uiLanguage))
@@ -1733,6 +1740,8 @@ final class KeyboardViewController: UIInputViewController {
             memoryWarned: memoryWarned
         ), transport.isAvailable else {
             dictationDocumentSnapshot = nil
+            interactionMachine.apply(.cancel)
+            KeyboardWebCapturePool.shared.endCapture(ownerID: keyboardID)
             handleAppHopTap()
             return
         }
@@ -1741,32 +1750,19 @@ final class KeyboardViewController: UIInputViewController {
         let jobID = UUID().uuidString
         activeCapture = transport
         activeJobID = jobID
-        isWarmRemoteActive = false
-        isStoppingLocalCapture = false
         capturedSamples.removeAll(keepingCapacity: true)
         startWALWriter(for: jobID)
-        isDictating = true
-        isStartingDictation = true
         refreshVoiceStatus()
 
         transport.startCapture(
-            onStarted: { [weak self] _ in
-                guard let self, self.isDictating, !self.isWarmRemoteActive, self.activeJobID == jobID else { return }
-                if self.isStartingDictation {
-                    self.isStartingDictation = false
-                    self.interactionMachine.apply(.firstAudioChunkArrived)
-                    self.refreshVoiceStatus()
-                }
-            },
-            onSamples: { [weak self] chunk, peak in
+            onSamples: { [weak self] chunk, level in
                 guard let self, (self.isDictating || self.isStoppingLocalCapture),
                       !self.isWarmRemoteActive, self.activeJobID == jobID else { return }
                 if self.isStartingDictation {
-                    self.isStartingDictation = false
                     self.interactionMachine.apply(.firstAudioChunkArrived)
                     self.refreshVoiceStatus()
                 }
-                self.updateLevel(chunk: chunk, reportedPeak: peak)
+                self.recordingPanel.setLevel(level)
                 let remaining = KeyboardMemoryBudget.maxInKeyboardSampleCount - self.capturedSamples.count
                 if remaining > 0 {
                     let slice = chunk.count <= remaining ? chunk : Array(chunk.prefix(remaining))
@@ -1779,9 +1775,10 @@ final class KeyboardViewController: UIInputViewController {
             },
             onFailure: { [weak self] reason in
                 guard let self, self.activeJobID == jobID else { return }
-                self.isDictating = false
-                self.isStartingDictation = false
-                self.isStoppingLocalCapture = false
+                if !self.capturedSamples.isEmpty {
+                    self.stopInKeyboardDictation()
+                    return
+                }
                 self.dictationDocumentSnapshot = nil
                 self.finishWALWriter(discardJobID: jobID)
                 self.activeJobID = nil
@@ -1805,26 +1802,44 @@ final class KeyboardViewController: UIInputViewController {
             for await chunk in stream {
                 try? await writer.append(samples: chunk, jobID: jobID)
             }
+            await writer.finish(jobID: jobID)
         }
     }
 
     private func finishWALWriter(discardJobID: String?) {
         walContinuation?.finish()
         walContinuation = nil
+        let drain = walDrainTask
         walDrainTask = nil
         if let discardJobID {
             let writer = walWriter
             Task.detached(priority: .utility) {
+                await drain?.value
                 await writer.discard(jobID: discardJobID)
             }
         }
     }
 
-    private func updateLevel(chunk: [Float], reportedPeak: Float = 0) {
-        guard !chunk.isEmpty else { return }
-        let rms = sqrt(chunk.reduce(0) { $0 + $1 * $1 } / Float(chunk.count))
-        let level = max(rms * 10.0, reportedPeak * 2.4)
-        recordingPanel.setLevel(min(1.0, max(0.06, level)))
+    private func monitorWarmAudio(jobID: String) {
+        warmMeterTask?.cancel()
+        warmMeterTask = Task { [weak self] in
+            var lastProgress = ContinuousClock.now
+            var lastUpdate: TimeInterval = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let self, self.isWarmRemoteActive, self.activeJobID == jobID else { return }
+                if let snap = self.bridge.readSnapshot(), snap.jobID == jobID,
+                   snap.state == .recording, snap.updatedAt > lastUpdate, let level = snap.level {
+                    lastUpdate = snap.updatedAt
+                    lastProgress = .now
+                    self.recordingPanel.setLevel(level)
+                } else if lastProgress.duration(to: .now) >= .seconds(5) {
+                    self.cancelDictation()
+                    self.showStatusMessage(L10n.noSpeechCaptured(self.uiLanguage))
+                    return
+                }
+            }
+        }
     }
 
     private func handleAppHopTap() {
@@ -1842,6 +1857,7 @@ final class KeyboardViewController: UIInputViewController {
     /// Cancel button: tells the warm host to cancel, or stops capture and discards the WAL.
     private func cancelDictation() {
         guard isDictating || isStoppingLocalCapture else { return }
+        warmMeterTask?.cancel()
         if isWarmRemoteActive {
             let jobID = activeJobID ?? UUID().uuidString
             bridge.writeCommand(KeyboardCommand(
@@ -1851,9 +1867,7 @@ final class KeyboardViewController: UIInputViewController {
                 mode: appSettings.transcriptMode
             ))
             bridge.postDarwinNotification(KeyboardBridgeStore.commandIssuedNotification)
-            isWarmRemoteActive = false
         } else {
-            isStoppingLocalCapture = false
             activeCapture?.stopCapture(discardPendingBuffer: true, completion: nil)
             activeCapture = nil
             KeyboardWebCapturePool.shared.endCapture(ownerID: keyboardID)
@@ -1864,24 +1878,24 @@ final class KeyboardViewController: UIInputViewController {
             capturedSamples.removeAll(keepingCapacity: false)
         }
         activeJobID = nil
-        isDictating = false
-        isStartingDictation = false
-        isStoppingLocalCapture = false
         isPushToTalkActive = false
         dictationDocumentSnapshot = nil
-        interactionMachine.apply(.cancel)
+        interactionMachine.apply(isTranscribing ? .transcriptionFailed : .cancel)
         refreshVoiceStatus()
     }
 
     private func stopInKeyboardDictation() {
-        guard !isStoppingLocalCapture else { return }
+        guard isDictating else { return }
+        if isStartingDictation {
+            cancelDictation()
+            showStatusMessage(L10n.noSpeechCaptured(uiLanguage))
+            return
+        }
+        let warm = isWarmRemoteActive
+        warmMeterTask?.cancel()
         interactionMachine.apply(.stopDictation)
-        if isWarmRemoteActive {
+        if warm {
             let jobID = activeJobID ?? UUID().uuidString
-            isWarmRemoteActive = false
-            isDictating = false
-            isStartingDictation = false
-            isTranscribing = true
             bridge.writeCommand(KeyboardCommand(
                 kind: .stop,
                 jobID: jobID,
@@ -1894,9 +1908,6 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
 
-        isDictating = false
-        isStartingDictation = false
-        isStoppingLocalCapture = true
         refreshVoiceStatus()
 
         if let transport = activeCapture {
@@ -1909,8 +1920,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func finalizeLocalInKeyboardDictation() {
-        guard isStoppingLocalCapture else { return }
-        isStoppingLocalCapture = false
+        guard isTranscribing, activeJobID != nil else { return }
         activeCapture = nil
         KeyboardWebCapturePool.shared.endCapture(ownerID: keyboardID)
         if !isShown {
@@ -1920,25 +1930,25 @@ final class KeyboardViewController: UIInputViewController {
         let jobID = activeJobID
         capturedSamples.removeAll(keepingCapacity: false)
         activeJobID = nil
-        walContinuation?.finish()
-        walContinuation = nil
-        walDrainTask = nil
-
         guard !samples.isEmpty else {
             if let jobID {
                 finishWALWriter(discardJobID: jobID)
             }
             dictationDocumentSnapshot = nil
-            interactionMachine.apply(.cancel)
+            interactionMachine.apply(.transcriptionFailed)
             refreshVoiceStatus()
             showStatusMessage(L10n.noSpeechCaptured(uiLanguage))
             return
         }
 
-        isTranscribing = true
+        walContinuation?.finish()
+        walContinuation = nil
+        let drain = walDrainTask
+        walDrainTask = nil
         refreshVoiceStatus()
         Task { [weak self] in
             guard let self else { return }
+            await drain?.value
             self.reloadPreferences()
             do {
                 let result: TranscriptionResult
@@ -1987,21 +1997,18 @@ final class KeyboardViewController: UIInputViewController {
                     // Zero-Vanishing-Text: persist BEFORE any insertion attempt.
                     try await self.historyStore.prepend(entry, maxEntries: 200)
                     if let jobID { await self.walWriter.discard(jobID: jobID) }
-                    self.isTranscribing = false
                     self.interactionMachine.apply(.transcriptionSucceeded(persistedBeforeInsert: true))
                     self.deliverPersistedTranscript(text)
                     self.successfulDictations += 1
                     self.reportPresence(isVisible: true, force: true)
                 } else {
                     if let jobID { await self.walWriter.discard(jobID: jobID) }
-                    self.isTranscribing = false
                     self.dictationDocumentSnapshot = nil
                     self.interactionMachine.apply(.transcriptionFailed)
                     self.showStatusMessage(L10n.noSpeechCaptured(self.uiLanguage))
                 }
                 self.refreshVoiceStatus()
             } catch {
-                self.isTranscribing = false
                 self.dictationDocumentSnapshot = nil
                 self.interactionMachine.apply(.transcriptionFailed)
                 self.refreshVoiceStatus()
@@ -2014,7 +2021,6 @@ final class KeyboardViewController: UIInputViewController {
         guard let task = warmWaitTask else { return }
         task.cancel()
         warmWaitTask = nil
-        isTranscribing = false
         dictationDocumentSnapshot = nil
         interactionMachine.apply(.transcriptionFailed)
     }
@@ -2033,8 +2039,12 @@ final class KeyboardViewController: UIInputViewController {
                     self.warmWaitTask = nil
                     self.lastInsertedSnapshotID = jobID
                     // Consumed here, so a recreated keyboard does not insert the same transcript again.
-                    _ = self.issuedJobs.claim(jobID: jobID)
-                    self.isTranscribing = false
+                    guard self.issuedJobs.claim(jobID: jobID) else {
+                        self.interactionMachine.apply(.transcriptionFailed)
+                        self.dictationDocumentSnapshot = nil
+                        self.refreshVoiceStatus()
+                        return
+                    }
                     // The host persists to HistoryStore before publishing `.ready` (Zero-Vanishing-Text).
                     self.interactionMachine.apply(.transcriptionSucceeded(persistedBeforeInsert: true))
                     self.deliverPersistedTranscript(text)
@@ -2046,7 +2056,6 @@ final class KeyboardViewController: UIInputViewController {
             }
             guard let self, !Task.isCancelled else { return }
             self.warmWaitTask = nil
-            self.isTranscribing = false
             self.dictationDocumentSnapshot = nil
             self.interactionMachine.apply(.transcriptionFailed)
             self.refreshVoiceStatus()
@@ -2264,8 +2273,6 @@ extension KeyboardViewController: SussurroStripViewDelegate {
     func stripVoiceKeyHoldFired(_ strip: SussurroStripView) {
         guard hasFullAccess, !isDictating, !isTranscribing else { return }
         isPushToTalkActive = true
-        interactionMachine.apply(.hexHoldFired)
-        triggerHaptic()
         startInKeyboardDictation()
     }
 
@@ -2276,9 +2283,6 @@ extension KeyboardViewController: SussurroStripViewDelegate {
             return
         }
         guard !isTranscribing else { return }
-        if !isDictating {
-            interactionMachine.apply(.hexTapReleased)
-        }
         handleDictateTap()
     }
 
@@ -2311,7 +2315,8 @@ extension KeyboardViewController: SussurroStripViewDelegate {
 
     func stripVoiceKeyCancelled(_ strip: SussurroStripView) {
         isPushToTalkActive = false
-        interactionMachine.apply(.cancel)
+        if isDictating { cancelDictation() }
+        else if !isTranscribing { interactionMachine.apply(.cancel) }
     }
 }
 

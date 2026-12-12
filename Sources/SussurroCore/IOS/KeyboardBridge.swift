@@ -77,6 +77,7 @@ public struct KeyboardSnapshot: Codable, Equatable, Sendable {
     public let errorMessage: String?
     public let updatedAt: TimeInterval
     public let warmUntil: TimeInterval?
+    public let level: Float?
 
     public init(
         state: KeyboardDictationState,
@@ -84,7 +85,8 @@ public struct KeyboardSnapshot: Codable, Equatable, Sendable {
         transcript: String? = nil,
         errorMessage: String? = nil,
         updatedAt: TimeInterval = Date().timeIntervalSince1970,
-        warmUntil: TimeInterval? = nil
+        warmUntil: TimeInterval? = nil,
+        level: Float? = nil
     ) {
         self.state = state
         self.jobID = jobID
@@ -92,6 +94,7 @@ public struct KeyboardSnapshot: Codable, Equatable, Sendable {
         self.errorMessage = errorMessage
         self.updatedAt = updatedAt
         self.warmUntil = warmUntil
+        self.level = level
     }
 }
 
