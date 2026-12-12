@@ -104,12 +104,12 @@
     "arch.p1Title": "In-process Metal inference",
     "arch.p1Text": "<a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> links straight into the app, isolated inside <code>actor CohereMetalActor</code>. The 871 MB of weights are memory-mapped once, and <code>keepWarm()</code> keeps the GPU warm only while you're recording.",
     "arch.p1Detail": "Release build benchmark. INT4 decoder by default on Mac, with one-click switching to INT8 or Neural Engine (ANE); on iPhone 18 Pro Max (A20 Pro GPU), bundled Q8/Q4 hits 31.5 ms (164.9× RT) at 238.2 MB peak memory.",
-    "arch.p2MetricA": "5 specs",
+    "arch.p2MetricA": "6 specs",
     "arch.p2LabelA": "formal TLA+ state machines",
-    "arch.p2MetricB": "6,326",
-    "arch.p2LabelB": "verified states with everystate",
+    "arch.p2MetricB": "1,399",
+    "arch.p2LabelB": "distinct states checked with Everystate",
     "arch.p2Title": "Formally verified state machines",
-    "arch.p2Text": "The dictation lifecycle (<code>1,029</code>), push-to-talk (<code>4,718</code>), iOS capture handoff (<code>272</code>), keyboard interaction (<code>287</code>), and warm mic session (<code>20</code>) are TLA+ specs in <code>Specs/</code> model-checked with <code>everystate</code>. <code>everystate conform</code> verifies real Swift traces inside <code>swift test</code>.",
+    "arch.p2Text": "Everystate checks six TLA+ models in <code>Specs/</code>. They cover dictation (190 states), push-to-talk (1,007), iOS handoff (147), keyboard gestures (46), keyboard audio (4) and the warm microphone (5). <code>everystate conform</code> verifies real Swift traces inside <code>swift test</code>.",
     "arch.p2Detail": "Swift 6.4 strict concurrency, with zero <code>@unchecked Sendable</code> across <code>Sources/</code> and <code>ios/</code>.",
     "arch.p3Label": "permissions on history files",
     "arch.p3Title": "Privacy and security",
@@ -152,14 +152,14 @@
     "inst.reqLicense": "License",
     "inst.reqLicenseVal": "MIT. Model weights under Apache 2.0, from Cohere Labs.",
     "inst.s1Title": "Clone Sussurro",
-    "inst.s1Text": "SwiftPM fetches <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> (pinned to commit <code>03ee5b8</code>) automatically during build.",
+    "inst.s1Text": "SwiftPM fetches <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> (pinned to commit <code>e7611be</code>) automatically during build.",
     "inst.s2Title": "Export the model once",
     "inst.s2Text": "Python is only used here to write weights to <code>~/.cache/cohere-metal/nano</code>. The app doesn't depend on it at runtime.",
     "inst.s3Title": "Build, sign and install on Mac",
     "inst.s3Text": "Release builds are signed with Developer ID and Hardened Runtime. First set <code>APP_IDENTITY</code> in <code>version.env</code> to your own signing identity. To run the tests, use <code>swift test</code>.",
     "inst.s4Title": "Build for iPhone and iPad",
     "inst.s4Text": "Stage the 463 MB bundled weights in <code>ios/BundledModel/</code> and generate the Xcode project including Host App, Keyboard, Share, and Widgets.",
-    "footer.license": "Sussurro v0.4.0 · MIT License",
+    "footer.license": "Sussurro v0.4.1 · MIT License",
     "footer.cohereMetal": "Powered by BradleyFarquharson/cohere-metal",
     "footer.cohereModel": "Model: Cohere Transcribe 2.0 Nano",
   };
@@ -710,6 +710,7 @@
     reader.refresh();
     copyButtons.forEach((btn) => {
       if (!btn.dataset.copied) btn.textContent = ui("copy");
+      btn.setAttribute("aria-label", ui("copy") + " · " + btn.closest(".step").querySelector("h3").textContent);
     });
   }
 

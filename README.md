@@ -6,7 +6,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.4.0 (build 4)** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later. [Read the changes](CHANGELOG.md#040---2026-12-11).
+> **Sussurro v0.4.1 (build 6)** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later. [Read the changes](CHANGELOG.md#041---2026-12-11).
 
 ## Find your way around
 
@@ -18,7 +18,8 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 ## Highlights
 
 - **In-Process Metal Inference (`~20–35 ms`):** Links `CohereMetal` directly inside `actor CohereMetalActor`, keeping 871 MB weights mmap'd once. Calls `engine.keepWarm()` strictly while recording so M5 Pro GPU clocks stay hot without idle battery drain.
-- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff, keyboard interaction, and warm-session state machines are modeled in `Specs/` (`DictationLifecycle.tla`, `PTTStateMachine.tla`, `IOSCaptureHandoff.tla`, `KeyboardInteraction.tla`, `WarmSession.tla`), model-checked, and trace-verified (`everystate conform`) in CI.
+- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff, keyboard interaction, keyboard audio, and warm-session state machines are modeled in `Specs/` (`DictationLifecycle.tla`, `PTTStateMachine.tla`, `IOSCaptureHandoff.tla`, `KeyboardInteraction.tla`, `KeyboardAudioStream.tla`, `WarmSession.tla`), model-checked, and trace-verified (`everystate conform`) in CI.
+- **Keyboard audio.** The local meter waits for a real microphone signal. If the stream stalls, the keyboard ends capture and processes any audio it received. Warm sessions send the keyboard a level every 150 ms while recording.
 - **Recover dictation on iOS.** With Full Access enabled, tap the history icon beside the voice key to choose from five recent transcripts. The menu loads saved text on demand. Returning from a recording in the app offers Paste so you can confirm the destination. It does not collect clipboard history.
 - **iOS/iPadOS 26+ Keyboard & `-88%` Wire Companion:** `SussurroKeyboard` ships a full custom keyboard (single CoreGraphics multi-touch key plane, callout magnifier, slide diacritics, spacebar trackpad, 3-slot predictive strip with autocorrect context, and a Liquid Glass recording drawer) backed by `LoadGuard` Jetsam headroom accounting. Delegating a dictation to the Mac Companion now posts `SRB1` (Int16 little-endian PCM + LZFSE) instead of JSON float arrays: **856,851 → 98,965 bytes (−88.45%)** on the same audio segment.
 - **Tuned for `pt-BR` Out of the Box:** Defaults to Portuguese (`pt`), Clean mode, and **4-bit decoder precision (`INT4`)** for fast long-file throughput and real-time responsiveness, with 1-click switching to `INT8` (max precision), `EN`, `Auto`, or Neural Engine (`ANE`).
@@ -48,7 +49,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 ## Requirements & Setup
 
 1. **macOS 26+** on Apple Silicon + **Xcode 27+ with Swift 6.4** (tested on macOS 27.3, Apple M5 Pro, Xcode 27.3 / Swift 6.4.4).
-2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `03ee5b8c0597c8bd414875944ddacbac96985d58` automatically — no sibling checkout needed to build) and export the Cohere Transcribe 2.0 Nano weights once to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`.
+2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `e7611bee7006809b59dbf3233b163e1f16e95718` automatically — no sibling checkout needed to build) and export the Cohere Transcribe 2.0 Nano weights once to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`.
 3. Build, sign with Developer ID, and install into `/Applications/Sussurro.app`:
 
 ```sh
@@ -61,6 +62,7 @@ For iOS, open the generated project, select your development team and a paired d
 
 ```sh
 swift test
+./Scripts/stage_ios_bundled_model.sh
 xcodegen generate --spec ios/project.yml
 xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
 ```

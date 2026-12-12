@@ -240,41 +240,54 @@ struct SussurroIOSTests {
         }
     }
 
-    @Test @MainActor func webKitEvaluateAsyncFunctionWithPrimitiveSuffixAvoidsUnsupportedResultError() async throws {
-        @MainActor
-        final class NavigationWaiter: NSObject, WKNavigationDelegate {
-            var continuation: CheckedContinuation<Void, Never>?
-
-            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-                continuation?.resume()
-                continuation = nil
-            }
-        }
-
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
-        let waiter = NavigationWaiter()
-        webView.navigationDelegate = waiter
-
-        let html = """
-        <!doctype html><script>
-        window.testAsync = async function() { return "ok"; };
-        </script>
+    @Test @MainActor func keyboardWebKitDeliversOnlyCurrentAudiblePCM() async throws {
+        let configuration = WKWebViewConfiguration()
+        // Exercise the actual capture page, message handler, resampler and level meter without a live mic.
+        let fixture = """
+        const track = {readyState: "live", stop() {}};
+        const stream = {getTracks: () => [track], getAudioTracks: () => [track]};
+        Object.defineProperty(navigator, "mediaDevices", {value: {getUserMedia: async () => stream}});
+        window.AudioContext = class {
+          sampleRate = 48000;
+          state = "running";
+          resume() { return Promise.resolve(); }
+          close() { return Promise.resolve(); }
+          createMediaStreamSource() { return {connect() {}}; }
+          createScriptProcessor() {
+            return {connect() {
+              const input = value => ({inputBuffer: {getChannelData: () => new Float32Array(3072).fill(value)}});
+              window.webkit.messageHandlers.sussurro.postMessage({type:"pcm", id:-1, rate:16000, data:"/38="});
+              this.onaudioprocess(input(0));
+              this.onaudioprocess(input(0.01));
+              this.onaudioprocess(input(0.25));
+            }};
+          }
+        };
         """
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            waiter.continuation = continuation
-            webView.loadHTMLString(html, baseURL: URL(string: "https://keyboard.sussurro.local/"))
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: fixture, injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
+        let host = UIView()
+        let capture = WebKitKeyboardCapture(host: host, configuration: configuration)
+        defer { capture.tearDown() }
+        var chunks: [[Float]] = []
+        var levels: [Float] = []
+        var failure: String?
+        capture.startCapture(onSamples: { chunk, level in
+            chunks.append(chunk)
+            levels.append(level)
+        }, onFailure: { failure = $0 })
+        let deadline = ContinuousClock.now + .seconds(8)
+        while levels.count < 2, failure == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
         }
-
-        do {
-            _ = try await webView.evaluateJavaScript("window.testAsync();")
-            Issue.record("Expected WKError.javaScriptResultTypeIsUnsupported when evaluating an async JS function without a primitive suffix.")
-        } catch let error as NSError {
-            #expect(error.domain == WKError.errorDomain)
-            #expect(error.code == WKError.Code.javaScriptResultTypeIsUnsupported.rawValue)
-        }
-
-        let result = try await webView.evaluateJavaScript("window.testAsync(); true;")
-        #expect((result as? Bool) == true)
+        #expect(failure == nil)
+        try #require(levels.count == 2)
+        #expect(levels[0] > 0.2 && levels[0] < levels[1] && levels[1] <= 1)
+        #expect(chunks.map(\.count) == [1024, 1024])
+        #expect(chunks[0].allSatisfy { abs($0 - 0.01) < 0.0001 })
+        #expect(chunks[1].allSatisfy { abs($0 - 0.25) < 0.0001 })
+        capture.stopCapture(discardPendingBuffer: true)
     }
 
     private static func elapsedMs(since start: ContinuousClock.Instant) -> Double {

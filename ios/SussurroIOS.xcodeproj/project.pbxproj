@@ -42,6 +42,7 @@
 		A297439EE025B2215F00AEC7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */; };
 		A4EC876E1F5CC342E04BE4E9 /* WebKitKeyboardCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CF990993C73656A116F091C /* WebKitKeyboardCapture.swift */; };
 		ACFAF76D5E790D27AC716E77 /* en_us_sample.wav in Resources */ = {isa = PBXBuildFile; fileRef = 5E8433C37B179A74F60BE461 /* en_us_sample.wav */; };
+		B35C5CF8139D7315FDEA4DB3 /* WebKitKeyboardCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CF990993C73656A116F091C /* WebKitKeyboardCapture.swift */; };
 		B42089DC31B9B32E4094C2CD /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = F74B6F14932CC4C4537E6D28 /* InfoPlist.strings */; };
 		BA26D642D716BCDFD826A811 /* KeyboardSettingsIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BE077D9A7FFAD008A0E4EF4 /* KeyboardSettingsIOSView.swift */; };
 		BB083426A95E98FA5FFBED3E /* WaveformStripIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F77111673020A8FEFE7508B7 /* WaveformStripIOSView.swift */; };
@@ -571,6 +572,7 @@
 				CB410878FF352DF4C2214A00 /* KeyboardLayoutEngine.swift in Sources */,
 				DF9B94E71B7A44017A2B2E23 /* SussurroIOSTests.swift in Sources */,
 				767ECA89CC556D6FEBCF2217 /* SussurroL10n.swift in Sources */,
+				B35C5CF8139D7315FDEA4DB3 /* WebKitKeyboardCapture.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -734,7 +736,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -754,7 +756,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.4.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -945,7 +947,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -959,7 +961,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.4.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

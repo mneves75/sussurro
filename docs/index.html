@@ -330,13 +330,13 @@
           <article class="pillar">
             <div class="pillar-metric">
               <div class="metric-pair">
-                <p><span class="metric num" data-i18n="arch.p2MetricA">5 specs</span><span class="metric-label" data-i18n="arch.p2LabelA">máquinas de estado TLA+ formais</span></p>
-                <p><span class="metric num" data-i18n="arch.p2MetricB">6.326</span><span class="metric-label" data-i18n="arch.p2LabelB">estados verificados com everystate</span></p>
+                <p><span class="metric num" data-i18n="arch.p2MetricA">6 specs</span><span class="metric-label" data-i18n="arch.p2LabelA">máquinas de estado TLA+ formais</span></p>
+                <p><span class="metric num" data-i18n="arch.p2MetricB">1.399</span><span class="metric-label" data-i18n="arch.p2LabelB">estados distintos verificados com Everystate</span></p>
               </div>
             </div>
             <div class="pillar-body">
               <h3 data-i18n="arch.p2Title">Máquinas de estado verificadas formalmente</h3>
-              <p data-i18n="arch.p2Text">O ciclo de ditado (<code>1.029</code>), push-to-talk (<code>4.718</code>), handoff de captura iOS (<code>272</code>), interação do teclado (<code>287</code>) e sessão aquecida (<code>20</code>) são specs TLA+ em <code>Specs/</code> checadas com o <code>everystate</code>. O <code>everystate conform</code> valida rastros reais em Swift dentro do <code>swift test</code>.</p>
+              <p data-i18n="arch.p2Text">O Everystate verifica seis modelos TLA+ em <code>Specs/</code>. Eles cobrem o ditado (190 estados), o atalho de voz (1.007), a transferência no iOS (147), os gestos (46), o áudio do teclado (4) e a sessão aquecida (5). O <code>everystate conform</code> valida rastros reais em Swift dentro do <code>swift test</code>.</p>
               <p class="detail" data-i18n="arch.p2Detail">Swift 6.4 com concorrência estrita e zero <code>@unchecked Sendable</code> em <code>Sources/</code> e <code>ios/</code>.</p>
             </div>
           </article>
@@ -444,7 +444,7 @@
         <ol class="steps">
           <li class="step">
             <h3 data-i18n="inst.s1Title">Clone o Sussurro</h3>
-            <p data-i18n="inst.s1Text">O SwiftPM baixa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> (fixado no commit <code>03ee5b8</code>) automaticamente durante o build.</p>
+            <p data-i18n="inst.s1Text">O SwiftPM baixa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> (fixado no commit <code>e7611be</code>) automaticamente durante o build.</p>
             <div class="code-block">
               <pre id="cmd-clone"><code>git clone https://github.com/mneves75/sussurro.git
 cd sussurro</code></pre>
@@ -473,7 +473,8 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
             <h3 data-i18n="inst.s4Title">Compile no iPhone e iPad</h3>
             <p data-i18n="inst.s4Text">Deixe os pesos de 463 MB em <code>ios/BundledModel/</code> e gere o projeto do Xcode com App Host, Teclado, Share e Widgets.</p>
             <div class="code-block">
-              <pre id="cmd-ios"><code>xcodegen generate --spec ios/project.yml
+              <pre id="cmd-ios"><code>./Scripts/stage_ios_bundled_model.sh
+xcodegen generate --spec ios/project.yml
 open ios/SussurroIOS.xcodeproj</code></pre>
               <button type="button" class="copy-btn" data-copy="cmd-ios" hidden>Copiar</button>
             </div>
@@ -485,7 +486,7 @@ open ios/SussurroIOS.xcodeproj</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p class="footer-brand"><img src="./assets/icon-64.png" alt="" width="20" height="20" loading="lazy" decoding="async"> <span data-i18n="footer.license">Sussurro v0.4.0 · Licença MIT</span></p>
+      <p class="footer-brand"><img src="./assets/icon-64.png" alt="" width="20" height="20" loading="lazy" decoding="async"> <span data-i18n="footer.license">Sussurro v0.4.1 · Licença MIT</span></p>
       <ul class="footer-links">
         <li><a href="https://github.com/mneves75/sussurro" target="_blank" rel="noopener noreferrer">GitHub</a></li>
         <li><a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer" data-i18n="footer.cohereMetal">Motor Metal: BradleyFarquharson/cohere-metal</a></li>
