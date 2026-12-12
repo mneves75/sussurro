@@ -10,18 +10,17 @@ if [[ ! -f "$HOME/.cache/cohere-metal/nano/weights.bin" ]]; then
   exit 1
 fi
 
-if command -v everystate >/dev/null 2>&1; then
-  echo "==> Model-checking TLA+ specifications..."
-  everystate -workers auto -json Specs/DictationLifecycle.tla
-  everystate -workers auto -json Specs/PTTStateMachine.tla
-fi
+echo "==> Model-checking TLA+ specifications..."
+for spec in Specs/*.tla; do
+  everystate -workers auto -json "$spec"
+done
 
 echo "==> Running Swift Testing suite..."
 swift test
 
 echo "==> Measuring cognitive complexity (cccc)..."
 if command -v cccc >/dev/null 2>&1; then
-  cccc --table Sources/SussurroCore
+  cccc --table Sources ios
 fi
 
 echo "==> Building, signing, and installing Sussurro.app..."

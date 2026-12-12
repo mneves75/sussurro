@@ -4,6 +4,7 @@ import Testing
 
 struct StreamingTranscriptionTests {
     private actor SlowMockEngine: TranscriptionEngine {
+        var didStartStreaming = false
         var didObserveCancel = false
 
         func status() async -> EngineStatus {
@@ -51,6 +52,7 @@ struct StreamingTranscriptionTests {
             encoder: EncoderPreference,
             onProgress: @escaping @Sendable (TranscriptionProgress) -> Void
         ) async throws -> TranscriptionResult {
+            didStartStreaming = true
             onProgress(TranscriptionProgress(
                 sourceName: sourceName,
                 stage: .transcribing,
@@ -114,12 +116,11 @@ struct StreamingTranscriptionTests {
         let coordinator = DictationCoordinator(engine: engine, historyStore: store, settings: AppSettings())
 
         coordinator.transcribeFile(url: tmpWAV)
-        for _ in 0..<40 {
-            if let progress = coordinator.phase.activeProgress, progress.stage == .transcribing {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(20))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !(await engine.didStartStreaming), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
         }
+        try #require(await engine.didStartStreaming)
         #expect(coordinator.phase.isBusy)
 
         coordinator.cancelTranscription()

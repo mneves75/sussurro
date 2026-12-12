@@ -61,6 +61,7 @@ extension SyncSnapshot {
     public static func encodeCloudPayload(_ snapshot: SyncSnapshot) throws -> Data {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(snapshot)
     }
 
@@ -74,6 +75,24 @@ extension SyncSnapshot {
 /// Deterministic conflict-free LWW + tombstone merge engine for `HistoryEntry` metadata/transcripts
 /// and `ReplacementRule` records across Mac, iPhone, and iPadOS.
 public enum CloudSyncMerger {
+    /// Only the snapshot clock advances on an unchanged sync. Compare at the precision
+    /// CloudKit readers see, including older payloads with a different JSON key order.
+    static func plan(local: SyncSnapshot, remotePayload: Data?) throws -> (merged: SyncSnapshot, upload: Data?) {
+        let remote = try remotePayload.map(SyncSnapshot.decodeCloudPayload)
+        let merged = remote.map { merge(local: local, remote: $0) } ?? local
+        var compact = merged
+        compact.entries = merged.entries.map { $0.strippingInlineWords() }
+        if let remote {
+            compact.updatedAt = remote.updatedAt
+            if compact == remote { return (merged, nil) }
+            let candidate = try SyncSnapshot.encodeCloudPayload(compact)
+            if candidate == remotePayload { return (merged, nil) }
+            if candidate == (try SyncSnapshot.encodeCloudPayload(remote)) { return (merged, nil) }
+            compact.updatedAt = merged.updatedAt
+        }
+        return (merged, try SyncSnapshot.encodeCloudPayload(compact))
+    }
+
     /// Applies a finished sync to the state as it is *now*. The sync worked on a snapshot taken before its `await`; a
     /// dictation, rule or word saved meanwhile is kept, while deletions the sync learned still apply via tombstones.
     public static func reconcile(current: SyncSnapshot, syncResult: SyncSnapshot, maxEntries: Int = 200) -> SyncSnapshot {
@@ -120,7 +139,10 @@ public enum CloudSyncMerger {
         }
 
         let mergedEntries = entryByID.values
-            .sorted { $0.createdAt > $1.createdAt }
+            .sorted {
+                if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+                return $0.id.uuidString < $1.id.uuidString
+            }
             .prefix(max(1, maxEntries))
 
         // 3. Merge rule tombstones & replacement rules (preserving local order, appending new remote rules)
@@ -234,38 +256,24 @@ public actor SussurroCloudSyncActor {
                 return local
             }
             let db = container.privateCloudDatabase
-            _ = try? await db.save(CKRecordZone(zoneID: Self.zoneID))
-
-            var merged = local
             let existingRecord: CKRecord?
             do {
                 existingRecord = try await db.record(for: Self.snapshotRecordID)
-            } catch let ckError as CKError where ckError.code == .unknownItem {
+            } catch let error as CKError where error.code == .zoneNotFound {
+                _ = try await db.save(CKRecordZone(zoneID: Self.zoneID))
+                existingRecord = nil
+            } catch let error as CKError where error.code == .unknownItem {
                 existingRecord = nil
             }
-            if let existingRecord {
-                // A missing, mistyped or undecodable remote payload aborts the sync instead of being overwritten.
-                guard let payloadData = existingRecord["payload"] as? Data else {
-                    throw CocoaError(.coderReadCorrupt)
-                }
-                let remote = try SyncSnapshot.decodeCloudPayload(payloadData)
-                merged = CloudSyncMerger.merge(local: local, remote: remote)
+            let payload = existingRecord?["payload"] as? Data
+            guard existingRecord == nil || payload != nil else { throw CocoaError(.coderReadCorrupt) }
+            let (merged, upload) = try CloudSyncMerger.plan(local: local, remotePayload: payload)
+            if let upload {
+                let record = existingRecord ?? CKRecord(recordType: Self.recordType, recordID: Self.snapshotRecordID)
+                record["payload"] = upload as CKRecordValue
+                record["updatedAt"] = merged.updatedAt as CKRecordValue
+                _ = try await db.save(record)
             }
-
-            let record = existingRecord ?? CKRecord(recordType: Self.recordType, recordID: Self.snapshotRecordID)
-            let compactMerged = SyncSnapshot(
-                entries: merged.entries.map { $0.strippingInlineWords() },
-                entryTombstones: merged.entryTombstones,
-                rules: merged.rules,
-                ruleTombstones: merged.ruleTombstones,
-                personalVocabulary: merged.personalVocabulary,
-                vocabularyTombstones: merged.vocabularyTombstones,
-                vocabularyAddedAt: merged.vocabularyAddedAt,
-                updatedAt: merged.updatedAt
-            )
-            record["payload"] = try SyncSnapshot.encodeCloudPayload(compactMerged) as CKRecordValue
-            record["updatedAt"] = merged.updatedAt as CKRecordValue
-            _ = try await db.save(record)
 
             lastStatus = .synced(Date(), entryCount: merged.entries.count)
             return merged

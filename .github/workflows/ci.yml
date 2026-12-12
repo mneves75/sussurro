@@ -18,51 +18,33 @@ jobs:
     runs-on: xcode-27
     steps:
       - name: Checkout Sussurro
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: sussurro
           persist-credentials: false
 
-      - name: Checkout sibling cohere-metal dependency
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Cache SwiftPM artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          repository: BradleyFarquharson/cohere-metal
-          ref: 03ee5b8c0597c8bd414875944ddacbac96985d58
-          path: cohere-metal
-          persist-credentials: false
+          path: .build
+          key: swiftbuild-27-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
 
-      - name: Cache Homebrew downloads and everystate binary
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/Library/Caches/Homebrew
-          key: brew-everystate-${{ runner.os }}
-
-      - name: Install everystate TLA+ checker
+      - name: Check concurrency and build tests while installing Everystate
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install mattzcarey/tap/everystate
+        run: |
+          swift --version
+          if git grep -n '@unchecked Sendable' -- Sources ios; then
+            exit 1
+          fi
+          brew install mattzcarey/tap/everystate &
+          checker=$!
+          swift build --build-tests --force-resolved-versions
+          wait "$checker"
 
-      - name: Cache SwiftPM build artifacts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            sussurro/.build
-          key: spm-xcode27-${{ runner.os }}-${{ hashFiles('sussurro/Package.swift') }}-03ee5b8c0597c8bd414875944ddacbac96985d58
-          restore-keys: |
-            spm-xcode27-${{ runner.os }}-
-
-      - name: Model-check all TLA+ specs, check Sendable invariant, and run Swift tests
-        working-directory: sussurro
+      - name: Model-check every specification and run tests
         env:
           SUSSURRO_REQUIRE_EVERYSTATE: "1"
         run: |
-          swift --version
-          if grep -rn '@unchecked Sendable' Sources/ ios/; then
-            echo "Prohibited @unchecked Sendable found" >&2
-            exit 1
-          fi
-          for spec in Specs/DictationLifecycle.tla Specs/PTTStateMachine.tla Specs/IOSCaptureHandoff.tla Specs/KeyboardInteraction.tla Specs/WarmSession.tla; do
-            everystate -workers auto "$spec"
-          done
-          swift test --skip CohereMetalIntegrationTests
+          for spec in Specs/*.tla; do everystate -workers auto "$spec"; done
+          swift test --skip-build --skip CohereMetalIntegrationTests

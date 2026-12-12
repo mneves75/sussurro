@@ -1,8 +1,7 @@
 import Foundation
-import SussurroCore
+@testable import SussurroCore
 import Testing
 
-@Suite(.serialized)
 struct CompanionAndSyncTests {
     private actor StubCompanionEngine: TranscriptionEngine {
         var calls = 0
@@ -163,6 +162,49 @@ struct CompanionAndSyncTests {
         #expect(CompanionAuth.constantTimeEquals("secret-abc", "secret-abc"))
         #expect(!CompanionAuth.constantTimeEquals("secret-abc", "secret-abd"))
         #expect(!CompanionAuth.constantTimeEquals("", ""))
+    }
+
+    @Test func cloudMergeSendsOnlyContentChanges() throws {
+        var before = 0
+        var after = 0
+        let time = Date(timeIntervalSince1970: 1_700_000_000.25)
+        for count in [1, 10, 100, 200] {
+            let words = (0..<count).map { "term-\($0)" }
+            var local = SyncSnapshot(personalVocabulary: words, vocabularyAddedAt: ["term-0": time], updatedAt: time)
+            let first = try CloudSyncMerger.plan(local: local, remotePayload: nil)
+            let remote = try #require(first.upload)
+            local.updatedAt = time.addingTimeInterval(120)
+            let repeatPlan = try CloudSyncMerger.plan(local: local, remotePayload: remote)
+            #expect(repeatPlan.upload == nil)
+            #expect(repeatPlan.merged.personalVocabulary == words)
+            before += remote.count + (try SyncSnapshot.encodeCloudPayload(local)).count
+            after += remote.count + (repeatPlan.upload?.count ?? 0)
+
+            local.personalVocabulary.append("new")
+            let changed = try CloudSyncMerger.plan(local: local, remotePayload: remote)
+            let uploaded = try #require(changed.upload)
+            #expect(try SyncSnapshot.decodeCloudPayload(uploaded).personalVocabulary == words + ["new"])
+            #expect(throws: (any Error).self) { try CloudSyncMerger.plan(local: local, remotePayload: Data([0])) }
+        }
+        print("[sync] unchanged snapshot payload bytes, both directions: \(before) -> \(after)")
+        #expect(after * 2 <= before)
+    }
+
+    @Test func equalTimestampHistoryConvergesBeforeTruncation() {
+        let time = Date(timeIntervalSince1970: 1_700_000_000)
+        let timing = TimingMetrics(audioSeconds: 1, melMs: 0, encoderMs: 1, decoderMs: 1, alignMs: 0, totalMs: 2, tokenCount: 1)
+        let entries = (0..<20).map { i in
+            HistoryEntry(id: UUID(), createdAt: time, rawText: "raw", finalText: String(i),
+                         language: .pt, mode: .clean, polishMode: .off, quantization: .int4,
+                         sourceName: "Test", words: [], timing: timing)
+        }
+        let sorted = entries.sorted { $0.id.uuidString < $1.id.uuidString }
+        for limit in 1...entries.count {
+            let local = SyncSnapshot(entries: Array(entries.prefix(limit)))
+            let remote = SyncSnapshot(entries: Array(entries.dropFirst(limit).reversed()))
+            let merged = CloudSyncMerger.merge(local: local, remote: remote, maxEntries: limit)
+            #expect(merged.entries.map(\.id) == sorted.prefix(limit).map(\.id))
+        }
     }
 
     @Test func cloudSyncMergerHandlesTombstonesAndPreservesLocalAudio() {
