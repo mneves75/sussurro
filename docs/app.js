@@ -672,6 +672,13 @@
   /* ------------------------------------------------------------------ */
 
   const copyButtons = [...document.querySelectorAll(".copy-btn")];
+  function renderCopyButton(btn) {
+    const state = btn.dataset.copied;
+    const label = ui(state === "true" ? "copied" : state === "false" ? "copyFail" : "copy");
+    btn.textContent = label;
+    btn.setAttribute("aria-label", label + " · " + btn.closest(".step").querySelector("h3").textContent);
+  }
+
   copyButtons.forEach((btn) => {
     btn.hidden = false;
     let reset = 0;
@@ -681,7 +688,6 @@
       try {
         await navigator.clipboard.writeText(source.textContent);
         btn.dataset.copied = "true";
-        btn.textContent = ui("copied");
         announce(ui("copiedAnnounce"));
       } catch {
         // Clipboard API unavailable (insecure context or denied): select for manual copy.
@@ -690,11 +696,13 @@
         const selection = window.getSelection();
         selection.removeAllRanges();
         selection.addRange(range);
-        btn.textContent = ui("copyFail");
+        btn.dataset.copied = "false";
+        announce(ui("copyFail"));
       }
+      renderCopyButton(btn);
       reset = setTimeout(() => {
         delete btn.dataset.copied;
-        btn.textContent = ui("copy");
+        renderCopyButton(btn);
       }, 1800);
     });
   });
@@ -708,10 +716,7 @@
     live.render();
     stream.render();
     reader.refresh();
-    copyButtons.forEach((btn) => {
-      if (!btn.dataset.copied) btn.textContent = ui("copy");
-      btn.setAttribute("aria-label", ui("copy") + " · " + btn.closest(".step").querySelector("h3").textContent);
-    });
+    copyButtons.forEach(renderCopyButton);
   }
 
   function syncDemos() {

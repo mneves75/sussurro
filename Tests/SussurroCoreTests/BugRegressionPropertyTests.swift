@@ -12,14 +12,22 @@ struct BugRegressionPropertyTests {
             let phase: KeyboardAudioStream.Phase
             let heard: Bool
         }
+        struct Step: Encodable {
+            let action: String?
+            let state: Observation
+        }
         var stream = KeyboardAudioStream()
-        var trace = [Observation(phase: .idle, heard: false)]
+        var trace = [Step]()
+        func record(_ action: String?, heard: Bool) {
+            trace.append(Step(action: action, state: Observation(phase: stream.phase, heard: heard)))
+        }
+        record(nil, heard: false)
         var now = Duration.zero
         var rng = SplitMix64(seed: 20261211)
         for _ in 0..<80 {
             stream.apply(.start, at: now)
-            trace.append(Observation(phase: stream.phase, heard: false))
-            for bad in [[Float](), [.nan], [.infinity], [0, 0]] {
+            record("Start", heard: false)
+            for bad in [[Float](), [.nan], [0.5, .infinity], [0, 0]] {
                 #expect(stream.apply(.samples(bad), at: now) == .none)
                 #expect(stream.phase == .starting)
             }
@@ -32,27 +40,37 @@ struct BugRegressionPropertyTests {
                 }
                 #expect((0...1).contains(level) && level > 0)
                 #expect(stream.phase == .listening)
-                trace.append(Observation(phase: stream.phase, heard: true))
+                record("Signal", heard: true)
+                now += .milliseconds(1 + rng.nextInt(4498))
                 #expect(stream.apply(.samples([0]), at: now) == .display(0))
             }
-            if rng.nextInt(2) == 0 {
+            switch rng.nextInt(3) {
+            case 0:
                 now += .milliseconds(4499)
                 #expect(stream.apply(.tick, at: now) == .none)
+                #expect(stream.apply(.samples([.nan]), at: now) == .none)
                 now += .milliseconds(1)
                 #expect(stream.apply(.tick, at: now) == .timedOut)
+                record("Timeout", heard: false)
                 #expect(stream.apply(.tick, at: now) == .none)
-            } else {
+            case 1:
                 let heard = stream.phase == .listening
                 stream.apply(.stop, at: now)
-                trace.append(Observation(phase: stream.phase, heard: heard))
+                record("Stop", heard: heard)
                 #expect(stream.phase == (heard ? .draining : .idle))
+                if heard {
+                    #expect(stream.apply(.samples([0]), at: now) == .display(0))
+                    stream.apply(.finish, at: now)
+                    record("Finish", heard: false)
+                }
+            default:
                 stream.apply(.finish, at: now)
+                record("Abort", heard: false)
             }
             #expect(stream.phase == .idle)
             #expect(stream.apply(.samples([0.5]), at: now) == .none)
-            trace.append(Observation(phase: stream.phase, heard: false))
         }
-        try checkTraceConformance(trace.map(TraceLine.init), specName: "KeyboardAudioStream")
+        try checkTraceConformance(trace, specName: "KeyboardAudioStream")
     }
 
     // MARK: - 1. KeyboardInteractionMachine Properties & TLA+ Trace Conformance
