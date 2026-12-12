@@ -26,7 +26,9 @@ public struct KeyboardGlideDecoder: Sendable {
             let points = keys.compactMap { centers[$0] }
             guard points.count == keys.count, let ideal = Trace(points, pitch: pitch),
                   let score = trace.score(against: ideal, pitch: pitch) else { continue }
-            matches.append((word, score))
+            // Collinear keys can produce identical paths (olá / olha). Quantize tiny
+            // floating-point differences so the stable sort honors dictionary order.
+            matches.append((word, (score * 10_000).rounded()))
         }
         return matches.sorted { $0.score < $1.score }.prefix(3).map(\.word)
     }
