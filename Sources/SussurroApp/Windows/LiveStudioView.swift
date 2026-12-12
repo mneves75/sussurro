@@ -15,10 +15,6 @@ struct LiveStudioView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 12) {
-                    Image(systemName: "waveform")
-                        .font(.largeTitle)
-                        .foregroundStyle(.tint)
-                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Estúdio ao vivo")
                             .font(.title.bold())
@@ -74,7 +70,7 @@ struct LiveStudioView: View {
                 .fill(statusColor)
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
-            Text(coordinator.engineStatus.label)
+            Text(coordinator.engineStatus.studioLabel)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -88,7 +84,7 @@ struct LiveStudioView: View {
                 Text("EN").tag(SupportedLanguage.en)
                 Text("Auto").tag(SupportedLanguage.auto)
                 ForEach(SupportedLanguage.allCases.filter { ![.pt, .en, .auto].contains($0) }) { lang in
-                    Text(lang.displayName).tag(lang)
+                    Text(lang.studioLabel).tag(lang)
                 }
             }
             .labelsHidden()
@@ -155,9 +151,19 @@ struct LiveStudioView: View {
             .background(Color.red.opacity(0.08), in: .rect(cornerRadius: 12))
         }
 
-        HStack(alignment: .top, spacing: 16) {
-            dictationActionCard
-            fileDropActionCard
+        VoiceSignal()
+            .frame(maxWidth: 540, minHeight: 104, maxHeight: 126)
+            .frame(maxWidth: .infinity)
+
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 16) {
+                dictationActionCard.frame(minWidth: 220)
+                fileDropActionCard.frame(minWidth: 220)
+            }
+            VStack(spacing: 12) {
+                dictationActionCard
+                fileDropActionCard
+            }
         }
 
         if !coordinator.history.isEmpty {
@@ -230,7 +236,7 @@ struct LiveStudioView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
             } else {
-                Button("Iniciar ditado", systemImage: "waveform") {
+                Button("Ditar", systemImage: "mic.fill") {
                     coordinator.startRecording(handsFree: true)
                 }
                 .buttonStyle(.borderedProminent)

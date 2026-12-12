@@ -83,19 +83,18 @@ struct OnboardingIOSView: View {
 
     private var welcomePage: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: "waveform.circle.fill")
-                .font(.system(size: 76))
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
+            VoiceSignal()
+                .frame(height: 140)
+                .padding(.vertical, 12)
             Text(L10n.welcomeTitle(l))
                 .font(.largeTitle.bold())
             Text(L10n.welcomeBody(l))
                 .font(.body)
                 .foregroundStyle(.secondary)
             if model.bundledModelReady {
-                Label(L10n.bundledModelSubtitle(l, sizeMB: model.bundledModelSizeMB), systemImage: "checkmark.seal.fill")
+                Label(l.resolvedIsPortuguese ? "Modelo instalado para uso offline" : "Model installed for offline use", systemImage: "checkmark.seal.fill")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.secondary)
                     .padding(.top, 4)
             }
         }

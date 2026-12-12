@@ -492,7 +492,7 @@ struct TranscriptDetailView: View {
     @ViewBuilder
     private var summaryMetadata: some View {
         HStack(spacing: 8) {
-            Text(entry.language.displayName)
+            Text(entry.language.studioLabel)
             Text("·")
             Text(entry.quantization.shortLabel)
             Text("·")

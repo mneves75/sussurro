@@ -30,7 +30,7 @@ struct KeyboardMetrics: Equatable, Sendable {
             if env.isFloating {
                 return KeyboardMetrics(
                     side: 4, gap: 6, rowGap: 16, keyHeight: 38.25,
-                    stripHeight: 40, stripTop: 0, stripBottom: 4, keysBottom: 6,
+                    stripHeight: 44, stripTop: 0, stripBottom: 0, keysBottom: 6,
                     topClearance: 0, isPhoneLandscape: false, isPad: true
                 )
             }
@@ -55,7 +55,7 @@ struct KeyboardMetrics: Equatable, Sendable {
         if env.isLandscape {
             return KeyboardMetrics(
                 side: 56, gap: 6, rowGap: 8, keyHeight: 32,
-                stripHeight: 42, stripTop: 0, stripBottom: 6, keysBottom: 3,
+                stripHeight: 44, stripTop: 0, stripBottom: 4, keysBottom: 3,
                 topClearance: 0, isPhoneLandscape: true, isPad: false
             )
         }

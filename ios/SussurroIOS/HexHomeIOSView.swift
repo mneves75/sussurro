@@ -309,15 +309,7 @@ struct HexHomeIOSView: View {
     private var heroDictateCard: some View {
         VStack(spacing: 10) {
             headerStatusPill
-            if model.isRecording {
-                WaveformStripIOSView(levels: model.audioLevels, uiLanguage: l)
-            } else {
-                Image(systemName: "waveform")
-                    .font(.system(size: 48, weight: .medium))
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
-                    .frame(height: 60)
-            }
+            WaveformStripIOSView(levels: model.isRecording ? model.audioLevels : nil, uiLanguage: l)
             Text(model.statusText.isEmpty
                  ? (l.resolvedIsPortuguese ? "Toque em Ditar para começar." : "Tap Dictate to start.")
                  : model.statusText)

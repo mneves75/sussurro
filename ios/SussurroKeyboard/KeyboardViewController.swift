@@ -254,7 +254,6 @@ final class KeyboardViewController: UIInputViewController {
     // Views (styleMenu and emojiContainer are created lazily and evicted on disappear/memory warning)
     private let stripView = SussurroStripView()
     private let keyPlane = SussurroKeyPlaneView()
-    private let recordingPanel = SussurroRecordingPanel()
     private var styleMenu: SussurroStyleMenuOverlay?
     private let overlayHost = KeyboardOverlayHostView()
     private var emojiContainer: UIView?
@@ -368,7 +367,8 @@ final class KeyboardViewController: UIInputViewController {
         reloadPreferences()
         setupViews()
         registerForTraitChanges(
-            [UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self],
+            [UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self,
+             UITraitPreferredContentSizeCategory.self, UITraitAccessibilityContrast.self],
             action: #selector(handleTraitChange)
         )
         applyPalette()
@@ -638,14 +638,6 @@ final class KeyboardViewController: UIInputViewController {
         view.addSubview(keyPlane)
         inputView?.noteMountedSubview(keyPlane)
 
-        recordingPanel.onCancel = { [weak self] in self?.cancelDictation() }
-        recordingPanel.onDone = { [weak self] in
-            guard let self, self.isDictating else { return }
-            self.stopInKeyboardDictation()
-        }
-        view.addSubview(recordingPanel)
-        inputView?.noteMountedSubview(recordingPanel)
-
         overlayHost.backgroundColor = .clear
         overlayHost.clipsToBounds = false
         view.addSubview(overlayHost)
@@ -749,7 +741,7 @@ final class KeyboardViewController: UIInputViewController {
         toolbar.addArrangedSubview(deleteButton)
 
         container.isHidden = true
-        view.insertSubview(container, belowSubview: recordingPanel)
+        view.insertSubview(container, belowSubview: overlayHost)
         (view as? KeyboardInputView)?.noteMountedSubview(container)
 
         emojiContainer = container
@@ -807,7 +799,6 @@ final class KeyboardViewController: UIInputViewController {
         let keysY = stripY + metrics.stripHeight
         let keyArea = CGRect(x: 0, y: keysY, width: bounds.width, height: max(0, bounds.height - keysY))
         keyPlane.frame = keyArea
-        recordingPanel.frame = keyArea
         overlayHost.frame = bounds
 
         if let emojiContainer, let emojiPanel, let emojiToolbar {
@@ -823,12 +814,15 @@ final class KeyboardViewController: UIInputViewController {
         }
 
         if let styleMenu {
-            let menuWidth = max(0, min(480, bounds.width - 12 - SussurroStripView.voiceCellWidth))
+            // Narrow keyboards lend the whole strip to the six style/menu actions.
+            let trailing = stripView.voiceLayout.action.minX
+            let end = trailing >= 370 ? trailing : bounds.width
+            let menuWidth = max(0, min(480, end - 8))
             styleMenu.frame = CGRect(
-                x: bounds.width - SussurroStripView.voiceCellWidth - 6 - menuWidth,
-                y: stripY + 3,
+                x: end - 4 - menuWidth,
+                y: stripY,
                 width: menuWidth,
-                height: max(0, metrics.stripHeight - 6)
+                height: metrics.stripHeight
             )
         }
     }
@@ -838,12 +832,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private var desiredKeyboardHeight: CGFloat {
-        var rowCount = currentRowCount
-        if isDictationBarMode, isDictating || isTranscribing {
-            // The recording panel needs room for status, waveform and buttons in Dictation Bar mode.
-            rowCount = max(rowCount, 3)
-        }
-        return metrics.totalHeight(rowCount: rowCount)
+        metrics.totalHeight(rowCount: currentRowCount)
     }
 
     private func applyHeight(_ height: CGFloat) {
@@ -938,7 +927,6 @@ final class KeyboardViewController: UIInputViewController {
             hostWantsDark: textDocumentProxy.keyboardAppearance == .dark
         )
         stripView.apply(palette: palette)
-        recordingPanel.apply(palette: palette, language: uiLanguage)
         emojiToolbar?.tintColor = palette.textBase
         for button in emojiButtons where button.isSelected {
             button.backgroundColor = palette.functionFill
@@ -951,9 +939,12 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applyModeVisibility() {
-        let panelVisible = isDictating || isTranscribing
-        keyPlane.isHidden = panelVisible || showEmojiPanel
-        if showEmojiPanel && !panelVisible {
+        // Keep the insertion point stable until the persisted transcript is delivered.
+        let dictationActive = isDictating || isTranscribing
+        keyPlane.isHidden = showEmojiPanel && !dictationActive
+        keyPlane.isUserInteractionEnabled = !dictationActive
+        keyPlane.accessibilityElementsHidden = dictationActive
+        if showEmojiPanel && !dictationActive {
             let container = ensureEmojiContainer()
             container.isHidden = false
         } else {
@@ -1004,7 +995,9 @@ final class KeyboardViewController: UIInputViewController {
             lexiconTerms: lexiconWords,
             pendingRevert: lastAutocorrection
         )
-        stripView.setSuggestions(currentSuggestions)
+        // Generic next words would otherwise occupy the strip before the first keystroke.
+        let initialPredictions = (before ?? "").isEmpty && currentSuggestions.allSatisfy { $0.kind == .nextWord }
+        stripView.setSuggestions(initialPredictions ? [] : currentSuggestions)
         updatePasteChip(forceCheck: forcePasteboardCheck)
         guard prefs.typing.predictWithAppleIntelligence, suggestionsToken.isEmpty,
               lastAutocorrection == nil, canPredictNextWord else { return }
@@ -1524,66 +1517,28 @@ final class KeyboardViewController: UIInputViewController {
         voiceHaptic.impactOccurred(intensity: intensity)
     }
 
-    private func languageBadge(_ language: SupportedLanguage) -> String {
-        switch language {
-        case .auto: "A"
-        default: language.rawValue.uppercased()
-        }
-    }
-
     private func updateVoiceKey() {
-        let warmUntil = bridge.readSnapshot()?.warmUntil ?? 0
-        let warmCore: SussurroStripView.WarmCoreState
-        if hasFullAccess, warmUntil > Date().timeIntervalSince1970 {
-            warmCore = .warm
-        } else if hasFullAccess, loadGuard.isCircuitOpen {
-            warmCore = .degraded
+        let status: KeyboardVoiceStatus
+        if isTranscribing {
+            status = .transcribing
+        } else if isDictating {
+            status = isStartingDictation ? .starting : .recording
+        } else if !hasFullAccess {
+            status = .needsAccess
+        } else if let warmUntil = bridge.readSnapshot()?.warmUntil, warmUntil > Date().timeIntervalSince1970 {
+            status = .warm
         } else {
-            warmCore = .off
+            status = loadGuard.isCircuitOpen ? .degraded : .ready
         }
         stripView.setVoiceKey(
-            isRecording: isDictating,
-            warmCore: warmCore,
-            languageBadge: languageBadge(appSettings.language),
-            accessibilityLabel: isDictating ? L10n.stopCTA(uiLanguage) : L10n.dictateCTA(uiLanguage),
-            hint: KeyboardCopy.voiceKeyHint(uiLanguage)
+            status: status,
+            language: appSettings.language,
+            uiLanguage: uiLanguage
         )
     }
 
     private func refreshVoiceStatus() {
         updateVoiceKey()
-        if isDictating || isTranscribing {
-            let phase: SussurroRecordingPanel.Phase
-            let status: String
-            if isTranscribing {
-                phase = .transcribing
-                status = L10n.transcribingPill(uiLanguage)
-            } else if isStartingDictation {
-                phase = .starting
-                status = L10n.startingStatus(uiLanguage)
-            } else {
-                phase = .recording
-                if isWarmRemoteActive {
-                    status = L10n.recordingForKeyboardStatus(uiLanguage)
-                } else {
-                    #if DEBUG
-                    let mem = MachMemoryTelemetry.sample()
-                    let memBadge = String(format: "%.0f/%.0fMB", mem.footprintMB, mem.limitMB)
-                    status = "\(L10n.listeningStatus(uiLanguage)) · \(memBadge)"
-                    #else
-                    status = L10n.listeningStatus(uiLanguage)
-                    #endif
-                }
-            }
-            if recordingPanel.isHidden {
-                keyPlane.resetTouches()
-                recordingPanel.begin(phase: phase, status: status)
-            } else {
-                recordingPanel.setPhase(phase, status: status)
-            }
-        } else if !recordingPanel.isHidden {
-            recordingPanel.end()
-        }
         applyModeVisibility()
     }
 
@@ -1595,12 +1550,14 @@ final class KeyboardViewController: UIInputViewController {
         let menu = ensureStyleMenu()
         menu.configure(selected: prefs.formatting.style, language: uiLanguage, palette: palette)
         menu.isHidden = false
+        stripView.accessibilityElementsHidden = true
         overlayHost.bringSubviewToFront(menu)
     }
 
     private func closeStyleMenu() {
         guard styleMenuVisible else { return }
         styleMenu?.isHidden = true
+        stripView.accessibilityElementsHidden = false
         interactionMachine.apply(.closeStyleMenu)
     }
 
@@ -1762,7 +1719,7 @@ final class KeyboardViewController: UIInputViewController {
                     self.interactionMachine.apply(.firstAudioChunkArrived)
                     self.refreshVoiceStatus()
                 }
-                self.recordingPanel.setLevel(level)
+                self.stripView.setLevel(level)
                 let remaining = KeyboardMemoryBudget.maxInKeyboardSampleCount - self.capturedSamples.count
                 if remaining > 0 {
                     let slice = chunk.count <= remaining ? chunk : Array(chunk.prefix(remaining))
@@ -1832,7 +1789,7 @@ final class KeyboardViewController: UIInputViewController {
                    snap.state == .recording, snap.updatedAt > lastUpdate, let level = snap.level {
                     lastUpdate = snap.updatedAt
                     lastProgress = .now
-                    self.recordingPanel.setLevel(level)
+                    self.stripView.setLevel(level)
                 } else if lastProgress.duration(to: .now) >= .seconds(5) {
                     self.cancelDictation()
                     self.showStatusMessage(L10n.noSpeechCaptured(self.uiLanguage))
@@ -2252,6 +2209,10 @@ extension KeyboardViewController: SussurroStripViewDelegate {
         case .paste, .message:
             break
         }
+    }
+
+    func stripCancelDictation(_ strip: SussurroStripView) {
+        cancelDictation()
     }
 
     func stripVoiceKeyTouchDown(_ strip: SussurroStripView) {

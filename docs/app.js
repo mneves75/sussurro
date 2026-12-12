@@ -24,7 +24,7 @@
     "hero.ctaInstall": "How to install",
     "hero.ctaGithub": "View on GitHub",
     "hero.watch": "Watch the film",
-    "hero.video": "Sussurro in 30 seconds, in Portuguese",
+    "hero.video": "Sussurro in 45 seconds, in Portuguese",
     "hero.fallback": "Playback unavailable. Open the MP4 video.",
     "product.title": "Try Sussurro",
     "product.intro": "Explore the demo without installing anything or turning on your microphone.",

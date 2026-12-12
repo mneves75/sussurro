@@ -2,6 +2,59 @@ import Foundation
 import SussurroCore
 import UIKit
 
+/// Presentation only. Capture and handoff remain owned by the keyboard controller.
+enum KeyboardVoiceStatus: Equatable {
+    case ready, warm, needsAccess, degraded, starting, recording, transcribing
+
+    static func badge(for language: SupportedLanguage) -> String {
+        language == .pt ? "PT-BR" : language.shortBadge
+    }
+
+    var capturing: Bool { self == .starting || self == .recording }
+    var occupiesStrip: Bool { capturing || self == .transcribing }
+
+    func title(in language: AppUILanguage) -> String {
+        switch self {
+        case .ready, .warm: L10n.readyPill(language)
+        case .needsAccess: language.resolvedIsPortuguese ? "Ativar voz" : "Enable voice"
+        case .degraded: language.resolvedIsPortuguese ? "Modo limitado" : "Limited mode"
+        case .starting: L10n.startingStatus(language)
+        case .recording: L10n.recordingPill(language)
+        case .transcribing: L10n.transcribingPill(language)
+        }
+    }
+
+    func action(in language: AppUILanguage) -> String? {
+        guard self != .transcribing else { return nil }
+        return capturing ? L10n.stopCTA(language) : L10n.dictateCTA(language)
+    }
+}
+
+/// Keep the voice target stationary through a tap or a push-to-talk gesture.
+struct KeyboardVoiceLayout {
+    let action, cancel, dot, title, middle, language: CGRect
+
+    init(size: CGSize, capturing: Bool, titleWidth: CGFloat, showsHistory: Bool = false) {
+        let width = size.width
+        let height = size.height
+        let actionWidth = min(width, min(108, max(76, (width * 0.25).rounded())))
+        action = CGRect(x: width - actionWidth, y: 0, width: actionWidth, height: height)
+        let badgeWidth = min(action.minX, min(72, max(48, (width * 0.16).rounded())))
+        language = CGRect(x: action.minX - badgeWidth, y: 0, width: badgeWidth, height: height)
+        cancel = CGRect(x: 0, y: 0, width: capturing ? 44 : 0, height: height)
+        let diameter: CGFloat = width < 350 ? 8 : 10
+        let leading: CGFloat = capturing ? cancel.maxX + 2 : (width < 350 ? 12 : 16)
+        dot = CGRect(x: leading, y: (height - diameter) / 2, width: diameter, height: diameter)
+        let titleX = dot.maxX + 6
+        let gap: CGFloat = width < 310 ? 2 : 6
+        let available = language.minX - titleX - gap * 2
+        let reserved: CGFloat = capturing ? 28 : (showsHistory ? 44 : 0)
+        let labelWidth = min(titleWidth, max(0, available - reserved))
+        title = CGRect(x: titleX, y: 0, width: labelWidth, height: height)
+        middle = CGRect(x: title.maxX + gap, y: 0, width: max(0, available - labelWidth), height: height)
+    }
+}
+
 /// Keycap theme palette for `KeyboardColorTheme`, leaving background system glass untouched.
 public struct KeyboardThemePalette {
     public let keyBackground: UIColor

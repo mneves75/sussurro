@@ -71,7 +71,7 @@ struct HistoryWindowView: View {
                         systemImage: searchText.isEmpty ? "mic.slash" : "magnifyingglass",
                         description: Text(
                             searchText.isEmpty
-                            ? "Use o Estúdio Ao Vivo ou solte um arquivo acima."
+                            ? "Use o Estúdio ao vivo ou solte um arquivo acima."
                             : "Nenhuma transcrição corresponde a \"\(searchText)\"."
                         )
                     )
@@ -188,12 +188,10 @@ struct HistoryWindowView: View {
             coordinator.showingLiveStudio = true
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: coordinator.phase.isBusy ? "waveform.circle.fill" : "waveform")
-                    .font(.title2)
-                    .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
-                    .accessibilityHidden(true)
+                VoiceSignal(levels: coordinator.phase.isRecording ? coordinator.audioLevels : nil, compact: true)
+                    .frame(width: 32, height: 25)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Estúdio Ao Vivo")
+                    Text("Estúdio ao vivo")
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.primary)
                     Text(studioSidebarSubtitle)
@@ -226,7 +224,7 @@ struct HistoryWindowView: View {
         case .loadingModel:
             return "Aquecendo Metal…"
         default:
-            return coordinator.engineStatus.label
+            return coordinator.engineStatus.studioLabel
         }
     }
 
