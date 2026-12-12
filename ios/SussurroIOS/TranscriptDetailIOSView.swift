@@ -15,11 +15,12 @@ struct TranscriptDetailIOSView: View {
     @State private var playbackTimer: Task<Void, Never>?
     @State private var exportFormat: SubtitleExportFormat = .srt
     @State private var exportURL: URL?
+    @State private var exportFailed = false
 
     private var l: AppUILanguage { model.uiLanguage }
 
     private var displayedText: String {
-        showRaw || entry.finalText.isEmpty ? entry.rawText : entry.finalText
+        showRaw ? entry.rawText : entry.preferredTranscript
     }
 
     var body: some View {
@@ -127,6 +128,9 @@ struct TranscriptDetailIOSView: View {
             }
             .buttonStyle(.borderedProminent)
             .frame(minHeight: 44)
+        } else if exportFailed {
+            Button(l.resolvedIsPortuguese ? "Falha ao exportar. Tentar novamente" : "Export failed. Try again",
+                   systemImage: "arrow.clockwise") { rebuildExportFile() }
         }
     }
 
@@ -211,9 +215,9 @@ struct TranscriptDetailIOSView: View {
         case .txt:
             content = displayedText + "\n"
         case .srt:
-            content = SubtitleFormatter.formatSRT(words: showRaw ? [] : words, fallbackText: displayedText)
+            content = SubtitleFormatter.formatSRT(words: words, fallbackText: displayedText)
         case .vtt:
-            content = SubtitleFormatter.formatVTT(words: showRaw ? [] : words, fallbackText: displayedText)
+            content = SubtitleFormatter.formatVTT(words: words, fallbackText: displayedText)
         case .json:
             let fullEntry = HistoryEntry(
                 id: entry.id,
@@ -237,8 +241,10 @@ struct TranscriptDetailIOSView: View {
         do {
             try Data(content.utf8).write(to: tempURL, options: .atomic)
             exportURL = tempURL
+            exportFailed = false
         } catch {
             exportURL = nil
+            exportFailed = true
         }
     }
 }

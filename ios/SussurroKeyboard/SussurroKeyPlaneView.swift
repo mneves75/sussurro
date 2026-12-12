@@ -3,6 +3,7 @@ import UIKit
 
 @MainActor
 protocol SussurroKeyPlaneDelegate: AnyObject {
+    var canUndoGlide: Bool { get }
     var glideTarget: KeyboardDocumentSnapshot? { get }
     func finishGlide(_ path: [CGPoint], centers: [Character: CGPoint], target: KeyboardDocumentSnapshot)
     func keyPlane(_ plane: SussurroKeyPlaneView, didPerform action: SussurroKeyPlaneView.Action)
@@ -58,6 +59,7 @@ final class SussurroKeyPlaneView: UIView {
         var glideTarget: KeyboardDocumentSnapshot?
         var path: [CGPoint] = []
         var travel: CGFloat = 0
+        var undidGlide = false
         var committed = false
         var trackpadAccumulatedX: CGFloat = 0
         var wordSwipeAnchorX: CGFloat = 0
@@ -400,6 +402,7 @@ final class SussurroKeyPlaneView: UIView {
             case .backspace:
                 record.mode = .backspaceRepeat
                 record.committed = true
+                record.undidGlide = delegate?.canUndoGlide == true
                 emit(.backspace(isRepeat: false))
                 scheduleBackspaceRepeat(for: id)
             case .space:
@@ -459,8 +462,10 @@ final class SussurroKeyPlaneView: UIView {
                     touchTasks[id] = nil
                     record.mode = .backspaceWordSwipe
                     record.wordSwipeAnchorX = point.x
-                    emit(.deleteWord)
-                    playKeyFeedback()
+                    if !record.undidGlide {
+                        emit(.deleteWord)
+                        playKeyFeedback()
+                    }
                 }
             case .backspaceWordSwipe:
                 while record.wordSwipeAnchorX - point.x >= Self.wordSwipeStep {
@@ -478,15 +483,20 @@ final class SussurroKeyPlaneView: UIView {
     /// A one-key correction stays a tap. Once promoted, only release can commit the stroke.
     private func trackGlide(_ record: inout TrackedTouch, id: ObjectIdentifier, point: CGPoint) -> Bool {
         guard !record.committed, record.glideTarget != nil, let previous = record.path.last,
-              let width = keys.first?.frame.width else { return false }
+              let metrics, let width = keys.first?.frame.width else { return false }
         let distance = hypot(point.x - previous.x, point.y - previous.y)
         if distance >= 3, record.path.count < 512 {
             record.path.append(point)
             record.travel += distance
         }
         if record.mode == .glide { return true }
-        guard record.travel > width * 1.9,
-              hypot(point.x - record.startPoint.x, point.y - record.startPoint.y) > width * 1.35 else { return false }
+        // Horizontal and vertical pitches differ, especially on a floating iPad keyboard.
+        guard let start = SussurroKeyboardLayout.key(at: record.startPoint, in: keys),
+              let current = SussurroKeyboardLayout.key(at: point, in: keys),
+              current.character?.first?.isLetter == true,
+              abs(start.row - current.row) > 1 ||
+                abs(start.frame.midX - current.frame.midX) > (width + metrics.gap) * 1.25,
+              record.travel > min(width, metrics.keyHeight) * 1.65 else { return false }
         record.mode = .glide
         touchTasks.removeValue(forKey: id)?.cancel()
         if calloutOwner == id { hideKeyCallout() }

@@ -2,7 +2,11 @@ import Foundation
 import SussurroCore
 
 /// The two small UTF-8 indexes stay mapped. Only words with matching endpoints become Strings.
-struct GlideVocabulary {
+struct GlideVocabulary: Sendable {
+    @concurrent static func readIndexes() async -> GlideVocabulary {
+        GlideVocabulary()
+    }
+
     private let portuguese = load("pt_br")
     private let english = load("en")
 
