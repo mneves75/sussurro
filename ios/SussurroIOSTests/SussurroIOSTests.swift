@@ -15,6 +15,44 @@ private struct LexiconOnlyChecker: KeyboardSpellChecking {
 }
 
 struct SussurroIOSTests {
+    @MainActor @Test func contextualCorrectionCommitsAndRevertsInUIKit() throws {
+        var engine = KeyboardAutocorrectEngine()
+        let strip = SussurroStripView(frame: CGRect(x: 0, y: 0, width: 390, height: 48))
+        let input = UITextView()
+        let id = UUID()
+        func snapshot(_ after: String = "") -> KeyboardDocumentSnapshot {
+            .init(documentID: id, beforeInput: input.text, selectedText: nil, afterInput: after)
+        }
+        func refresh() throws -> KeyboardSuggestion {
+            strip.setSuggestions(engine.suggestions(contextBefore: input.text, primaryLanguage: .pt,
+                checker: UITextCheckerBridge(), learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: []))
+            return try #require(strip.primarySuggestion)
+        }
+        for boundary in [" ", ".", ",", "!", "?", "\n"] {
+            input.text = "Agora faca"
+            input.selectedRange = NSRange(location: input.text.utf16.count, length: 0)
+            let target = snapshot()
+            let choice = try refresh()
+            #expect(choice.willAutoReplace && choice.replacement == "faça")
+            #expect(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot("s"), input: input) == nil)
+            let inside = snapshot("s")
+            #expect(choice.commit(token: "faca", boundary: boundary, target: inside, current: inside, input: input) == nil)
+            let edit = try #require(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot(), input: input))
+            #expect(input.text == "Agora faça" + boundary)
+            #expect(!edit.revert(before: boundary, input: input))
+            #expect(input.text == "Agora faça" + boundary)
+            #expect(edit.revert(before: input.text, input: input))
+            #expect(input.text == "Agora faca")
+        }
+        input.text = "uma faca"
+        let noun = try refresh()
+        #expect(!noun.willAutoReplace && noun.replacement == "faça")
+        engine.isAutocorrectEnabled = false
+        input.text = "Agora faca"
+        let disabled = try refresh()
+        #expect(!disabled.willAutoReplace)
+    }
+
     @MainActor @Test func keyboardKeepsTypeAndHeightAcrossPlanes() {
         #expect(SussurroKeyPlaneView.characterFont("A") == SussurroKeyPlaneView.characterFont("a"))
         var keyboard = KeyboardLayoutEngine(plane: .lettersUpper)

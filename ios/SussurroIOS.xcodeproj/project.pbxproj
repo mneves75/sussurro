@@ -59,7 +59,9 @@
 		CB410878FF352DF4C2214A00 /* KeyboardLayoutEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */; };
 		CCB22AE81C61E2F1B7F578FD /* SussurroWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0F92307FA8AC411BD5A10FAC /* SussurroWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D44438CB13F65AE2F25183CA /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C8E066EAA8C5B603D8999B4 /* ShareViewController.swift */; };
+		D4E86D20F1146FF4C975B3ED /* KeyboardCorrection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC233506D13F32C027AB2E0 /* KeyboardCorrection.swift */; };
 		D84CEAE967DA38BDDB1F5D82 /* SussurroKeyOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7148D77A6F8A893286EA100A /* SussurroKeyOverlays.swift */; };
+		DC5F4117839B0CE55A6A7C02 /* KeyboardCorrection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC233506D13F32C027AB2E0 /* KeyboardCorrection.swift */; };
 		DF7EDD3A7892311F367E3733 /* SussurroKeyboardLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DD7A0B5BE2FB1C6E922369E /* SussurroKeyboardLayout.swift */; };
 		DF9B94E71B7A44017A2B2E23 /* SussurroIOSTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78C03F7BE184FB1A090833EC /* SussurroIOSTests.swift */; };
 		E0E6D29C18B5792297236864 /* SussurroStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F623BB9B1C0720D1739036B8 /* SussurroStripView.swift */; };
@@ -148,6 +150,7 @@
 		55BDCB8B20738DAA2152152E /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		5B3A0A17FC5987B7269736BD /* CompanionSettingsIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionSettingsIOSView.swift; sourceTree = "<group>"; };
 		5BFCFB9881F793A568A1133E /* ContainingAppOpener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContainingAppOpener.swift; sourceTree = "<group>"; };
+		5CC233506D13F32C027AB2E0 /* KeyboardCorrection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardCorrection.swift; sourceTree = "<group>"; };
 		5E8433C37B179A74F60BE461 /* en_us_sample.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = en_us_sample.wav; sourceTree = "<group>"; };
 		5EA42F07CD85EC450CF2405A /* SussurroL10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroL10n.swift; sourceTree = "<group>"; };
 		7148D77A6F8A893286EA100A /* SussurroKeyOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyOverlays.swift; sourceTree = "<group>"; };
@@ -285,6 +288,7 @@
 				DC8649F3768F5A7419F72C0A /* Glide-pt_br.txt */,
 				7780F7F6B6F02ADF65CF2564 /* GlideVocabulary.swift */,
 				799E2EC83FFFF22FE5BFCD5F /* Info.plist */,
+				5CC233506D13F32C027AB2E0 /* KeyboardCorrection.swift */,
 				DC3D3800F19496019E5BEE5F /* KeyboardInputView.swift */,
 				42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */,
 				3C30C6B1580A4F69B0658073 /* KeyboardViewController.swift */,
@@ -589,6 +593,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D4E86D20F1146FF4C975B3ED /* KeyboardCorrection.swift in Sources */,
 				5CEF71A482FC092100EFBE55 /* KeyboardInputView.swift in Sources */,
 				CB410878FF352DF4C2214A00 /* KeyboardLayoutEngine.swift in Sources */,
 				DF9B94E71B7A44017A2B2E23 /* SussurroIOSTests.swift in Sources */,
@@ -608,6 +613,7 @@
 			files = (
 				66D2C569E635AA38FE55397F /* ContainingAppOpener.swift in Sources */,
 				85180165A75CBD1C3D63B300 /* GlideVocabulary.swift in Sources */,
+				DC5F4117839B0CE55A6A7C02 /* KeyboardCorrection.swift in Sources */,
 				3731C9E3EBFABA2435538966 /* KeyboardInputView.swift in Sources */,
 				1A678482BB33B5D0BB031259 /* KeyboardLayoutEngine.swift in Sources */,
 				629D924C7422C267D262C5FC /* KeyboardViewController.swift in Sources */,
@@ -764,7 +770,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 12;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -784,7 +790,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.5.2;
+				MARKETING_VERSION = 0.5.3;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -975,7 +981,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 12;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -989,7 +995,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.5.2;
+				MARKETING_VERSION = 0.5.3;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

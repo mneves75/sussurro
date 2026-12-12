@@ -13,6 +13,16 @@ public enum ProtectedSpanScanner {
         options: []
     )
 
+    /// Each supported span requires a period (www or email), colon (scheme)
+    /// or backtick. Avoid running both regular expressions on plain prose.
+    static func protectsEnd(of text: String) -> Bool {
+        guard text.utf8.contains(where: {
+            $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: ":") || $0 == UInt8(ascii: "`")
+        }) else { return false }
+        let end = text.utf16.count
+        return protectedRanges(in: text).contains { NSMaxRange($0) == end }
+    }
+
     public static func protectedRanges(in text: String) -> [NSRange] {
         guard !text.isEmpty else { return [] }
         let nsText = text as NSString

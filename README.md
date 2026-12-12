@@ -6,7 +6,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.5.2 (build 10)** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later. [Watch the 45-second film with Portuguese or English captions](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#052---2026-12-12).
+> **Sussurro v0.5.3 (build 12)** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later. [Watch the 45-second film with Portuguese or English captions](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#053---2026-12-12).
 
 ## Find your way around
 

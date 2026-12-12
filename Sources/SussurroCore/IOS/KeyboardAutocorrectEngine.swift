@@ -88,6 +88,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         "so": "só",
         "ate": "até",
         "eh": "é",
+        "faca": "faça",
         "esta": "está",
         "estao": "estão",
         "sao": "são",
@@ -133,8 +134,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
     ]
 
     // Preserve common ambiguous forms even when the system dictionaries are unavailable.
-    private static let tapOnlyForms: Set<String> = [
-        "esta", "publico", "so", "ate", "sao", "sera", "audio", "ill", "lets", "id",
+    private static let ambiguousForms: Set<String> = [
+        "faca", "cant", "esta", "publico", "so", "ate", "sao", "sera", "audio", "ill", "lets", "id",
     ]
     private static let portugueseCompletions = portugueseDiacritics.sorted { $0.key < $1.key }
 
@@ -195,15 +196,14 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
     public func currentWordPrefix(in contextBefore: String?) -> String {
         guard let contextBefore, !contextBefore.isEmpty else { return "" }
-        var chars: [Character] = []
-        for ch in contextBefore.reversed() {
-            if ch.isLetter || ch.isNumber || ch == "'" || ch == "-" {
-                chars.append(ch)
-            } else {
-                break
-            }
+        var start = contextBefore.endIndex
+        while start > contextBefore.startIndex {
+            let previous = contextBefore.index(before: start)
+            let ch = contextBefore[previous]
+            guard ch.isLetter || ch.isNumber || ch == "'" || ch == "-" else { break }
+            start = previous
         }
-        return String(chars.reversed())
+        return String(contextBefore[start...])
     }
 
     /// Evaluates 3 strip suggestions for the word currently being typed before the cursor,
@@ -235,8 +235,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
         let lower = token.lowercased()
         let context = contextBefore ?? ""
-        let end = context.utf16.count
-        let isURLOrCode = ProtectedSpanScanner.protectedRanges(in: context).contains { NSMaxRange($0) == end }
+        let isURLOrCode = ProtectedSpanScanner.protectsEnd(of: context)
         // 1. Explicit Custom Dictionary / ReplacementRule expansion (exact match -> autoReplace on Space)
         if !isURLOrCode,
            let exactRule = replacementRules.first(where: { $0.isEnabled && $0.find.lowercased() == lower && $0.replace != token }) {
@@ -265,6 +264,18 @@ public struct KeyboardAutocorrectEngine: Sendable {
             return slots
         }
 
+        // A strong local cue can disambiguate two valid spellings. Skip the two
+        // dictionary probes when context alone decides whether a tap is required.
+        let cue = contextualLocale(for: lower, token: token, in: context)
+        if cue != nil || Self.ambiguousForms.contains(lower),
+           let replacement = deterministicCorrection(for: token) {
+            let locale = cue ?? (Self.englishContractions[lower] == nil ? Self.ptBRLocale : Self.enUSLocale)
+            let alternative = customPrefixMatches.first { $0.lowercased() != replacement.lowercased() }
+                ?? checker.completions(forPartialWord: token, language: locale)
+                .first { $0.lowercased() != lower && $0.lowercased() != replacement.lowercased() }
+            return correctionSlots(token, replacement: replacement, automatic: cue != nil, alternative: alternative)
+        }
+
         // Guard against system dictionaries that accept every garbage string (e.g. broken simulator locale)
         let primaryCode = localeCode(for: primaryLanguage)
         let partnerCode = partnerLocaleCode(for: primaryLanguage)
@@ -283,15 +294,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         // 2. Deterministic PT diacritics & EN contractions (works even with Caps Lock like NAO -> NÃO)
         if let deterministic = deterministicCorrection(for: token) {
             let secondary = completions.first(where: { $0.lowercased() != deterministic.lowercased() })
-            var out: [KeyboardSuggestion] = [
-                KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral),
-                KeyboardSuggestion(displayText: deterministic, replacement: deterministic,
-                                   kind: .primary(autoReplace: isAutocorrectEnabled && !validWord && !Self.tapOnlyForms.contains(lower))),
-            ]
-            if let secondary {
-                out.append(KeyboardSuggestion(displayText: secondary, replacement: secondary, kind: .secondary))
-            }
-            return out
+            return correctionSlots(token, replacement: deterministic, automatic: !validWord, alternative: secondary)
         }
 
         // 3. Preserve valid words and acronyms.
@@ -400,6 +403,71 @@ public struct KeyboardAutocorrectEngine: Sendable {
         return deduplicatedPreservingOrder(candidates).filter { $0.lowercased() != lower }
     }
 
+    private func correctionSlots(_ token: String, replacement: String, automatic: Bool,
+                                 alternative: String?) -> [KeyboardSuggestion] {
+        var slots = [
+            KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral),
+            KeyboardSuggestion(displayText: replacement, replacement: replacement,
+                               kind: .primary(autoReplace: isAutocorrectEnabled && automatic)),
+        ]
+        if let alternative {
+            slots.append(KeyboardSuggestion(displayText: alternative, replacement: alternative, kind: .secondary))
+        }
+        return slots
+    }
+
+    // Only inspect whole preceding words, within the same line. A comma is
+    // allowed after an introductory phrase, never between subject and verb.
+    private func contextualLocale(for word: String, token: String, in context: String) -> String? {
+        switch word {
+        case "faca", "esta", "estao", "sao", "sera", "serao", "cant", "wont": break
+        default: return nil
+        }
+        guard token.dropFirst().allSatisfy(\.isLowercase) else { return nil }
+        var prefix = context.dropLast(token.count)
+        func consumeSpaces() -> Bool {
+            let end = prefix.endIndex
+            while let c = prefix.last, c.isWhitespace && !c.isNewline { prefix.removeLast() }
+            return end != prefix.endIndex
+        }
+        func precedingWord() -> String? {
+            let end = prefix.endIndex
+            for _ in 0..<12 {
+                guard prefix.last?.isLetter == true else { break }
+                prefix.removeLast()
+            }
+            if let c = prefix.last, !c.isWhitespace && !".!?,:;(".contains(c) { return nil }
+            return context[prefix.endIndex..<end].lowercased()
+        }
+        guard consumeSpaces() else { return nil }
+        let comma = prefix.last == ","
+        if comma {
+            guard word == "faca" else { return nil }
+            prefix.removeLast()
+        }
+        guard let previous = precedingWord() else { return nil }
+        switch word {
+        case "faca":
+            if previous == "favor", consumeSpaces(), precedingWord() == "por" { return Self.ptBRLocale }
+            if ["agora", "depois", "então", "entao"].contains(previous) { return Self.ptBRLocale }
+            if !comma && ["não", "nao", "nunca", "talvez"].contains(previous) { return Self.ptBRLocale }
+        case "esta", "sera":
+            if previous == "como" {
+                // “Como está?” but “quero uma como esta”.
+                _ = consumeSpaces()
+                if let last = prefix.last, !last.isNewline && !".!?".contains(last) { return nil }
+                return Self.ptBRLocale
+            }
+            if ["ele", "ela", "você", "voce", "isso", "quem", "onde"].contains(previous) { return Self.ptBRLocale }
+        case "sao", "estao", "serao":
+            if ["eles", "elas", "vocês", "voces", "quais"].contains(previous) { return Self.ptBRLocale }
+        case "cant", "wont":
+            if ["i", "you", "he", "she", "it", "we", "they"].contains(previous) { return Self.enUSLocale }
+        default: break
+        }
+        return nil
+    }
+
     private func deterministicCorrection(for token: String) -> String? {
         let lower = token.lowercased()
         if let pt = Self.portugueseDiacritics[lower] {
@@ -459,9 +527,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
     private func hasInnerCapitalizationOrAcronym(_ token: String) -> Bool {
         guard token.count >= 2 else { return false }
-        let scalars = Array(token)
-        if scalars.allSatisfy(\.isUppercase) { return true }
-        return scalars.dropFirst().contains(where: \.isUppercase)
+        return token.dropFirst().contains(where: \.isUppercase)
     }
 
     private func localeCode(for language: SupportedLanguage) -> String {
