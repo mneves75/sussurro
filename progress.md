@@ -1,4 +1,10 @@
-# Sussurro 0.5.0 keyboard
+# Sussurro 0.5.1 candidate
+
+Build 9 builds on `7c47639` to preserve bilingual swipe typing. The Swift suite passed 162 tests across 29 suites. The iPhone 18 Pro simulator passed 13 tests, including synthetic WebKit audio, two-tap Caps Lock and 12 keyboard render attachments across six geometries. Everystate 0.4.10 accepted seven models and seven traces. The keyboard plane replay had 501 observations. Signed Release builds for macOS and iOS passed strict signature checks locally.
+
+See [keyboard results](docs/ios-benchmarks.md) and [web transfer and layout results](docs/web-benchmarks.md). CI caches now refresh with the release version. Local reuse varied from 2.95 to 3.34 seconds wall time on a 153-test subset, versus 16.78 seconds to rebuild changed sources. The test execution itself stayed near 1.3 seconds. Hosted timings and hardware feedback require separate verification. These checks do not establish release approval or installation.
+
+## Historical 0.5.0 keyboard checks
 
 - Fetched and fast-forwarded against origin/main at 841441f. Installed and launched the 0.4.1 (7) baseline on macOS and iMarcus.
 - Chose bilingual by default. Both system dictionaries validate every ordinary word. The primary language orders results. Glide is optional and independent of autocorrection and Apple Intelligence.

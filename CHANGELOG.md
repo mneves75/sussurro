@@ -4,6 +4,20 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-12
+
+Build 9 · release candidate
+
+### Keyboard
+- Keep letter weight stable across Shift changes. Double-tapping Shift now locks capitals at sentence start too. Honor the field’s capitalization mode and explicit light or dark appearance. Keep the number row and bottom keys stationary across typing layers.
+- Add a key sound toggle alongside haptic strength. The settings preview uses the keyboard’s impact intensity.
+- Redraw only affected keys for ordinary taps. Reuse a dictionary index until its inputs change and compute each candidate’s typo score once during sorting.
+- Add [keyboard plane transitions](Specs/KeyboardPlane.tla), randomized trace checks, simulator render attachments and [synthetic performance results](docs/ios-benchmarks.md).
+
+### Website and CI
+- Reserve space for translations and reader states. Reduce cold response bodies by 55.7% in the [Chrome measurements](docs/web-benchmarks.md). The smaller on-demand video uses 720p30.
+- Refresh the SwiftPM build cache per version and verify all seven models with Everystate 0.4.10.
+
 ## [0.5.0] - 2026-12-12
 
 Build 8
