@@ -13,7 +13,7 @@ settings:
     SWIFT_VERSION: "6.0"
     # Keep equal to version.env (ReleaseBlockerRegressionTests.iOSProjectVersionMatchesVersionEnv).
     MARKETING_VERSION: "0.4.0"
-    CURRENT_PROJECT_VERSION: "5"
+    CURRENT_PROJECT_VERSION: "6"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: Q96FUTC5G8
