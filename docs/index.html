@@ -85,19 +85,19 @@
           </div>
         </div>
         <div class="film">
-          <video controls playsinline preload="none" poster="./assets/keyboard.jpg" width="1280" height="720"
-                 aria-label="Sussurro em 30 segundos, em português" data-i18n-attr="aria-label:hero.video" src="./assets/sussurro.mp4">
-            <track kind="captions" label="Português" srclang="pt-BR" src="./assets/pt.vtt">
-            <track kind="subtitles" label="English" srclang="en" src="./assets/en.vtt">
+          <video controls playsinline preload="none" poster="./assets/keyboard.jpg?v=0.4.0" width="1920" height="1080"
+                 aria-label="Sussurro em 45 segundos, em português" data-i18n-attr="aria-label:hero.video" src="./assets/sussurro.mp4?v=0.4.0">
+            <track kind="captions" label="Português" srclang="pt-BR" src="./assets/pt.vtt?v=0.4.0">
+            <track kind="subtitles" label="English" srclang="en" src="./assets/en.vtt?v=0.4.0">
           </video>
           <button class="watch" type="button" hidden>
             <svg viewBox="0 0 48 48" aria-hidden="true" width="48" height="48"><circle cx="24" cy="24" r="24" fill="white"/><path d="M19 14 35 24 19 34Z" fill="#14223a"/></svg>
             <span data-i18n="hero.watch">Assistir ao vídeo</span>
-            <span class="num">0:30</span>
+            <span class="num">0:45</span>
           </button>
         </div>
       </div>
-      <p class="film-error container" hidden><a href="./assets/sussurro.mp4" data-i18n="hero.fallback">Não foi possível reproduzir. Abrir o vídeo em MP4.</a></p>
+      <p class="film-error container" hidden><a href="./assets/sussurro.mp4?v=0.4.0" data-i18n="hero.fallback">Não foi possível reproduzir. Abrir o vídeo em MP4.</a></p>
     </section>
 
     <section class="product" id="product" aria-labelledby="product-title">
@@ -495,6 +495,6 @@ open ios/SussurroIOS.xcodeproj</code></pre>
   </footer>
 
   <p class="sr-only" id="live-region" aria-live="polite"></p>
-  <script defer src="./app.js?v=film1"></script>
+  <script defer src="./app.js?v=film2"></script>
 </body>
 </html>

@@ -21,7 +21,6 @@ struct SussurroKeyboardPalette {
     let actionText: UIColor
     let keyShadow: UIColor
     let hairline: UIColor
-    let warmCore: UIColor
     let recordingTint: UIColor
 
     /// `hostWantsDark`: the focused field asked for `keyboardAppearance == .dark`, which must win even in light mode.
@@ -43,10 +42,10 @@ struct SussurroKeyboardPalette {
     private static var lightAutomatic: SussurroKeyboardPalette { SussurroKeyboardPalette(
         isDark: false,
         keyFill: .white,
-        functionFill: .white,
+        functionFill: UIColor(sussurroHex: 0xB8C3D3),
         keyPressedFill: UIColor(sussurroHex: 0xD8DCE4),
         keyHeldFill: UIColor(sussurroHex: 0xDEDEDE),
-        functionHeldFill: UIColor(sussurroHex: 0xC5C5C9),
+        functionHeldFill: UIColor(sussurroHex: 0x9FAEC2),
         spaceHeldFill: UIColor(sussurroHex: 0xF2F2F7),
         popupFill: .white,
         keyText: .black,
@@ -55,16 +54,15 @@ struct SussurroKeyboardPalette {
         actionFill: UIColor(sussurroHex: 0x007AFF),
         actionPressedFill: UIColor(sussurroHex: 0x0062CC),
         actionText: .white,
-        keyShadow: .clear,
+        keyShadow: UIColor(sussurroHex: 0x374A60, alpha: 0.30),
         hairline: UIColor(white: 0, alpha: 0.16),
-        warmCore: .systemGreen,
-        recordingTint: .systemRed
+        recordingTint: UIColor(sussurroHex: 0xCE2E3A)
     ) }
 
     private static var darkAutomatic: SussurroKeyboardPalette { SussurroKeyboardPalette(
         isDark: true,
         keyFill: UIColor(white: 1, alpha: 0.16),
-        functionFill: UIColor(white: 1, alpha: 0.16),
+        functionFill: UIColor(white: 1, alpha: 0.09),
         keyPressedFill: UIColor(white: 1, alpha: 0.28),
         keyHeldFill: UIColor(white: 1, alpha: 0.32),
         functionHeldFill: UIColor(white: 1, alpha: 0.44),
@@ -76,9 +74,8 @@ struct SussurroKeyboardPalette {
         actionFill: UIColor(sussurroHex: 0x007AFF),
         actionPressedFill: UIColor(sussurroHex: 0x0062CC),
         actionText: .white,
-        keyShadow: .clear,
+        keyShadow: UIColor(white: 0, alpha: 0.24),
         hairline: UIColor(white: 1, alpha: 0.20),
-        warmCore: .systemGreen,
         recordingTint: .systemRed
     ) }
 
@@ -110,7 +107,6 @@ struct SussurroKeyboardPalette {
             actionText: .white,
             keyShadow: UIColor(white: 0, alpha: isDark ? 0.0 : 0.18),
             hairline: chromeBase.withAlphaComponent(isDark ? 0.20 : 0.16),
-            warmCore: .systemGreen,
             recordingTint: .systemRed
         )
     }

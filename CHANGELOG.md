@@ -4,6 +4,13 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0+5] - 2026-12-11
+
+### Changed
+- The website now plays the 45-second launch film at 1080p60 with Portuguese and English captions.
+- The Mac and iOS apps share a seven-bar voice signal. On iPhone and iPad the recording action remains available while you scroll.
+- The keyboard keeps its keys in place during dictation, with separate stop and cancel buttons. Local capture shows live levels. App-assisted capture shows a static indicator. Recent dictations and tap-only predictions remain available while typing.
+
 ## [0.4.0] - 2026-12-11
 
 ### Added

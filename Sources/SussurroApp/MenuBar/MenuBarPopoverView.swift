@@ -18,13 +18,14 @@ struct MenuBarPopoverView: View {
                 liveProgressBanner(progress)
             }
             quickControlsSection
+                .disabled(coordinator.phase.isBusy)
             Divider()
             recentTranscriptsSection
             Divider()
             footerActions
         }
-        .padding(14)
-        .frame(width: 380)
+        .padding(18)
+        .frame(width: 392)
         .onDisappear {
             copyResetTask?.cancel()
             copiedEntryID = nil
@@ -41,19 +42,17 @@ struct MenuBarPopoverView: View {
 
     private var headerSection: some View {
         HStack(spacing: 10) {
-            Image(systemName: "waveform")
-                .font(.title)
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
+            VoiceSignal(levels: coordinator.phase.isRecording ? coordinator.audioLevels : nil, compact: true)
+                .frame(width: 44, height: 36)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Sussurro")
                     .font(.title3.weight(.semibold))
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(statusColor)
+                        .fill(coordinator.phase.isRecording ? Color.red : statusColor)
                         .frame(width: 7, height: 7)
                         .accessibilityHidden(true)
-                    Text(coordinator.engineStatus.label)
+                    Text(coordinator.phase.isRecording ? "Gravando" : coordinator.engineStatus.studioLabel)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -67,20 +66,20 @@ struct MenuBarPopoverView: View {
                     openSettingsWindow()
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.large)
             } else if coordinator.phase.isRecording {
                 Button("Parar", systemImage: "stop.fill") {
                     coordinator.stopRecording()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
-                .controlSize(.small)
+                .controlSize(.large)
             } else {
                 Button("Ditar", systemImage: "mic.fill") {
                     coordinator.startRecording(handsFree: true)
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(.large)
                 .disabled(coordinator.phase.isBusy)
             }
         }
@@ -90,18 +89,16 @@ struct MenuBarPopoverView: View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Picker("Idioma", selection: languageBinding) {
-                    Text("PT").tag(SupportedLanguage.pt)
-                    Text("EN").tag(SupportedLanguage.en)
-                    Text("Auto").tag(SupportedLanguage.auto)
-                    if ![SupportedLanguage.pt, .en, .auto].contains(coordinator.settings.language) {
-                        Text(coordinator.settings.language.shortBadge).tag(coordinator.settings.language)
+                    ForEach(SupportedLanguage.allCases) { language in
+                        Text(language.studioLabel).tag(language)
                     }
                 }
-                .pickerStyle(.segmented)
                 .labelsHidden()
+                .accessibilityLabel("Idioma do ditado")
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Picker("Modo", selection: modeBinding) {
-                    Text("Limpo").tag(TranscriptMode.clean)
+                    Text("Revisado").tag(TranscriptMode.clean)
                     Text("Literal").tag(TranscriptMode.verbatim)
                 }
                 .pickerStyle(.segmented)
@@ -112,13 +109,13 @@ struct MenuBarPopoverView: View {
             HStack(spacing: 8) {
                 Menu {
                     ForEach(PolishMode.allCases) { mode in
-                        Button(mode.displayName) {
+                        Button(mode.studioLabel) {
                             coordinator.settings.polishMode = mode
                         }
                     }
                 } label: {
                     Label(
-                        "Polimento · \(coordinator.settings.polishMode.displayName)",
+                        "Revisão · \(coordinator.settings.polishMode.studioLabel)",
                         systemImage: "sparkles"
                     )
                     .font(.caption)
