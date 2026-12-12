@@ -39,6 +39,8 @@ struct SussurroIOSTests {
             #expect(choice.commit(token: "faca", boundary: boundary, target: inside, current: inside, input: input) == nil)
             let edit = try #require(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot(), input: input))
             #expect(input.text == "Agora faça" + boundary)
+            #expect(!edit.revert(before: boundary, input: input))
+            #expect(input.text == "Agora faça" + boundary)
             #expect(edit.revert(before: input.text, input: input))
             #expect(input.text == "Agora faca")
         }

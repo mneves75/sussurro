@@ -1080,7 +1080,6 @@ final class KeyboardViewController: UIInputViewController {
     private func handleReturn() {
         dismissTransientChips()
         commitWordBoundary("\n")
-        lastAutocorrection = nil
         refreshAfterEdit()
     }
 
