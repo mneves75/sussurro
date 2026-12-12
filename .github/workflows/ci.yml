@@ -21,30 +21,38 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            Sources
+            Tests
+            Specs
+            ios
+            Scripts
+            Resources
 
       - name: Cache SwiftPM artifacts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: swiftbuild-27-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          key: swiftbuild-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
 
-      - name: Check concurrency and build tests while installing Everystate
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      - name: Check concurrency and install Everystate
         run: |
-          swift --version
           if git grep -n '@unchecked Sendable' -- Sources ios; then
             exit 1
           fi
-          brew install mattzcarey/tap/everystate &
-          checker=$!
-          swift build --build-tests --force-resolved-versions
-          wait "$checker"
+          case "$(uname -m)" in
+            arm64) arch=arm64; sha=8de0e7b50f270575f4e943e5fc699b2a8af81b1739d7d9db7860f94862767374 ;;
+            x86_64) arch=x64; sha=17526fa114bdbb9557fd068e954d31cea1410e0b852158c86ce7aeabaf1aa681 ;;
+            *) exit 1 ;;
+          esac
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://github.com/mattzcarey/everystate/releases/download/v0.4.9/everystate-darwin-$arch.tar.gz" -o everystate.tar.gz
+          echo "$sha  everystate.tar.gz" | shasum -a 256 -c -
+          mkdir -p checker
+          tar -xzf everystate.tar.gz -C checker everystate
+          echo "$RUNNER_TEMP/checker" >> "$GITHUB_PATH"
 
       - name: Model-check every specification and run tests
-        env:
-          SUSSURRO_REQUIRE_EVERYSTATE: "1"
         run: |
           for spec in Specs/*.tla; do everystate -workers auto "$spec"; done
-          swift test --skip-build --skip CohereMetalIntegrationTests
+          swift test --force-resolved-versions --disable-index-store -debug-info-format none --skip CohereMetalIntegrationTests

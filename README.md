@@ -70,7 +70,7 @@ xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destinat
 
 ---
 
-The full local suite requires the exported weights. Hosted CI runs the same test suite excluding `CohereMetalIntegrationTests`, which runs real inference on the Mac. Language mapping and locale tests still run in CI.
+Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `swift test`. All six trace checks require it. CI uses the checksum-verified 0.4.9 binary. The full local suite requires the exported weights. Hosted CI excludes only `CohereMetalIntegrationTests`, which runs real inference on the Mac. Language mapping and locale tests still run in CI.
 
 ## Architecture
 

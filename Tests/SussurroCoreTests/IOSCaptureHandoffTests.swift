@@ -4,26 +4,6 @@ import SussurroCore
 import Testing
 
 struct IOSCaptureHandoffTests {
-    private struct SplitMix64 {
-        var state: UInt64
-
-        init(seed: UInt64) {
-            self.state = seed
-        }
-
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-
-        mutating func nextInt(_ upper: Int) -> Int {
-            Int(next() % UInt64(upper))
-        }
-    }
-
     private func assertInvariants(_ m: IOSCaptureHandoffMachine) {
         if m.extensionState == .killed {
             #expect(m.walPersisted)
@@ -252,34 +232,7 @@ struct IOSCaptureHandoffTests {
         try record("FinishExtensionTranscribeAndPersist") { try $0.finishExtensionTranscribeAndPersist(jobGeneration: $0.generation) }
         try record("InsertTextFromExtension") { try $0.insertTextFromExtension(jobGeneration: $0.generation) }
 
-        let tmpTrace = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sussurro-ios-handoff-trace-\(UUID().uuidString).jsonl")
-        defer { try? FileManager.default.removeItem(at: tmpTrace) }
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let lines = try trace.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
-        try lines.joined(separator: "\n").write(to: tmpTrace, atomically: true, encoding: .utf8)
-
-        let specPath = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Specs/IOSCaptureHandoff.tla")
-            .path
-
-        guard FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/everystate") else {
-            return
-        }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/everystate")
-        proc.arguments = ["conform", "-trace", tmpTrace.path, specPath]
-        let errPipe = Pipe()
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-        let errText = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        #expect(proc.terminationStatus == 0, "everystate conform IOSCaptureHandoff failed: \(errText)")
+        try checkTraceConformance(trace, specName: "IOSCaptureHandoff")
     }
 
     @Test func machMemoryTelemetryReportsPositiveFootprint() {

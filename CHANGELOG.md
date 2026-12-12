@@ -14,7 +14,7 @@ Build 7
 - History entries with identical timestamps have a stable order before truncation. Repeated CloudKit syncs skip unchanged uploads.
 
 ### Changed
-- Updated the pinned CohereMetal revision and GitHub Actions. CI installs Everystate while building tests and checks every model in `Specs/`.
+- Updated CohereMetal and the GitHub Actions pins. CI downloads a checksum-verified Everystate binary, skips the launch film checkout, and runs SwiftPM once. All six trace checks use the same checker on `PATH`.
 - Added a sixth model for keyboard PCM, a real WebKit test using synthetic input, and distinct accessible labels for the website’s copy buttons.
 
 ## [0.4.0+6] - 2026-12-11

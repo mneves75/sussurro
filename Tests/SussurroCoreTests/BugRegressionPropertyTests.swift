@@ -7,22 +7,6 @@ private struct TraceLine<S: Encodable>: Encodable {
 }
 
 struct BugRegressionPropertyTests {
-    private struct SplitMix64 {
-        var state: UInt64
-
-        init(seed: UInt64) { self.state = seed }
-
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-
-        mutating func nextInt(_ upper: Int) -> Int { Int(next() % UInt64(upper)) }
-    }
-
     @Test func keyboardAudioRequiresSignalAndRecoversFromStalls() throws {
         struct Observation: Encodable {
             let phase: KeyboardAudioStream.Phase
@@ -68,7 +52,7 @@ struct BugRegressionPropertyTests {
             #expect(stream.apply(.samples([0.5]), at: now) == .none)
             trace.append(Observation(phase: stream.phase, heard: false))
         }
-        try checkTraceConformance(observations: trace, specName: "KeyboardAudioStream")
+        try checkTraceConformance(trace.map(TraceLine.init), specName: "KeyboardAudioStream")
     }
 
     // MARK: - 1. KeyboardInteractionMachine Properties & TLA+ Trace Conformance
@@ -136,7 +120,7 @@ struct BugRegressionPropertyTests {
         #expect(machine.state == .undoReady)
         machine.apply(.clearUndoOrDismissHint, recordTrace: true)
 
-        try checkTraceConformance(observations: machine.trace, specName: "KeyboardInteraction")
+        try checkTraceConformance(machine.trace.map(TraceLine.init), specName: "KeyboardInteraction")
     }
 
     // MARK: - 2. WarmSessionMachine AirPods Safety Properties & TLA+ Trace Conformance
@@ -175,7 +159,7 @@ struct BugRegressionPropertyTests {
         machine.apply(.disableOrExpireWarm, recordTrace: true)
         #expect(machine.state == .off && !machine.audioEngineOpen)
 
-        try checkTraceConformance(observations: machine.trace, specName: "WarmSession")
+        try checkTraceConformance(machine.trace.map(TraceLine.init), specName: "WarmSession")
     }
 
     // MARK: - 3. Regressions for Every Diagnosed Bug
@@ -278,49 +262,5 @@ struct BugRegressionPropertyTests {
             afterInput: ""
         )
         #expect(!initial.matchesForInsertion(switchedField))
-    }
-
-    // MARK: - TLA Trace Conformance Runner
-
-    private func checkTraceConformance<T: Encodable>(observations: [T], specName: String) throws {
-        guard let everystateURL = findEverystateExecutable() else {
-            Issue.record("everystate binary not found for conformance check")
-            return
-        }
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let specPath = repoRoot.appendingPathComponent("Specs/\(specName).tla").path
-        let traceURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sussurro-trace-\(specName)-\(UUID().uuidString).jsonl")
-        defer { try? FileManager.default.removeItem(at: traceURL) }
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let lines = try observations.map { obs in
-            String(decoding: try encoder.encode(TraceLine(state: obs)), as: UTF8.self)
-        }
-        try (lines.joined(separator: "\n") + "\n").write(to: traceURL, atomically: true, encoding: .utf8)
-
-        let proc = Process()
-        proc.executableURL = everystateURL
-        proc.arguments = ["conform", "-trace", traceURL.path, specPath]
-        let pipe = Pipe()
-        proc.standardError = pipe
-        proc.standardOutput = pipe
-        try proc.run()
-        proc.waitUntilExit()
-        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        #expect(proc.terminationStatus == 0, "everystate conform \(specName) failed: \(output)")
-    }
-
-    private func findEverystateExecutable() -> URL? {
-        let candidates = [
-            "/opt/homebrew/bin/everystate",
-            "/usr/local/bin/everystate",
-            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cargo/bin/everystate").path,
-        ]
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }.map { URL(fileURLWithPath: $0) }
     }
 }

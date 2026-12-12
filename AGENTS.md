@@ -31,7 +31,7 @@ Only valid PCM from the current recording may advance the local keyboard to list
 
 ## Verification Gates
 - Run `swift test` after code changes (`Tests/SussurroCoreTests/` covers all-format audio conversion, layout-aware paste injection, dictionary protection & auto-learning, Companion & loopback OpenAI API security, complexity > 5, TLA+ trace conformance, randomized state-machine properties, and real `pt-BR` / `zh` / `ja` `CohereMetal` inference).
-- Model-check all six specs: `for s in Specs/*.tla; do everystate -workers auto "$s"; done` (`DictationLifecycle`, `PTTStateMachine`, `IOSCaptureHandoff`, `KeyboardInteraction`, `KeyboardAudioStream`, `WarmSession`); `swift test` runs `everystate conform` on each machine's trace.
+- Put Everystate on `PATH` (CI uses 0.4.9). Run `for s in Specs/*.tla; do everystate -workers auto "$s" || exit 1; done` to check all six models. The shared trace runner in `PropertyTestSupport.swift` also requires `everystate conform` to accept each machine's Swift trace.
 - Confirm zero `@unchecked Sendable` (not even in comments; CI greps both trees): `rg -n '@unchecked Sendable' Sources/ ios/`.
 - iOS: `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` in `ios/project.yml` must equal `version.env` (bump both; a test enforces it). Stage the cached model with `./Scripts/stage_ios_bundled_model.sh` before `xcodegen generate --spec ios/project.yml` (no `project.pbxproj` drift), then `xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro'`.
 - Verify packaged app signature: `codesign --verify --deep --strict --verbose=2 /Applications/Sussurro.app`.

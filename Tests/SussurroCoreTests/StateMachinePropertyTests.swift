@@ -3,26 +3,6 @@ import SussurroCore
 import Testing
 
 struct StateMachinePropertyTests {
-    private struct SplitMix64 {
-        var state: UInt64
-
-        init(seed: UInt64) {
-            self.state = seed
-        }
-
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-
-        mutating func nextInt(_ upperBound: Int) -> Int {
-            Int(next() % UInt64(upperBound))
-        }
-    }
-
     @Test func lifecycleMachineHoldsAllFormalInvariantsAcrossRandomizedSequences() {
         for seed in 1...40 as ClosedRange<UInt64> {
             var rng = SplitMix64(seed: seed)
@@ -118,27 +98,6 @@ struct StateMachinePropertyTests {
         }
     }
 
-    private static func resolveEverystateBinary() -> String? {
-        let candidates = [
-            "/opt/homebrew/bin/everystate",
-            "/usr/local/bin/everystate",
-        ]
-        if let hit = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
-            return hit
-        }
-        let which = Process()
-        which.executableURL = URL(fileURLWithPath: "/usr/bin/which")
-        which.arguments = ["everystate"]
-        let pipe = Pipe()
-        which.standardOutput = pipe
-        try? which.run()
-        which.waitUntilExit()
-        guard which.terminationStatus == 0 else { return nil }
-        let path = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return path.isEmpty ? nil : path
-    }
-
     @Test func exportedLifecycleTraceConformsToTLASpec() throws {
         var machine = DictationLifecycleMachine()
         var trace: [DictationLifecycleMachine.TraceStep] = [
@@ -169,40 +128,7 @@ struct StateMachinePropertyTests {
         step("StartFileTranscribe", .startFileTranscribe)
         step("FinishTranscribeDirect", .finishTranscribeDirect(generation: machine.state.generation))
 
-        let tmpTrace = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sussurro-trace-\(UUID().uuidString).jsonl")
-        defer { try? FileManager.default.removeItem(at: tmpTrace) }
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let lines = try trace.map { step -> String in
-            let data = try encoder.encode(step)
-            return String(decoding: data, as: UTF8.self)
-        }
-        try lines.joined(separator: "\n").write(to: tmpTrace, atomically: true, encoding: .utf8)
-
-        guard let everystatePath = Self.resolveEverystateBinary() else {
-            let required = ProcessInfo.processInfo.environment["SUSSURRO_REQUIRE_EVERYSTATE"] == "1"
-            #expect(!required, "everystate binary required in CI but missing")
-            return
-        }
-
-        let specPath = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Specs/DictationLifecycle.tla")
-            .path
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: everystatePath)
-        proc.arguments = ["conform", "-trace", tmpTrace.path, specPath]
-        let errPipe = Pipe()
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-        let errText = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        #expect(proc.terminationStatus == 0, "everystate conform failed: \(errText)")
+        try checkTraceConformance(trace, specName: "DictationLifecycle")
     }
 
     @Test func exportedPTTTraceConformsToTLASpec() throws {
@@ -267,36 +193,6 @@ struct StateMachinePropertyTests {
         append("ModifierDown", sm.handleModifierDown(at: 5.0))
         append("ModifierUp", sm.handleModifierUp(at: 5.1))
 
-        let tmpTrace = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sussurro-ptt-trace-\(UUID().uuidString).jsonl")
-        defer { try? FileManager.default.removeItem(at: tmpTrace) }
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let lines = try trace.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
-        try lines.joined(separator: "\n").write(to: tmpTrace, atomically: true, encoding: .utf8)
-
-        guard let everystatePath = Self.resolveEverystateBinary() else {
-            let required = ProcessInfo.processInfo.environment["SUSSURRO_REQUIRE_EVERYSTATE"] == "1"
-            #expect(!required, "everystate binary required in CI but missing")
-            return
-        }
-
-        let specPath = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Specs/PTTStateMachine.tla")
-            .path
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: everystatePath)
-        proc.arguments = ["conform", "-trace", tmpTrace.path, specPath]
-        let errPipe = Pipe()
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-        let errText = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        #expect(proc.terminationStatus == 0, "everystate conform PTT failed: \(errText)")
+        try checkTraceConformance(trace, specName: "PTTStateMachine")
     }
 }
