@@ -6,24 +6,21 @@ struct AboutView: View {
     let coordinator: DictationCoordinator
 
     private var shortVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
     }
 
     private var buildNumber: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
     }
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 84, height: 84)
-                .accessibilityHidden(true)
+            VoiceSignal()
+                .frame(height: 88)
 
             VStack(spacing: 4) {
                 Text("Sussurro")
-                    .font(.title2.weight(.semibold))
+                    .font(.title.bold())
                 Text("Versão \(shortVersion) (\(buildNumber))")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -36,7 +33,7 @@ struct AboutView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
-                Label(coordinator.engineStatus.label, systemImage: "cpu")
+                Label(coordinator.engineStatus.studioLabel, systemImage: "cpu")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

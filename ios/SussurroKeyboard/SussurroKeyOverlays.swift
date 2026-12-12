@@ -304,7 +304,7 @@ final class SussurroStyleMenuOverlay: UIView {
         addSubview(backgroundView)
 
         stack.axis = .horizontal
-        stack.spacing = 4
+        stack.spacing = 2
         stack.distribution = .fillProportionally
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -359,13 +359,16 @@ final class SussurroStyleMenuOverlay: UIView {
             var config = UIButton.Configuration.plain()
             config.title = L10n.styleName(style, language)
             config.cornerStyle = .capsule
-            config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+            config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 3, bottom: 4, trailing: 3)
+            config.titleLineBreakMode = .byTruncatingTail
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var out = incoming
                 out.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
                 return out
             }
             button.configuration = config
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.titleLabel?.minimumScaleFactor = 0.76
             button.accessibilityLabel = L10n.styleName(style, language)
             button.addAction(UIAction { [weak self] _ in self?.onSelect?(style) }, for: .touchUpInside)
             stack.addArrangedSubview(button)
@@ -374,14 +377,16 @@ final class SussurroStyleMenuOverlay: UIView {
 
         var aiConfig = UIButton.Configuration.plain()
         aiConfig.image = UIImage(systemName: "sparkles")
-        aiConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
+        aiConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 5, bottom: 4, trailing: 5)
+        aiConfig.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .medium)
         aiButton.configuration = aiConfig
         aiButton.accessibilityLabel = KeyboardCopy.aiPromptButton(language)
         stack.addArrangedSubview(aiButton)
 
         var openConfig = UIButton.Configuration.plain()
         openConfig.image = UIImage(systemName: "arrow.up.forward.app")
-        openConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
+        openConfig.contentInsets = aiConfig.contentInsets
+        openConfig.preferredSymbolConfigurationForImage = aiConfig.preferredSymbolConfigurationForImage
         openButton.configuration = openConfig
         openButton.accessibilityLabel = L10n.kbdOpenApp(language)
         stack.addArrangedSubview(openButton)
@@ -424,286 +429,180 @@ final class SussurroStyleMenuOverlay: UIView {
     }
 }
 
-// MARK: - Recording panel
+// MARK: - Inline voice status
 
-/// Recording drawer that replaces the key area while dictating (same total height: zero jump).
-final class SussurroRecordingPanel: UIView {
-    enum Phase: Equatable {
-        case starting
-        case recording
-        case transcribing
-    }
-
+final class SussurroVoiceStatusView: UIView {
     var onCancel: (() -> Void)?
-    var onDone: (() -> Void)?
-
-    private let statusLabel = UILabel()
-    private let timerLabel = UILabel()
-    private let previewLabel = UILabel()
-    private let waveform = RecordingDotsView()
-    private let cancelButton = UIButton(type: .system)
-    private let doneButton = UIButton(type: .system)
+    private(set) var status: KeyboardVoiceStatus = .ready
+    private let dot = UIView()
+    private let title = UILabel()
+    private let timer = UILabel()
+    private let badge = UILabel()
+    private let meter = RecordingMeterView()
+    private let hostWave = UIImageView(image: UIImage(systemName: "waveform"))
     private let spinner = UIActivityIndicatorView(style: .medium)
-    private var startInstant: ContinuousClock.Instant?
+    private let cancel = UIButton(type: .system)
+    private var startedAt: ContinuousClock.Instant?
     private var tickTask: Task<Void, Never>?
-    private var palette: SussurroKeyboardPalette?
-    private var phase: Phase = .starting
+
+    var titleWidth: CGFloat { ceil(title.intrinsicContentSize.width) + 1 }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .clear
-        isHidden = true
-
-        statusLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        statusLabel.textAlignment = .center
-        statusLabel.adjustsFontSizeToFitWidth = true
-        statusLabel.minimumScaleFactor = 0.8
-
-        timerLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
-        timerLabel.textAlignment = .center
-        timerLabel.text = "0:00"
-
-        previewLabel.numberOfLines = 2
-        previewLabel.textAlignment = .center
-        previewLabel.lineBreakMode = .byTruncatingHead
-        previewLabel.font = .systemFont(ofSize: 15, weight: .regular)
-
-        spinner.hidesWhenStopped = true
-
-        configurePill(cancelButton, symbol: "xmark")
-        configurePill(doneButton, symbol: "checkmark")
-        cancelButton.addAction(UIAction { [weak self] _ in self?.onCancel?() }, for: .touchUpInside)
-        doneButton.addAction(UIAction { [weak self] _ in self?.onDone?() }, for: .touchUpInside)
-
-        let waveRow = UIStackView(arrangedSubviews: [spinner, waveform, timerLabel])
-        waveRow.axis = .horizontal
-        waveRow.alignment = .center
-        waveRow.spacing = 12
-
-        let buttons = UIStackView(arrangedSubviews: [cancelButton, doneButton])
-        buttons.axis = .horizontal
-        buttons.spacing = 12
-        buttons.distribution = .fillEqually
-
-        let column = UIStackView(arrangedSubviews: [statusLabel, waveRow, previewLabel, buttons])
-        column.axis = .vertical
-        column.alignment = .center
-        column.spacing = 10
-        column.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(column)
-
-        let buttonsWidth = buttons.widthAnchor.constraint(equalToConstant: 288)
-        buttonsWidth.priority = .defaultHigh
-
-        NSLayoutConstraint.activate([
-            column.centerXAnchor.constraint(equalTo: centerXAnchor),
-            column.centerYAnchor.constraint(equalTo: centerYAnchor),
-            column.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
-            column.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
-            column.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 4),
-            column.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4),
-            previewLabel.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
-            waveform.widthAnchor.constraint(equalToConstant: RecordingDotsView.preferredWidth),
-            waveform.heightAnchor.constraint(equalToConstant: 30),
-            buttonsWidth,
-            buttons.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
-            cancelButton.heightAnchor.constraint(equalToConstant: 40),
-        ])
+        for label in [title, timer, badge] {
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.72
+            label.isAccessibilityElement = false
+        }
+        badge.textAlignment = .center
+        timer.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        timer.accessibilityTraits = .updatesFrequently
+        hostWave.contentMode = .scaleAspectFit
+        hostWave.isAccessibilityElement = false
+        cancel.setImage(UIImage(systemName: "xmark.circle.fill", withConfiguration:
+            UIImage.SymbolConfiguration(pointSize: 21, weight: .medium)), for: .normal)
+        cancel.addAction(UIAction { [weak self] _ in self?.onCancel?() }, for: .touchUpInside)
+        for subview in [cancel, dot, title, timer, meter, hostWave, spinner, badge] {
+            addSubview(subview)
+        }
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func willMove(toWindow newWindow: UIWindow?) {
-        super.willMove(toWindow: newWindow)
-        if newWindow == nil {
-            tickTask?.cancel()
-            tickTask = nil
-            spinner.stopAnimating()
+    func arrange(_ layout: KeyboardVoiceLayout) {
+        cancel.frame = layout.cancel
+        dot.frame = layout.dot
+        dot.layer.cornerRadius = layout.dot.width / 2
+        title.frame = layout.title
+        if status == .recording {
+            title.frame.size.height = 25
+            timer.frame = CGRect(x: layout.title.minX, y: 23, width: layout.title.width, height: 16)
         }
+        badge.frame = layout.language
+        let width = min(144, layout.middle.width)
+        meter.frame = CGRect(x: layout.middle.midX - width / 2, y: layout.middle.midY - 14, width: width, height: 28)
+        hostWave.frame = meter.frame
+        spinner.center = CGPoint(x: status == .starting ? layout.middle.midX : layout.action.midX, y: bounds.midY)
     }
 
-    private func configurePill(_ button: UIButton, symbol: String) {
-        var config = UIButton.Configuration.filled()
-        config.cornerStyle = .capsule
-        config.image = UIImage(systemName: symbol)
-        config.imagePadding = 6
-        config.titleLineBreakMode = .byClipping
-        config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
-            return out
-        }
-        button.configuration = config
-        button.titleLabel?.numberOfLines = 1
-        button.titleLabel?.adjustsFontSizeToFitWidth = true
-        button.titleLabel?.minimumScaleFactor = 0.85
-    }
-
-    func apply(palette: SussurroKeyboardPalette, language: AppUILanguage) {
-        self.palette = palette
-        statusLabel.textColor = palette.textMuted
-        timerLabel.textColor = palette.textBase
-        waveform.dotColor = palette.recordingTint
+    func apply(palette: SussurroKeyboardPalette) {
+        title.textColor = palette.textBase
+        timer.textColor = palette.textMuted
+        badge.textColor = palette.textMuted
+        cancel.tintColor = palette.textMuted
         spinner.color = palette.textMuted
-
-        var cancel = cancelButton.configuration ?? .filled()
-        cancel.title = L10n.cancel(language)
-        cancel.baseBackgroundColor = palette.functionFill
-        cancel.baseForegroundColor = palette.keyText
-        cancelButton.configuration = cancel
-
-        var done = doneButton.configuration ?? .filled()
-        done.title = L10n.done(language)
-        done.baseBackgroundColor = palette.actionFill
-        done.baseForegroundColor = palette.actionText
-        doneButton.configuration = done
+        meter.color = palette.recordingTint
+        hostWave.tintColor = palette.recordingTint
+        title.font = UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: .systemFont(ofSize: 17, weight: .medium), maximumPointSize: 20, compatibleWith: traitCollection)
+        badge.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 14, weight: .semibold), maximumPointSize: 17, compatibleWith: traitCollection)
     }
 
-    func begin(phase: Phase, status: String) {
-        isHidden = false
-        startInstant = ContinuousClock.now
-        timerLabel.text = "0:00"
-        waveform.reset()
-        setPreview(confirmed: "", volatile: "")
-        setPhase(phase, status: status)
-        startTicking()
-    }
-
-    func setPhase(_ phase: Phase, status: String) {
-        self.phase = phase
-        statusLabel.text = status
-        switch phase {
-        case .starting:
-            spinner.startAnimating()
-            doneButton.isEnabled = true
-            cancelButton.isEnabled = true
-        case .recording:
-            spinner.stopAnimating()
-            doneButton.isEnabled = true
-            cancelButton.isEnabled = true
-        case .transcribing:
-            // Text is persisted to history before insertion; nothing left to cancel.
-            spinner.startAnimating()
-            doneButton.isEnabled = false
-            cancelButton.isEnabled = false
-            tickTask?.cancel()
-            tickTask = nil
+    func configure(status: KeyboardVoiceStatus, language: AppUILanguage, badgeText: String, remote: Bool) {
+        self.status = status
+        title.text = status.title(in: language)
+        title.isAccessibilityElement = status == .transcribing
+        badge.text = badgeText
+        cancel.accessibilityLabel = L10n.cancel(language)
+        cancel.isHidden = !status.capturing
+        dot.backgroundColor = switch status {
+        case .ready, .warm: .systemGreen
+        case .degraded, .needsAccess, .starting: .systemOrange
+        case .recording: .systemRed
+        case .transcribing: .systemBlue
         }
-    }
-
-    func end() {
-        tickTask?.cancel()
-        tickTask = nil
-        startInstant = nil
-        spinner.stopAnimating()
-        isHidden = true
+        if status == .transcribing || status == .starting {
+            spinner.startAnimating()
+        } else {
+            spinner.stopAnimating()
+        }
+        // The host bridge reports capture state but does not stream samples to the extension.
+        hostWave.isHidden = status != .recording || !remote
+        meter.isHidden = status != .recording || remote
+        timer.isHidden = status != .recording
+        timer.isAccessibilityElement = !timer.isHidden
+        if status == .recording {
+            if startedAt == nil {
+                startedAt = .now
+                meter.reset()
+            }
+            startTimerIfNeeded()
+        } else {
+            startedAt = nil
+            stopTimer()
+        }
     }
 
     func setLevel(_ level: Float) {
-        waveform.push(level: CGFloat(max(0, min(1, level))))
+        guard !meter.isHidden else { return }
+        meter.push(CGFloat(level))
     }
 
-    /// Two-tone live preview: confirmed text solid, volatile tail muted.
-    func setPreview(confirmed: String, volatile: String) {
-        guard let palette else { return }
-        let text = NSMutableAttributedString(
-            string: confirmed,
-            attributes: [.foregroundColor: palette.textBase, .font: previewLabel.font as Any]
-        )
-        if !volatile.isEmpty {
-            let separator = confirmed.isEmpty ? "" : " "
-            text.append(NSAttributedString(
-                string: separator + volatile,
-                attributes: [.foregroundColor: palette.textMuted, .font: previewLabel.font as Any]
-            ))
-        }
-        previewLabel.attributedText = text
-        previewLabel.isHidden = text.length == 0
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { stopTimer() } else { startTimerIfNeeded() }
     }
 
-    private func startTicking() {
+    func stopTimer() {
         tickTask?.cancel()
+        tickTask = nil
+    }
+
+    private func startTimerIfNeeded() {
+        guard let startedAt, window != nil, tickTask == nil else { return }
         tickTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(66))
-                guard let panel = self else { return }
-                panel.tick()
+            while !Task.isCancelled, self != nil {
+                let seconds = Int(startedAt.duration(to: .now).components.seconds)
+                self?.timer.text = String(format: "%d:%02d", seconds / 60, seconds % 60)
+                try? await Task.sleep(for: .seconds(1))
             }
         }
     }
-
-    private func tick() {
-        guard let startInstant else { return }
-        let elapsed = startInstant.duration(to: ContinuousClock.now)
-        let seconds = Int(elapsed.components.seconds)
-        let text = String(format: "%d:%02d", seconds / 60, seconds % 60)
-        if timerLabel.text != text {
-            timerLabel.text = text
-            timerLabel.accessibilityLabel = text
-        }
-        waveform.decay()
-    }
 }
 
-/// 12-dot live level meter (respects Reduce Motion by fading instead of scaling).
-final class RecordingDotsView: UIView {
-    static let dotCount = 12
-    static let dotWidth: CGFloat = 5
-    static let dotSpacing: CGFloat = 5
-    static var preferredWidth: CGFloat {
-        CGFloat(dotCount) * dotWidth + CGFloat(dotCount - 1) * dotSpacing
-    }
-
-    var dotColor: UIColor = .systemRed {
+/// One bar per audio buffer. Compact widths show the most recent levels.
+private final class RecordingMeterView: UIView {
+    private var levels = [CGFloat](repeating: 0, count: 16)
+    var color: UIColor = .systemRed {
         didSet { setNeedsDisplay() }
     }
-
-    private var levels = [CGFloat](repeating: 0, count: RecordingDotsView.dotCount)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
-        backgroundColor = .clear
+        contentMode = .redraw
         isAccessibilityElement = false
+        isUserInteractionEnabled = false
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func reset() {
-        levels = [CGFloat](repeating: 0, count: Self.dotCount)
+        levels = Array(repeating: 0, count: levels.count)
         setNeedsDisplay()
     }
 
-    func push(level: CGFloat) {
+    func push(_ level: CGFloat) {
         levels.removeFirst()
-        levels.append(level)
-        setNeedsDisplay()
-    }
-
-    func decay() {
-        guard levels.contains(where: { $0 > 0.01 }) else { return }
-        levels = levels.map { $0 * 0.94 }
+        levels.append(min(1, max(0, level)))
         setNeedsDisplay()
     }
 
     override func draw(_ rect: CGRect) {
+        let count = min(levels.count, Int(bounds.width / 4))
+        guard count > 0 else { return }
+        let step = bounds.width / CGFloat(count)
+        let width = min(3, step * 0.46)
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        let totalWidth = Self.preferredWidth
-        var x = (bounds.width - totalWidth) / 2
-        for level in levels {
-            let height = reduceMotion ? Self.dotWidth : Self.dotWidth + level * (bounds.height - Self.dotWidth)
-            let alpha = reduceMotion ? 0.35 + level * 0.65 : 0.55 + level * 0.45
-            let dot = CGRect(x: x, y: (bounds.height - height) / 2, width: Self.dotWidth, height: height)
-            dotColor.withAlphaComponent(alpha).setFill()
-            UIBezierPath(roundedRect: dot, cornerRadius: Self.dotWidth / 2).fill()
-            x += Self.dotWidth + Self.dotSpacing
+        for (index, level) in levels.suffix(count).enumerated() {
+            let height = reduceMotion ? 10 : 3 + level * (bounds.height - 3)
+            let x = (CGFloat(index) + 0.5) * step
+            let bar = CGRect(x: x - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+            color.withAlphaComponent(reduceMotion ? 0.35 + level * 0.65 : 1).setFill()
+            UIBezierPath(roundedRect: bar, cornerRadius: width / 2).fill()
         }
     }
 }

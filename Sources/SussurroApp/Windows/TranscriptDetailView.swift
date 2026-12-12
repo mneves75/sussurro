@@ -152,6 +152,7 @@ struct TranscriptDetailView: View {
     @State private var viewMode: TranscriptViewMode = .segments
     @State private var inlineSearch = ""
     @State private var copiedFeedback = false
+    @State private var showDetails = false
     @State private var copyResetTask: Task<Void, Never>?
     @State private var clipReloadTask: Task<Void, Never>?
     @State private var exportErrorMessage: String?
@@ -233,6 +234,8 @@ struct TranscriptDetailView: View {
                                 .id(segment.id)
                             }
                         }
+                    } else if viewMode == .segments, !inlineSearch.isEmpty, !cachedSegments.isEmpty {
+                        ContentUnavailableView.search(text: inlineSearch)
                     } else if viewMode == .words, !cachedWordGroups.isEmpty {
                         LazyVStack(alignment: .leading, spacing: 10) {
                             ForEach(cachedWordGroups) { group in
@@ -244,9 +247,9 @@ struct TranscriptDetailView: View {
                                             playback.seek(to: word.start, autoPlay: true)
                                         } label: {
                                             Text(word.text)
-                                                .font(.body)
+                                                .font(.title3)
                                                 .padding(.horizontal, 6)
-                                                .padding(.vertical, 3)
+                                                .padding(.vertical, 6)
                                                 .background(
                                                     isActive ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.05),
                                                     in: .rect(cornerRadius: 6)
@@ -264,7 +267,8 @@ struct TranscriptDetailView: View {
                         }
                     } else {
                         Text(entry.finalText)
-                            .font(.body)
+                            .font(.title3)
+                            .lineSpacing(5)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(14)
@@ -273,7 +277,7 @@ struct TranscriptDetailView: View {
 
                     if entry.rawText != entry.finalText {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Saída Acústica Bruta (Antes do Dicionário / Polimento)")
+                            Text("Texto original, antes da revisão")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             Text(entry.rawText)
@@ -445,47 +449,35 @@ struct TranscriptDetailView: View {
     }
 
     private var metricsHeader: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    summaryPills
-                    Spacer()
-                    Text(entry.createdAt, format: .dateTime.month().day().hour().minute())
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            Label(entry.sourceName == "Microphone" ? "Ditado" : entry.sourceName,
+                  systemImage: entry.sourceName == "Microphone" ? "mic.fill" : "doc.audio")
+                .font(.title2.bold())
+                .lineLimit(2)
+                .textSelection(.enabled)
+            DisclosureGroup(isExpanded: $showDetails) {
                 VStack(alignment: .leading, spacing: 4) {
-                    summaryPills
-                    Text(entry.createdAt, format: .dateTime.month().day().hour().minute())
+                    Text("\(entry.language.studioLabel) · \(entry.quantization.shortLabel) · \(max(entry.wordCount, loadedWords.count)) palavras")
+                    Text(String(format: "%.1fs em %.0f ms (%.0fx RT)", entry.timing.audioSeconds, entry.timing.totalMs, entry.timing.rtfx))
+                    Text(String(format: "mel %.0f ms · enc %.0f ms · dec %.0f ms · align %.0f ms · %d tokens",
+                                entry.timing.melMs, entry.timing.encoderMs, entry.timing.decoderMs,
+                                entry.timing.alignMs, entry.timing.tokenCount))
                 }
+                .font(.caption.monospacedDigit())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+            } label: {
+                HStack {
+                    Text(entry.createdAt, format: .dateTime.day().month().hour().minute())
+                    Text("·")
+                    Text(Duration.seconds(entry.timing.audioSeconds).formatted(.time(pattern: .minuteSecond)))
+                    Text("·")
+                    Text(entry.language.shortBadge)
+                }
+                .font(.callout.monospacedDigit())
             }
-            Text(
-                String(
-                    format: "mel %.0f ms · enc %.0f ms · dec %.0f ms · align %.0f ms · %d tokens · %d palavras",
-                    entry.timing.melMs,
-                    entry.timing.encoderMs,
-                    entry.timing.decoderMs,
-                    entry.timing.alignMs,
-                    entry.timing.tokenCount,
-                    max(entry.wordCount, loadedWords.count)
-                )
-            )
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(.tertiary)
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    }
-
-    @ViewBuilder
-    private var summaryPills: some View {
-        HStack(spacing: 8) {
-            Label(entry.sourceName, systemImage: entry.sourceName == "Microphone" ? "mic.fill" : "doc.audio")
-            Text("·")
-            Text(entry.language.displayName)
-            Text("·")
-            Text(entry.quantization.shortLabel)
-            Text("·")
-            Text(String(format: "%.1fs em %.0f ms (%.0fx RT)", entry.timing.audioSeconds, entry.timing.totalMs, entry.timing.rtfx))
-                .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .help("Mostrar detalhes da transcrição")
         }
     }
 

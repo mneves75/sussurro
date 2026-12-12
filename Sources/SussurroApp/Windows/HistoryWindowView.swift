@@ -59,7 +59,7 @@ struct HistoryWindowView: View {
                         systemImage: searchText.isEmpty ? "mic.slash" : "magnifyingglass",
                         description: Text(
                             searchText.isEmpty
-                            ? "Use o Estúdio Ao Vivo ou solte um arquivo acima."
+                            ? "Use o Estúdio ao vivo ou solte um arquivo acima."
                             : "Nenhuma transcrição corresponde a \"\(searchText)\"."
                         )
                     )
@@ -67,6 +67,9 @@ struct HistoryWindowView: View {
                 } else {
                     List(filteredEntries, selection: sidebarSelectionBinding) { entry in
                         VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.createdAt, format: .dateTime.day().month().hour().minute())
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
                             Text(entry.finalText)
                                 .font(.callout)
                                 .lineLimit(2)
@@ -77,7 +80,7 @@ struct HistoryWindowView: View {
                                 Text(entry.sourceName)
                                     .lineLimit(1)
                                 Spacer()
-                                Text("\(formatDurationShort(entry.timing.audioSeconds)) · \(String(format: "%.0fx", entry.timing.rtfx))")
+                                Text(formatDurationShort(entry.timing.audioSeconds))
                                     .monospacedDigit()
                             }
                             .font(.caption2.monospacedDigit())
@@ -165,16 +168,15 @@ struct HistoryWindowView: View {
     }
 
     private var liveStudioSidebarButton: some View {
-        let isActive = coordinator.phase.isBusy || coordinator.showingLiveStudio
+        let isActive = coordinator.phase.isBusy || coordinator.showingLiveStudio || selectedEntry == nil
         return Button {
             coordinator.showingLiveStudio = true
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: coordinator.phase.isBusy ? "waveform.circle.fill" : "sparkles.rectangle.stack")
-                    .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
-                    .accessibilityHidden(true)
+                VoiceSignal(levels: coordinator.phase.isRecording ? coordinator.audioLevels : nil, compact: true)
+                    .frame(width: 32, height: 25)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Estúdio Ao Vivo")
+                    Text("Estúdio ao vivo")
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.primary)
                     Text(studioSidebarSubtitle)
@@ -211,7 +213,7 @@ struct HistoryWindowView: View {
         case .loadingModel:
             return "Aquecendo Metal…"
         default:
-            return coordinator.engineStatus.label
+            return coordinator.engineStatus.studioLabel
         }
     }
 
@@ -224,7 +226,7 @@ struct HistoryWindowView: View {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.doc")
                     .accessibilityHidden(true)
-                Text("Solte áudio/vídeo ou clique aqui")
+                Text("Importar áudio ou vídeo…")
                     .font(.caption)
             }
             .frame(maxWidth: .infinity)

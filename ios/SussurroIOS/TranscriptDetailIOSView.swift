@@ -8,6 +8,8 @@ struct TranscriptDetailIOSView: View {
 
     @State private var words: [TimedWord] = []
     @State private var showRaw = false
+    @State private var showWords = true
+    @ScaledMetric private var wordWidth: CGFloat = 84
     @State private var isPlaying = false
     @State private var currentTime: Double = 0
     @State private var duration: Double = 0
@@ -33,31 +35,24 @@ struct TranscriptDetailIOSView: View {
                     .pickerStyle(.segmented)
                 }
 
-                if entry.audioFileName != nil {
-                    HStack(spacing: 12) {
-                        Button(
-                            isPlaying
-                                ? (l.resolvedIsPortuguese ? "Pausar" : "Pause")
-                                : (l.resolvedIsPortuguese ? "Reproduzir" : "Play Clip"),
-                            systemImage: isPlaying ? "pause.fill" : "play.fill"
-                        ) {
-                            togglePlayback()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(player == nil)
-                        .frame(minHeight: 44)
-                        Text(String(format: "%.1fs / %.1fs", currentTime, duration))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(minHeight: 44)
+                if player != nil {
+                    playbackControls
                 }
 
-                if !words.isEmpty && !showRaw {
+                if !words.isEmpty && !showRaw && player != nil {
+                    Picker(l.resolvedIsPortuguese ? "Leitura" : "Reading mode", selection: $showWords) {
+                        Text(l.resolvedIsPortuguese ? "Texto" : "Text").tag(false)
+                        Text(l.resolvedIsPortuguese ? "Palavras" : "Words").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                if !words.isEmpty && !showRaw && showWords && player != nil {
                     wordFlowView
                 } else {
                     Text(displayedText)
-                        .font(.body)
+                        .font(.title3)
+                        .lineSpacing(5)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -92,8 +87,12 @@ struct TranscriptDetailIOSView: View {
                     }
                 }
             }
-            .padding()
+            .padding(20)
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
+        .onChange(of: showRaw) { _, _ in rebuildExportFile() }
+        .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(entry.sourceName)
         .task {
             words = await model.loadWords(for: entry.id)
@@ -106,9 +105,43 @@ struct TranscriptDetailIOSView: View {
         }
     }
 
+    private var playbackControls: some View {
+        HStack(spacing: 16) {
+            Button(action: togglePlayback) {
+                Label(isPlaying ? (l.resolvedIsPortuguese ? "Pausar" : "Pause")
+                      : (l.resolvedIsPortuguese ? "Reproduzir" : "Play"),
+                      systemImage: isPlaying ? "pause.fill" : "play.fill")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 48, height: 48)
+                    .foregroundStyle(.white)
+                    .background(Color.accentColor, in: Circle())
+            }
+            VStack(spacing: 0) {
+                Slider(value: Binding(
+                    get: { currentTime },
+                    set: { seconds in
+                        player?.currentTime = seconds
+                        currentTime = seconds
+                    }
+                ), in: 0...max(duration, 0.01))
+                .accessibilityLabel(l.resolvedIsPortuguese ? "Posição no áudio" : "Playback position")
+                .accessibilityValue(Duration.seconds(currentTime).formatted(.time(pattern: .minuteSecond)))
+                HStack {
+                    Text(Duration.seconds(currentTime).formatted(.time(pattern: .minuteSecond)))
+                    Spacer()
+                    Text(Duration.seconds(duration).formatted(.time(pattern: .minuteSecond)))
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
+    }
+
     private var wordFlowView: some View {
         let activeIdx = activeWordIndex(at: currentTime)
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 6)], alignment: .leading, spacing: 6) {
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: wordWidth), spacing: 6)], alignment: .leading, spacing: 6) {
             ForEach(Array(words.enumerated()), id: \.element.id) { idx, word in
                 Button {
                     seekAndPlay(to: word.start)
@@ -116,13 +149,16 @@ struct TranscriptDetailIOSView: View {
                     Text(word.text)
                         .font(.body)
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(idx == activeIdx ? Color.accentColor : Color.primary)
                         .background(
-                            idx == activeIdx ? Color.accentColor.opacity(0.28) : Color.secondary.opacity(0.1),
+                            idx == activeIdx ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.1),
                             in: RoundedRectangle(cornerRadius: 6)
                         )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(idx == activeIdx ? .isSelected : [])
             }
         }
     }

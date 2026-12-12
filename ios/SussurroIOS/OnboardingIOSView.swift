@@ -3,7 +3,6 @@ import SussurroCore
 import SwiftUI
 import UIKit
 
-/// 4-step Hex-inspired onboarding in pt-BR and en-US.
 /// Strictly complies with App Review 5.1.1(iv): pre-permission CTAs use "Continue" / "Continuar".
 struct OnboardingIOSView: View {
     @Bindable var model: AppModel
@@ -16,6 +15,7 @@ struct OnboardingIOSView: View {
         case ready
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var step: Step = .welcome
     @State private var practiceText = ""
 
@@ -30,7 +30,7 @@ struct OnboardingIOSView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
-                    Picker("", selection: Binding(
+                    Picker(L10n.interfaceLanguageLabel(l), selection: Binding(
                         get: { model.uiLanguage },
                         set: { model.setUILanguage($0) }
                     )) {
@@ -38,6 +38,7 @@ struct OnboardingIOSView: View {
                             Text(opt.displayName(in: l)).tag(opt)
                         }
                     }
+                    .labelsHidden()
                     .pickerStyle(.menu)
                     Spacer()
                     if step == .practice {
@@ -47,47 +48,58 @@ struct OnboardingIOSView: View {
                     }
                 }
 
-                Group {
-                    switch step {
-                    case .welcome:
-                        welcomePage
-                    case .permissions:
-                        permissionsPage
-                    case .practice:
-                        practicePage
-                    case .ready:
-                        readyPage
-                    }
+                ProgressView(value: Double(step.rawValue + 1), total: Double(Step.allCases.count))
+                    .accessibilityLabel(l.resolvedIsPortuguese ? "Configuração" : "Setup")
+                    .animation(reduceMotion ? nil : .smooth, value: step)
+
+                ScrollView {
+                    page
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                        .id(step)
+                        .transition(.opacity)
                 }
-
-                Spacer()
-
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: step)
                 primaryButton
+                    .controlSize(.large)
+                    .buttonBorderShape(.roundedRectangle(radius: 16))
             }
             .padding(24)
             .frame(maxWidth: 540)
             .frame(maxWidth: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground))
             .onAppear { model.startSetupMonitoring() }
             .onDisappear { model.stopSetupMonitoring() }
         }
     }
 
+    @ViewBuilder
+    private var page: some View {
+        switch step {
+        case .welcome: welcomePage
+        case .permissions: permissionsPage
+        case .practice: practicePage
+        case .ready: readyPage
+        }
+    }
+
     private var welcomePage: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: "waveform.circle.fill")
-                .font(.largeTitle)
-                .imageScale(.large)
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
+            VoiceSignal()
+                .frame(height: 154)
+                .padding(.vertical, 16)
             Text(L10n.welcomeTitle(l))
                 .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
             Text(L10n.welcomeBody(l))
                 .font(.body)
                 .foregroundStyle(.secondary)
             if model.bundledModelReady {
-                Label(L10n.bundledModelSubtitle(l, sizeMB: model.bundledModelSizeMB), systemImage: "checkmark.seal.fill")
+                Label(l.resolvedIsPortuguese ? "Modelo instalado para uso offline" : "Model installed for offline use", systemImage: "checkmark.seal.fill")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.secondary)
                     .padding(.top, 4)
             }
         }
@@ -180,7 +192,8 @@ struct OnboardingIOSView: View {
                 .accessibilityHidden(true)
             Text(L10n.setupCompleteTitle(l))
                 .font(.largeTitle.bold())
-            Text(L10n.bundledModelSubtitle(l, sizeMB: model.bundledModelSizeMB))
+                .accessibilityAddTraits(.isHeader)
+            Text(model.bundledModelReady ? L10n.bundledModelSubtitle(l, sizeMB: model.bundledModelSizeMB) : L10n.appleSpeechFallbackSubtitle(l))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }

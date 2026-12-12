@@ -13,17 +13,22 @@ struct MenuBarPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             headerSection
+            if coordinator.phase.isRecording {
+                LiveWaveformStrip(coordinator: coordinator)
+                    .frame(height: 32)
+            }
             if let progress = coordinator.phase.activeProgress {
                 liveProgressBanner(progress)
             }
             quickControlsSection
+                .disabled(coordinator.phase.isBusy)
             Divider()
             recentTranscriptsSection
             Divider()
             footerActions
         }
-        .padding(14)
-        .frame(width: 364)
+        .padding(18)
+        .frame(width: 392)
         .onDisappear {
             copyResetTask?.cancel()
         }
@@ -39,15 +44,17 @@ struct MenuBarPopoverView: View {
 
     private var headerSection: some View {
         HStack(spacing: 10) {
+            VoiceSignal(compact: true)
+                .frame(width: 44, height: 36)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Sussurro")
-                    .font(.headline)
+                    .font(.title2.bold())
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(statusColor)
+                        .fill(coordinator.phase.isRecording ? Color.red : statusColor)
                         .frame(width: 7, height: 7)
                         .accessibilityHidden(true)
-                    Text(coordinator.engineStatus.label)
+                    Text(coordinator.phase.isRecording ? "Gravando" : coordinator.engineStatus.studioLabel)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -57,24 +64,24 @@ struct MenuBarPopoverView: View {
             Spacer()
 
             if case .missingModel = coordinator.engineStatus {
-                Button("Settings") {
+                Button("Ajustes") {
                     openSettingsWindow()
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.large)
             } else if coordinator.phase.isRecording {
-                Button("Stop", systemImage: "stop.fill") {
+                Button("Parar", systemImage: "stop.fill") {
                     coordinator.stopRecording()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
-                .controlSize(.small)
+                .controlSize(.large)
             } else {
-                Button("Dictate", systemImage: "mic.fill") {
+                Button("Ditar", systemImage: "mic.fill") {
                     coordinator.startRecording(handsFree: true)
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(.large)
                 .disabled(coordinator.phase.isBusy)
             }
         }
@@ -83,36 +90,35 @@ struct MenuBarPopoverView: View {
     private var quickControlsSection: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Picker("Language", selection: languageBinding) {
-                    Text("PT").tag(SupportedLanguage.pt)
-                    Text("EN").tag(SupportedLanguage.en)
-                    Text("Auto").tag(SupportedLanguage.auto)
-                    if ![SupportedLanguage.pt, .en, .auto].contains(coordinator.settings.language) {
-                        Text(coordinator.settings.language.shortBadge).tag(coordinator.settings.language)
+                Picker("Idioma", selection: languageBinding) {
+                    ForEach(SupportedLanguage.allCases) { language in
+                        Text(language.studioLabel)
+                            .tag(language)
                     }
                 }
-                .pickerStyle(.segmented)
                 .labelsHidden()
+                .accessibilityLabel("Idioma do ditado")
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Picker("Mode", selection: modeBinding) {
-                    Text("Clean").tag(TranscriptMode.clean)
-                    Text("Verbatim").tag(TranscriptMode.verbatim)
+                Picker("Modo", selection: modeBinding) {
+                    Text("Revisado").tag(TranscriptMode.clean)
+                    Text("Literal").tag(TranscriptMode.verbatim)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 146)
+                .frame(width: 178)
             }
 
             HStack(spacing: 8) {
                 Menu {
                     ForEach(PolishMode.allCases) { mode in
-                        Button(mode.displayName) {
+                        Button(mode.studioLabel) {
                             coordinator.settings.polishMode = mode
                         }
                     }
                 } label: {
                     Label(
-                        "Polish: \(coordinator.settings.polishMode.displayName)",
+                        "Revisão · \(coordinator.settings.polishMode.studioLabel)",
                         systemImage: "sparkles"
                     )
                     .font(.caption)
@@ -138,7 +144,7 @@ struct MenuBarPopoverView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(!coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
-                .help("Cycle decoder precision: INT4 / Balanced / INT8")
+                .help("Alternar precisão entre INT4, equilibrada e INT8")
             }
         }
     }
@@ -146,12 +152,12 @@ struct MenuBarPopoverView: View {
     private var recentTranscriptsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Recent Transcripts")
+                Text("Transcrições recentes")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 if let latest = coordinator.history.first {
-                    Button("Paste Last") {
+                    Button("Colar última") {
                         coordinator.pasteEntry(latest)
                     }
                     .buttonStyle(.link)
@@ -161,7 +167,7 @@ struct MenuBarPopoverView: View {
             }
 
             if coordinator.history.isEmpty {
-                Text("Hold \(coordinator.settings.modifierPTTKey.displayName) or press ⌥Space anywhere to dictate.")
+                Text(coordinator.settings.dictationHint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
@@ -176,6 +182,7 @@ struct MenuBarPopoverView: View {
     private func recentRow(_ entry: HistoryEntry) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Button {
+                coordinator.showingLiveStudio = false
                 coordinator.selectedHistoryID = entry.id
                 openHistoryWindow()
             } label: {
@@ -189,7 +196,7 @@ struct MenuBarPopoverView: View {
                     HStack(spacing: 6) {
                         Text(entry.language.shortBadge)
                         Text("·")
-                        Text(String(format: "%.0f ms", entry.timing.totalMs))
+                        Text(Duration.seconds(entry.timing.audioSeconds).formatted(.time(pattern: .minuteSecond)))
                         Text("·")
                         Text(entry.createdAt, style: .time)
                     }
@@ -210,14 +217,14 @@ struct MenuBarPopoverView: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(copiedEntryID == entry.id ? "Copied" : "Copy transcript")
-            .help("Copy transcript")
+            .accessibilityLabel(copiedEntryID == entry.id ? "Copiado" : "Copiar transcrição")
+            .help("Copiar transcrição")
         }
     }
 
     private var footerActions: some View {
         HStack {
-            Button("Transcribe File…", systemImage: "waveform.badge.plus") {
+            Button("Importar arquivo…", systemImage: "waveform.badge.plus") {
                 if let url = AudioFilePicker.pickMediaFile() {
                     coordinator.transcribeFile(url: url)
                 }
@@ -228,7 +235,7 @@ struct MenuBarPopoverView: View {
 
             Spacer()
 
-            Button("Estúdio", systemImage: "sparkles.rectangle.stack") {
+            Button("Estúdio", systemImage: "waveform") {
                 coordinator.showingLiveStudio = true
                 openHistoryWindow()
             }
@@ -251,13 +258,13 @@ struct MenuBarPopoverView: View {
             .font(.caption)
             .help("Sobre o Sussurro")
 
-            Button("Quit", systemImage: "power") {
+            Button("Encerrar", systemImage: "power") {
                 NSApp.terminate(nil)
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .font(.caption)
-            .help("Quit Sussurro")
+            .help("Encerrar Sussurro")
         }
     }
 

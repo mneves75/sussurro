@@ -7,6 +7,7 @@ protocol SussurroStripViewDelegate: AnyObject {
     func strip(_ strip: SussurroStripView, didRequestLearn word: String)
     func strip(_ strip: SussurroStripView, didTapChipAction chip: SussurroStripView.Chip)
     func strip(_ strip: SussurroStripView, didDismissChip chip: SussurroStripView.Chip)
+    func stripCancelDictation(_ strip: SussurroStripView)
     func stripVoiceKeyTouchDown(_ strip: SussurroStripView)
     func stripVoiceKeyHoldFired(_ strip: SussurroStripView)
     func stripVoiceKeyReleased(_ strip: SussurroStripView, afterHold: Bool)
@@ -16,8 +17,8 @@ protocol SussurroStripViewDelegate: AnyObject {
     func stripVoiceKeyCancelled(_ strip: SussurroStripView)
 }
 
-/// Apple-calibrated 44pt predictive bar: 3 equal slots, hairline dividers, autocorrect pill,
-/// long-press-to-learn, transient action chips, and the trailing Sussurro Voice Key.
+/// The 44pt strip shares space between voice status, predictions and transient actions.
+/// The trailing voice key keeps the same hit target throughout a gesture.
 final class SussurroStripView: UIView {
     enum Chip: Equatable {
         case undoDictation
@@ -26,12 +27,6 @@ final class SussurroStripView: UIView {
         case fieldChanged
         case message
         case aiPrompt
-    }
-
-    enum WarmCoreState: Equatable {
-        case off
-        case warm
-        case degraded
     }
 
     weak var delegate: SussurroStripViewDelegate?
@@ -44,19 +39,28 @@ final class SussurroStripView: UIView {
     private let chipLabel = UILabel()
     private let chipActionButton = UIButton(type: .system)
     private let chipDismissButton = UIButton(type: .system)
+    private let voiceStatus = SussurroVoiceStatusView()
     private let voiceKey = SussurroVoiceKeyView()
     private var slotSuggestions: [KeyboardSuggestion?] = [nil, nil, nil]
-    private var palette: SussurroKeyboardPalette?
     private(set) var activeChip: Chip?
     private var chipHideTask: Task<Void, Never>?
 
-    static let voiceCellWidth: CGFloat = 54
+    var voiceLayout: KeyboardVoiceLayout {
+        KeyboardVoiceLayout(size: bounds.size, capturing: voiceStatus.status.capturing, titleWidth: voiceStatus.titleWidth)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         isOpaque = false
 
+        addSubview(voiceStatus)
+        voiceStatus.onCancel = { [weak self] in
+            guard let self else { return }
+            // A second finger can cancel while push-to-talk is still held.
+            voiceKey.cancelPendingTouch()
+            delegate?.stripCancelDictation(self)
+        }
         autocorrectPill.isUserInteractionEnabled = false
         autocorrectPill.layer.cornerCurve = .continuous
         autocorrectPill.isHidden = true
@@ -96,17 +100,22 @@ final class SussurroStripView: UIView {
         chipHideTask?.cancel()
         chipHideTask = nil
         voiceKey.cancelPendingTouch()
+        voiceStatus.stopTimer()
     }
 
     // MARK: Layout
 
-    private var suggestionArea: CGRect {
-        CGRect(x: 0, y: 0, width: max(0, bounds.width - Self.voiceCellWidth), height: bounds.height)
-    }
-
     override func layoutSubviews() {
         super.layoutSubviews()
-        let area = suggestionArea
+        let layout = voiceLayout
+        voiceStatus.frame = bounds
+        voiceStatus.arrange(layout)
+        voiceKey.frame = layout.action
+        let area = CGRect(x: 0, y: 0, width: layout.action.minX, height: bounds.height)
+        let inlinePaste = activeChip == .paste && layout.middle.width >= 112
+        chipContainer.frame = inlinePaste ? layout.middle : area
+        voiceStatus.isHidden = !voiceStatus.status.occupiesStrip && !inlinePaste &&
+            (activeChip != nil || slotSuggestions.contains { $0 != nil })
         let slotWidth = area.width / 3
         for (index, slot) in slots.enumerated() {
             slot.frame = CGRect(x: area.minX + CGFloat(index) * slotWidth, y: 0, width: slotWidth, height: area.height)
@@ -121,19 +130,15 @@ final class SussurroStripView: UIView {
         autocorrectPill.frame = CGRect(
             x: area.minX + slotWidth + 3,
             y: (area.height - pillHeight) / 2,
-            width: slotWidth - 6,
+            width: max(0, slotWidth - 6),
             height: pillHeight
         )
         autocorrectPill.layer.cornerRadius = pillHeight / 2
-
-        chipContainer.frame = area
-        voiceKey.frame = CGRect(x: area.maxX, y: 0, width: Self.voiceCellWidth, height: bounds.height)
     }
 
     // MARK: Appearance
 
     func apply(palette: SussurroKeyboardPalette) {
-        self.palette = palette
         for divider in dividers {
             divider.backgroundColor = palette.hairline
         }
@@ -142,21 +147,47 @@ final class SussurroStripView: UIView {
             slot.apply(textColor: palette.textBase, pressedFill: palette.keyPressedFill)
         }
         chipCapsule.backgroundColor = palette.keyFill
-        chipLabel.textColor = palette.textBase
+        chipLabel.textColor = palette.keyText
         chipActionButton.tintColor = palette.actionFill
-        chipDismissButton.tintColor = palette.textMuted
+        chipDismissButton.tintColor = palette.keyText.withAlphaComponent(0.72)
+        voiceStatus.apply(palette: palette)
         voiceKey.apply(palette: palette)
         refreshHighlight()
     }
 
-    func setVoiceKey(isRecording: Bool, warmCore: WarmCoreState, languageBadge: String, accessibilityLabel: String, hint: String) {
+    func setVoiceKey(
+        status: KeyboardVoiceStatus,
+        language: SupportedLanguage,
+        uiLanguage: AppUILanguage,
+        remote: Bool
+    ) {
+        let badge = KeyboardVoiceStatus.badge(for: language)
+        chipDismissButton.accessibilityLabel = L10n.close(uiLanguage)
+        voiceStatus.configure(status: status, language: uiLanguage, badgeText: badge, remote: remote)
+        voiceKey.isHidden = status == .transcribing
+        let styles = uiLanguage.resolvedIsPortuguese ? "Estilos de ditado" : "Dictation styles"
+        voiceKey.accessibilityCustomActions = status.occupiesStrip ? nil : [
+            UIAccessibilityCustomAction(name: styles) { [weak self] _ in
+                guard let self else { return false }
+                delegate?.stripVoiceKeyTouchDown(self)
+                delegate?.stripVoiceKeySlideUp(self)
+                return true
+            }
+        ]
+        let detail = status == .warm
+            ? (uiLanguage.resolvedIsPortuguese ? "Microfone ativo" : "Microphone active")
+            : status.title(in: uiLanguage)
         voiceKey.configure(
-            isRecording: isRecording,
-            warmCore: warmCore,
-            languageBadge: languageBadge,
-            accessibilityLabel: accessibilityLabel,
-            hint: hint
+            title: status.action(in: uiLanguage),
+            recording: status.capturing,
+            value: "\(detail), \(badge)",
+            hint: status.capturing ? nil : KeyboardCopy.voiceKeyHint(uiLanguage)
         )
+        refreshHighlight()
+    }
+
+    func setLevel(_ level: Float) {
+        voiceStatus.setLevel(level)
     }
 
     // MARK: Suggestions
@@ -198,9 +229,12 @@ final class SussurroStripView: UIView {
     }
 
     private func refreshHighlight() {
+        let occupied = voiceStatus.status.occupiesStrip
+        let suggestionsVisible = !occupied && activeChip == nil && slotSuggestions.contains { $0 != nil }
         let autoReplace = slotSuggestions[1]?.willAutoReplace ?? false
-        autocorrectPill.isHidden = !autoReplace || activeChip != nil
-        let suggestionsVisible = activeChip == nil
+        chipContainer.isHidden = occupied || activeChip == nil
+        autocorrectPill.isHidden = !autoReplace || !suggestionsVisible
+        setNeedsLayout()
         for divider in dividers {
             divider.isHidden = autoReplace || !suggestionsVisible
         }
@@ -301,7 +335,6 @@ final class SussurroStripView: UIView {
             chipActionButton.configuration = config
         }
         chipDismissButton.isHidden = !dismissible
-        chipContainer.isHidden = false
         refreshHighlight()
 
         chipHideTask?.cancel()
@@ -321,7 +354,6 @@ final class SussurroStripView: UIView {
         chipHideTask?.cancel()
         chipHideTask = nil
         activeChip = nil
-        chipContainer.isHidden = true
         refreshHighlight()
     }
 
@@ -438,11 +470,7 @@ private final class SussurroVoiceKeyView: UIView {
     var onDragEnded: ((CGPoint) -> Void)?
     var onCancelled: (() -> Void)?
 
-    private let circle = UIView()
-    private let glyph = UIImageView()
-    private let warmDot = UIView()
-    private let badge = UILabel()
-    private var palette: SussurroKeyboardPalette?
+    private let title = UILabel()
     private var isRecording = false
 
     private var trackedTouch: UITouch?
@@ -456,23 +484,15 @@ private final class SussurroVoiceKeyView: UIView {
         isMultipleTouchEnabled = false
         backgroundColor = .clear
 
-        circle.isUserInteractionEnabled = false
-        circle.layer.cornerCurve = .continuous
-        addSubview(circle)
-
-        glyph.contentMode = .center
-        glyph.isUserInteractionEnabled = false
-        addSubview(glyph)
-
-        warmDot.isUserInteractionEnabled = false
-        warmDot.layer.cornerRadius = 3
-        warmDot.isHidden = true
-        addSubview(warmDot)
-
-        badge.font = .systemFont(ofSize: 8, weight: .bold)
-        badge.textAlignment = .center
-        badge.isUserInteractionEnabled = false
-        addSubview(badge)
+        title.isUserInteractionEnabled = false
+        title.isAccessibilityElement = false
+        title.textAlignment = .center
+        title.textColor = .white
+        title.adjustsFontSizeToFitWidth = true
+        title.minimumScaleFactor = 0.75
+        title.layer.cornerCurve = .continuous
+        title.clipsToBounds = true
+        addSubview(title)
 
         isAccessibilityElement = true
         accessibilityTraits = [.button, .startsMediaSession]
@@ -496,58 +516,32 @@ private final class SussurroVoiceKeyView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let side: CGFloat = min(38, bounds.height - 6)
-        let circleFrame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
-        circle.frame = circleFrame
-        circle.layer.cornerRadius = side / 2
-        glyph.frame = circleFrame
-        warmDot.frame = CGRect(x: circleFrame.maxX - 7, y: circleFrame.minY + 1, width: 6, height: 6)
-        badge.frame = CGRect(x: circleFrame.maxX - 15, y: circleFrame.maxY - 10, width: 20, height: 10)
+        title.frame = bounds.insetBy(dx: bounds.width < 90 ? 5 : 8, dy: 4)
+        title.layer.cornerRadius = title.bounds.height * 0.42
     }
 
     func apply(palette: SussurroKeyboardPalette) {
-        self.palette = palette
-        refreshAppearance()
+        title.font = UIFontMetrics(forTextStyle: .headline).scaledFont(
+            for: .systemFont(ofSize: 17, weight: .semibold), maximumPointSize: 21, compatibleWith: traitCollection)
+        title.textColor = palette.actionText
+        setPressed(trackedTouch != nil && !slid)
     }
 
-    func configure(
-        isRecording: Bool,
-        warmCore: SussurroStripView.WarmCoreState,
-        languageBadge: String,
-        accessibilityLabel: String,
-        hint: String
-    ) {
-        self.isRecording = isRecording
-        switch warmCore {
-        case .off:
-            warmDot.isHidden = true
-        case .warm:
-            warmDot.isHidden = false
-            warmDot.backgroundColor = .systemGreen
-        case .degraded:
-            warmDot.isHidden = false
-            warmDot.backgroundColor = .systemOrange
-        }
-        badge.text = languageBadge
-        badge.isHidden = isRecording || languageBadge.isEmpty
-        self.accessibilityLabel = accessibilityLabel
+    func configure(title: String?, recording: Bool, value: String, hint: String?) {
+        isRecording = recording
+        self.title.text = title
+        accessibilityLabel = title
+        accessibilityValue = value
         accessibilityHint = hint
-        refreshAppearance()
-    }
-
-    private func refreshAppearance() {
-        guard let palette else { return }
-        let symbol = isRecording ? "stop.fill" : "waveform"
-        let config = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
-        glyph.image = UIImage(systemName: symbol, withConfiguration: config)
-        glyph.tintColor = isRecording ? .white : palette.textBase
-        circle.backgroundColor = isRecording ? palette.recordingTint : palette.keyFill
-        badge.textColor = palette.textMuted
+        setPressed(trackedTouch != nil && !slid)
     }
 
     private func setPressed(_ pressed: Bool) {
-        guard let palette, !isRecording else { return }
-        circle.backgroundColor = pressed ? palette.functionHeldFill : palette.keyFill
+        // Semantic colors stay distinguishable even with green and red keycap themes.
+        let highContrast = traitCollection.accessibilityContrast == .high
+        let blue: UInt32 = pressed || highContrast ? 0x064C9D : 0x116ADD
+        let red: UInt32 = pressed || highContrast ? 0xA41F2B : 0xCE2E3A
+        title.backgroundColor = UIColor(sussurroHex: isRecording ? red : blue)
     }
 
     // MARK: Touches

@@ -20,41 +20,41 @@ struct HistoryIOSView: View {
     var body: some View {
         List {
             if filteredEntries.isEmpty {
-                ContentUnavailableView(
-                    searchText.isEmpty
-                        ? (l.resolvedIsPortuguese ? "Sem Transcrições" : "No Transcripts Yet")
-                        : (l.resolvedIsPortuguese ? "Sem Resultados" : "No Matches"),
-                    systemImage: "text.bubble",
-                    description: Text(
-                        l.resolvedIsPortuguese
-                            ? "Dite no Sussurro, pelo Teclado ou compartilhe um arquivo de áudio."
-                            : "Dictate in Sussurro, from Sussurro Keyboard, or share an audio file."
+                if searchText.isEmpty {
+                    ContentUnavailableView(
+                        l.resolvedIsPortuguese ? "Nenhuma transcrição" : "No transcripts yet",
+                        systemImage: "waveform",
+                        description: Text(l.resolvedIsPortuguese
+                            ? "Dite pelo teclado ou importe um arquivo de áudio."
+                            : "Dictate from the keyboard or import an audio file.")
                     )
-                )
+                } else {
+                    ContentUnavailableView.search(text: searchText)
+                }
             } else {
                 ForEach(filteredEntries) { entry in
                     NavigationLink {
                         TranscriptDetailIOSView(entry: entry, model: model)
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(entry.finalText)
-                                .font(.body)
-                                .lineLimit(3)
-                            HStack(spacing: 8) {
-                                Text(entry.language.shortBadge)
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                Text(entry.sourceName)
+                            HStack {
+                                Label(entry.createdAt.formatted(date: .abbreviated, time: .shortened),
+                                      systemImage: entry.sourceName == "Microphone" ? "mic" : "waveform")
                                 Spacer()
-                                Text(String(format: "%.0f ms", entry.timing.totalMs))
+                                Text(Duration.seconds(entry.timing.audioSeconds).formatted(.time(pattern: .minuteSecond)))
                                     .monospacedDigit()
                             }
-                            .font(.caption)
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
+                            Text(entry.finalText)
+                                .font(.body)
+                                .lineSpacing(2)
+                                .lineLimit(3)
+                            Text("\(entry.language.shortBadge) · \(entry.sourceName) · \(String(format: "%.0f ms", entry.timing.totalMs))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 8)
                         .frame(minHeight: 44)
                     }
                 }

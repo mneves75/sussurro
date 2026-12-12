@@ -15,15 +15,16 @@ struct WaveformStripView: View {
 
     var body: some View {
         Canvas { context, size in
-            let count = max(1, levels.count)
-            let spacing: CGFloat = 3
+            guard !levels.isEmpty else { return }
+            let count = levels.count
+            let spacing = min(3, size.width / CGFloat(count) * 0.4)
             let totalSpacing = spacing * CGFloat(count - 1)
-            let barWidth = max(2.5, (size.width - totalSpacing) / CGFloat(count))
+            let barWidth = (size.width - totalSpacing) / CGFloat(count)
             let midY = size.height / 2.0
 
             for index in 0..<count {
                 let raw = CGFloat(min(1.0, max(0.04, levels[index])))
-                let amplitude = reduceMotion ? min(0.75, 0.18 + raw * 0.45) : raw
+                let amplitude = reduceMotion ? 0.4 : raw
                 let barHeight = max(4.0, amplitude * size.height)
                 let x = CGFloat(index) * (barWidth + spacing)
                 let rect = CGRect(x: x, y: midY - barHeight / 2.0, width: barWidth, height: barHeight)
@@ -32,6 +33,6 @@ struct WaveformStripView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Live microphone waveform")
+        .accessibilityLabel("Forma de onda do microfone")
     }
 }

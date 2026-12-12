@@ -36,6 +36,8 @@ struct LiveStudioView: View {
                 }
             }
             .padding(24)
+            .frame(maxWidth: 880)
+            .frame(maxWidth: .infinity)
         }
         .alert("Arquivo não suportado", isPresented: $invalidDropAlert) {
             Button("OK", role: .cancel) {}
@@ -56,9 +58,7 @@ struct LiveStudioView: View {
                 quickEngineControls
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
+        .padding(.vertical, 4)
     }
 
     private var engineStatusPill: some View {
@@ -67,7 +67,7 @@ struct LiveStudioView: View {
                 .fill(statusColor)
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
-            Text(coordinator.engineStatus.label)
+            Text(coordinator.engineStatus.studioLabel)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -79,9 +79,9 @@ struct LiveStudioView: View {
             Picker("Idioma", selection: $coordinator.settings.language) {
                 Text("PT-BR").tag(SupportedLanguage.pt)
                 Text("EN").tag(SupportedLanguage.en)
-                Text("Auto").tag(SupportedLanguage.auto)
+                Text("Automático").tag(SupportedLanguage.auto)
                 ForEach(SupportedLanguage.allCases.filter { ![.pt, .en, .auto].contains($0) }) { lang in
-                    Text(lang.displayName).tag(lang)
+                    Text(lang.studioLabel).tag(lang)
                 }
             }
             .labelsHidden()
@@ -97,13 +97,18 @@ struct LiveStudioView: View {
             .labelsHidden()
             .frame(width: 210)
             .disabled(coordinator.phase.isBusy || !coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
-            .help("INT4 acelera arquivos longos; Balanced usa 8-bit na saída/MLP e 4-bit no restante; INT8 prioriza precisão máxima.")
+            .help("INT4 prioriza velocidade. O modo equilibrado combina 4 e 8 bits. INT8 prioriza precisão.")
 
-            Toggle("Palavras", isOn: $coordinator.settings.wordTimestampsEnabled)
-                .toggleStyle(.checkbox)
-                .font(.caption)
-                .disabled(coordinator.phase.isBusy || !coordinator.modelFolderStatus.hasWordTimestamps)
-                .help("Gerar alinhamento por palavra para karaoke e legendas SRT/VTT.")
+            HStack(spacing: 6) {
+                Text("Palavras").font(.caption).accessibilityHidden(true)
+                Toggle("Palavras", isOn: $coordinator.settings.wordTimestampsEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+            .fixedSize()
+            .disabled(coordinator.phase.isBusy || !coordinator.modelFolderStatus.hasWordTimestamps)
+            .help("Sincronizar as palavras com o áudio e gerar legendas SRT ou VTT.")
         }
     }
 
@@ -148,14 +153,12 @@ struct LiveStudioView: View {
             .background(Color.red.opacity(0.08), in: .rect(cornerRadius: 12))
         }
 
-        HStack(alignment: .top, spacing: 16) {
-            dictationActionCard
-            fileDropActionCard
-        }
+        dictationSection
+        fileDropAction
 
         if !coordinator.history.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Últimas Transcrições")
+                Text("Recentes")
                     .font(.headline)
 
                 VStack(spacing: 8) {
@@ -176,7 +179,9 @@ struct LiveStudioView: View {
                                         Text(entry.sourceName)
                                             .lineLimit(1)
                                         Text("·")
-                                        Text("\(formatDuration(entry.timing.audioSeconds)) em \(formatTimingMs(entry.timing.totalMs)) (\(String(format: "%.0fx RT", entry.timing.rtfx)))")
+                                        Text(formatDuration(entry.timing.audioSeconds))
+                                        Spacer()
+                                        Text(entry.createdAt, style: .relative)
                                     }
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
@@ -202,80 +207,72 @@ struct LiveStudioView: View {
         }
     }
 
-    private var dictationActionCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Ditar por Microfone", systemImage: "mic.fill")
-                .font(.headline)
-
-            Text("Segure \(coordinator.settings.modifierPTTKey.displayName) ou pressione ⌥Space em qualquer aplicativo.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 8)
-
-            HStack {
-                Button("Iniciar Ditado", systemImage: "mic.fill") {
+    private var dictationSection: some View {
+        VStack(spacing: 16) {
+            VoiceSignal()
+                .frame(maxWidth: 540, minHeight: 112, maxHeight: 132)
+            if !coordinator.modelFolderStatus.hasRequiredWeights && !coordinator.engineStatus.isReady {
+                Text("Escolha um modelo para começar")
+                    .font(.title2.bold())
+                Button("Abrir ajustes", systemImage: "gearshape", action: openSettingsWindow)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            } else {
+                Button {
                     coordinator.startRecording(handsFree: true)
+                } label: {
+                    Label("Ditar", systemImage: "mic.fill")
+                        .font(.headline)
+                        .frame(minWidth: 122, minHeight: 24)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(coordinator.engineStatus.isReady == false && coordinator.modelFolderStatus.hasRequiredWeights == false)
-
-                Spacer()
-
-                Text(coordinator.settings.quantization.shortLabel)
-                    .font(.caption.monospaced().weight(.semibold))
+                .controlSize(.large)
+                Text(coordinator.settings.dictationHint)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, minHeight: 164, alignment: .leading)
-        .background(.quaternary.opacity(0.3), in: .rect(cornerRadius: 14))
+        .multilineTextAlignment(.center)
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity)
     }
 
-    private var fileDropActionCard: some View {
+    private var fileDropAction: some View {
         Button {
             if let url = AudioFilePicker.pickMediaFile() {
                 coordinator.transcribeFile(url: url)
             }
         } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                Label("Transcrever Áudio ou Vídeo", systemImage: "waveform.badge.plus")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-
-                Text("Arraste .m4a, .mp3, .wav, .mp4 ou .mov aqui para acompanhar o progresso em tempo real.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-
-                Spacer(minLength: 8)
-
-                HStack {
-                    Label("Escolher Arquivo…", systemImage: "folder")
-                        .font(.callout.weight(.medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.accentColor.opacity(0.14), in: .capsule)
-                        .foregroundStyle(Color.accentColor)
-                    Spacer()
+            HStack(spacing: 14) {
+                Image(systemName: "waveform.badge.plus")
+                    .font(.title)
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Transcrever um arquivo")
+                        .font(.headline)
+                    Text("Solte um áudio ou vídeo aqui ou escolha um arquivo.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer()
+                Image(systemName: "folder")
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
             }
+            .multilineTextAlignment(.leading)
             .padding(18)
-            .frame(maxWidth: .infinity, minHeight: 164, alignment: .leading)
-            .background(
-                isDropTargeted ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05),
-                in: .rect(cornerRadius: 14)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(
-                        isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.28),
-                        style: StrokeStyle(lineWidth: 1.25, dash: [6, 4])
-                    )
-            )
+            .background(Color.accentColor.opacity(isDropTargeted ? 0.14 : 0.045), in: .rect(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.38),
+                                  style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            }
+            .contentShape(.rect(cornerRadius: 16))
         }
         .buttonStyle(.plain)
+        .help("Escolher arquivo de áudio ou vídeo (⌘O)")
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             guard let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -300,7 +297,7 @@ struct LiveStudioView: View {
                         .fill(.red)
                         .frame(width: 10, height: 10)
                         .accessibilityHidden(true)
-                    Text(handsFree ? "Gravando (Mãos Livres)" : "Gravando (Push-to-Talk)")
+                    Text(handsFree ? "Gravando · Mãos livres" : "Gravando · Tecla pressionada")
                         .font(.headline)
                 }
 
@@ -313,15 +310,13 @@ struct LiveStudioView: View {
                 }
             }
 
-            LiveWaveformStrip(coordinator: coordinator)
-                .frame(height: 52)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
-                .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
+            VoiceSignal(levels: coordinator.audioLevels)
+                .frame(height: 126)
 
             if let livePreview, !livePreview.isEmpty {
                 Text(livePreview)
-                    .font(.body)
+                    .font(.title2)
+                    .lineSpacing(5)
                     .textSelection(.enabled)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -412,7 +407,8 @@ struct LiveStudioView: View {
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Toggle("Acompanhar fim", isOn: $autoScrollStream)
-                            .toggleStyle(.checkbox)
+                            .toggleStyle(.switch)
+                .controlSize(.small)
                             .font(.caption)
                     }
 

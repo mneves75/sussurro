@@ -28,7 +28,7 @@ public enum AppUILanguage: String, CaseIterable, Codable, Sendable, Identifiable
     public func displayName(in current: AppUILanguage) -> String {
         switch self {
         case .system:
-            current.resolvedIsPortuguese ? "Sistema (Automático)" : "System (Automatic)"
+            current.resolvedIsPortuguese ? "Sistema" : "System"
         case .ptBR:
             "Português (Brasil)"
         case .enUS:
@@ -98,17 +98,17 @@ public enum L10n {
 
     // MARK: - Model Card & Sections on Home
     public static func speechModelTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Modelo de Fala" : "Speech Model"
+        l.resolvedIsPortuguese ? "Modelo de fala" : "Speech Model"
     }
     public static func bundledModelSubtitle(_ l: AppUILanguage, sizeMB: Int?) -> String {
         if let sizeMB {
             return l.resolvedIsPortuguese
-                ? "Cohere Nano Q8/Q4 embarcado (\(sizeMB) MB · 14 idiomas)"
-                : "Cohere Nano Q8/Q4 bundled (\(sizeMB) MB · 14 languages)"
+                ? "Cohere Nano · \(sizeMB) MB · 14 idiomas"
+                : "Cohere Nano · \(sizeMB) MB · 14 languages"
         }
         return l.resolvedIsPortuguese
-            ? "Cohere Nano embarcado pronto offline"
-            : "Cohere Nano bundled & ready offline"
+            ? "Cohere Nano disponível offline"
+            : "Cohere Nano available offline"
     }
     public static func coreMLSubtitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
@@ -128,28 +128,30 @@ public enum L10n {
 
     public static func historyTitle(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Histórico" : "History" }
     public static func historySubtitle(_ l: AppUILanguage, count: Int) -> String {
-        l.resolvedIsPortuguese
-            ? "\(count) transcrições e áudio sincronizado por palavra"
-            : "\(count) transcripts with word-synced audio"
+        switch count {
+        case 0: l.resolvedIsPortuguese ? "Nenhuma transcrição ainda" : "No transcripts yet"
+        case 1: l.resolvedIsPortuguese ? "1 transcrição" : "1 transcript"
+        default: l.resolvedIsPortuguese ? "\(count) transcrições" : "\(count) transcripts"
+        }
     }
     public static func dictationTitle(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Ditado" : "Dictation" }
     public static func dictationSubtitle(_ l: AppUILanguage, style: DictationStyle, lang: SupportedLanguage) -> String {
-        "\(styleName(style, l)) · \(lang.shortBadge)"
+        "\(styleName(style, l)) · \(lang == .pt ? "PT-BR" : lang.shortBadge)"
     }
     public static func keyboardTitle(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Teclado" : "Keyboard" }
     public static func keyboardSubtitle(_ l: AppUILanguage, mode: KeyboardPresentationMode, theme: KeyboardColorTheme) -> String {
         "\(presentationName(mode, l)) · \(themeName(theme, l))"
     }
     public static func privacySyncTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Privacidade e Sincronização" : "Privacy & Sync"
+        l.resolvedIsPortuguese ? "Privacidade e sincronização" : "Privacy & Sync"
     }
     public static func privacySyncSubtitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Tudo fica no seu iPhone · Mac Companion e iCloud"
-            : "Everything stays on iPhone · Mac Companion & iCloud"
+            ? "Mac Companion e iCloud opcionais"
+            : "Optional Mac Companion and iCloud"
     }
     public static func labsDiagnosticsTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Laboratório e Diagnósticos" : "Labs & Diagnostics"
+        l.resolvedIsPortuguese ? "Laboratório e diagnósticos" : "Labs & Diagnostics"
     }
     public static func labsDiagnosticsSubtitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
@@ -157,7 +159,7 @@ public enum L10n {
             : "Signature, voice isolation & GPU/ANE telemetry"
     }
     public static func interfaceLanguageLabel(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Idioma do App" : "App Language"
+        l.resolvedIsPortuguese ? "Idioma do app" : "App Language"
     }
     public static func runSetupAgain(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Refazer configuração inicial" : "Run setup again"
@@ -169,7 +171,7 @@ public enum L10n {
     // MARK: - Style, Presentation, Theme, Haptics Names
     public static func styleName(_ style: DictationStyle, _ l: AppUILanguage) -> String {
         switch style {
-        case .polished: l.resolvedIsPortuguese ? "Polido" : "Polished"
+        case .polished: l.resolvedIsPortuguese ? "Revisado" : "Polished"
         case .casual: "Casual"
         case .notes: l.resolvedIsPortuguese ? "Notas" : "Notes"
         case .verbatim: l.resolvedIsPortuguese ? "Literal" : "Verbatim"
@@ -191,7 +193,7 @@ public enum L10n {
 
     public static func presentationName(_ mode: KeyboardPresentationMode, _ l: AppUILanguage) -> String {
         switch mode {
-        case .full: l.resolvedIsPortuguese ? "Teclado Completo" : "Full Keyboard"
+        case .full: l.resolvedIsPortuguese ? "Teclado completo" : "Full Keyboard"
         case .dictationBar: l.resolvedIsPortuguese ? "Barra de Ditado" : "Dictation Bar"
         }
     }
@@ -236,12 +238,12 @@ public enum L10n {
 
     // MARK: - Onboarding & Setup Sheet
     public static func welcomeTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Ditado Privado no Aparelho" : "Private On-Device Dictation"
+        l.resolvedIsPortuguese ? "Sua voz. Seu texto." : "Your voice. Your text."
     }
     public static func welcomeBody(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "O Sussurro transcreve sua voz localmente no iPhone e iPad usando o modelo Cohere Transcribe 2.0 Nano embarcado, GPU Metal 4 e Neural Engine."
-            : "Sussurro transcribes your voice locally on iPhone and iPad using the bundled Cohere Transcribe 2.0 Nano model, Metal 4 GPU, and Neural Engine."
+            ? "Dite uma nota ou uma mensagem no iPhone ou iPad. Com o modelo local, você pode transcrever até sem internet."
+            : "Dictate a note or message on iPhone or iPad. With the on-device model, you can transcribe even when you’re offline."
     }
     public static func stepPermissionsTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Permissões Essenciais" : "Essential Permissions"
@@ -261,7 +263,7 @@ public enum L10n {
             : "Enable in Settings > General > Keyboard > Keyboards > Sussurro > Allow Full Access for inline dictation in any app."
     }
     public static func modelReadyTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Modelo de Fala Offline" : "Offline Speech Model"
+        l.resolvedIsPortuguese ? "Modelo de fala Offline" : "Offline Speech Model"
     }
     public static func testKeyboardFieldPrompt(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese

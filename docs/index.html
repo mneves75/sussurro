@@ -85,19 +85,19 @@
           </div>
         </div>
         <div class="film">
-          <video controls playsinline preload="none" poster="./assets/keyboard.jpg" width="1280" height="720"
-                 aria-label="Sussurro em 30 segundos, em português" data-i18n-attr="aria-label:hero.video" src="./assets/sussurro.mp4">
-            <track kind="captions" label="Português" srclang="pt-BR" src="./assets/pt.vtt">
-            <track kind="subtitles" label="English" srclang="en" src="./assets/en.vtt">
+          <video controls playsinline preload="none" poster="./assets/keyboard.jpg?v=0.4.0" width="1920" height="1080"
+                 aria-label="Sussurro em 45 segundos, em português" data-i18n-attr="aria-label:hero.video" src="./assets/sussurro.mp4?v=0.4.0">
+            <track kind="captions" label="Português" srclang="pt-BR" src="./assets/pt.vtt?v=0.4.0">
+            <track kind="subtitles" label="English" srclang="en" src="./assets/en.vtt?v=0.4.0">
           </video>
           <button class="watch" type="button" hidden>
             <svg viewBox="0 0 48 48" aria-hidden="true" width="48" height="48"><circle cx="24" cy="24" r="24" fill="white"/><path d="M19 14 35 24 19 34Z" fill="#14223a"/></svg>
             <span data-i18n="hero.watch">Assistir ao vídeo</span>
-            <span class="num">0:30</span>
+            <span class="num">0:45</span>
           </button>
         </div>
       </div>
-      <p class="film-error container" hidden><a href="./assets/sussurro.mp4" data-i18n="hero.fallback">Não foi possível reproduzir. Abrir o vídeo em MP4.</a></p>
+      <p class="film-error container" hidden><a href="./assets/sussurro.mp4?v=0.4.0" data-i18n="hero.fallback">Não foi possível reproduzir. Abrir o vídeo em MP4.</a></p>
     </section>
 
     <section class="product" id="product" aria-labelledby="product-title">
@@ -293,7 +293,7 @@
           </article>
           <article class="release-item">
             <h3 data-i18n="rel.srbTitle">Use o Mac para transcrever</h3>
-            <p data-i18n="rel.srbText">Se preferir, o Mac Companion recebe o áudio do iPhone pela rede local e devolve o texto. A versão 0.3.0 comprime o áudio antes do envio quando o Mac aceita o formato SRB1.</p>
+            <p data-i18n="rel.srbText">Se preferir, o Mac Companion recebe o áudio do iPhone pela rede local e devolve o texto. O Sussurro comprime o áudio antes do envio quando o Mac aceita o formato SRB1.</p>
             <dl class="bytes">
               <div class="bytes-row">
                 <dt data-i18n="rel.barJson">JSON com Float32</dt>
@@ -485,7 +485,7 @@ open ios/SussurroIOS.xcodeproj</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p class="footer-brand"><img src="./assets/icon-64.png" alt="" width="20" height="20" loading="lazy" decoding="async"> <span data-i18n="footer.license">Sussurro v0.3.0 · Licença MIT</span></p>
+      <p class="footer-brand"><img src="./assets/icon-64.png" alt="" width="20" height="20" loading="lazy" decoding="async"> <span data-i18n="footer.license">Sussurro v0.4.0 · Licença MIT</span></p>
       <ul class="footer-links">
         <li><a href="https://github.com/mneves75/sussurro" target="_blank" rel="noopener noreferrer">GitHub</a></li>
         <li><a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer" data-i18n="footer.cohereMetal">Motor Metal: BradleyFarquharson/cohere-metal</a></li>
@@ -495,6 +495,6 @@ open ios/SussurroIOS.xcodeproj</code></pre>
   </footer>
 
   <p class="sr-only" id="live-region" aria-live="polite"></p>
-  <script defer src="./app.js?v=film1"></script>
+  <script defer src="./app.js?v=film2"></script>
 </body>
 </html>

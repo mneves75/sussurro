@@ -57,6 +57,42 @@ struct SussurroIOSTests {
         #expect(mem.physicalMemoryBytes > 0)
     }
 
+    @Test func keyboardVoiceBarUsesTheSelectedLanguageAndRealCaptureAction() {
+        #expect(KeyboardVoiceStatus.badge(for: .pt) == "PT-BR")
+        #expect(KeyboardVoiceStatus.badge(for: .auto) == "AUTO")
+        #expect(KeyboardVoiceStatus.badge(for: .en) == "EN")
+        #expect(KeyboardVoiceStatus.badge(for: .ja) == "JA")
+        #expect(KeyboardVoiceStatus.ready.title(in: .ptBR) == "Pronto")
+        #expect(KeyboardVoiceStatus.ready.action(in: .ptBR) == "Ditar")
+        #expect(KeyboardVoiceStatus.recording.title(in: .ptBR) == "Gravando")
+        #expect(KeyboardVoiceStatus.recording.action(in: .ptBR) == "Parar")
+        #expect(KeyboardVoiceStatus.starting.action(in: .enUS) == "Stop")
+        #expect(KeyboardVoiceStatus.transcribing.action(in: .ptBR) == nil)
+        #expect(KeyboardVoiceStatus.needsAccess.title(in: .enUS) != "Ready")
+    }
+
+    @Test func keyboardVoiceBarKeepsStopAndCancelApartWithoutCoveringTheMeter() {
+        for width: CGFloat in [280, 320, 375, 393, 430, 744, 1024, 1366] {
+            let size = CGSize(width: width, height: 44)
+            let idle = KeyboardVoiceLayout(size: size, capturing: false, titleWidth: 64)
+            for titleWidth: CGFloat in [80, 132] {
+                let live = KeyboardVoiceLayout(size: size, capturing: true, titleWidth: titleWidth)
+                #expect(live.action == idle.action)
+                #expect(live.action.width >= 76)
+                #expect(live.action.maxX == width)
+                #expect(live.cancel.width >= 44 && live.cancel.height >= 44)
+                #expect(live.cancel.maxX <= live.dot.minX)
+                #expect(live.dot.maxX <= live.title.minX)
+                #expect(live.title.width >= 64)
+                #expect(live.title.maxX <= live.middle.minX)
+                #expect(live.middle.width >= 28)
+                #expect(live.middle.maxX <= live.language.minX)
+                #expect(live.language.width >= 48)
+                #expect(live.language.maxX <= live.action.minX)
+            }
+        }
+    }
+
     @Test @MainActor func keyboardLayoutEngineSupportsOfflineTypingAccentsAndIPadClearance() {
         var engine = KeyboardLayoutEngine(plane: .lettersLower)
         engine.toggleShift(at: 100.0)

@@ -6,7 +6,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> Release `v0.3.0` — open-source native macOS 26+ (Apple Silicon) dictation, live streaming studio, hardened local OpenAI API, and the **iOS/iPadOS 26+ Sussurro Keyboard** with the `SRB1` binary Mac Companion protocol.
+> Release `v0.4.0` — open-source native macOS 26+ (Apple Silicon) dictation, live streaming studio, hardened local OpenAI API, and the **iOS/iPadOS 26+ Sussurro Keyboard** with the `SRB1` binary Mac Companion protocol.
 
 ---
 
