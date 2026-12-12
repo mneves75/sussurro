@@ -29,3 +29,11 @@ Removed the repeated cross-dissolve when entering and leaving the keyboard track
 The real keyboard practice prompt was truncated at normal size. Shortened it and moved the globe and swipe instructions into a wrapping footer. Removed the temporary simulator fixture from the app.
 
 iPhone 18 Pro simulator, installed keyboard without Full Access, ordinary practice field. A straight T→O swipe offered multiple interpretations. Choosing To, swiping twice, then tapping Delete yielded “To tio”. Tapping nao, ill, dont and Space in sequence yielded “não ill don't”. The field retained both languages without switching.
+
+## Review and pruning
+
+The spec and standards reviews identified lost drags in restricted fields, diagonal tap corrections on a floating iPad, an extra deletion on a short Backspace swipe, touch cancellation on field changes and lost subtitle timing. Adjusted those paths, moved index loading off the main actor, reused the default transcript and offered export retry.
+
+The new tests target suggestions in KeyboardGlideDecoder (cccc 11) and KeyboardAutocorrectEngine (35). Reviewed the new behavior against existing tests. Preserved the numerical tie reproduction, noise and refusal cases, spelling with either priority and the unhealthy checker case. No obsolete or unanchored test was found. The simulator tests and the 45-word trace sample cover different inputs.
+
+The local website passed both languages, theme and tab switches, and width checks at 320, 390 and 1440 pixels in Chrome. Touch emulation cannot establish physical Safari behavior.

@@ -2,14 +2,70 @@
   "version": "0.5.0",
   "build": 8,
   "originBaseline": "841441f",
-  "status": "in progress",
+  "status": "local validation",
   "checks": {
-    "glide": "in progress",
-    "bilingual": "in progress",
-    "mobilePasses": [],
-    "swift": "pending",
-    "ios": "pending",
-    "specs": "pending",
-    "review": "pending"
+    "glide": {
+      "isolated": 3,
+      "syntheticTraces": 45,
+      "firstChoiceBefore": 44,
+      "firstChoiceAfter": 45,
+      "hardware": false
+    },
+    "bilingual": {
+      "targeted": 9,
+      "checker": "deterministic doubles"
+    },
+    "mobilePasses": [
+      "break-ui",
+      "fix-layout-shift",
+      "mobile-native",
+      "review-animations",
+      "emil-design-eng"
+    ],
+    "swift": {
+      "passed": 157,
+      "suites": 28
+    },
+    "ios": {
+      "passed": 10,
+      "simulator": "iPhone 18 Pro",
+      "manual": [
+        "installed keyboard on simulator without Full Access",
+        "T to O swipe, alternative, two more swipes, single Backspace",
+        "nao → não, ill unchanged, dont → don't"
+      ]
+    },
+    "specs": {
+      "passed": 6
+    },
+    "review": {
+      "spec": "four findings addressed",
+      "standards": "touch cancellation, concurrent loading, export fallback and shared transcript selection addressed"
+    },
+    "browser": {
+      "engine": "Chrome",
+      "widths": [
+        320,
+        390,
+        1440
+      ],
+      "locales": [
+        "pt-BR",
+        "en-US"
+      ],
+      "checks": [
+        "version",
+        "copy",
+        "theme",
+        "tabs",
+        "overflow",
+        "page exceptions"
+      ]
+    },
+    "cccc": {
+      "version": "1.8.0",
+      "KeyboardGlideDecoder.suggestions": 11,
+      "KeyboardAutocorrectEngine.suggestions": 35
+    }
   }
 }

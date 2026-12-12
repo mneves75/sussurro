@@ -1,8 +1,8 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
-## 0.4.1 validation scope
+## 0.5.0 validation scope
 
-The [verification ledger](https://github.com/mneves75/sussurro/blob/main/progress.md) distinguishes simulator, synthetic audio and model checks. The hardware results below belong to earlier builds. They do not establish a physical keyboard reproduction on build 7.
+The [verification ledger](https://github.com/mneves75/sussurro/blob/main/progress.md) distinguishes simulator, synthetic audio and model checks. The hardware results below belong to earlier builds. They do not establish a physical keyboard reproduction on build 8. An optimized local sample ranked the intended word first on 45 of 45 synthetic key-center paths after rounding numerical ties. This small fixture is not a prediction of user accuracy.
 
 **Historical status:** **Verified on physical `iMarcus` (`iPhone 18 Pro Max`, UDID `00008160-000E0C1234400036`, `Apple A20 Pro GPU`, iOS 27.3 Build 24C65, 11.32 GB RAM)** with bundled **Cohere Transcribe 2.0 Nano (Q8/Q4, 463 MB)**. Pending on-device install for `iPadProMN` (`iPad Pro 11" M1`, UDID `00008103-001E64121AEA001E`).
 

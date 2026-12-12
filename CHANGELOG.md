@@ -4,6 +4,19 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-12
+
+Build 8
+
+### Added
+- Swipe to type in the full iOS keyboard. Lift to insert a word, tap an alternative or use Backspace immediately to undo. Two local [word indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes) cover 30,000 Brazilian Portuguese and 30,000 English entries.
+- Keyboard settings now show **Both** as the default language priority. Swipe typing, autocorrection and optional Apple Intelligence suggestions have separate switches.
+
+### Fixed
+- Check both iOS dictionaries before changing a word automatically. Keep ambiguous words such as “ill” and “lets” literal and offer contractions on tap. Discard stale suggestions after a field or cursor change.
+- History and transcript exports fall back to the original text when the formatted version is empty. Timed subtitles retain their cues. Export errors offer a retry.
+- Kept controls steady as dictation status wraps, expanded timed word tap targets, and shortened keyboard practice instructions. Trackpad feedback is immediate. The homepage has larger touch controls, simpler motion and updated bilingual guidance.
+
 ## [0.4.1] - 2026-12-12
 
 Build 7

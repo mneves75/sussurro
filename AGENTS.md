@@ -10,6 +10,7 @@
 
 - Use Xcode 27 and Swift 6.4 to build for system version 26 or later. CI runs on `xcode-27`.
 - Keep About version and build derived from the host bundle. Check Mac Settings → Sobre o Sussurro and the iOS Home info button. Verify pt-BR and en-US labels, large text, reduced motion and reduced transparency. Follow [Apple’s Liquid Glass guidance](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass).
+- Check swipe typing with both keyboard priorities and real key frames. A finger path owns one commit. Cancel on field changes and never publish paths or field text. Regenerate the two independent CC BY-SA indexes with `python3 Scripts/generate_glide_words.py` only for vocabulary updates. Keep the attribution in About and THIRD_PARTY_NOTICES.md.
 - Keyboard prediction must remain opt-in and tap-only. Keep the field eligibility, memory and document checks before and after inference. Use synthetic text for tests.
 - Check the inline keyboard bar in portrait, landscape and floating iPad layouts. Verify that Dictate and Stop share the same target, Cancel stays separate, and starting capture leaves the key rows in place. Check the meter with quiet speech in both local and warm-host modes. Reduce Motion should vary opacity while keeping bar heights fixed.
 

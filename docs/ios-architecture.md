@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.4.1 (build 7) · host, keyboard, Live Activities and sharing
+**Status:** v0.5.0 (build 8) · host, keyboard, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -26,6 +26,14 @@
 Home uses one column on compact displays and at accessibility text sizes, and two columns when space permits. The bottom safe-area bar holds the dictation action. The information button opens `AboutIOSView`, which reads both version keys from the app bundle. Settings summaries use the current model values. The share extension copies provider data during the provider callback and tells the user to open Sussurro if the system declines the handoff.
 
 `IOSKeyboardPreferences` stores dictionary choice, autocorrection, recent emoji and the opt-in model switch. `KeyboardNextWord` accepts up to six words at the end of an eligible field. After a 420 ms pause the controller checks the document again, requests one local suggestion, and checks the snapshot again on display and insertion. The model never replaces text automatically. The standard suggestion engine handles unavailable models and memory pressure.
+
+### Bilingual typing
+
+The default `automatic` preference keeps pt_BR and en_US active. Dictation language orders results. The explicit Portuguese and English choices change priority. [UITextChecker](https://developer.apple.com/documentation/uikit/uitextchecker) supplies spelling, guesses and completions. The [supplementary lexicon](https://developer.apple.com/documentation/uikit/uilexicon) helps preserve user vocabulary. Apple Intelligence is independent and optional.
+
+Swipe typing is a separate local recognizer in the full keyboard. A short drag changes the pending tap. A longer letter stroke cancels the accent timer, samples the current layout and matches a path on release. The two [frequency indexes](../THIRD_PARTY_NOTICES.md#glide-word-indexes) supply candidate words for the nearest starting and ending keys. A keyboard extension has no public API for handing a stroke to Apple's QuickPath. A stroke cannot insert into a changed target. Alternatives and single-press deletion apply only at the original caret. The preference defaults to enabled when reading older payloads.
+
+Check taps, accents, spacebar trackpad, deletion, cancellation, mixed-language words and switching fields during input. Repeat on iPhone and iPad with autocorrection off, then disable swipe typing. Check the word lists inside the keyboard bundle. Physical interaction and device dictionary availability need separate verification from the Swift path tests.
 
 ### Inline keyboard dictation
 
