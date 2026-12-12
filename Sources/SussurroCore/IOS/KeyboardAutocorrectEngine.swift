@@ -132,8 +132,10 @@ public struct KeyboardAutocorrectEngine: Sendable {
         "marcus": "Marcus",
     ]
 
-    // These forms can be correct with or without an accent. Never decide on Space.
-    private static let manualAccents: Set<String> = ["esta", "publico", "so", "ate", "sao", "sera", "audio"]
+    // Preserve common ambiguous forms even when the system dictionaries are unavailable.
+    private static let tapOnlyForms: Set<String> = [
+        "esta", "publico", "so", "ate", "sao", "sera", "audio", "ill", "lets", "id",
+    ]
     private static let portugueseCompletions = portugueseDiacritics.sorted { $0.key < $1.key }
 
     private static let englishContractions: [String: String] = [
@@ -283,14 +285,22 @@ public struct KeyboardAutocorrectEngine: Sendable {
             return slots
         }
 
+        // An accent or contraction may be worth suggesting even when the literal is valid.
+        let validInPrimary = primaryHealthy && checker.isWordValid(token, language: primaryCode)
+        let validInPartner = partnerHealthy && (partnerCode.map { checker.isWordValid(token, language: $0) } ?? false)
+        let validWord = validInPrimary || validInPartner
+        let completions = collectCompletions(
+            prefix: token, customMatches: customPrefixMatches, primaryCode: primaryCode, partnerCode: partnerCode,
+            checker: checker, primaryHealthy: primaryHealthy, partnerHealthy: partnerHealthy
+        )
+
         // 2. Deterministic PT diacritics & EN contractions (works even with Caps Lock like NAO -> NÃO)
-        if let deterministic = deterministicCorrection(for: token, primaryLanguage: primaryLanguage) {
-            let completions = collectCompletions(prefix: token, customMatches: customPrefixMatches, primaryCode: primaryCode, partnerCode: partnerCode, checker: checker, primaryHealthy: primaryHealthy, partnerHealthy: partnerHealthy)
+        if let deterministic = deterministicCorrection(for: token) {
             let secondary = completions.first(where: { $0.lowercased() != deterministic.lowercased() })
             var out: [KeyboardSuggestion] = [
                 KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral),
                 KeyboardSuggestion(displayText: deterministic, replacement: deterministic,
-                                   kind: .primary(autoReplace: isAutocorrectEnabled && !Self.manualAccents.contains(lower))),
+                                   kind: .primary(autoReplace: isAutocorrectEnabled && !validWord && !Self.tapOnlyForms.contains(lower))),
             ]
             if let secondary {
                 out.append(KeyboardSuggestion(displayText: secondary, replacement: secondary, kind: .secondary))
@@ -298,12 +308,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
             return out
         }
 
-        // 3. Bilingual validity check & acronym/inner-cap protection
-        let validInPrimary = primaryHealthy && checker.isWordValid(token, language: primaryCode)
-        let validInPartner = partnerHealthy && (partnerCode.map { checker.isWordValid(token, language: $0) } ?? false)
-        let completions = collectCompletions(prefix: token, customMatches: customPrefixMatches, primaryCode: primaryCode, partnerCode: partnerCode, checker: checker, primaryHealthy: primaryHealthy, partnerHealthy: partnerHealthy)
-
-        if validInPrimary || validInPartner || hasInnerCapitalizationOrAcronym(token) || token.count < 2 {
+        // 3. Preserve valid words and acronyms.
+        if validWord || hasInnerCapitalizationOrAcronym(token) || token.count < 2 {
             var slots: [KeyboardSuggestion] = [
                 KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral)
             ]
@@ -400,7 +406,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
             candidates.append(contentsOf: checker.completions(forPartialWord: prefix, language: partnerCode))
         }
         let lower = prefix.lowercased()
-        if primaryCode == Self.ptBRLocale, lower.count >= 2 {
+        if lower.count >= 2 {
             for (key, word) in Self.portugueseCompletions where key.hasPrefix(lower) {
                 candidates.append(applyCaseShape(word, matching: prefix))
             }
@@ -408,9 +414,9 @@ public struct KeyboardAutocorrectEngine: Sendable {
         return deduplicatedPreservingOrder(candidates).filter { $0.lowercased() != lower }
     }
 
-    private func deterministicCorrection(for token: String, primaryLanguage: SupportedLanguage) -> String? {
+    private func deterministicCorrection(for token: String) -> String? {
         let lower = token.lowercased()
-        if primaryLanguage != .en, let pt = Self.portugueseDiacritics[lower] {
+        if let pt = Self.portugueseDiacritics[lower] {
             return applyCaseShape(pt, matching: token)
         }
         if !hasInnerCapitalizationOrAcronym(token), let en = Self.englishContractions[lower] {

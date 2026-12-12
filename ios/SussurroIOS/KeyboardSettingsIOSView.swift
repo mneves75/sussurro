@@ -131,11 +131,12 @@ struct KeyboardSettingsIOSView: View {
     private var typingSection: some View {
         let pt = l.resolvedIsPortuguese
         return Section {
-            Picker(pt ? "Dicionário" : "Dictionary", selection: typingBinding(\.language)) {
-                Text(pt ? "Seguir o ditado" : "Match dictation").tag(KeyboardTypingPreferences.DictionaryLanguage.automatic)
+            Picker(pt ? "Prioridade" : "Priority", selection: typingBinding(\.language)) {
+                Text(pt ? "Ambos" : "Both").tag(KeyboardTypingPreferences.DictionaryLanguage.automatic)
                 Text("Português (Brasil)").tag(KeyboardTypingPreferences.DictionaryLanguage.ptBR)
                 Text("English (US)").tag(KeyboardTypingPreferences.DictionaryLanguage.enUS)
             }
+            Toggle(pt ? "Deslizar para digitar" : "Swipe to type", isOn: typingBinding(\.swipeTyping))
             Toggle(pt ? "Correção automática" : "Autocorrect", isOn: typingBinding(\.autocorrection))
             Toggle(pt ? "Sugerir com Apple Intelligence" : "Suggest with Apple Intelligence",
                    isOn: typingBinding(\.predictWithAppleIntelligence))
@@ -143,8 +144,8 @@ struct KeyboardSettingsIOSView: View {
             Text(pt ? "Digitação e sugestões" : "Typing and suggestions")
         } footer: {
             Text(pt
-                ? "O dicionário prioriza português ou inglês. Se disponível, a Apple Intelligence usa até seis palavras no aparelho para sugerir a próxima. Toque para inserir."
-                : "The dictionary prioritizes Portuguese or English. When available, Apple Intelligence uses up to six words on device to suggest the next one. Tap to insert.")
+                ? "O teclado consulta português do Brasil e inglês dos EUA. Em “Ambos”, o idioma do ditado desempata. A Apple Intelligence pode usar até seis palavras no aparelho para sugerir a próxima."
+                : "The keyboard checks Brazilian Portuguese and US English. With Both, dictation language breaks ties. Apple Intelligence can use up to six words on device to suggest the next one.")
         }
     }
 

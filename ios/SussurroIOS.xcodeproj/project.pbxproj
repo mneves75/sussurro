@@ -20,6 +20,7 @@
 		33C4836817904244603E44E2 /* ModelManagerIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75EDA62979B228860CBB9028 /* ModelManagerIOSView.swift */; };
 		340256CB8742D0D71B85790F /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = BA599A7B6CBE43B4E3023282 /* InfoPlist.strings */; };
 		3731C9E3EBFABA2435538966 /* KeyboardInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC3D3800F19496019E5BEE5F /* KeyboardInputView.swift */; };
+		377F9A42CC1A78BB7BBCC956 /* Glide-pt_br.txt in Resources */ = {isa = PBXBuildFile; fileRef = DC8649F3768F5A7419F72C0A /* Glide-pt_br.txt */; };
 		38D044F7B244D11D23076932 /* SussurroIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CD97B60264414AB996AB27B /* SussurroIOSApp.swift */; };
 		41B1F5E9F4D1DCCB4167640E /* VoiceSignal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 527A88145B4FF35AE10AA705 /* VoiceSignal.swift */; };
 		59E35ECF71E0135EAB2FAE7A /* HistoryIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8330511EBDBE5A15CAAA66E0 /* HistoryIOSView.swift */; };
@@ -35,6 +36,7 @@
 		7F29838F259A97F61958CAA0 /* BundledModel in Resources */ = {isa = PBXBuildFile; fileRef = 838F24F44ABEEEBE94CFB3E4 /* BundledModel */; };
 		7F801A50B371113C9EA51E4A /* SussurroL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA42F07CD85EC450CF2405A /* SussurroL10n.swift */; };
 		84A597760722E7D3ADD04D53 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */; };
+		85180165A75CBD1C3D63B300 /* GlideVocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7780F7F6B6F02ADF65CF2564 /* GlideVocabulary.swift */; };
 		8ACFFCA528BD7412CB45BB1B /* DictationSettingsIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E2E82ADB0D638D22216C077 /* DictationSettingsIOSView.swift */; };
 		96C916B4FEBEAEB42562A3CA /* SussurroWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = C89487A0F396A1D13C6B2AA4 /* SussurroWidgets.swift */; };
 		9743AD0616D0120C616F6ADB /* SussurroShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8CA8C5D2ED73AD16FD9EF986 /* SussurroShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -64,6 +66,7 @@
 		EF9C667972BEFED33FED5C32 /* SussurroCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1BD8FAA6B5842EB4A30369B6 /* SussurroCore */; };
 		F1DA87E7A9F61365D8DDF314 /* OnboardingIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3E831854A589C876E98639A /* OnboardingIOSView.swift */; };
 		F405E378588F5C6CD1530662 /* SussurroL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA42F07CD85EC450CF2405A /* SussurroL10n.swift */; };
+		F9E04399C1C874271A532C40 /* Glide-en.txt in Resources */ = {isa = PBXBuildFile; fileRef = 74E9628013CC868592E58FCC /* Glide-en.txt */; };
 		FF78F3D4F6F072A7D3380C88 /* SussurroKeyPlaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDEAD8D91EC95F9E620E924F /* SussurroKeyPlaneView.swift */; };
 		FFAF0C4F713BB2F78F7BA7F3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -142,7 +145,9 @@
 		5E8433C37B179A74F60BE461 /* en_us_sample.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = en_us_sample.wav; sourceTree = "<group>"; };
 		5EA42F07CD85EC450CF2405A /* SussurroL10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroL10n.swift; sourceTree = "<group>"; };
 		7148D77A6F8A893286EA100A /* SussurroKeyOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyOverlays.swift; sourceTree = "<group>"; };
+		74E9628013CC868592E58FCC /* Glide-en.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Glide-en.txt"; sourceTree = "<group>"; };
 		75EDA62979B228860CBB9028 /* ModelManagerIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelManagerIOSView.swift; sourceTree = "<group>"; };
+		7780F7F6B6F02ADF65CF2564 /* GlideVocabulary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlideVocabulary.swift; sourceTree = "<group>"; };
 		7782FF3FF58EE855D78F4645 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		78C03F7BE184FB1A090833EC /* SussurroIOSTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroIOSTests.swift; sourceTree = "<group>"; };
 		799E2EC83FFFF22FE5BFCD5F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -168,6 +173,7 @@
 		C89487A0F396A1D13C6B2AA4 /* SussurroWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroWidgets.swift; sourceTree = "<group>"; };
 		CDEAD8D91EC95F9E620E924F /* SussurroKeyPlaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyPlaneView.swift; sourceTree = "<group>"; };
 		DC3D3800F19496019E5BEE5F /* KeyboardInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardInputView.swift; sourceTree = "<group>"; };
+		DC8649F3768F5A7419F72C0A /* Glide-pt_br.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Glide-pt_br.txt"; sourceTree = "<group>"; };
 		E3E4780D86D6E45112337807 /* SetupSheetIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupSheetIOSView.swift; sourceTree = "<group>"; };
 		F623BB9B1C0720D1739036B8 /* SussurroStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroStripView.swift; sourceTree = "<group>"; };
 		F77111673020A8FEFE7508B7 /* WaveformStripIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformStripIOSView.swift; sourceTree = "<group>"; };
@@ -269,6 +275,9 @@
 			isa = PBXGroup;
 			children = (
 				5BFCFB9881F793A568A1133E /* ContainingAppOpener.swift */,
+				74E9628013CC868592E58FCC /* Glide-en.txt */,
+				DC8649F3768F5A7419F72C0A /* Glide-pt_br.txt */,
+				7780F7F6B6F02ADF65CF2564 /* GlideVocabulary.swift */,
 				799E2EC83FFFF22FE5BFCD5F /* Info.plist */,
 				DC3D3800F19496019E5BEE5F /* KeyboardInputView.swift */,
 				42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */,
@@ -538,6 +547,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F9E04399C1C874271A532C40 /* Glide-en.txt in Resources */,
+				377F9A42CC1A78BB7BBCC956 /* Glide-pt_br.txt in Resources */,
 				B42089DC31B9B32E4094C2CD /* InfoPlist.strings in Resources */,
 				E5B58F126F463CC5E77DB8EA /* PrivacyInfo.xcprivacy in Resources */,
 			);
@@ -584,6 +595,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				66D2C569E635AA38FE55397F /* ContainingAppOpener.swift in Sources */,
+				85180165A75CBD1C3D63B300 /* GlideVocabulary.swift in Sources */,
 				3731C9E3EBFABA2435538966 /* KeyboardInputView.swift in Sources */,
 				1A678482BB33B5D0BB031259 /* KeyboardLayoutEngine.swift in Sources */,
 				629D924C7422C267D262C5FC /* KeyboardViewController.swift in Sources */,
@@ -740,7 +752,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -760,7 +772,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.4.1;
+				MARKETING_VERSION = 0.5.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -951,7 +963,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -965,7 +977,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.4.1;
+				MARKETING_VERSION = 0.5.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

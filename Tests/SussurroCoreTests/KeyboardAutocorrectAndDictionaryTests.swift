@@ -6,7 +6,7 @@ import Testing
 struct KeyboardAutocorrectAndDictionaryTests {
     private struct BilingualStubSpellChecker: KeyboardSpellChecking {
         let ptWords: Set<String> = ["olá", "casa", "obrigado", "teclado", "computador", "bom", "dia", "não", "você"]
-        let enWords: Set<String> = ["hello", "world", "swift", "keyboard", "build", "test", "review", "thanks"]
+        let enWords: Set<String> = ["hello", "world", "swift", "keyboard", "build", "test", "review", "thanks", "ill", "lets", "cant"]
 
         func isWordValid(_ word: String, language: String) -> Bool {
             let lower = word.lowercased()
@@ -113,6 +113,21 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(typoSlots[0].kind == .keepLiteral)
         #expect(typoSlots[1].replacement == "teclado")
         #expect(typoSlots[1].willAutoReplace)
+    }
+
+    @Test(arguments: [SupportedLanguage.pt, .en])
+    func bilingualCorrectionsRespectValidWordsInEitherDictionary(_ primary: SupportedLanguage) {
+        let engine = KeyboardAutocorrectEngine()
+        func choices(_ input: String) -> [KeyboardSuggestion] {
+            engine.suggestions(contextBefore: input, primaryLanguage: primary, checker: BilingualStubSpellChecker(),
+                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
+        }
+        #expect(choices("I feel ill").contains { $0.replacement == "I'll" && !$0.willAutoReplace })
+        #expect(choices("She lets").allSatisfy { !$0.willAutoReplace })
+        #expect(choices("technical cant").contains { $0.replacement == "can't" && !$0.willAutoReplace })
+        #expect(choices("I dont").contains { $0.replacement == "don't" && $0.willAutoReplace })
+        #expect(choices("Eu nao").contains { $0.replacement == "não" && $0.willAutoReplace })
+        #expect(choices("sugest").contains { $0.replacement == "sugestão" && !$0.willAutoReplace })
     }
 
     @Test func customDictionaryExpansionAndLearnedWordsProtectionWork() {
@@ -225,6 +240,11 @@ struct KeyboardAutocorrectAndDictionaryTests {
         )
         #expect(slots.allSatisfy { !$0.willAutoReplace })
         #expect(!slots.contains(where: { $0.replacement == "should-not-use" }))
+        let ambiguous = engine.suggestions(
+            contextBefore: "I feel ill", primaryLanguage: .pt, checker: broken,
+            learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: []
+        )
+        #expect(ambiguous.allSatisfy { !$0.willAutoReplace })
     }
 
     @Test func cloudSyncMergerUnionsPersonalVocabularyDeduplicatingCaseInsensitively() {

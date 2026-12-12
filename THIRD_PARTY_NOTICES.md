@@ -30,3 +30,9 @@ Sussurro incorporates or adapts ideas, code, and model artifacts from the follow
 - **Source:** https://github.com/Zapotichnyi06/Keyboard-Live
 - **License:** Apache License 2.0
 - **Usage:** Design reference for document-snapshot stale-result protection: `KeyboardDocumentSnapshot` captures the active `UITextDocumentProxy` identity and surrounding text before asynchronous dictation, and `matchesForInsertion(_:)` prevents inserting a late transcript into a different field or moved cursor (the transcript is still persisted to history and offered via copy/paste instead). Reimplemented in Sussurro's Swift 6 code.
+
+## Glide word indexes
+
+The keyboard includes separate adaptations of [FrequencyWords by Hermit Dave](https://github.com/hermitdave/FrequencyWords/tree/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018), based on [OpenSubtitles 2018](https://opus.nlpl.eu/OpenSubtitles/corpus/version/OpenSubtitles). The original content and the adapted data files [Glide-pt_br.txt](ios/SussurroKeyboard/Glide-pt_br.txt) and [Glide-en.txt](ios/SussurroKeyboard/Glide-en.txt) are licensed under [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/). These files are excluded from the repository's MIT license.
+
+[generate_glide_words.py](Scripts/generate_glide_words.py) pins and verifies the two sources. It normalizes case and accents for indexing, selects up to 30,000 distinct alphabetic words per language, omits counts and groups by first and last key in frequency order. The datasets cover Brazilian Portuguese and general English. iOS supplies pt_BR and en_US spelling independently.

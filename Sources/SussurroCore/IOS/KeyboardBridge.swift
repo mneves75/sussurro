@@ -535,6 +535,7 @@ public struct KeyboardTypingPreferences: Codable, Equatable, Sendable {
     public enum DictionaryLanguage: String, Codable, Sendable {
         case automatic, ptBR, enUS
 
+        /// Both dictionaries stay active. This only selects the first one consulted.
         public func resolve(dictation: SupportedLanguage) -> SupportedLanguage {
             switch self {
             case .automatic: dictation == .en ? .en : .pt
@@ -547,6 +548,13 @@ public struct KeyboardTypingPreferences: Codable, Equatable, Sendable {
     public var language: DictionaryLanguage = .automatic
     public var autocorrection = true
     public var predictWithAppleIntelligence = false
+
+    // Older typing payloads omit this key. Keep the default implicit when re-enabled.
+    private var swipeTypingEnabled: Bool?
+    public var swipeTyping: Bool {
+        get { swipeTypingEnabled ?? true }
+        set { swipeTypingEnabled = newValue ? nil : false }
+    }
 
     public init() {}
 }
