@@ -10,6 +10,7 @@
 
 - Use Xcode 27 and Swift 6.4 to build for system version 26 or later. CI runs on `xcode-27`.
 - Keep About version and build derived from the host bundle. Check Mac Settings → Sobre o Sussurro and the iOS Home info button. Verify pt-BR and en-US labels, large text, reduced motion and reduced transparency. Follow [Apple’s Liquid Glass guidance](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass).
+- With Automatic selected, switch light → dark → light in the same field. Inspect the three `same-input` attachments. Resolve colors from the input view’s traits because the proxy can retain an earlier appearance. Test a fixed key theme separately.
 - Check keyboard weight across Shift changes, height across ABC/123/#+= and persisted key sounds independently of haptic strength. Inspect the key-plane PNG attachments in the iOS test result. Run `swift test --filter keyboardVocabularyReplay` with synthetic terms for dictionary changes.
 - Check swipe typing with both keyboard priorities and real key frames. A finger path owns one commit. Cancel on field changes and never publish paths or field text. Regenerate the two independent CC BY-SA indexes with `python3 Scripts/generate_glide_words.py` only for vocabulary updates. Keep the attribution in About and THIRD_PARTY_NOTICES.md.
 - Keyboard prediction must remain opt-in and tap-only. Keep the field eligibility, memory and document checks before and after inference. Use synthetic text for tests.

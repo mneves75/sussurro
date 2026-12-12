@@ -1,5 +1,11 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.5.2 keyboard appearance regression
+
+On the iPhone 18 Pro simulator, `keyboardRepaintsInPlaceWhenWindowStyleChanges` switches a single window from light to dark and back. It compares the transparent key and suggestion layers separately, before adding a synthetic background for the three PNG attachments. Each layer must change in dark mode and return to its initial image byte for byte. The first VoiceOver element keeps its identity. The six fixed key themes keep their key colors. High contrast uses opaque dark keys.
+
+A separate run changed the simulator’s system appearance with `xcrun simctl ui <UDID> appearance dark` and then `light` while the same input view was mounted. The two light captures matched. Both checks run in the test app. The remote extension inside another app, actual glass and physical input latency need a device check.
+
 ## 0.5.1 keyboard measurements
 
 Local debug SwiftPM tests on Apple silicon with Swift 6.4.4. The baseline used `7c47639` and the same synthetic workloads. The checker is deterministic. These timings exclude UIKit, real dictionaries, IPC and finger-to-screen latency.

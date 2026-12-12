@@ -95,8 +95,6 @@ final class SussurroKeyPlaneView: UIView {
     private var lingeringKeyIDs: Set<Int> = []
     private var calloutOwner: ObjectIdentifier?
     private var accentOwner: ObjectIdentifier?
-    private var keycapAlpha: CGFloat = 1.0
-    private var labelAlpha: CGFloat = 1.0
     private var symbolCache: [String: UIImage] = [:]
     private var lastRenderSignature: RenderSignature?
     private var lastAccessibilitySignature: AccessibilitySignature?
@@ -113,10 +111,6 @@ final class SussurroKeyPlaneView: UIView {
         let accessibility: AccessibilitySignature
         let metrics: KeyboardMetrics
         let returnUsesAction: Bool
-        let isDark: Bool
-        let keyText: UIColor
-        let keyFill: UIColor
-        let actionFill: UIColor
     }
 
     private let keyCallout = KeyCalloutView()
@@ -158,6 +152,17 @@ final class SussurroKeyPlaneView: UIView {
 
     // MARK: Configuration
 
+    func apply(palette: SussurroKeyboardPalette) {
+        if self.palette != palette {
+            self.palette = palette
+            symbolCache.removeAll(keepingCapacity: true)
+            if !keyCallout.isHidden { keyCallout.apply(palette: palette) }
+            if !accentCallout.isHidden { accentCallout.apply(palette: palette) }
+        }
+        // Bold Text can change independently of the colors.
+        setNeedsDisplay()
+    }
+
     func configure(
         keys: [KeyboardKeyModel],
         metrics: KeyboardMetrics,
@@ -165,7 +170,6 @@ final class SussurroKeyPlaneView: UIView {
         spaceLabel: String,
         returnLabel: String,
         returnUsesAction: Bool,
-        palette: SussurroKeyboardPalette,
         language: AppUILanguage
     ) {
         let a11ySig = AccessibilitySignature(
@@ -178,18 +182,14 @@ final class SussurroKeyPlaneView: UIView {
         let renderSig = RenderSignature(
             accessibility: a11ySig,
             metrics: metrics,
-            returnUsesAction: returnUsesAction,
-            isDark: palette.isDark,
-            keyText: palette.keyText,
-            keyFill: palette.keyFill,
-            actionFill: palette.actionFill
+            returnUsesAction: returnUsesAction
         )
         guard renderSig != lastRenderSignature else { return }
-        if self.palette?.isDark != palette.isDark || self.palette?.keyText != palette.keyText {
-            symbolCache.removeAll()
-        }
         if self.keys != keys, tracked.values.contains(where: { $0.mode == .glide }) {
             resetTouches()
+        }
+        if self.metrics?.isPhoneLandscape != metrics.isPhoneLandscape {
+            symbolCache.removeAll(keepingCapacity: true)
         }
         self.keys = keys
         self.metrics = metrics
@@ -197,7 +197,6 @@ final class SussurroKeyPlaneView: UIView {
         self.spaceLabel = spaceLabel
         self.returnLabel = returnLabel
         self.returnUsesAction = returnUsesAction
-        self.palette = palette
         self.language = language
         lastRenderSignature = renderSig
         if a11ySig != lastAccessibilitySignature {
@@ -221,11 +220,9 @@ final class SussurroKeyPlaneView: UIView {
         for task in lingerTasks.values { task.cancel() }
         lingerTasks.removeAll()
         lingeringKeyIDs.removeAll()
-        let wasTrackpad = isTrackpadActive
         tracked.removeAll()
         hideKeyCallout()
         hideAccentCallout()
-        if wasTrackpad { setTrackpadAppearance(active: false) }
         setNeedsDisplay()
     }
 
@@ -235,21 +232,25 @@ final class SussurroKeyPlaneView: UIView {
         guard let palette, let metrics else { return }
         let pressed = pressedKeyIDs().union(lingeringKeyIDs)
         let radius = metrics.keyCornerRadius
-        let shadowAlpha = palette.keyShadow.cgColor.alpha
+        let scale = max(1, contentScaleFactor)
+        let trackpadActive = isTrackpadActive
+        if trackpadActive { UIGraphicsGetCurrentContext()?.setAlpha(0.6) }
         for key in keys where key.frame.intersects(rect) {
             let isPressed = pressed.contains(key.id)
-            let path = UIBezierPath(roundedRect: key.frame, cornerRadius: radius)
-            if shadowAlpha > 0 {
-                palette.keyShadow.withAlphaComponent(shadowAlpha * keycapAlpha).setFill()
-                UIBezierPath(roundedRect: key.frame.offsetBy(dx: 0, dy: 1), cornerRadius: radius).fill()
-            }
-            let fill = fillColor(for: key, pressed: isPressed, palette: palette)
-            fill.withAlphaComponent(fill.cgColor.alpha * keycapAlpha).setFill()
-            path.fill()
-            if labelAlpha > 0.01 {
+            let frame = key.frame
+            let x = (frame.minX * scale).rounded()
+            let y = (frame.minY * scale).rounded()
+            let aligned = CGRect(x: x / scale, y: y / scale,
+                                 width: ((frame.maxX * scale).rounded() - x) / scale,
+                                 height: ((frame.maxY * scale).rounded() - y) / scale)
+            let fill = trackpadActive ? palette.keyFill : fillColor(for: key, pressed: isPressed, palette: palette)
+            fill.setFill()
+            UIBezierPath(roundedRect: aligned, cornerRadius: radius).fill()
+            if !trackpadActive {
                 drawLabel(for: key, pressed: isPressed, palette: palette)
             }
         }
+        if trackpadActive { return }
         if !UIAccessibility.isReduceMotionEnabled,
            let stroke = tracked.values.first(where: { $0.mode == .glide }) {
             let tail = stroke.path.suffix(24)
@@ -286,14 +287,7 @@ final class SussurroKeyPlaneView: UIView {
     }
 
     private func drawLabel(for key: KeyboardKeyModel, pressed: Bool, palette: SussurroKeyboardPalette) {
-        let textColor: UIColor
-        if key.kind == .returnKey, returnUsesAction {
-            textColor = palette.actionText
-        } else {
-            textColor = palette.keyText
-        }
-        let color = textColor.withAlphaComponent(textColor.cgColor.alpha * labelAlpha)
-
+        let color = key.kind == .returnKey && returnUsesAction ? palette.actionText : palette.keyText
         switch key.kind {
         case let .character(value):
             let isLetter = value.first?.isLetter ?? false
@@ -320,7 +314,8 @@ final class SussurroKeyPlaneView: UIView {
             }
             drawText(label, in: key.frame, font: .systemFont(ofSize: 16, weight: .regular), color: color)
         case .space:
-            drawText(spaceLabel, in: key.frame, font: .systemFont(ofSize: 16, weight: .regular), color: color)
+            drawText(spaceLabel, in: key.frame, font: .systemFont(ofSize: metrics?.isPhoneLandscape == true ? 13 : 14.5),
+                     color: palette.keyTextMuted)
         case .returnKey:
             drawText(returnLabel, in: key.frame, font: .systemFont(ofSize: 16, weight: returnUsesAction ? .semibold : .regular), color: color)
         }
@@ -340,15 +335,14 @@ final class SussurroKeyPlaneView: UIView {
     }
 
     private func drawSymbol(_ name: String, in frame: CGRect, color: UIColor) {
-        let cacheKey = "\(name)|\(labelAlpha < 1 ? "f" : "n")"
         let image: UIImage?
-        if let cached = symbolCache[cacheKey] {
+        if let cached = symbolCache[name] {
             image = cached
         } else {
-            let config = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+            let config = UIImage.SymbolConfiguration(pointSize: metrics?.isPhoneLandscape == true ? 18 : 19, weight: .regular)
             let made = UIImage(systemName: name, withConfiguration: config)?
                 .withTintColor(color, renderingMode: .alwaysOriginal)
-            if let made { symbolCache[cacheKey] = made }
+            if let made { symbolCache[name] = made }
             image = made
         }
         guard let image else { return }
@@ -590,7 +584,7 @@ final class SussurroKeyPlaneView: UIView {
                 hideAccentCallout()
             case .trackpad:
                 if !isTrackpadActive {
-                    setTrackpadAppearance(active: false)
+                    setNeedsDisplay()
                     emit(.trackpadEnded)
                 }
             case .backspaceRepeat, .backspaceWordSwipe:
@@ -613,7 +607,6 @@ final class SussurroKeyPlaneView: UIView {
             if accentOwner == id { hideAccentCallout() }
         }
         if hadTrackpad, !isTrackpadActive {
-            setTrackpadAppearance(active: false)
             emit(.trackpadEnded)
         }
         setNeedsDisplay()
@@ -709,17 +702,11 @@ final class SussurroKeyPlaneView: UIView {
 
     private func enterTrackpad() {
         hideKeyCallout()
-        setTrackpadAppearance(active: true)
+        setNeedsDisplay()
         if let intensity = feedback.hapticIntensity {
             impact.impactOccurred(intensity: intensity)
         }
         emit(.trackpadBegan)
-    }
-
-    private func setTrackpadAppearance(active: Bool) {
-        keycapAlpha = active ? 0.6 : 1.0
-        labelAlpha = active ? 0.0 : 1.0
-        setNeedsDisplay()
     }
 
     private func scheduleBackspaceRepeat(for id: ObjectIdentifier) {
@@ -819,7 +806,7 @@ final class SussurroKeyPlaneView: UIView {
         let pt = language.resolvedIsPortuguese
         switch key.kind {
         case let .character(value): return value
-        case .shift: return shiftState == .capsLock ? (pt ? "Caps Lock" : "Caps Lock") : (pt ? "Maiúsculas" : "Shift")
+        case .shift: return shiftState == .capsLock ? "Caps Lock" : (pt ? "Maiúsculas" : "Shift")
         case .backspace: return pt ? "Apagar" : "Delete"
         case .globe: return pt ? "Próximo teclado" : "Next keyboard"
         case .emoji: return "Emoji"

@@ -46,11 +46,101 @@ struct SussurroIOSTests {
         }
     }
 
+    @MainActor @Test func keyboardRepaintsInPlaceWhenWindowStyleChanges() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.overrideUserInterfaceStyle = .light
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        let metrics = KeyboardMetrics.resolve(.init(isPad: false, isFloating: false,
+            isLandscape: false, containerWidth: 390, screenMaxDimension: 844))
+        let rows = KeyboardLayoutEngine().rowsForCurrentPlane(includeNumberRow: false, includeEmojiKey: true)
+        let keys = SussurroKeyboardLayout.layoutKeys(rows: rows, width: 390, metrics: metrics, showGlobe: true)
+        let frame = CGRect(x: 0, y: 0, width: 390, height: metrics.keyPlaneHeight(rowCount: rows.count))
+        let input = KeyboardInputView(frame: CGRect(x: 0, y: 0, width: frame.width,
+            height: frame.height + metrics.stripHeight), inputViewStyle: .keyboard)
+        let strip = SussurroStripView(frame: CGRect(x: 0, y: 0, width: frame.width, height: metrics.stripHeight))
+        let plane = SussurroKeyPlaneView(frame: frame.offsetBy(dx: 0, dy: metrics.stripHeight))
+        strip.setVoiceKey(status: .ready, language: .pt, uiLanguage: .ptBR)
+        strip.setSuggestions([
+            .init(displayText: "cafe", replacement: "cafe", kind: .keepLiteral),
+            .init(displayText: "café", replacement: "café", kind: .primary(autoReplace: true)),
+            .init(displayText: "cafés", replacement: "cafés", kind: .secondary)
+        ])
+        host.view.addSubview(input)
+        input.addSubview(strip)
+        input.addSubview(plane)
+        plane.configure(keys: keys, metrics: metrics, shiftState: .lower, spaceLabel: "espaço",
+                        returnLabel: "retorno", returnUsesAction: false, language: .system)
+        input.onAppearanceChange = { [weak input] in
+            guard let input else { return }
+            let palette = SussurroKeyboardPalette.make(theme: .automatic, traitCollection: input.traitCollection)
+            plane.apply(palette: palette)
+            strip.apply(palette: palette)
+        }
+        input.onAppearanceChange?()
+        let firstKey = try #require(plane.accessibilityElements?.first as? UIAccessibilityElement)
+
+        // Compare each transparent surface separately. A backdrop change alone must not pass.
+        func snapshot(_ name: String) throws -> (keys: Data, bar: Data) {
+            window.layoutIfNeeded()
+            func render(_ view: UIView) -> UIImage {
+                view.layer.displayIfNeeded()
+                return UIGraphicsImageRenderer(size: view.bounds.size).image { view.layer.render(in: $0.cgContext) }
+            }
+            let keys = render(plane)
+            let bar = render(strip)
+            let image = UIGraphicsImageRenderer(size: input.bounds.size).image { context in
+                UIColor(sussurroHex: input.traitCollection.userInterfaceStyle == .dark ? 0x17181A : 0xDFE1E6).setFill()
+                context.fill(input.bounds)
+                bar.draw(at: strip.frame.origin)
+                keys.draw(at: plane.frame.origin)
+            }
+            Attachment.record(try #require(image.pngData()), named: name)
+            return (try #require(keys.pngData()), try #require(bar.pngData()))
+        }
+
+        let light = try snapshot("same-input-light.png")
+        window.overrideUserInterfaceStyle = .dark
+        let dark = try snapshot("same-input-dark.png")
+        #expect(input.traitCollection.userInterfaceStyle == .dark)
+        #expect(light.keys != dark.keys)
+        #expect(light.bar != dark.bar)
+        #expect(plane.frame == frame.offsetBy(dx: 0, dy: metrics.stripHeight))
+        window.overrideUserInterfaceStyle = .light
+        let restored = try snapshot("same-input-restored.png")
+        #expect(input.traitCollection.userInterfaceStyle == .light)
+        #expect(light.keys == restored.keys)
+        #expect(light.bar == restored.bar)
+        #expect(plane.accessibilityElements?.first as? UIAccessibilityElement === firstKey)
+    }
+
     @MainActor @Test func keyboardFramesAndAppearance() throws {
         let light = UITraitCollection(userInterfaceStyle: .light)
         let dark = UITraitCollection(userInterfaceStyle: .dark)
-        #expect(!SussurroKeyboardPalette.make(theme: .automatic, traitCollection: dark, appearance: .light).isDark)
-        #expect(SussurroKeyboardPalette.make(theme: .automatic, traitCollection: light, appearance: .dark).isDark)
+        for traits in [light, dark] {
+            let automatic = SussurroKeyboardPalette.make(theme: .automatic, traitCollection: traits)
+            #expect(automatic.functionFill == automatic.keyFill)
+            #expect(automatic.keyText == (traits.userInterfaceStyle == .dark ? UIColor.white : UIColor.black))
+        }
+        let contrast = UITraitCollection { traits in
+            traits.userInterfaceStyle = .dark
+            traits.accessibilityContrast = .high
+        }
+        let solid = SussurroKeyboardPalette.make(theme: .automatic, traitCollection: contrast)
+        #expect(solid.keyFill.cgColor.alpha == 1)
+        #expect(solid.keyTextMuted == solid.keyText)
+        for theme in KeyboardColorTheme.allCases where theme != .automatic {
+            let day = SussurroKeyboardPalette.make(theme: theme, traitCollection: light)
+            let night = SussurroKeyboardPalette.make(theme: theme, traitCollection: dark)
+            #expect(day.keyFill == night.keyFill)
+            #expect(day.keyText == night.keyText)
+            #expect(day.textBase != night.textBase)
+            #expect(day.menuFill != night.menuFill)
+        }
         for (width, pad, landscape) in [(320, false, false), (430, false, false), (852, false, true),
                                          (375, true, false), (1024, true, false), (1366, true, true)] {
             let metrics = KeyboardMetrics.resolve(.init(isPad: pad, isFloating: pad && width < 520,
@@ -68,12 +158,13 @@ struct SussurroIOSTests {
                 guard plane == .lettersLower || plane == .lettersUpper else { continue }
                 let view = SussurroKeyPlaneView(frame: CGRect(origin: .zero, size: size))
                 let isDark = plane == .lettersLower
+                view.apply(palette: .make(theme: .automatic, traitCollection: isDark ? dark : light))
                 view.configure(keys: keys, metrics: metrics, shiftState: isDark ? .lower : .upper,
                     spaceLabel: "espaço", returnLabel: "Enviar", returnUsesAction: true,
-                    palette: .make(theme: .automatic, traitCollection: isDark ? dark : light), language: .system)
+                    language: .system)
                 #expect(view.accessibilityElements?.count == keys.count)
                 let image = UIGraphicsImageRenderer(size: size).image { context in
-                    UIColor(white: isDark ? 0.14 : 0.86, alpha: 1).setFill()
+                    UIColor(sussurroHex: isDark ? 0x17181A : 0xDFE1E6).setFill()
                     context.fill(view.bounds)
                     view.layer.render(in: context.cgContext)
                 }

@@ -4,7 +4,7 @@ import CoreGraphics
 struct KeyboardMetrics: Equatable, Sendable {
     static let padClearance: CGFloat = 44.0
 
-    let keyCornerRadius: CGFloat = 7.9
+    let keyCornerRadius: CGFloat = 8.5
     var side: CGFloat
     var gap: CGFloat
     var rowGap: CGFloat

@@ -1,4 +1,8 @@
-# Sussurro 0.5.1
+# Sussurro 0.5.2
+
+Build 10 fixes keyboard appearance changes while a field stays focused. The iPhone 18 Pro simulator passed the 14-test suite. Both the key plane and the suggestion strip returned to their original images after switching from light to dark and back. The Swift suite passed 162 tests and Everystate accepted all seven models and traces. [Verification details](docs/ios-benchmarks.md) distinguish the simulated surfaces from the physical host keyboard.
+
+## Historical 0.5.1 keyboard checks
 
 Build 9 builds on `7c47639` to preserve bilingual swipe typing. The Swift suite passed 162 tests across 29 suites. The iPhone 18 Pro simulator passed 13 tests, including synthetic WebKit audio, two-tap Caps Lock and 12 keyboard render attachments across six geometries. Everystate 0.4.10 accepted seven models and seven traces. The keyboard plane replay had 501 observations. Signed Release builds for macOS and iOS passed strict signature checks locally.
 

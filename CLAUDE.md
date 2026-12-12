@@ -4,4 +4,4 @@ Use the shared interface and release checks above for both apps. See [inline key
 
 Follow the [bilingual typing and swipe checks](docs/ios-architecture.md#bilingual-typing) when changing the key plane, suggestion strip or dictionary data.
 
-Keep the seven TLA+ models and Swift traces aligned. Check [keyboard rendering and latency](docs/ios-benchmarks.md) after changing typography, touch handling or vocabulary indexing. See [verification results and limits](progress.md).
+Keep the seven TLA+ models and Swift traces aligned. Test light → dark → light with the same keyboard open. Compare both the keys and the suggestion strip. Check [keyboard rendering and latency](docs/ios-benchmarks.md) after changing typography, touch handling or vocabulary indexing. See [verification results and limits](progress.md).

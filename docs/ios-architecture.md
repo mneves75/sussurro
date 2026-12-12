@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.5.1 (build 9) · host, keyboard, Live Activities and sharing
+**Status:** v0.5.2 (build 10) · host, keyboard, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -31,7 +31,9 @@ Home uses one column on compact displays and at accessibility text sizes, and tw
 
 `KeyboardPlaneMachine` owns the five layers. Lowercase and uppercase can each have a one-character Shift override, for seven reachable states. Context changes can change automatic casing. A manual selection survives another notification. Typing consumes a one-shot Shift. Caps Lock and symbol layers persist. Switching documents starts a fresh machine. The [TLA+ model](../Specs/KeyboardPlane.tla) covers layer changes, context, Shift, lock and typing. The UIKit adapter handles timing and field traits.
 
-A key press invalidates the key frame plus shadow. Layout changes, trackpad mode and swipe trails can still redraw the plane. All layers use four rows or five when the optional number row is enabled. In five-row mode the numbers layer gains a row of symbols instead of duplicate digits.
+The input view observes UIKit style, accessibility contrast, legibility, text size and reduced transparency. Automatic follows the input view’s effective appearance. The document proxy can still report the previous style after a change in the host. The controller repaints visible surfaces without rebuilding the key rows. Fixed themes only customize the keycaps and their callouts. See the [Hex palette reference](https://github.com/anomalyco/hex/blob/3c6589b3d9acc3aa86aa38c4d270c67f60186f84/ios/HEXShared/FullKeyboard/FullKeyboardPalette.swift).
+
+A key press invalidates the key frame with a small margin for antialiasing. Layout changes, trackpad mode and swipe trails can still redraw the plane. All layers use four rows or five when the optional number row is enabled. In five-row mode the numbers layer gains a row of symbols instead of duplicate digits.
 
 `IOSKeyboardPreferences` defaults to system clicks when the stored payload lacks a sound setting. `KeyboardInputView` opts into system input clicks. A separate haptic intensity controls typing and the preview. Verify mute and all four strengths on a physical phone with Full Access.
 

@@ -6,13 +6,14 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.5.1 (build 9)** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later. [Watch the 45-second film with Portuguese or English captions](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#051---2026-12-12).
+> **Sussurro v0.5.2 (build 10)** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later. [Watch the 45-second film with Portuguese or English captions](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#052---2026-12-12).
 
 ## Find your way around
 
 - **Mac.** Open the menu bar waveform for recording, Studio, History and Settings. The Settings sidebar groups preferences by task. Choose **Sobre o Sussurro** for the installed build, active engine, model and project links.
 - **iPhone and iPad.** The dictation button stays within reach when you scroll. Tap the information button on Home for **About Sussurro**. In History, open a recording to play it, compare original and formatted text, or export it.
 - **Dictating from the keyboard.** Allow Full Access and microphone access for dictation. Tap the blue **Dictate** button to start and the red **Stop** button to transcribe. Tap **×** to discard the recording. You can also hold to talk and release to transcribe, or slide up before the hold starts to choose a style. The keys stay visible while typing pauses. You can type without Full Access.
+- **Keyboard appearance.** Choose **Automatic** under **Key Color Theme** to follow the active field in light and dark mode. The other six choices keep the key colors fixed. Suggestions and menus still follow the host.
 - **Key feedback.** In Keyboard settings, turn **Key sounds** on or off independently from **Haptic feedback**. The system controls audible clicks. The extension requires Full Access for haptics. The optional number row stays visible on all typing layers. See the [keyboard measurements](docs/ios-benchmarks.md) and [website checks](docs/web-benchmarks.md).
 - **Bilingual typing.** In **Keyboard → Typing and suggestions**, **Both** checks the iOS Brazilian Portuguese and US English dictionaries by default. Dictation language breaks ties. Choosing one language gives it priority while protecting valid words from the other. Tap a suggested contraction if you meant “I’ll” instead of “ill”.
 - **Swipe to type.** In a normal text field, slide through the letters of a word and lift. Try “hello” and “coração”. The keyboard adds a space between words. Tap an alternative on the strip or press Backspace immediately to remove the last swipe. Short slides still correct a tap. Use taps for adjacent keys, names or words outside the [offline indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes). You can turn swiping off separately from autocorrect. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.

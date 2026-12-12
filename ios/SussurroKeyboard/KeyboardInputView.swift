@@ -8,6 +8,8 @@ import UIKit
 final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
     var enableInputClicksWhenVisible: Bool { true }
 
+    var onAppearanceChange: (() -> Void)?
+
     private struct WeakView {
         weak var view: UIView?
     }
@@ -18,6 +20,20 @@ final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
         super.init(frame: frame, inputViewStyle: inputViewStyle)
         backgroundColor = .clear
         isOpaque = false
+        registerForTraitChanges(
+            [UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self,
+             UITraitLegibilityWeight.self, UITraitPreferredContentSizeCategory.self]
+        ) { (input: KeyboardInputView, _) in
+            input.onAppearanceChange?()
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(transparencyChanged),
+            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil
+        )
+    }
+
+    @objc private func transparencyChanged() {
+        onAppearanceChange?()
     }
 
     @available(*, unavailable)
