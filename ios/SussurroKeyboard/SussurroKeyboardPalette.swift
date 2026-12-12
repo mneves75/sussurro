@@ -1,91 +1,71 @@
 import SussurroCore
 import UIKit
 
-/// Pixel-calibrated iOS 26/27 Liquid Glass keycap palette (calibration adapted from Hex, MIT).
-/// The glass platter itself is drawn by the system behind `KeyboardInputView`; this palette only
-/// tints keycaps, pressed states, callouts and the action (Return) key.
-struct SussurroKeyboardPalette {
+/// Automatic key colors follow the system keyboard platter (Hex, MIT).
+struct SussurroKeyboardPalette: Equatable {
     let isDark: Bool
     let keyFill: UIColor
     let functionFill: UIColor
-    let keyPressedFill: UIColor
     let keyHeldFill: UIColor
     let functionHeldFill: UIColor
     let spaceHeldFill: UIColor
     let popupFill: UIColor
     let keyText: UIColor
+    let keyTextMuted: UIColor
     let textBase: UIColor
     let textMuted: UIColor
     let actionFill: UIColor
     let actionPressedFill: UIColor
     let actionText: UIColor
-    let keyShadow: UIColor
     let hairline: UIColor
     let recordingTint: UIColor
 
-    static func isDark(appearance: UIKeyboardAppearance?, traits: UITraitCollection) -> Bool {
-        switch appearance {
-        case .light: false
-        case .dark: true
-        default: traits.userInterfaceStyle == .dark
-        }
-    }
+    // Controls on the glass follow the host even when the user picked a fixed key color.
+    var menuFill: UIColor { isDark ? UIColor(sussurroHex: 0x4E5056) : .white }
+    var selectionFill: UIColor { textBase.withAlphaComponent(isDark ? 0.18 : 0.075) }
+    var suggestionFill: UIColor { UIColor(white: 1, alpha: isDark ? 0.37 : 0.33) }
+    var suggestionText: UIColor { textBase.withAlphaComponent(isDark ? 0.58 : 0.67) }
 
     @MainActor static func make(
         theme: KeyboardColorTheme,
-        traitCollection: UITraitCollection,
-        appearance: UIKeyboardAppearance? = nil
+        traitCollection: UITraitCollection
     ) -> SussurroKeyboardPalette {
-        let isDark = isDark(appearance: appearance, traits: traitCollection)
+        // UIKit resolves the field's appearance into the input view's traits. The document
+        // proxy can retain the previous style while the same field stays focused.
+        let isDark = traitCollection.userInterfaceStyle == .dark
         let solid = UIAccessibility.isReduceTransparencyEnabled || traitCollection.accessibilityContrast == .high
         switch theme {
         case .automatic:
-            return isDark ? darkAutomatic(solid: solid) : lightAutomatic
+            return automatic(isDark: isDark, solid: solid)
         case .black, .white, .navy, .forest, .ember, .burgundy:
             return themed(theme, traitCollection: traitCollection, isDark: isDark)
         }
     }
 
-    // Computed (not stored) statics: no shared global state, no Sendable requirement on UIColor.
-    private static var lightAutomatic: SussurroKeyboardPalette { SussurroKeyboardPalette(
-        isDark: false,
-        keyFill: .white,
-        functionFill: UIColor(sussurroHex: 0xC4CAD3),
-        keyPressedFill: UIColor(sussurroHex: 0xD8DCE4),
-        keyHeldFill: UIColor(sussurroHex: 0xDEDEDE),
-        functionHeldFill: UIColor(sussurroHex: 0xA5AFBE),
-        spaceHeldFill: UIColor(sussurroHex: 0xF2F2F7),
-        popupFill: .white,
-        keyText: .black,
-        textBase: .black,
-        textMuted: UIColor(sussurroHex: 0x525763),
-        actionFill: UIColor(sussurroHex: 0x0067D6),
-        actionPressedFill: UIColor(sussurroHex: 0x0053AD),
-        actionText: .white,
-        keyShadow: UIColor(sussurroHex: 0x374A60, alpha: 0.30),
-        hairline: UIColor(white: 0, alpha: 0.16),
-        recordingTint: UIColor(sussurroHex: 0xCE2E3A)
-    ) }
-
-    private static func darkAutomatic(solid: Bool) -> SussurroKeyboardPalette { SussurroKeyboardPalette(
-        isDark: true,
-        keyFill: solid ? UIColor(sussurroHex: 0x45464B) : UIColor(white: 1, alpha: 0.20),
-        functionFill: solid ? UIColor(sussurroHex: 0x303136) : UIColor(white: 1, alpha: 0.11),
-        keyPressedFill: UIColor(white: 1, alpha: 0.28),
-        keyHeldFill: UIColor(white: 1, alpha: 0.32),
-        functionHeldFill: UIColor(white: 1, alpha: 0.44),
-        spaceHeldFill: UIColor(white: 1, alpha: 0.10),
-        popupFill: UIColor(sussurroHex: 0x4E5056),
-        keyText: .white,
-        textBase: .white,
-        textMuted: UIColor(white: 1, alpha: 0.74),
-        actionFill: UIColor(sussurroHex: 0x0067D6),
-        actionPressedFill: UIColor(sussurroHex: 0x0053AD),
-        actionText: .white,
-        keyShadow: UIColor(white: 0, alpha: 0.24),
-        hairline: UIColor(white: 1, alpha: 0.20),
-        recordingTint: .systemRed
-    ) }
+    private static func automatic(isDark: Bool, solid: Bool) -> SussurroKeyboardPalette {
+        let darkKey = solid ? UIColor(sussurroHex: 0x45464B) : UIColor(white: 1, alpha: 0.16)
+        let key: UIColor = isDark ? darkKey : .white
+        let ink: UIColor = isDark ? .white : .black
+        let muted = isDark ? UIColor(white: 1, alpha: 0.74) : UIColor(sussurroHex: 0x525763)
+        return SussurroKeyboardPalette(
+            isDark: isDark,
+            keyFill: key,
+            functionFill: key,
+            keyHeldFill: isDark ? UIColor(white: 1, alpha: 0.32) : UIColor(sussurroHex: 0xDEDEDE),
+            functionHeldFill: isDark ? UIColor(white: 1, alpha: 0.44) : UIColor(sussurroHex: 0xC5C5C9),
+            spaceHeldFill: isDark ? UIColor(white: 1, alpha: 0.10) : UIColor(sussurroHex: 0xF2F2F7),
+            popupFill: isDark ? UIColor(sussurroHex: 0x3F3F41) : .white,
+            keyText: ink,
+            keyTextMuted: solid ? ink : muted,
+            textBase: ink,
+            textMuted: solid ? ink : muted,
+            actionFill: UIColor(sussurroHex: solid ? 0x0067D6 : 0x007AFF),
+            actionPressedFill: UIColor(sussurroHex: solid ? 0x0053AD : 0x0062CC),
+            actionText: .white,
+            hairline: ink.withAlphaComponent(isDark ? 0.075 : 0.066),
+            recordingTint: isDark ? .systemRed : UIColor(sussurroHex: 0xCE2E3A)
+        )
+    }
 
     /// Themed variants tint only the keycaps (from the shared `KeyboardThemePalette`), keeping the
     /// glass chrome (strip, platter, callout borders) clean and system-adaptive.
@@ -102,18 +82,17 @@ struct SussurroKeyboardPalette {
             isDark: isDark,
             keyFill: legacy.keyBackground,
             functionFill: legacy.specialKeyBackground,
-            keyPressedFill: legacy.keyBackground.sussurroBlended(with: pressedOverlay),
             keyHeldFill: legacy.keyBackground.sussurroBlended(with: pressedOverlay),
             functionHeldFill: legacy.specialKeyBackground.sussurroBlended(with: pressedOverlay),
             spaceHeldFill: legacy.keyBackground.sussurroBlended(with: pressedOverlay.withAlphaComponent(0.08)),
             popupFill: legacy.keyBackground.withAlphaComponent(1.0),
             keyText: legacy.keyText,
+            keyTextMuted: legacy.keyText.withAlphaComponent(0.8),
             textBase: chromeBase,
             textMuted: chromeBase.withAlphaComponent(0.56),
             actionFill: legacy.accentBackground,
             actionPressedFill: legacy.accentBackground.sussurroBlended(with: UIColor(white: 0, alpha: 0.18)),
             actionText: .white,
-            keyShadow: UIColor(white: 0, alpha: isDark ? 0.0 : 0.18),
             hairline: chromeBase.withAlphaComponent(isDark ? 0.20 : 0.16),
             recordingTint: .systemRed
         )

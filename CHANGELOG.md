@@ -4,6 +4,14 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-12
+
+Build 10
+
+### Keyboard
+- Follow light and dark changes while the keyboard stays open. Automatic uses flat, matching letter and modifier keys. Fixed themes retain their key colors while the surrounding controls follow the host.
+- Repaint the keys, suggestions and visible callouts together. Keep key geometry and VoiceOver elements intact when only the appearance changes.
+
 ## [0.5.1] - 2026-12-12
 
 Build 9

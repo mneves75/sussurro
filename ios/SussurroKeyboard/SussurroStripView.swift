@@ -160,9 +160,9 @@ final class SussurroStripView: UIView {
         for divider in dividers {
             divider.backgroundColor = palette.hairline
         }
-        autocorrectPill.backgroundColor = palette.keyFill
+        autocorrectPill.backgroundColor = palette.suggestionFill
         for slot in slots {
-            slot.apply(textColor: palette.textBase, pressedFill: palette.keyPressedFill)
+            slot.apply(palette: palette)
         }
         chipCapsule.backgroundColor = palette.keyFill
         chipLabel.textColor = palette.keyText
@@ -253,6 +253,7 @@ final class SussurroStripView: UIView {
         historyButton.isHidden = occupied || activeChip != nil || historyButton.menu == nil
         chipContainer.isHidden = occupied || activeChip == nil
         autocorrectPill.isHidden = !autoReplace || !suggestionsVisible
+        if slots[1].isSelected != autoReplace { slots[1].isSelected = autoReplace }
         setNeedsLayout()
         for divider in dividers {
             divider.isHidden = autoReplace || !suggestionsVisible
@@ -430,7 +431,8 @@ final class SussurroStripView: UIView {
 private final class StripSlotControl: UIControl {
     private let label = UILabel()
     private let pressedBackground = UIView()
-    private var pressedFill: UIColor = .clear
+    private var normalInk: UIColor = .label
+    private var highlightedInk: UIColor = .label
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -461,15 +463,23 @@ private final class StripSlotControl: UIControl {
     }
 
     override var isHighlighted: Bool {
-        didSet {
-            pressedBackground.backgroundColor = pressedFill
-            pressedBackground.isHidden = !isHighlighted
-        }
+        didSet { refreshAppearance() }
     }
 
-    func apply(textColor: UIColor, pressedFill: UIColor) {
-        label.textColor = textColor
-        self.pressedFill = pressedFill
+    override var isSelected: Bool {
+        didSet { refreshAppearance() }
+    }
+
+    func apply(palette: SussurroKeyboardPalette) {
+        normalInk = traitCollection.accessibilityContrast == .high ? palette.textBase : palette.suggestionText
+        highlightedInk = palette.textBase
+        pressedBackground.backgroundColor = palette.suggestionFill
+        refreshAppearance()
+    }
+
+    private func refreshAppearance() {
+        label.textColor = isHighlighted || isSelected ? highlightedInk : normalInk
+        pressedBackground.isHidden = !isHighlighted || isSelected
     }
 
     func setText(_ text: String) {

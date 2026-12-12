@@ -169,8 +169,7 @@ final class KeyboardViewController: UIInputViewController {
         let showNumberRow: Bool
         let showEmojiKey: Bool
         let showGlobe: Bool
-        let returnUsesAction: Bool
-        let returnTypeRaw: Int
+        let returnType: UIReturnKeyType
         let width: CGFloat
         let uiLanguage: AppUILanguage
     }
@@ -372,11 +371,9 @@ final class KeyboardViewController: UIInputViewController {
         reloadPreferences()
         syncCapitalization()
         setupViews()
-        registerForTraitChanges(
-            [UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self,
-             UITraitPreferredContentSizeCategory.self, UITraitAccessibilityContrast.self],
-            action: #selector(handleTraitChange)
-        )
+        (view as? KeyboardInputView)?.onAppearanceChange = { [weak self] in
+            self?.applyPalette()
+        }
         applyPalette()
         applyModeVisibility()
         updateVoiceKey()
@@ -395,6 +392,7 @@ final class KeyboardViewController: UIInputViewController {
         syncCapitalization()
         learnedWordsStore.reload()
         applyPalette()
+        updateVoiceKey()
         applyModeVisibility()
     }
 
@@ -490,10 +488,6 @@ final class KeyboardViewController: UIInputViewController {
         super.textDidChange(textInput)
         cancelTouchesIfDocumentChanged()
         syncCapitalization()
-        if SussurroKeyboardPalette.isDark(appearance: textDocumentProxy.keyboardAppearance,
-                                           traits: traitCollection) != palette.isDark {
-            applyPalette()
-        }
         rebuildKeys(force: false)
         refreshSuggestions(forcePasteboardCheck: false)
     }
@@ -525,11 +519,6 @@ final class KeyboardViewController: UIInputViewController {
         } else {
             Task { await coreMLActor.unload() }
         }
-    }
-
-    @objc private func handleTraitChange() {
-        applyPalette()
-        view.setNeedsLayout()
     }
 
     private func scheduleLaunchWork() {
@@ -781,7 +770,7 @@ final class KeyboardViewController: UIInputViewController {
     private func selectEmojiGroup(_ group: KeyboardLayoutEngine.EmojiGroup, button: UIButton?) {
         for item in emojiButtons {
             item.isSelected = item === button
-            item.backgroundColor = item.isSelected ? palette.functionFill : .clear
+            item.backgroundColor = item.isSelected ? palette.selectionFill : .clear
         }
         // Freeze the order while typing so repeated taps insert the same emoji.
         visibleEmojis = group.orderedItems(recents: prefs.recentEmojis)
@@ -885,16 +874,6 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    private var returnUsesAction: Bool {
-        if isAIPromptMode { return true }
-        switch textDocumentProxy.returnKeyType {
-        case .go?, .search?, .send?, .done?, .join?, .route?, .emergencyCall?, .continue?, .google?, .yahoo?:
-            return true
-        default:
-            return false
-        }
-    }
-
     private func rebuildKeys(force: Bool = false) {
         let state = KeyRebuildState(
             plane: layoutEngine.plane,
@@ -903,8 +882,7 @@ final class KeyboardViewController: UIInputViewController {
             showNumberRow: prefs.showNumberRow,
             showEmojiKey: prefs.showEmojiKey,
             showGlobe: needsInputModeSwitchKey,
-            returnUsesAction: returnUsesAction,
-            returnTypeRaw: textDocumentProxy.returnKeyType?.rawValue ?? 0,
+            returnType: textDocumentProxy.returnKeyType ?? .default,
             width: view.bounds.width,
             uiLanguage: uiLanguage
         )
@@ -915,23 +893,27 @@ final class KeyboardViewController: UIInputViewController {
         lastKeyRebuildState = state
 
         let rows: [[String]]
-        if isDictationBarMode {
+        if state.isDictationBarMode {
             rows = [["🌐", "space", "⌫", "return"]]
         } else {
             rows = layoutEngine.rowsForCurrentPlane(
-                includeNumberRow: prefs.showNumberRow,
-                includeEmojiKey: prefs.showEmojiKey
+                includeNumberRow: state.showNumberRow,
+                includeEmojiKey: state.showEmojiKey
             )
         }
         let keys = SussurroKeyboardLayout.layoutKeys(
             rows: rows,
-            width: view.bounds.width,
+            width: state.width,
             metrics: metrics,
-            showGlobe: needsInputModeSwitchKey
+            showGlobe: state.showGlobe
         )
-        let returnLabel = isAIPromptMode
+        let returnUsesAction = switch state.returnType {
+        case .go, .search, .send, .done, .join, .route, .emergencyCall, .continue, .google, .yahoo: true
+        default: state.isAIPromptMode
+        }
+        let returnLabel = state.isAIPromptMode
             ? KeyboardCopy.aiSend(uiLanguage)
-            : L10n.kbdReturn(uiLanguage, typeCode: state.returnTypeRaw)
+            : L10n.kbdReturn(uiLanguage, typeCode: state.returnType.rawValue)
         keyPlane.configure(
             keys: keys,
             metrics: metrics,
@@ -939,7 +921,6 @@ final class KeyboardViewController: UIInputViewController {
             spaceLabel: L10n.kbdSpace(uiLanguage),
             returnLabel: returnLabel,
             returnUsesAction: returnUsesAction,
-            palette: palette,
             language: uiLanguage
         )
         currentRowCount = rows.count
@@ -947,21 +928,16 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applyPalette() {
-        palette = SussurroKeyboardPalette.make(
-            theme: prefs.theme,
-            traitCollection: traitCollection,
-            appearance: textDocumentProxy.keyboardAppearance
-        )
+        palette = .make(theme: prefs.theme, traitCollection: view.traitCollection)
+        keyPlane.apply(palette: palette)
         stripView.apply(palette: palette)
         emojiToolbar?.tintColor = palette.textBase
         for button in emojiButtons where button.isSelected {
-            button.backgroundColor = palette.functionFill
+            button.backgroundColor = palette.selectionFill
         }
         if let styleMenu, !styleMenu.isHidden {
             styleMenu.configure(selected: prefs.formatting.style, language: uiLanguage, palette: palette)
         }
-        updateVoiceKey()
-        rebuildKeys(force: true)
     }
 
     private func applyModeVisibility() {

@@ -80,12 +80,17 @@ final class KeyCalloutView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// `keyFrame` and `hostBounds` are expressed in the superview's coordinate space.
-    func show(text: String, keyFrame: CGRect, hostBounds: CGRect, palette: SussurroKeyboardPalette) {
-        self.text = text
+    func apply(palette: SussurroKeyboardPalette) {
         fill = palette.popupFill
         textColor = palette.keyText
         border = palette.isDark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.12)
+        setNeedsDisplay()
+    }
+
+    /// `keyFrame` and `hostBounds` are expressed in the superview's coordinate space.
+    func show(text: String, keyFrame: CGRect, hostBounds: CGRect, palette: SussurroKeyboardPalette) {
+        self.text = text
+        apply(palette: palette)
 
         let expand: CGFloat = 11
         let bubbleHeight = max(36, keyFrame.height * 1.08)
@@ -192,6 +197,11 @@ final class AccentCalloutView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func apply(palette: SussurroKeyboardPalette) {
+        self.palette = palette
+        setNeedsDisplay()
     }
 
     func show(variants: [String], keyFrame: CGRect, hostBounds: CGRect, palette: SussurroKeyboardPalette) {
@@ -345,7 +355,7 @@ final class SussurroStyleMenuOverlay: UIView {
         let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
         backgroundView.isHidden = reduceTransparency
         solidBackground.isHidden = !reduceTransparency
-        solidBackground.backgroundColor = palette.popupFill
+        solidBackground.backgroundColor = palette.menuFill
 
         for view in stack.arrangedSubviews {
             stack.removeArrangedSubview(view)
