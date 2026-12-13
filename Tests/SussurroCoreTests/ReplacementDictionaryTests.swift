@@ -24,6 +24,56 @@ struct ReplacementDictionaryTests {
             "Cohere-Metal! COHERE-METAL. https://coheremeddle.test `Cohere meddle`\nCohere-Metal?")
     }
 
+    @Test func fuzzyMatchAgreesWithScalarDistanceAcrossThresholds() {
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
+        let alphanumeric = alphabet + Array("0123456789")
+        var seed: UInt64 = 0x5A55A33
+        func randomKey(length: Int, symbols: [Character]) -> String {
+            String((0..<length).map { _ in
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1
+                return symbols[Int((seed >> 32) % UInt64(symbols.count))]
+            })
+        }
+
+        func soundex(_ key: String) -> String? {
+            key.count >= 4 && key.allSatisfy(\.isLetter) ? FuzzyVocabularyMatcher.soundex(key) : nil
+        }
+
+        for length in 1...50 {
+            for symbols in [alphabet, alphanumeric] {
+                let candidate = randomKey(length: length, symbols: symbols)
+                let midpoint = candidate.index(candidate.startIndex, offsetBy: length / 2)
+                let inserted = candidate[..<midpoint] + "a" + candidate[midpoint...]
+                let changed = candidate[..<midpoint] + "z" + candidate[candidate.index(after: midpoint)...]
+                let longer = candidate + randomKey(length: length / 3, symbols: symbols)
+                let vocabulary = [
+                    randomKey(length: length, symbols: symbols),
+                    String(inserted), String(changed), longer
+                ]
+                let candidateSoundex = soundex(candidate)
+                let scores: [(key: String, score: Double)] = vocabulary.compactMap { key in
+                    let maxLength = Double(max(length, key.count))
+                    guard Double(abs(length - key.count)) <= max(2, maxLength * 0.25) else { return nil }
+                    let distance = FuzzyVocabularyMatcher.levenshteinDistance(candidate, key)
+                    let boost = candidateSoundex != nil && candidateSoundex == soundex(key)
+                    let base = Double(distance) / maxLength
+                    return (key, boost ? base * 0.3 : base)
+                }
+                let winner = scores.min(by: { $0.score < $1.score })!
+                for threshold in [0, 0.28, winner.score, winner.score.nextUp, 1.01, .nan] {
+                    let expected = winner.score < threshold ? winner.key : candidate
+                    #expect(FuzzyVocabularyMatcher.apply("  \(candidate)! ", vocabulary: vocabulary, threshold: threshold)
+                        == "  \(expected)! ", "Candidate \(candidate) at threshold \(threshold)")
+                }
+            }
+        }
+
+        let long = String(repeating: "a", count: 51)
+        #expect(FuzzyVocabularyMatcher.apply(long, vocabulary: [long.uppercased()], threshold: 1) == long)
+        #expect(FuzzyVocabularyMatcher.apply("testanddeploy", vocabulary: ["Test & Deploy", "test-and-deploy"])
+            == "Test & Deploy")
+    }
+
     @Test func preserveCaseAndDollarLiteralSafety() {
         let rules = [
             ReplacementRule(find: "marcos", replace: "Marcus", wholeWord: true, caseSensitive: false, preserveCase: true),

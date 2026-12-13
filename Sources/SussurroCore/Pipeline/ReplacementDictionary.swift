@@ -214,8 +214,47 @@ public enum FuzzyVocabularyMatcher {
 
     private struct VocabKey {
         let canonical: String
-        let key: String
+        let bytes: [UInt8]
         let soundexCode: String?
+    }
+
+    /// Myers' bit-vector Levenshtein distance. The candidate has at most 50
+    /// ASCII bytes, so one word stores an entire column of the edit matrix.
+    private struct ASCIIPattern {
+        let length: Int
+        let lastBit: UInt64
+        let equalityMasks: [UInt64]
+
+        init(_ candidate: String) {
+            length = candidate.utf8.count
+            lastBit = 1 << (length - 1)
+            var masks = [UInt64](repeating: 0, count: 128)
+            for (index, byte) in candidate.utf8.enumerated() {
+                masks[Int(byte)] |= 1 << index
+            }
+            equalityMasks = masks
+        }
+
+        func distance(to bytes: [UInt8]) -> Int {
+            var positive = UInt64.max
+            var negative: UInt64 = 0
+            var distance = length
+            for byte in bytes {
+                let equal = equalityMasks[Int(byte)]
+                let vertical = equal | negative
+                let horizontal = (((equal & positive) &+ positive) ^ positive) | equal
+                let increase = negative | ~(horizontal | positive)
+                let decrease = positive & horizontal
+                if increase & lastBit != 0 { distance += 1 }
+                if decrease & lastBit != 0 { distance -= 1 }
+
+                let shiftedIncrease = (increase << 1) | 1
+                let shiftedDecrease = decrease << 1
+                positive = shiftedDecrease | ~(vertical | shiftedIncrease)
+                negative = shiftedIncrease & vertical
+            }
+            return distance
+        }
     }
 
     private struct Token {
@@ -409,7 +448,7 @@ public enum FuzzyVocabularyMatcher {
             if isSupportedFuzzyKey(primary) {
                 out.append(VocabKey(
                     canonical: trimmed,
-                    key: primary,
+                    bytes: Array(primary.utf8),
                     soundexCode: isASCIIAlphabetic(primary) && primary.count >= 4 ? soundex(primary) : nil
                 ))
             }
@@ -418,7 +457,7 @@ public enum FuzzyVocabularyMatcher {
                 if isSupportedFuzzyKey(expanded), expanded != primary {
                     out.append(VocabKey(
                         canonical: trimmed,
-                        key: expanded,
+                        bytes: Array(expanded.utf8),
                         soundexCode: isASCIIAlphabetic(expanded) && expanded.count >= 4 ? soundex(expanded) : nil
                     ))
                 }
@@ -432,20 +471,21 @@ public enum FuzzyVocabularyMatcher {
         keys: [VocabKey],
         threshold: Double
     ) -> Match? {
-        guard isSupportedFuzzyKey(candidate), candidate.count <= 50 else { return nil }
-        let candidateIsAlpha = isASCIIAlphabetic(candidate) && candidate.count >= 4
+        guard isSupportedFuzzyKey(candidate), candidate.utf8.count <= 50 else { return nil }
+        let pattern = ASCIIPattern(candidate)
+        let candidateIsAlpha = isASCIIAlphabetic(candidate) && pattern.length >= 4
         let candidateSoundex = candidateIsAlpha ? soundex(candidate) : nil
 
         var bestCanonical: String?
         var bestScore = Double.greatestFiniteMagnitude
 
         for entry in keys {
-            let maxLen = Double(max(candidate.count, entry.key.count))
-            let lenDiff = Double(abs(candidate.count - entry.key.count))
+            let maxLen = Double(max(pattern.length, entry.bytes.count))
+            let lenDiff = Double(abs(pattern.length - entry.bytes.count))
             let maxAllowedDiff = max(2.0, maxLen * 0.25)
             guard lenDiff <= maxAllowedDiff else { continue }
 
-            let dist = levenshteinDistance(candidate, entry.key)
+            let dist = pattern.distance(to: entry.bytes)
             let baseScore = maxLen > 0 ? Double(dist) / maxLen : 1.0
             let phoneticBoost = (candidateSoundex != nil && entry.soundexCode == candidateSoundex)
             let score = phoneticBoost ? baseScore * 0.3 : baseScore
