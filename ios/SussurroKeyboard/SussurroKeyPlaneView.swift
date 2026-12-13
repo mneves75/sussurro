@@ -111,6 +111,8 @@ final class SussurroKeyPlaneView: UIView {
         let accessibility: AccessibilitySignature
         let metrics: KeyboardMetrics
         let returnUsesAction: Bool
+        let languageMark: String?
+        let showReturnSymbol: Bool
     }
 
     private let keyCallout = KeyCalloutView()
@@ -170,7 +172,9 @@ final class SussurroKeyPlaneView: UIView {
         spaceLabel: String,
         returnLabel: String,
         returnUsesAction: Bool,
-        language: AppUILanguage
+        language: AppUILanguage,
+        languageMark: String? = nil,
+        showReturnSymbol: Bool = false
     ) {
         let a11ySig = AccessibilitySignature(
             keys: keys,
@@ -182,7 +186,9 @@ final class SussurroKeyPlaneView: UIView {
         let renderSig = RenderSignature(
             accessibility: a11ySig,
             metrics: metrics,
-            returnUsesAction: returnUsesAction
+            returnUsesAction: returnUsesAction,
+            languageMark: languageMark,
+            showReturnSymbol: showReturnSymbol
         )
         guard renderSig != lastRenderSignature else { return }
         if self.keys != keys, tracked.values.contains(where: { $0.mode == .glide }) {
@@ -314,10 +320,18 @@ final class SussurroKeyPlaneView: UIView {
             }
             drawText(label, in: key.frame, font: .systemFont(ofSize: 16, weight: .regular), color: color)
         case .space:
-            drawText(spaceLabel, in: key.frame, font: .systemFont(ofSize: metrics?.isPhoneLandscape == true ? 13 : 14.5),
-                     color: palette.keyTextMuted)
+            if let mark = lastRenderSignature?.languageMark {
+                let corner = CGRect(x: key.frame.maxX - 47, y: key.frame.maxY - 21, width: 44, height: 18)
+                drawText(mark, in: corner, font: .systemFont(ofSize: 11, weight: .medium), color: palette.keyTextMuted)
+            } else {
+                drawText(spaceLabel, in: key.frame, font: .systemFont(ofSize: 14.5), color: palette.keyTextMuted)
+            }
         case .returnKey:
-            drawText(returnLabel, in: key.frame, font: .systemFont(ofSize: 16, weight: returnUsesAction ? .semibold : .regular), color: color)
+            if lastRenderSignature?.showReturnSymbol == true {
+                drawSymbol("return", in: key.frame, color: color)
+            } else {
+                drawText(returnLabel, in: key.frame, font: .systemFont(ofSize: 16, weight: returnUsesAction ? .semibold : .regular), color: color)
+            }
         }
     }
 

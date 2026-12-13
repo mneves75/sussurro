@@ -4,6 +4,11 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## iOS 1.0 (17) - 2026-12-13
+
+- Swipe typing now works in ordinary text fields even with spell checking disabled. The decoder considers neighboring start and end keys, and can reload its indexes after memory pressure.
+- Brazilian Portuguese and US English corrections prioritize swapped letters and restore common accents in either language order. The space bar shows that order. Long presses put Brazilian accents first and offer ordinal forms on digits.
+
 ## iOS 1.0 (16) - 2026-12-13
 
 - Dictation brings the recording status and finished text into view even when started from the bottom of Home. Empty final Nano results get a local fallback. Blank transcripts no longer appear as successful dictations.

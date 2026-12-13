@@ -3,6 +3,12 @@ import Testing
 import UIKit
 
 @MainActor
+private final class GlideTouch: UITouch {
+    var point = CGPoint.zero
+    override func location(in view: UIView?) -> CGPoint { point }
+}
+
+@MainActor
 private final class TypingProxy: NSObject, UITextDocumentProxy {
     var text = ""
     var delayedContext: String?
@@ -15,6 +21,9 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
     var selectedText: String?
     var documentInputMode: UITextInputMode? { nil }
     let documentIdentifier = UUID()
+    var spellCheckingType = UITextSpellCheckingType.default
+    var keyboardType = UIKeyboardType.default
+    var isSecureTextEntry = false
     var autocorrectionType = UITextAutocorrectionType.yes
     var autocapitalizationType = UITextAutocapitalizationType.sentences
     var hasText: Bool { !text.isEmpty }
@@ -43,6 +52,82 @@ struct KeyboardControllerTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(ready())
+    }
+
+    @Test(arguments: [KeyboardTypingPreferences.DictionaryLanguage.ptBR, .enUS])
+    func bilingualTypingWithSpellCheckingOff(_ priority: KeyboardTypingPreferences.DictionaryLanguage) async throws {
+        let plugins = try #require(Bundle.main.builtInPlugInsURL)
+        let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
+        let keyboard = TypingController(nibName: nil, bundle: bundle)
+        let defaults = try #require(keyboard.keyboardDefaults)
+        defer { defaults.removePersistentDomain(forName: keyboard.suite) }
+        var prefs = IOSKeyboardPreferences()
+        prefs.typing.language = priority
+        prefs.keySounds = false
+        prefs.save(to: defaults)
+        let field = keyboard.field
+        field.autocapitalizationType = .none
+        field.spellCheckingType = .no
+        keyboard.loadViewIfNeeded()
+        keyboard.view.frame = CGRect(x: 0, y: 0, width: 390, height: 270)
+        keyboard.beginAppearanceTransition(true, animated: false)
+        keyboard.endAppearanceTransition()
+        defer {
+            keyboard.beginAppearanceTransition(false, animated: false)
+            keyboard.endAppearanceTransition()
+        }
+        keyboard.view.setNeedsLayout()
+        keyboard.view.layoutIfNeeded()
+        let plane = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroKeyPlaneView }.first)
+        func swipe(_ keys: String, offset: CGFloat = 0, overshoot: CGFloat = 0, beforeLift: () -> Void = {}) throws {
+            let touch = GlideTouch()
+            for (index, letter) in keys.enumerated() {
+                let key = try #require(plane.keys.first { $0.character?.lowercased().first == letter })
+                touch.point = CGPoint(x: key.frame.midX, y: key.frame.midY)
+                if index == 0 {
+                    touch.point.x += offset
+                    plane.touchesBegan([touch], with: nil)
+                } else {
+                    plane.touchesMoved([touch], with: nil)
+                }
+            }
+            touch.point.y += overshoot
+            beforeLift()
+            plane.touchesEnded([touch], with: nil)
+        }
+        try await waitUntil { keyboard.glideTarget != nil }
+        try swipe("casa")
+        try swipe("world")
+        #expect(field.text == "casa world")
+        keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
+        #expect(field.text == "casa")
+        field.autocorrectionType = .no
+        try swipe("helo", offset: 21)
+        #expect(field.text == "casa hello")
+        // A lift just below the bottom row is still inside the decoder's endpoint tolerance.
+        try swipe("bom", overshoot: 34)
+        // Repeated letters share a point, so the preferred dictionary breaks this tie.
+        #expect(field.text == (priority == .ptBR ? "casa hello bom" : "casa hello boom"))
+        try swipe("casa") { field.text = "changed" }
+        #expect(field.text == "changed")
+        field.text = ""
+        keyboard.textDidChange(nil)
+        field.autocorrectionType = .yes
+        for ch in "amanha teh tecaldo keybaord " {
+            keyboard.keyPlane(plane, didPerform: ch == " " ? .space : .character(String(ch)))
+        }
+        #expect(field.text == "amanhã the teclado keyboard ")
+        keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
+        #expect(field.text == "amanhã the teclado keybaord")
+        field.isSecureTextEntry = true
+        #expect(keyboard.glideTarget == nil)
+        field.isSecureTextEntry = false
+        field.keyboardType = .emailAddress
+        #expect(keyboard.glideTarget == nil)
+        field.keyboardType = .default
+        field.documentContextAfterInput = "2"
+        keyboard.textDidChange(nil)
+        #expect(keyboard.glideTarget == nil)
     }
 
     @Test func editsAndSettingsWhileKeyboardStaysVisible() async throws {

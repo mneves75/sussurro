@@ -465,7 +465,9 @@ struct SussurroIOSTests {
         engine.toggleShift(at: 100.5)
         #expect(engine.plane == .lettersLower)
 
-        #expect(KeyboardLayoutEngine.accentVariants["a"]?.contains("ã") == true)
+        #expect(KeyboardLayoutEngine.accentVariants["a"]?.prefix(2) == ["á", "ã"])
+        #expect(KeyboardLayoutEngine.accentVariants["O"]?.prefix(2) == ["Ó", "Õ"])
+        #expect(KeyboardLayoutEngine.accentVariants["1"] == ["1º", "1ª"])
         #expect(KeyboardLayoutEngine.accentVariants["c"] == ["ç"])
         #expect(KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: "Olá. "))
         #expect(!KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: "olá "))

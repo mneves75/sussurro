@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct KeyboardAutocorrectAndDictionaryTests {
     private struct BilingualStubSpellChecker: KeyboardSpellChecking {
-        let ptWords: Set<String> = ["faca", "esta", "sao", "olá", "casa", "obrigado", "teclado", "computador", "bom", "dia", "não", "você"]
+        let ptWords: Set<String> = ["amanha", "faca", "esta", "sao", "olá", "casa", "obrigado", "teclado", "computador", "bom", "dia", "não", "você"]
         let enWords: Set<String> = ["hello", "world", "swift", "keyboard", "build", "test", "review", "thanks", "ill", "lets", "cant", "voce"]
 
         func isWordValid(_ word: String, language: String) -> Bool {
@@ -17,9 +17,11 @@ struct KeyboardAutocorrectAndDictionaryTests {
         func guesses(forWord word: String, language: String) -> [String] {
             let lower = word.lowercased()
             if language.hasPrefix("pt") {
+                if lower == "teh" { return ["teu"] }
                 if lower == "tecaldo" { return ["teclado", "retalho"] }
                 if lower == "obrigdo" { return ["obrigado", "abrigado"] }
             } else {
+                if lower == "teh" { return ["the"] }
                 if lower == "keybaord" { return ["keyboard", "keycard"] }
             }
             return []
@@ -168,9 +170,13 @@ struct KeyboardAutocorrectAndDictionaryTests {
             engine.suggestions(contextBefore: input, primaryLanguage: primary, checker: BilingualStubSpellChecker(),
                                learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
         }
+        #expect(choices("teh").contains { $0.replacement == "the" && $0.willAutoReplace })
+        #expect(choices("Amanha").contains { $0.replacement == "Amanhã" && $0.willAutoReplace })
+        #expect(choices("AMANHA").allSatisfy { !$0.willAutoReplace })
         let pronoun = choices("Voce").first { $0.replacement == "Você" }
-        #expect(pronoun?.willAutoReplace == (primary == .pt))
-        #expect(choices("Agora voce").contains { $0.willAutoReplace } == (primary == .pt))
+        #expect(pronoun?.willAutoReplace == true)
+        #expect(choices("Agora voce").contains { $0.willAutoReplace })
+        #expect(choices("mezza voce").allSatisfy { !$0.willAutoReplace })
         #expect(choices("sotto voce").allSatisfy { !$0.willAutoReplace })
         #expect(choices("I feel ill").contains { $0.replacement == "I'll" && !$0.willAutoReplace })
         #expect(choices("She lets").allSatisfy { !$0.willAutoReplace })

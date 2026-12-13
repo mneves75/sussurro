@@ -3,15 +3,15 @@ import SussurroCore
 
 /// The two small UTF-8 indexes stay mapped. Only words with matching endpoints become Strings.
 struct GlideVocabulary: Sendable {
-    @concurrent static func readIndexes() async -> GlideVocabulary {
-        GlideVocabulary()
+    @concurrent static func readIndexes(in bundle: Bundle) async -> GlideVocabulary {
+        GlideVocabulary(portuguese: load("pt_br", in: bundle), english: load("en", in: bundle))
     }
 
-    private let portuguese = load("pt_br")
-    private let english = load("en")
+    private let portuguese: [String: Data]
+    private let english: [String: Data]
 
-    private static func load(_ language: String) -> [String: Data] {
-        guard let url = Bundle.main.url(forResource: "Glide-\(language)", withExtension: "txt"),
+    private static func load(_ language: String, in bundle: Bundle) -> [String: Data] {
+        guard let url = bundle.url(forResource: "Glide-\(language)", withExtension: "txt"),
               let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [:] }
         var result: [String: Data] = [:]
         for line in data.split(separator: 10) where line.count > 3 {
@@ -21,17 +21,31 @@ struct GlideVocabulary: Sendable {
     }
 
     func suggestions(path: [CGPoint], centers: [Character: CGPoint], language: SupportedLanguage) -> [String] {
-        guard let start = path.first, let end = path.last else { return [] }
-        func nearest(_ point: CGPoint) -> Character? {
-            centers.min { a, b in
-                hypot(a.value.x - point.x, a.value.y - point.y) < hypot(b.value.x - point.x, b.value.y - point.y)
-            }?.key
+        guard let start = path.first, let end = path.last,
+              let q = centers["q"], let w = centers["w"] else { return [] }
+        // Near a key edge the rest of the trace can disambiguate adjacent letters.
+        let pitch = hypot(q.x - w.x, q.y - w.y)
+        func nearby(_ point: CGPoint) -> [Character] {
+            var ranked = centers.map { letter, center -> (key: Character, distance: CGFloat) in
+                (letter, hypot(center.x - point.x, center.y - point.y))
+            }
+            ranked.sort { $0.distance == $1.distance ? $0.key < $1.key : $0.distance < $1.distance }
+            // Only the decoder may reject the closest key, including lifts in a row gap.
+            let count = ranked.count > 1 && ranked[1].distance <= pitch * 0.85 ? 2 : 1
+            return ranked.prefix(count).map { $0.key }
         }
-        guard let first = nearest(start), let last = nearest(end) else { return [] }
-        let pair = String([first, last])
+        let starts = nearby(start)
+        let ends = nearby(end)
         let indexes = language == .en ? [english, portuguese] : [portuguese, english]
-        let words = indexes.flatMap { index in
-            index[pair]?.split(separator: 32).map { String(decoding: $0, as: UTF8.self) } ?? []
+        var words: [String] = []
+        for first in starts {
+            for last in ends {
+                let pair = String([first, last])
+                for index in indexes {
+                    guard let bucket = index[pair] else { continue }
+                    words += bucket.split(separator: 32).map { String(decoding: $0, as: UTF8.self) }
+                }
+            }
         }
         return KeyboardGlideDecoder().suggestions(path: path, centers: centers, candidates: words)
     }

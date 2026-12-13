@@ -78,6 +78,7 @@ class KeyboardViewController: UIInputViewController {
         let showEmojiKey: Bool
         let showGlobe: Bool
         let returnType: UIReturnKeyType
+        let typingLanguage: SupportedLanguage
         let width: CGFloat
         let uiLanguage: AppUILanguage
     }
@@ -317,8 +318,6 @@ class KeyboardViewController: UIInputViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // Disable system side-edge touch delay (80 ms lag on q/a/p/l/shift/delete).
-        view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         configureHistoryMenu()
         deliverPendingHostTranscriptIfFresh()
         refreshVoiceStatus()
@@ -423,6 +422,7 @@ class KeyboardViewController: UIInputViewController {
         memoryWarnedAt = Date()
         cancelLaunchWork()
         glideVocabulary = nil
+        if isShown { loadGlideVocabularyIfNeeded() }
         autocorrectEngine = KeyboardAutocorrectEngine()
         SharedUITextCheckerBox.shared.handleMemoryWarning()
         keyPlane.handleMemoryWarning()
@@ -478,13 +478,19 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func loadGlideVocabularyIfNeeded() {
-        if prefs.typing.swipeTyping, !isDictationBarMode, glideVocabulary == nil, !memoryWarned {
-            launchTasks.append(Task { @MainActor [weak self] in
-                let vocabulary = await GlideVocabulary.readIndexes()
-                guard !Task.isCancelled, let self, self.isShown else { return }
-                self.glideVocabulary = vocabulary
-            })
-        }
+        guard prefs.typing.swipeTyping, !isDictationBarMode, glideVocabulary == nil else { return }
+        // The small mapped indexes can recover independently of dictation and prediction.
+        let bundle = nibBundle ?? .main
+        launchTasks.append(Task { @MainActor [weak self] in
+            if self?.memoryWarned == true {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let available = self?.availableMemoryBytes(),
+                      available >= KeyboardLaunchWork.optionalHeadroomNeeded else { return }
+            }
+            let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
+            guard !Task.isCancelled, let self, self.isShown else { return }
+            self.glideVocabulary = vocabulary
+        })
     }
 
     private func cancelLaunchWork() {
@@ -835,6 +841,7 @@ class KeyboardViewController: UIInputViewController {
             showEmojiKey: prefs.showEmojiKey,
             showGlobe: needsInputModeSwitchKey,
             returnType: textDocumentProxy.returnKeyType ?? .default,
+            typingLanguage: prefs.typing.language.resolve(dictation: appSettings.language),
             width: view.bounds.width,
             uiLanguage: uiLanguage
         )
@@ -873,7 +880,10 @@ class KeyboardViewController: UIInputViewController {
             spaceLabel: L10n.kbdSpace(uiLanguage),
             returnLabel: returnLabel,
             returnUsesAction: returnUsesAction,
-            language: uiLanguage
+            language: uiLanguage,
+            languageMark: state.isDictationBarMode || state.isAIPromptMode ? nil
+                : (state.typingLanguage == .en ? "EN PT" : "PT EN"),
+            showReturnSymbol: state.returnType == .default && !state.isAIPromptMode
         )
         currentRowCount = rows.count
         applyHeight(desiredKeyboardHeight)
@@ -922,8 +932,12 @@ class KeyboardViewController: UIInputViewController {
     // MARK: - Suggestions & Autocorrect
 
     private var autocorrectEnabledForField: Bool {
+        textDocumentProxy.autocorrectionType != .no && isProseKeyboard
+    }
+
+    private var isProseKeyboard: Bool {
         let proxy = textDocumentProxy
-        if proxy.autocorrectionType == .no { return false }
+        if proxy.isSecureTextEntry == true { return false }
         switch proxy.keyboardType {
         case .URL?, .emailAddress?, .webSearch?, .numberPad?, .phonePad?, .decimalPad?, .asciiCapableNumberPad?:
             return false
@@ -2128,10 +2142,11 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
     var glideTarget: KeyboardDocumentSnapshot? {
         guard prefs.typing.swipeTyping, isShown, !isDictationBarMode, !isAIPromptMode, !showEmojiPanel,
               !isDictating, !isStoppingLocalCapture, !isTranscribing, !UIAccessibility.isVoiceOverRunning,
-              glideVocabulary != nil, let stripTarget, stripTarget.selectedText.isEmpty,
-              stripTarget.documentID != nil, stripTarget.afterInputHead.first?.isLetter != true,
-              canLearnTypedWords else { return nil }
-        return stripTarget
+              glideVocabulary != nil, let target = pendingSuggestionTarget ?? stripTarget,
+              target.selectedText.isEmpty, target.documentID != nil, !target.cursorInsideWord,
+              isProseKeyboard, (textDocumentProxy.textContentType ?? nil) == nil else { return nil }
+        // A deliberate gesture is text entry. It does not require passive learning or spell checking.
+        return target
     }
 
     func finishGlide(_ path: [CGPoint], centers: [Character: CGPoint], target: KeyboardDocumentSnapshot) {
