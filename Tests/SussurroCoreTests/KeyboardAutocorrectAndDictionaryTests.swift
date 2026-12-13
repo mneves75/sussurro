@@ -190,6 +190,10 @@ struct KeyboardAutocorrectAndDictionaryTests {
                 .first(where: \.willAutoReplace)?.replacement
         }
         for (text, expected) in [("Agora faca", "faça"), ("Agora,  faca", "faça"),
+                                 ("Uma vez quero que você faca", "faça"), ("Quero que voce faca", "faça"),
+                                 ("Quero que voce", "você"), ("Você faca", "faça"), ("Que ele faca", "faça"),
+                                 ("Please check, quero que você faca", "faça"), ("Espero que ela faca", "faça"),
+                                 ("Quer que eu faca", "faça"), ("Quero que faca", "faça"),
                                  ("Por favor, faca", "faça"), ("Não faca", "faça"),
                                  ("Você esta", "está"), ("Como esta", "está"), ("Eles sao", "são"),
                                  ("Ela sera", "será"), ("Eles serao", "serão"), ("Vocês estao", "estão"),
@@ -197,11 +201,14 @@ struct KeyboardAutocorrectAndDictionaryTests {
             #expect(correction(text) == expected, "Input \(text)")
         }
         for text in ["uma faca", "Pegue a faca", "faca", "Agora. faca", "Agora\nfaca",
+                     "Que faca", "Você quer que faca", "qualquer faca", "você, faca", "você. faca", "voce\nfaca",
+                     "sotto voce faca", "mezza voce faca", "a sua faca", "que você use uma faca",
                      "desagora faca", "Agora FACA", "Agora fAca", "Agora #faca", "Agora /faca",
                      "Esta", "Quero esta", "Quero uma como esta", "Sao", "technical cant",
                      "favor faca", "agora_faca", "https://exemplo.com/agora faca", "`Agora faca"] {
             #expect(correction(text) == nil, "Input \(text)")
         }
+        #expect(correction("Quero que você faca", learned: ["faca"]) == nil)
         #expect(correction("Agora faca", learned: ["faca"]) == nil)
         engine.isAutocorrectEnabled = false
         #expect(correction("Agora faca") == nil)

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.5.3] - 2026-12-12
 
+Build 14 (TestFlight candidate)
+
+- The bilingual iOS keyboard corrects “Quero que voce faca” to “Quero que você faça” with either language first. It keeps “uma faca” and supports immediate undo.
+
 Build 12
 
 - iOS keyboard recognizes short Portuguese and English cues when an ambiguous word is valid in the dictionary. Space now changes “Agora faca” to “Agora faça” and preserves “uma faca”. Backspace restores the original spelling. The keyboard skips unnecessary dictionary and pattern checks while typing.

@@ -117,7 +117,8 @@ struct SussurroIOSTests {
         #expect(input.text == "Agora faca ")
     }
 
-    @MainActor @Test func contextualCorrectionCommitsAndRevertsInUIKit() throws {
+    @MainActor @Test(arguments: [SupportedLanguage.pt, .en], ["Agora", "Uma vez quero que você"])
+    func contextualCorrectionCommitsAndRevertsInUIKit(_ language: SupportedLanguage, _ prefix: String) throws {
         var engine = KeyboardAutocorrectEngine()
         let strip = SussurroStripView(frame: CGRect(x: 0, y: 0, width: 390, height: 48))
         let input = UITextView()
@@ -126,12 +127,12 @@ struct SussurroIOSTests {
             .init(documentID: id, beforeInput: input.text, selectedText: nil, afterInput: after)
         }
         func refresh() throws -> KeyboardSuggestion {
-            strip.setSuggestions(engine.suggestions(contextBefore: input.text, primaryLanguage: .pt,
+            strip.setSuggestions(engine.suggestions(contextBefore: input.text, primaryLanguage: language,
                 checker: UITextCheckerBridge(), learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: []))
             return try #require(strip.primarySuggestion)
         }
         for boundary in [" ", ".", ",", "!", "?", "\n"] {
-            input.text = "Agora faca"
+            input.text = prefix + " faca"
             input.selectedRange = NSRange(location: input.text.utf16.count, length: 0)
             let target = snapshot()
             let choice = try refresh()
@@ -140,17 +141,17 @@ struct SussurroIOSTests {
             let inside = snapshot("s")
             #expect(choice.commit(token: "faca", boundary: boundary, target: inside, current: inside, before: input.text, input: input) == nil)
             let edit = try #require(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot(), before: input.text, input: input))
-            #expect(input.text == "Agora faça" + boundary)
+            #expect(input.text == prefix + " faça" + boundary)
             #expect(!edit.revert(at: snapshot(), before: boundary, keepBoundary: false, input: input))
-            #expect(input.text == "Agora faça" + boundary)
+            #expect(input.text == prefix + " faça" + boundary)
             #expect(edit.revert(at: snapshot(), before: input.text, keepBoundary: false, input: input))
-            #expect(input.text == "Agora faca")
+            #expect(input.text == prefix + " faca")
         }
         input.text = "uma faca"
         let noun = try refresh()
         #expect(!noun.willAutoReplace && noun.replacement == "faça")
         engine.isAutocorrectEnabled = false
-        input.text = "Agora faca"
+        input.text = prefix + " faca"
         let disabled = try refresh()
         #expect(!disabled.willAutoReplace)
     }
