@@ -22,23 +22,23 @@
   <meta property="og:url" content="https://mneves75.github.io/sussurro/">
   <meta property="og:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
   <meta property="og:description" content="100% offline macOS 26+ &amp; iOS/iPadOS 26+ dictation, custom iOS keyboard, and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal (zero Python at runtime, MIT).">
-  <meta property="og:image" content="https://mneves75.github.io/sussurro/assets/og-card.png">
-  <meta property="og:image:secure_url" content="https://mneves75.github.io/sussurro/assets/og-card.png">
+  <meta property="og:image" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=14">
+  <meta property="og:image:secure_url" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=14">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Sussurro — Offline macOS 26+ and iOS/iPadOS 26+ dictation and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal">
+  <meta property="og:image:alt" content="Sussurro no Mac, iPhone e iPad. O teclado mostra “Quero que você faça” e oferece desfazer a correção.">
   <meta property="og:locale" content="pt_BR">
   <meta property="og:locale:alternate" content="en_US">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:creator" content="@mneves75">
   <meta name="twitter:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
   <meta name="twitter:description" content="100% offline macOS 26+ &amp; iOS/iPadOS 26+ dictation, custom iOS keyboard, and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal (zero Python at runtime, MIT).">
-  <meta name="twitter:image" content="https://mneves75.github.io/sussurro/assets/og-card.png">
-  <meta name="twitter:image:alt" content="Sussurro — Offline macOS 26+ and iOS/iPadOS 26+ dictation and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal">
+  <meta name="twitter:image" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=14">
+  <meta name="twitter:image:alt" content="Sussurro no Mac, iPhone e iPad. O teclado mostra “Quero que você faça” e oferece desfazer a correção.">
   <link rel="icon" type="image/webp" href="./assets/icon-64.webp">
   <link rel="apple-touch-icon" href="./assets/icon-180.png">
-  <link rel="stylesheet" href="./styles.css?v=0.5.1">
+  <link rel="stylesheet" href="./styles.css?v=0.5.3-14">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="ui.skip">Pular para o conteúdo</a>
@@ -85,7 +85,7 @@
           </div>
         </div>
         <div class="film">
-          <video controls playsinline preload="none" poster="./assets/keyboard.avif" width="1280" height="720"
+          <video controls playsinline preload="none" poster="./assets/keyboard.avif?v=14" width="1280" height="720"
                  aria-label="Sussurro em 45 segundos, em português" data-i18n-attr="aria-label:hero.video" src="./assets/sussurro.mp4?v=0.5.1">
             <track kind="captions" label="Português" srclang="pt-BR" src="./assets/pt.vtt?v=0.4.0">
             <track kind="subtitles" label="English" srclang="en" src="./assets/en.vtt?v=0.4.0">
@@ -103,7 +103,7 @@
     <section class="product" id="product" aria-labelledby="product-title">
       <div class="container">
         <h2 id="product-title" class="section-title" data-i18n="product.title">Experimente o Sussurro</h2>
-        <p class="intro" data-i18n="product.intro">Explore a simulação sem instalar nada ou ligar o microfone.</p>
+        <p class="intro" data-i18n="product.intro">Explore a demonstração e veja o teclado do iPhone sem instalar nada ou ligar o microfone.</p>
 
         <figure class="frame-figure">
           <div class="app-frame" id="app-frame">
@@ -243,42 +243,24 @@
               <!-- iOS & iPadOS Keyboard -->
               <div class="panel" role="tabpanel" id="panel-ios" aria-labelledby="tab-ios" tabindex="-1">
                 <div class="stage stage-ios">
-                  <div class="ios-phone" aria-hidden="true">
-                    <div class="ios-screen">
-                      <div class="ios-topbar"><span data-i18n="live.docTitle">Notas</span><span class="muted">Sussurro</span></div>
-                      <p class="ios-note-line" data-i18n="ios.sampleLine">Ditado direto em qualquer app no iPhone com o modelo Nano embutido e modo Companion opcional.</p>
-                    </div>
-                    <div class="ios-kbd">
-                      <div class="ios-voicebar">
-                        <span class="ios-status"><i class="ios-dot"></i><span class="num" data-i18n="ios.kbdStatus">Pronto · 238 MB</span></span>
-                        <span class="ios-chips"><span class="ios-chip">PT-BR</span><span class="ios-dictate" data-i18n="ios.dictateCTA">Ditar</span></span>
-                      </div>
-                      <div class="ios-rows">
-                        <div class="ios-keyrow"><span>Q</span><span>W</span><span>E</span><span>R</span><span>T</span><span>Y</span><span>U</span><span>I</span><span>O</span><span>P</span></div>
-                        <div class="ios-keyrow"><span>A</span><span>S</span><span>D</span><span>F</span><span>G</span><span>H</span><span>J</span><span>K</span><span>L</span></div>
-                        <div class="ios-keyrow"><span>⇧</span><span>Z</span><span>X</span><span>C</span><span>V</span><span>B</span><span>N</span><span>M</span><span>⌫</span></div>
-                        <div class="ios-keyrow ios-keyrow-bottom"><span>123</span><span class="ios-key-space" data-i18n="ios.spaceKey">espaço</span><span data-i18n="ios.returnKey">retorno</span></div>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="ios-badges">
-                    <div class="safe-badge safe-badge-inline">
-                      <span data-i18n="ios.badgeGpu">A20 Pro GPU · Modelo Q8/Q4 (463 MB)</span>
-                      <span class="badge-metric num" data-i18n="ios.badgeSpeed">31,5 ms · 164,9× RT</span>
-                    </div>
-                    <div class="safe-badge safe-badge-inline">
-                      <span data-i18n="ios.badgeComp">Mac Companion SRB1</span>
-                      <span class="badge-metric num" data-i18n="ios.badgeWire">−88,45% bytes · LZFSE</span>
-                    </div>
-                  </div>
+                  <figure>
+                    <img src="./assets/keyboard-verb.webp" width="804" height="860" loading="lazy" decoding="async"
+                         alt="Teclado claro com “Quero que você faça” e a opção de restaurar “faca”." data-i18n-attr="alt:ios.verbAlt">
+                    <figcaption data-i18n="ios.verb">Depois de “você”, o teclado corrige “faca” para “faça”.</figcaption>
+                  </figure>
+                  <figure>
+                    <img src="./assets/keyboard-noun.webp" width="804" height="860" loading="lazy" decoding="async"
+                         alt="Teclado escuro com “Preciso de uma faca” e sugestões para a próxima palavra." data-i18n-attr="alt:ios.nounAlt">
+                    <figcaption data-i18n="ios.noun">Depois de “uma”, o teclado mantém “faca”.</figcaption>
+                  </figure>
                 </div>
                 <div class="panel-note">
-                  <p data-i18n="ios.note">App nativo para iOS e iPadOS 26+ com modelo Cohere Nano Q8/Q4 (<code>463 MB</code>) embutido offline, Teclado Sussurro com <code>LoadGuard</code> anti-Jetsam, <code>Share Extension</code>, <code>Widgets</code> e delegação binária <code>SRB1</code> ao Mac Companion na rede local.</p>
+                  <p data-i18n="ios.note">Digite “Quero que voce faca” e pressione espaço. Para desfazer a última correção, toque uma vez em Apagar. Funciona com português ou inglês como idioma principal.</p>
                 </div>
               </div>
             </div>
           </div>
-          <figcaption data-i18n="demo.caption">Demonstração interativa da interface. Os números do painel de arquivos são simulados.</figcaption>
+          <figcaption data-i18n="demo.caption">Capturas do Teclado Sussurro 0.5.3 (14) no simulador de iPhone. Os números do painel de arquivos são simulados.</figcaption>
         </figure>
       </div>
     </section>
@@ -497,6 +479,6 @@ open ios/SussurroIOS.xcodeproj</code></pre>
   </footer>
 
   <p class="sr-only" id="live-region" aria-live="polite"></p>
-  <script defer src="./app.js?v=0.5.1"></script>
+  <script defer src="./app.js?v=0.5.3-14"></script>
 </body>
 </html>

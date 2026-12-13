@@ -724,7 +724,7 @@ h1 span {
   pointer-events: none;
 }
 
-/* Without JS, panels stack. With JS, they share one grid cell so switching never changes height. */
+/* With JS, panels share a grid cell to keep the frame stable on wide screens. */
 .frame-body {
   display: grid;
 }
@@ -875,152 +875,40 @@ h1 span {
 
 .stage-ios {
   display: grid;
-  place-items: center;
-  gap: 16px;
-  align-content: center;
+  grid-template-columns: repeat(2, minmax(0, 388px));
+  place-content: center;
+  gap: clamp(20px, 4vw, 52px);
 }
 
-.ios-phone {
-  width: min(100%, 440px);
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--bg);
+.stage-ios figure {
+  margin: 0;
+}
+
+.stage-ios img {
+  width: 100%;
+  height: auto;
+  border-radius: 5% 5% 14% 14% / 5% 5% 13% 13%;
   box-shadow: 0 18px 40px -24px var(--shadow);
 }
 
-.ios-screen {
-  padding: 14px 16px 18px;
-  border-bottom: 1px solid var(--line);
-}
-
-.ios-topbar {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.ios-note-line {
-  margin-top: 10px;
-  font-size: 14px;
-  line-height: 1.45;
+.stage-ios figcaption {
   color: var(--text);
+  font-size: 15px;
+  text-wrap: balance;
 }
 
-.ios-kbd {
-  padding: 10px 10px 12px;
-  background: var(--surface);
+@media (max-width: 1020px) {
+  /* Stacked panels vary in height. Size the frame to the selected tab. */
+  .js .panel.is-inactive {
+    display: none;
+  }
 }
 
-.ios-voicebar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--bg);
-}
-
-.ios-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.ios-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ok);
-}
-
-.ios-chips {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ios-chip,
-.ios-dictate {
-  padding: 3px 9px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.ios-chip {
-  border: 1px solid var(--line);
-  color: var(--text-2);
-}
-
-.ios-dictate {
-  background: var(--accent);
-  color: var(--bg);
-}
-
-.ios-rows {
-  display: grid;
-  gap: 6px;
-}
-
-.ios-keyrow {
-  display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
-  gap: 4px;
-}
-
-.ios-keyrow:nth-child(2) {
-  grid-template-columns: repeat(9, minmax(0, 1fr));
-  padding-inline: 5%;
-}
-
-.ios-keyrow:nth-child(3) {
-  grid-template-columns: 1.5fr repeat(7, minmax(0, 1fr)) 1.5fr;
-}
-
-.ios-keyrow span {
-  display: grid;
-  place-items: center;
-  height: 30px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--bg);
-  font-size: 14px;
-  font-weight: 400;
-  color: var(--text);
-}
-
-.ios-keyrow:nth-child(3) :is(:first-child, :last-child),
-.ios-keyrow-bottom :not(.ios-key-space) {
-  background: var(--surface-2);
-}
-
-.ios-keyrow-bottom {
-  grid-template-columns: 1.5fr 5fr minmax(56px, 2fr);
-}
-
-.ios-keyrow-bottom span {
-  font-size: 12px;
-}
-
-.ios-badges {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-}
-
-.safe-badge-inline {
-  position: static;
-  max-width: none;
+@media (max-width: 640px) {
+  .stage-ios {
+    grid-template-columns: minmax(0, 352px);
+    align-content: start;
+  }
 }
 
 .safe-badge span:not(.badge-metric) {

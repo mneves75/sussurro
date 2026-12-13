@@ -223,6 +223,7 @@ final class AppModel {
         prefs.onboardingCompleted = onboardingCompleted
         prefs.save(to: defaults)
         keyboardPrefs = prefs
+        bridge.postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
         bridge.postDarwinNotification(KeyboardBridgeStore.presenceChangedNotification)
     }
 
