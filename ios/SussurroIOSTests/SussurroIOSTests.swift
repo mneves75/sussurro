@@ -8,6 +8,35 @@ import WebKit
 
 private final class TestBundleAnchor {}
 
+private final class KeyTouch: UITouch {
+    var point = CGPoint.zero
+    override func location(in view: UIView?) -> CGPoint { point }
+}
+
+@MainActor
+private final class KeyRecorder: SussurroKeyPlaneDelegate {
+    var actions: [SussurroKeyPlaneView.Action] = []
+    let canUndoGlide = false
+    var glideTarget: KeyboardDocumentSnapshot?
+    func finishGlide(_ path: [CGPoint], centers: [Character: CGPoint], target: KeyboardDocumentSnapshot) {
+        Issue.record("Unexpected swipe")
+    }
+    func keyPlane(_ plane: SussurroKeyPlaneView, didPerform action: SussurroKeyPlaneView.Action) {
+        actions.append(action)
+        if action == .layerSwitch(.numbers) { configure(plane, .numbers) }
+        if action == .space { configure(plane, .lettersLower) }
+    }
+    func configure(_ view: SussurroKeyPlaneView, _ layer: KeyboardLayoutEngine.Plane) {
+        let metrics = KeyboardMetrics.resolve(.init(isPad: false, isFloating: false, isLandscape: false,
+            containerWidth: 390, screenMaxDimension: 844))
+        let rows = KeyboardLayoutEngine(plane: layer).rowsForCurrentPlane()
+        view.frame.size = CGSize(width: 390, height: metrics.keyPlaneHeight(rowCount: rows.count))
+        let keys = SussurroKeyboardLayout.layoutKeys(rows: rows, width: 390, metrics: metrics, showGlobe: true)
+        view.configure(keys: keys, metrics: metrics, shiftState: .lower, spaceLabel: "Space",
+                       returnLabel: "Return", returnUsesAction: false, language: .system)
+    }
+}
+
 private struct LexiconOnlyChecker: KeyboardSpellChecking {
     func isWordValid(_ word: String, language: String) -> Bool { false }
     func guesses(forWord word: String, language: String) -> [String] { [] }
@@ -15,6 +44,79 @@ private struct LexiconOnlyChecker: KeyboardSpellChecking {
 }
 
 struct SussurroIOSTests {
+    @MainActor @Test func overlappingTapsFollowTheNewLayerAndOffKeyboardReleasesCancel() throws {
+        let recorder = KeyRecorder()
+        let plane = SussurroKeyPlaneView(frame: .zero)
+        plane.delegate = recorder
+        recorder.configure(plane, .lettersLower)
+        func touch(_ label: String) throws -> KeyTouch {
+            let frame = try #require(plane.keys.first { $0.rawLabel == label }?.frame)
+            let touch = KeyTouch()
+            touch.point = CGPoint(x: frame.midX, y: frame.midY)
+            return touch
+        }
+        let numberLayer = try touch("123")
+        let firstDigit = try touch("q")
+        let letter = try touch("m")
+        plane.touchesBegan([numberLayer], with: nil)
+        plane.touchesBegan([firstDigit], with: nil)
+        plane.touchesEnded([firstDigit], with: nil)
+        plane.touchesEnded([numberLayer], with: nil)
+        #expect(recorder.actions == [.layerSwitch(.numbers), .character("1")])
+
+        recorder.actions.removeAll()
+        let space = try touch("space")
+        plane.touchesBegan([space], with: nil)
+        plane.touchesBegan([letter], with: nil)
+        plane.touchesEnded([space], with: nil)
+        plane.touchesEnded([letter], with: nil)
+        #expect(recorder.actions == [.space, .character("m")])
+
+        recorder.actions.removeAll()
+        let cancelled = try touch("a")
+        plane.touchesBegan([cancelled], with: nil)
+        cancelled.point.y = -100
+        plane.touchesMoved([cancelled], with: nil)
+        plane.touchesEnded([cancelled], with: nil)
+        #expect(recorder.actions.isEmpty)
+    }
+
+    @MainActor @Test func doubleTapShortcutsRequireConsecutiveKeys() {
+        var engine = KeyboardLayoutEngine()
+        engine.toggleShift(at: 100)
+        _ = engine.handleSpaceTap(contextBefore: "oi", at: 100.1)
+        engine.toggleShift(at: 100.2)
+        #expect(engine.plane != .capsLock)
+        let insertedPeriod = engine.handleSpaceTap(contextBefore: "oi ", at: 100.3)
+        #expect(!insertedPeriod)
+    }
+
+    @MainActor @Test func undoCannotRewriteAnotherOccurrenceOfTheCorrectedWord() throws {
+        let input = UITextView()
+        input.text = "Agora faca"
+        let target = KeyboardDocumentSnapshot(documentID: UUID(), beforeInput: input.text, selectedText: nil, afterInput: nil)
+        let choice = KeyboardSuggestion(displayText: "faça", replacement: "faça", kind: .primary(autoReplace: true))
+        let edit = try #require(choice.commit(token: "faca", boundary: " ", target: target, current: target, before: input.text, input: input))
+        for text in ["Agora faça outra coisa. Por favor, faça ", "Agora faça outra coisa. Agora faça "] {
+            input.text = text
+            input.selectedRange = NSRange(location: text.utf16.count, length: 0)
+            let moved = KeyboardDocumentSnapshot(documentID: target.documentID, beforeInput: text, selectedText: nil, afterInput: nil)
+            #expect(!edit.revert(at: moved, before: text, keepBoundary: false, input: input))
+            #expect(input.text == text)
+        }
+        input.text = "Agora faça "
+        for other in [
+            KeyboardDocumentSnapshot(documentID: UUID(), beforeInput: input.text, selectedText: nil, afterInput: nil),
+            KeyboardDocumentSnapshot(documentID: target.documentID, beforeInput: input.text, selectedText: "a", afterInput: nil),
+            KeyboardDocumentSnapshot(documentID: target.documentID, beforeInput: input.text, selectedText: nil, afterInput: "b")
+        ] {
+            #expect(!edit.revert(at: other, before: input.text, keepBoundary: true, input: input))
+        }
+        let original = KeyboardDocumentSnapshot(documentID: target.documentID, beforeInput: input.text, selectedText: nil, afterInput: nil)
+        #expect(edit.revert(at: original, before: input.text, keepBoundary: true, input: input))
+        #expect(input.text == "Agora faca ")
+    }
+
     @MainActor @Test func contextualCorrectionCommitsAndRevertsInUIKit() throws {
         var engine = KeyboardAutocorrectEngine()
         let strip = SussurroStripView(frame: CGRect(x: 0, y: 0, width: 390, height: 48))
@@ -34,14 +136,14 @@ struct SussurroIOSTests {
             let target = snapshot()
             let choice = try refresh()
             #expect(choice.willAutoReplace && choice.replacement == "faça")
-            #expect(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot("s"), input: input) == nil)
+            #expect(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot("s"), before: input.text, input: input) == nil)
             let inside = snapshot("s")
-            #expect(choice.commit(token: "faca", boundary: boundary, target: inside, current: inside, input: input) == nil)
-            let edit = try #require(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot(), input: input))
+            #expect(choice.commit(token: "faca", boundary: boundary, target: inside, current: inside, before: input.text, input: input) == nil)
+            let edit = try #require(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot(), before: input.text, input: input))
             #expect(input.text == "Agora faça" + boundary)
-            #expect(!edit.revert(before: boundary, input: input))
+            #expect(!edit.revert(at: snapshot(), before: boundary, keepBoundary: false, input: input))
             #expect(input.text == "Agora faça" + boundary)
-            #expect(edit.revert(before: input.text, input: input))
+            #expect(edit.revert(at: snapshot(), before: input.text, keepBoundary: false, input: input))
             #expect(input.text == "Agora faca")
         }
         input.text = "uma faca"

@@ -86,7 +86,7 @@ final class SussurroKeyPlaneView: UIView {
     private var spaceLabel = ""
     private var returnLabel = ""
     private var returnUsesAction = false
-    private var palette: SussurroKeyboardPalette?
+    private(set) var palette: SussurroKeyboardPalette?
     private var language: AppUILanguage = .system
 
     private var tracked: [ObjectIdentifier: TrackedTouch] = [:]
@@ -386,15 +386,17 @@ final class SussurroKeyPlaneView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard !isTrackpadActive else { return }
-        for touch in touches {
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let point = touch.location(in: self)
-            guard let key = SussurroKeyboardLayout.key(at: point, in: keys) else { continue }
             let id = ObjectIdentifier(touch)
             if tracked.values.contains(where: { $0.mode == .glide }) {
                 resetTouches()
                 return
             }
+            let singleTouch = tracked.isEmpty && touches.count == 1
             rolloverCommitPendingTouches(except: id)
+            // Space and layer switches can synchronously replace the entire key map.
+            guard let key = SussurroKeyboardLayout.key(at: point, in: keys) else { continue }
             prepareFeedback()
             playKeyFeedback()
 
@@ -412,7 +414,7 @@ final class SussurroKeyPlaneView: UIView {
             case .space:
                 scheduleTrackpad(for: id)
             case let .character(value):
-                if tracked.isEmpty, touches.count == 1, value.first?.isLetter == true,
+                if singleTouch, value.first?.isLetter == true,
                    let target = delegate?.glideTarget {
                     record.glideTarget = target
                     record.path = [point]
@@ -532,6 +534,12 @@ final class SussurroKeyPlaneView: UIView {
             }
             return false
         case .character:
+            guard bounds.insetBy(dx: -20, dy: -20).contains(point) else {
+                record.committed = true
+                touchTasks.removeValue(forKey: id)?.cancel()
+                if calloutOwner == id { hideKeyCallout() }
+                return true
+            }
             guard let target = SussurroKeyboardLayout.key(at: point, in: keys),
                   target.id != current.id,
                   case let .character(value) = target.kind else {
@@ -572,11 +580,14 @@ final class SussurroKeyPlaneView: UIView {
             case .glide:
                 finishGlide(record, at: touch.location(in: self))
             case .key:
-                if !record.committed, let key, !isGlobe {
+                if !record.committed, let key, !isGlobe,
+                   bounds.insetBy(dx: -20, dy: -20).contains(touch.location(in: self)) {
                     commit(key)
                 }
                 if calloutOwner == id { hideKeyCallout() }
-                if let key, key.isFunction || key.kind == .space { linger(key.id) }
+                if let key, key.isFunction || key.kind == .space, keyModel(withID: key.id)?.kind == key.kind {
+                    linger(key.id)
+                }
             case .accent:
                 if let variant = accentCallout.selectedVariant {
                     emit(.character(variant))
@@ -612,20 +623,17 @@ final class SussurroKeyPlaneView: UIView {
         setNeedsDisplay()
     }
 
-    /// Rollover: a new touch commits earlier, still-pending character/space touches in down-order.
+    /// A new finger completes the previous tap before choosing its own key.
     private func rolloverCommitPendingTouches(except newID: ObjectIdentifier) {
         for (id, record) in tracked where id != newID && record.mode == .key && !record.committed {
             guard let key = keyModel(withID: record.keyID) else { continue }
             switch key.kind {
-            case .character, .space:
-                touchTasks[id]?.cancel()
-                touchTasks[id] = nil
+            case .character, .space, .layerSwitch:
+                touchTasks.removeValue(forKey: id)?.cancel()
+                tracked.removeValue(forKey: id)
                 invalidateKey(key)
-                commit(key)
-                var updated = record
-                updated.committed = true
-                tracked[id] = updated
                 if calloutOwner == id { hideKeyCallout() }
+                commit(key)
             default:
                 continue
             }

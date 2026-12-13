@@ -264,6 +264,15 @@ public struct KeyboardAutocorrectEngine: Sendable {
             return slots
         }
 
+        // English spelling accepts “voce”. In Portuguese prose preserve the musical
+        // expressions that use it, otherwise prefer the pronoun.
+        if primaryLanguage == .pt, lower == "voce", !hasInnerCapitalizationOrAcronym(token) {
+            let previous = context.dropLast(token.count).suffix(24).split(whereSeparator: \.isWhitespace).last?.lowercased()
+            let pronoun = previous != "sotto" && previous != "mezza"
+            return correctionSlots(token, replacement: applyCaseShape("você", matching: token),
+                                   automatic: pronoun, alternative: customPrefixMatches.first)
+        }
+
         // A strong local cue can disambiguate two valid spellings. Skip the two
         // dictionary probes when context alone decides whether a tap is required.
         let cue = contextualLocale(for: lower, token: token, in: context)

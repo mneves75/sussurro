@@ -6,7 +6,7 @@ import Testing
 struct KeyboardAutocorrectAndDictionaryTests {
     private struct BilingualStubSpellChecker: KeyboardSpellChecking {
         let ptWords: Set<String> = ["faca", "esta", "sao", "olá", "casa", "obrigado", "teclado", "computador", "bom", "dia", "não", "você"]
-        let enWords: Set<String> = ["hello", "world", "swift", "keyboard", "build", "test", "review", "thanks", "ill", "lets", "cant"]
+        let enWords: Set<String> = ["hello", "world", "swift", "keyboard", "build", "test", "review", "thanks", "ill", "lets", "cant", "voce"]
 
         func isWordValid(_ word: String, language: String) -> Bool {
             let lower = word.lowercased()
@@ -168,6 +168,10 @@ struct KeyboardAutocorrectAndDictionaryTests {
             engine.suggestions(contextBefore: input, primaryLanguage: primary, checker: BilingualStubSpellChecker(),
                                learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
         }
+        let pronoun = choices("Voce").first { $0.replacement == "Você" }
+        #expect(pronoun?.willAutoReplace == (primary == .pt))
+        #expect(choices("Agora voce").contains { $0.willAutoReplace } == (primary == .pt))
+        #expect(choices("sotto voce").allSatisfy { !$0.willAutoReplace })
         #expect(choices("I feel ill").contains { $0.replacement == "I'll" && !$0.willAutoReplace })
         #expect(choices("She lets").allSatisfy { !$0.willAutoReplace })
         #expect(choices("technical cant").contains { $0.replacement == "can't" && !$0.willAutoReplace })
@@ -267,6 +271,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
             engine.suggestions(contextBefore: input, primaryLanguage: .pt, checker: BilingualStubSpellChecker(),
                                learnedWords: [], personalVocabulary: custom, replacementRules: [], lexiconTerms: [])
         }
+        #expect(choices("voce", custom: ["voce"]).allSatisfy { !$0.willAutoReplace })
         #expect(choices("esta").contains { $0.replacement == "está" && !$0.willAutoReplace })
         #expect(choices("publico").allSatisfy { !$0.willAutoReplace })
         #expect(choices("ID").allSatisfy { !$0.willAutoReplace })
