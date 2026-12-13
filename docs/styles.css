@@ -724,7 +724,7 @@ h1 span {
   pointer-events: none;
 }
 
-/* Without JS, panels stack. With JS, they share one grid cell so switching never changes height. */
+/* With JS, panels share a grid cell to keep the frame stable on wide screens. */
 .frame-body {
   display: grid;
 }
@@ -897,12 +897,14 @@ h1 span {
   text-wrap: balance;
 }
 
-@media (max-width: 640px) {
-  /* Stacked screenshots should only set the frame height on the keyboard tab. */
-  .js #panel-ios.is-inactive {
+@media (max-width: 1020px) {
+  /* Stacked panels vary in height. Size the frame to the selected tab. */
+  .js .panel.is-inactive {
     display: none;
   }
+}
 
+@media (max-width: 640px) {
   .stage-ios {
     grid-template-columns: minmax(0, 352px);
     align-content: start;
