@@ -71,8 +71,9 @@ final class AppModel {
     var keyboardAdded: Bool = false
     var fullAccessConfirmed: Bool = false
     var fullAccessKnownOff: Bool = false
-    var bundledModelReady: Bool = false
-    var bundledModelSizeMB: Int?
+    let metalStatus: ModelFolderStatus
+    let bundledModelSizeMB: Int?
+    var bundledModelReady: Bool { metalStatus.hasRequiredWeights }
 
     var isRecording = false
     /// True from the moment a capture start is requested until the engine is running or the attempt failed; closes the window opened by `await prepareForNextCapture()`.
@@ -98,7 +99,7 @@ final class AppModel {
     private let keychainStore = CompanionKeychainStore()
     private let companionClient: CompanionClient
     private let cloudSyncActor = SussurroCloudSyncActor()
-    private let metalActor = CohereMetalActor(folderURL: CohereMetalActor.bestAvailableModelFolder().folderURL)
+    private let metalActor: CohereMetalActor
     private let coreMLActor = CohereCoreMLActor()
     private let appleSpeechActor = AppleSpeechActor()
     private let learnedWordsStore = LearnedWordsStore()
@@ -128,6 +129,11 @@ final class AppModel {
     }
 
     init() {
+        // Only the optional Core ML model is installable at runtime.
+        let metal = CohereMetalActor.bestAvailableModelFolder()
+        metalStatus = metal
+        metalActor = CohereMetalActor(folderURL: metal.folderURL)
+        bundledModelSizeMB = CohereMetalActor.bundledModelSizeBytes().map { max(1, Int($0 / (1024 * 1024))) }
         let root: URL
         if let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: CohereCoreMLModelStore.appGroupIdentifier
@@ -235,7 +241,7 @@ final class AppModel {
         setupPollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard let self else { break }
+                guard !Task.isCancelled, let self else { break }
                 self.refreshSetupStatus()
             }
         }
@@ -269,14 +275,6 @@ final class AppModel {
             presence: presence,
             fullAccessConfirmed: fullAccessConfirmed
         )
-
-        let metalStatus = CohereMetalActor.bestAvailableModelFolder()
-        bundledModelReady = metalStatus.hasRequiredWeights
-        if let bytes = CohereMetalActor.bundledModelSizeBytes() {
-            bundledModelSizeMB = max(1, Int(bytes / (1024 * 1024)))
-        } else {
-            bundledModelSizeMB = nil
-        }
 
         learnedWordsStore.reload()
         learnedWordsCount = learnedWordsStore.count
@@ -500,6 +498,7 @@ final class AppModel {
     func startRecording(keyboardJobID: String?) async {
         guard !isRecording, !isTranscribing, !isStartingCapture else { return }
         isStartingCapture = true
+        lastTranscript = ""
         defer { isStartingCapture = false }
         if warmSessionTask != nil {
             stopWarmSession()
@@ -528,6 +527,8 @@ final class AppModel {
         guard isRecording else { return }
         stopIOSLivePreviewAndAFM()
         let captured = captureEngine.stop()
+        let jobID = activeKeyboardJobID
+        activeKeyboardJobID = nil
         isRecording = false
         audioLevels = Array(repeating: 0.05, count: 14)
         guard !captured.samples.isEmpty else {
@@ -536,12 +537,12 @@ final class AppModel {
             return
         }
 
-        await transcribeAndSave(samples: captured.samples, sourceName: "iOS Mic", keyboardJobID: activeKeyboardJobID)
-        activeKeyboardJobID = nil
+        await transcribeAndSave(samples: captured.samples, sourceName: "iOS Mic", keyboardJobID: jobID)
         await endLiveActivity()
     }
 
     func importAndTranscribeFile(url: URL) async {
+        lastTranscript = ""
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         isTranscribing = true
@@ -565,6 +566,7 @@ final class AppModel {
     ) async -> Bool {
         let lang = overrideLanguage ?? selectedLanguage
         let mode = overrideMode ?? selectedMode
+        lastTranscript = ""
         isTranscribing = true
         statusText = L10n.transcribingPill(uiLanguage)
         await updateLiveActivity(label: L10n.transcribingPill(uiLanguage), isRecording: false)
@@ -572,11 +574,10 @@ final class AppModel {
 
         do {
             let result = try await transcribeBestAvailable(samples: samples, language: lang, mode: mode, timestamps: true)
-            let replaced = ReplacementDictionary.apply(result.text, rules: replacementRules, vocabulary: personalVocabulary)
-            let styled = DictationStyleFormatter.format(replaced, options: formatting, language: lang)
-            let finalText = polishMode == .off
-                ? styled
-                : await FoundationModelsPolisher.polish(styled, mode: polishMode, language: lang)
+            guard let finalText = await formattedTranscript(result.text, language: lang) else {
+                statusText = L10n.noSpeechCaptured(uiLanguage)
+                return false
+            }
 
             let entryID = UUID()
             let clipDest = historyStore.newClipDestination(id: entryID, ext: "m4a")
@@ -625,6 +626,15 @@ final class AppModel {
         }
     }
 
+    func formattedTranscript(_ text: String, language: SupportedLanguage) async -> String? {
+        let replaced = ReplacementDictionary.apply(text, rules: replacementRules, vocabulary: personalVocabulary)
+        let styled = DictationStyleFormatter.format(replaced, options: formatting, language: language)
+        guard !styled.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard polishMode != .off else { return styled }
+        let polished = await FoundationModelsPolisher.polish(styled, mode: polishMode, language: language)
+        return polished.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? styled : polished
+    }
+
     private func transcribeBestAvailable(
         samples: [Float],
         language: SupportedLanguage,
@@ -648,11 +658,9 @@ final class AppModel {
 
         // Bundled or locally installed Cohere Transcribe 2.0 Nano (Metal 4 GPU + word timestamps)
         #if !targetEnvironment(simulator)
-        let metalStatus = CohereMetalActor.bestAvailableModelFolder()
         if metalStatus.hasRequiredWeights {
             do {
-                await metalActor.setModelFolder(metalStatus.folderURL)
-                return try await metalActor.transcribe(
+                let result = try await metalActor.transcribe(
                     samples: samples,
                     language: language,
                     mode: mode,
@@ -660,6 +668,10 @@ final class AppModel {
                     quantization: .int4,
                     encoder: .gpu
                 )
+                // Retry empty final results locally, without starting a second recognizer for previews.
+                if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return result
+                }
             } catch {
                 // Fall through cleanly to Core ML ANE / Apple Speech if Metal 4 cannot run on this device.
             }
@@ -1022,13 +1034,11 @@ final class AppModel {
     }
 
     func runMetal4Benchmark(samples: [Float]) async throws -> TranscriptionResult {
-        let status = CohereMetalActor.bestAvailableModelFolder()
-        await metalActor.setModelFolder(status.folderURL)
         return try await metalActor.transcribe(
             samples: samples,
             language: selectedLanguage,
             mode: selectedMode,
-            timestamps: status.hasWordTimestamps,
+            timestamps: metalStatus.hasWordTimestamps,
             quantization: .int4,
             encoder: .gpu
         )

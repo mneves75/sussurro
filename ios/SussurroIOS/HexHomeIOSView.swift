@@ -16,27 +16,39 @@ struct HexHomeIOSView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                if sizeClass == .regular && !textSize.isAccessibilitySize {
-                    HStack(alignment: .top, spacing: 24) {
-                        leftColumn.frame(maxWidth: 460)
-                        rightColumn.frame(maxWidth: 460)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if sizeClass == .regular && !textSize.isAccessibilitySize {
+                        HStack(alignment: .top, spacing: 24) {
+                            leftColumn.frame(maxWidth: 460)
+                            rightColumn.frame(maxWidth: 460)
+                        }
+                        .frame(maxWidth: 960)
+                        .padding(24)
+                        .frame(maxWidth: .infinity)
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: showsLivePill)
+                    } else {
+                        VStack(spacing: 18) {
+                            leftColumn
+                            rightColumn
+                        }
+                        // Scoped here (not on the hero card) so siblings below the card reflow smoothly with the pill.
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: showsLivePill)
+                        .frame(maxWidth: 500)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: 960)
-                    .padding(24)
-                    .frame(maxWidth: .infinity)
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: showsLivePill)
-                } else {
-                    VStack(spacing: 18) {
-                        leftColumn
-                        rightColumn
+                }
+                .onChange(of: model.statusText) {
+                    if model.isRecording || model.isTranscribing || model.lastTranscript.isEmpty {
+                        proxy.scrollTo(HomeAnchor.capture, anchor: .top)
                     }
-                    // Scoped here (not on the hero card) so siblings below the card reflow smoothly with the pill.
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: showsLivePill)
-                    .frame(maxWidth: 500)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity)
+                }
+                .onChange(of: model.lastTranscript) {
+                    if !model.lastTranscript.isEmpty {
+                        proxy.scrollTo(HomeAnchor.transcript, anchor: .center)
+                    }
                 }
             }
             .background(Color(uiColor: .systemGroupedBackground))
@@ -84,10 +96,10 @@ struct HexHomeIOSView: View {
                     Task { await model.importAndTranscribeFile(url: url) }
                 }
             }
-            .onAppear { model.startSetupMonitoring() }
-            .onDisappear { model.stopSetupMonitoring() }
         }
     }
+
+    private enum HomeAnchor { case capture, transcript }
 
     private var leftColumn: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -113,7 +125,7 @@ struct HexHomeIOSView: View {
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
             }
 
-            heroDictateCard
+            heroDictateCard.id(HomeAnchor.capture)
 
             if model.showSwipeBackCue {
                 HStack(spacing: 8) {
@@ -130,7 +142,7 @@ struct HexHomeIOSView: View {
             }
 
             if !model.lastTranscript.isEmpty {
-                latestTranscriptCard
+                latestTranscriptCard.id(HomeAnchor.transcript)
             }
 
             modelStatusCard
@@ -565,6 +577,7 @@ struct HexHomeIOSView: View {
             }
             .padding(14)
             .frame(minHeight: 44)
+            .contentShape(Rectangle())
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
@@ -617,6 +630,7 @@ struct HexHomeIOSView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

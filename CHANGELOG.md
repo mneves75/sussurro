@@ -4,6 +4,11 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## iOS 1.0 (16) - 2026-12-13
+
+- Dictation brings the recording status and finished text into view even when started from the bottom of Home. Empty final Nano results get a local fallback. Blank transcripts no longer appear as successful dictations.
+- Settings rows respond across their full width. Home no longer polls setup every second or repeatedly inspects bundled model metadata.
+
 ## [0.5.3] - 2026-12-12
 
 Build 14 (internal TestFlight, 2026-12-13)

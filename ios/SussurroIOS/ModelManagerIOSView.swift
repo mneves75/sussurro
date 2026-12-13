@@ -9,7 +9,6 @@ struct ModelManagerIOSView: View {
     @State private var isInstalling = false
     @State private var installMessage = ""
     @State private var coreMLInstalled = CohereCoreMLModelStore.installed() != nil
-    @State private var metalStatus = CohereMetalActor.bestAvailableModelFolder()
     @State private var killCount = LoadGuard(modelKey: "cohereCoreML").consecutiveKills
 
     private var l: AppUILanguage { model.uiLanguage }
@@ -26,7 +25,7 @@ struct ModelManagerIOSView: View {
                 )
                 LabeledContent(
                     l.resolvedIsPortuguese ? "Embarcado no App" : "Bundled in App",
-                    value: CohereMetalActor.bundledModelFolder() != nil
+                    value: model.bundledModelSizeMB != nil
                         ? (l.resolvedIsPortuguese ? "Sim" : "Yes")
                         : (l.resolvedIsPortuguese ? "Não" : "No")
                 )
@@ -39,11 +38,11 @@ struct ModelManagerIOSView: View {
                 }
                 LabeledContent(
                     l.resolvedIsPortuguese ? "Precisão" : "Precision",
-                    value: metalStatus.bundleKind.displayLabel
+                    value: model.metalStatus.bundleKind.displayLabel
                 )
                 LabeledContent(
                     l.resolvedIsPortuguese ? "Carimbo por palavra" : "Word Timestamps",
-                    value: metalStatus.hasWordTimestamps
+                    value: model.metalStatus.hasWordTimestamps
                         ? (l.resolvedIsPortuguese ? "Sim" : "Yes")
                         : (l.resolvedIsPortuguese ? "Não" : "No")
                 )
@@ -128,7 +127,6 @@ struct ModelManagerIOSView: View {
 
     private func refreshStatuses() {
         coreMLInstalled = CohereCoreMLModelStore.installed() != nil
-        metalStatus = CohereMetalActor.bestAvailableModelFolder()
         killCount = LoadGuard(modelKey: "cohereCoreML").consecutiveKills
         model.refreshSetupStatus()
     }
