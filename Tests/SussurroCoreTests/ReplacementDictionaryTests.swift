@@ -15,6 +15,15 @@ struct ReplacementDictionaryTests {
         #expect(output == "O cohere-metal faz uma ação! no coração do sistema.")
     }
 
+    @Test func repeatedFuzzyKeysPreserveOriginalCasingAndProtectedSpans() {
+        let input = "Cohere meddle! COHERE MEDDLE. https://coheremeddle.test `Cohere meddle`\nCohere meddle?"
+        let corrected = "CohereMetal! COHEREMETAL. https://coheremeddle.test `Cohere meddle`\nCohereMetal?"
+        #expect(FuzzyVocabularyMatcher.apply(input, vocabulary: ["CohereMetal"]) == corrected)
+        #expect(FuzzyVocabularyMatcher.apply(input, vocabulary: ["CohereMetal"], threshold: 0) == input)
+        #expect(FuzzyVocabularyMatcher.apply(input, vocabulary: ["Cohere-Metal"]) ==
+            "Cohere-Metal! COHERE-METAL. https://coheremeddle.test `Cohere meddle`\nCohere-Metal?")
+    }
+
     @Test func preserveCaseAndDollarLiteralSafety() {
         let rules = [
             ReplacementRule(find: "marcos", replace: "Marcus", wholeWord: true, caseSensitive: false, preserveCase: true),

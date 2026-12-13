@@ -210,6 +210,8 @@ public enum ReplacementDictionary {
 /// Fuzzy n-gram + phonetic (Soundex + Levenshtein) matcher inspired by Handy's custom-word corrector,
 /// respecting `ProtectedSpanScanner` ranges and preserving exact whitespace/newlines and outer punctuation.
 public enum FuzzyVocabularyMatcher {
+    private typealias Match = (canonical: String, score: Double)
+
     private struct VocabKey {
         let canonical: String
         let key: String
@@ -322,6 +324,7 @@ public enum FuzzyVocabularyMatcher {
         }
 
         var edits: [ReplacementEdit] = []
+        var matchesByKey: [String: Match?] = [:]
         var i = 0
         while i < tokens.count {
             if tokens[i].protected {
@@ -356,7 +359,16 @@ public enum FuzzyVocabularyMatcher {
 
                 guard !slice.contains(where: { $0.key.isEmpty }) else { continue }
                 let candidateKey = slice.map(\.key).joined()
-                guard let match = bestMatch(for: candidateKey, keys: keys, threshold: threshold) else { continue }
+                let match: Match?
+                if let cached = matchesByKey[candidateKey] {
+                    match = cached
+                } else {
+                    match = bestMatch(for: candidateKey, keys: keys, threshold: threshold)
+                    if matchesByKey.count < 2_048 {
+                        matchesByKey.updateValue(match, forKey: candidateKey)
+                    }
+                }
+                guard let match else { continue }
                 if best == nil || match.score < best!.score {
                     best = (n, match.canonical, match.score)
                 }
@@ -419,7 +431,7 @@ public enum FuzzyVocabularyMatcher {
         for candidate: String,
         keys: [VocabKey],
         threshold: Double
-    ) -> (canonical: String, score: Double)? {
+    ) -> Match? {
         guard isSupportedFuzzyKey(candidate), candidate.count <= 50 else { return nil }
         let candidateIsAlpha = isASCIIAlphabetic(candidate) && candidate.count >= 4
         let candidateSoundex = candidateIsAlpha ? soundex(candidate) : nil
