@@ -1,3 +1,9 @@
+# Keyboard status after build 17
+
+On 2026-12-13, Marcus tested build 17 on an iPhone 18 Pro Max in Notes, Messages, Instagram and Slack. The swipe trail appeared but no word was inserted. Autocorrect also missed accents and neighbouring-key typos, changed words it should leave alone, and mishandled contractions.
+
+A replay of real English gestures puts silent swipe loss at 16–24%. The device cause is still unconfirmed. [Plan 004](plans/004-keyboard-decoding-v2.md) starts with a counter-instrumented session on the device. Build 16 was withdrawn from App Store review. Build 17 is only in internal TestFlight.
+
 # Sussurro 0.5.3
 
 Build 12 packages contextual keyboard corrections for both language priorities. The local preview used build 11. See [the regression cases and timing limits](docs/ios-benchmarks.md#053-contextual-autocorrection). Typing in the original third-party field remains unverified.

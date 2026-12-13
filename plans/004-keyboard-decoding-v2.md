@@ -14,24 +14,33 @@ Each line is labelled with its source. **Measured** means reproduced in this rep
 
 ### Swipe
 
-- **Measured on real gestures.** The [How We Swipe](https://osf.io/sj67f/) dataset (Leiva et al., MobileHCI 2021, MIT licence) has 1,338 users. Its 83,832 accepted English strokes were mapped key-for-key onto the iPhone 18 Pro Max portrait geometry from `SussurroKeyboardLayout`. The first 17,838 shuffled strokes whose word is in `Glide-en.txt` were replayed through the current pipeline.
+- **Measured on real gestures.** The [How We Swipe](https://osf.io/sj67f/) dataset (Leiva et al., MobileHCI 2021) has 1,338 users. The OSF API reports an MIT licence with copyright held by the five authors. Its 83,832 accepted English strokes were mapped key-for-key onto the iPhone 18 Pro Max portrait geometry from `SussurroKeyboardLayout`. The first 17,838 shuffled strokes whose word is in `Glide-en.txt` were replayed through the current pipeline.
+  - **Mapping.** A plain key-unit mapping left touches lower than key centres by a median 0.10, 0.30 and 0.39–0.54 pitch in rows 1, 2 and 3. The calibrated mapping removes a fitted row-dependent vertical offset (4.95 pt + 7.6 pt per row). This also removes any genuine human downward bias, so it flatters the current decoder.
+  - **Reading the results.** Treat each number as a range between the two mappings, not a single value.
 
 | Variant | No result | Top 1 | Top 3 |
 | --- | ---: | ---: | ---: |
-| Current decoder | **23.9%** | 51.0% | 61.2% |
-| Without the three hard rejections | 2.6% | 57.6% | 71.4% |
-| Same, plus a log-rank frequency prior | 2.6% | 65.3% | 75.2% |
+| Current decoder, plain mapping | **24.0%** | 51.3% | 61.2% |
+| Current decoder, calibrated | **16.2%** | 57.8% | 69.2% |
+| Calibrated, without the three hard rejections | 0.7% | 62.1% | 76.7% |
+| Same, plus a log-rank frequency prior | 0.7% | 69.9% | 80.2% |
+| Same, plus the three nearest keys at each end | 0.7% | 70.5% | 82.0% |
 
-  The first failing guard behind the 23.9%:
+  Why the calibrated 16.3% of strokes return nothing, by the labelled word's own first failing guard. The run reports 16.3% here and 16.2% in the variant table; the gap is rounding between two probe runs.
 
-  | Guard | Share of strokes |
+  | Reason the intended word was lost | Share of strokes |
   | --- | ---: |
-  | Any sample more than 2 pitches from the ideal path (`squared <= 4`) | 20.4% |
-  | Endpoint more than 0.95 pitch from the word's first or last key | 2.2% |
-  | Length ratio outside 0.55–1.6 | 0.6% |
-  | Lift more than 8 pt outside the key plane | 0.3% |
+  | Its first or last letter is not among the 1–2 keys nearest the stroke's start or end, so it never becomes a candidate | 6.2% |
+  | A sample is more than 2 pitches from its ideal path (`squared <= 4`) | 4.9% |
+  | Mean squared error ≥ 0.64 pitch² | 3.4% |
+  | Length ratio outside 0.55–1.6 | 0.9% |
   | Trace length outside 1.25–80 pitches | 0.3% |
-  | No candidate with matching endpoints | 0.2% |
+  | Lift more than 8 pt outside the key plane | 0.3% |
+  | Endpoint more than 0.95 pitch from the word's key | 0.2% |
+
+  With the plain mapping, “not a candidate” rises to 9.5%. Another 25% of strokes insert a wrong word, so the current decoder fails visibly about as often as it fails silently.
+
+  Marcus reported only “nothing inserted”. That fits a loss before decoding as well as these guards. The device cause stays open until Phase 0.
 
   Reference points:
   - Gboard's English gesture word error rate is 9.2–11.9% ([Ouyang et al. 2017](https://arxiv.org/pdf/1704.03987), Table 1).
@@ -119,9 +128,9 @@ The Stage 1 items ship first; the rest follows in Stage 2.
   - Remove the row and column rule.
   - Re-derive the constants on our key frames.
 - **Candidates.**
-  - Take the two nearest keys at the start and end, as SHARK2 and FlorisBoard do, with distance as a score, not a hard gate.
+  - Take the nearest keys at the start and end, as SHARK2 and FlorisBoard do, with distance as a score, not a hard gate.
   - Then prune by path length.
-  - Keep the endpoint gate wide enough that the measured 2.2% endpoint loss drops.
+  - Widen the endpoint candidates. Losing the intended word before scoring is the largest measured cause, 6.2–9.5% of strokes.
 - **Scoring.**
   - Resample to 64–100 points.
   - Combine a location channel (absolute, pitch-normalised) and a shape channel (scale- and translation-normalised) as Gaussian log-likelihoods ([SHARK2](https://pokristensson.com/pubs/KristenssonZhaiUIST2004.pdf)).
@@ -206,6 +215,8 @@ Approved: direct Xcode install on iMarcus, no TestFlight.
 
 ### Phase 1: swipe quick wins (Stage 1, TestFlight 18)
 
+Start only after Phase 0 has produced its loss table on the device.
+
 **Changes:**
 - Remove the sample-peak, mean-square and ratio rejections and keep them as score terms.
 - Add the log-rank prior.
@@ -220,7 +231,8 @@ Approved: direct Xcode install on iMarcus, no TestFlight.
 - Add a unit test for each word that could never be swiped.
 
 **Accept when:**
-- On held-out How We Swipe users: no result ≤ 3%, top 1 ≥ 65%, top 3 ≥ 75%. The probe already reaches 2.6%, 65.3% and 75.2%.
+- On held-out How We Swipe users with the calibrated mapping: no result ≤ 1%, top 1 ≥ 70%, top 3 ≥ 80%. The probe already reaches 0.7%, 70.5% and 82.0%.
+- Report the plain mapping alongside.
 - On iMarcus: zero silent drops across the 60-word list.
 
 ### Phase 2: shared decoding core (Stage 2)
@@ -268,3 +280,5 @@ The first swipe build should have shipped with the real-data harness and device 
   - `raw/swipelogs.zip` from `https://osf.io/download/x4yjn/` (69,925,564 bytes).
   - It is mapped to iPhone geometry by `probe/hws_extract.py`, which writes `strokes-ios.tsv`.
   - The Swift probes ran in `swift test -c release` and were not committed.
+  - `ZZGlideTargetProbe.swift` holds the target-word attribution and the mapping calibration.
+  - `ZZGlideRealProbe-calibrated.swift` holds the variant table. Set the 4.95 pt + 7.6 pt per row offset to zero for the plain mapping, whose output is in `glide-real-replay.txt`. Its guard breakdown keeps the worst guard across all candidates, not the intended word's, so use `glide-target-replay-*.txt` for attribution.

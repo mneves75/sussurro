@@ -1,5 +1,19 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## Build 17 swipe baseline on real gestures
+
+This replay used 17,838 English strokes from 1,338 people in the [How We Swipe](https://osf.io/sj67f/) dataset (MIT). The strokes were mapped key-for-key onto the iPhone 18 Pro Max portrait layout and run through the build 17 glide pipeline.
+
+| Measure | Result |
+| --- | ---: |
+| Strokes that insert nothing | 16.2–24.0% |
+| Correct word first | 51.3–57.8% |
+| Correct word in the top 3 | 61.2–69.2% |
+
+The range comes from the vertical mapping, plain versus row-calibrated. The largest cause is losing the intended word before scoring, at 6.2–9.5%. Key-centre fixtures passed for builds 16 and 17, and both builds failed on the phone.
+
+These numbers do not cover Portuguese gestures, device sampling or host apps. See [plan 004](../plans/004-keyboard-decoding-v2.md).
+
 ## 0.5.3 contextual autocorrection
 
 The iOS simulator test `contextualCorrectionCommitsAndRevertsInUIKit` uses the system spelling provider, suggestion strip and a text view. Check “Agora faca” → “Agora faça” on space, “uma faca” unchanged, immediate Backspace, disabled correction and edits inside a word. The simulator test does not exercise a third-party host or the physical keyboard.

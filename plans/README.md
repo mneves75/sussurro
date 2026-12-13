@@ -12,6 +12,6 @@ The owner delegated decisions. All three changes are in scope for 0.5.0.
 
 | Priority | Finding | User risk | Effort |
 | --- | --- | --- | --- |
-| 1 | [Keyboard decoding v2](004-keyboard-decoding-v2.md) | 23.9% of real swipes insert nothing; accents and typos go uncorrected | Large, in two stages |
+| 1 | [Keyboard decoding v2](004-keyboard-decoding-v2.md) | 16–24% of real swipes insert nothing; accents and typos go uncorrected | Large, in two stages |
 
 Plan 004 replaces the key-centre swipe fixtures as the acceptance evidence. It uses held-out real gestures and device counters instead.
