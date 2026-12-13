@@ -16,6 +16,8 @@ concurrency:
 jobs:
   verify:
     runs-on: xcode-27
+    env:
+      EVERYSTATE_VERSION: 0.4.11
     steps:
       - name: Checkout Sussurro
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,8 +35,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          # Caches are immutable. Refresh once per release and seed from the last compatible build.
-          key: swiftbuild-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('version.env') }}
+          # Caches are immutable. Refresh for each app or checker release.
+          key: swiftbuild-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('version.env') }}
           restore-keys: |
             swiftbuild-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
 
@@ -44,15 +46,18 @@ jobs:
             exit 1
           fi
           case "$(uname -m)" in
-            arm64) arch=arm64; sha=49fc985b57519767d215a3a6a1857dbdc64f7ff3606047bafd3119fa137d85be ;;
-            x86_64) arch=x64; sha=6f63286331b50f2ef26dd2992630a70881d96e1e8e5888bc47e444233ddb6a44 ;;
+            arm64) arch=arm64; sha=1edffffbd1c8f13681ac89d3d8d1a2c7041c2fb9d3a14fd0704490fe646de0f4 ;;
+            x86_64) arch=x64; sha=470f13609e6b89716bd72248388c04770683e3fc3b62a91cc0ff3f0fd77d4bac ;;
             *) exit 1 ;;
           esac
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 "https://github.com/mattzcarey/everystate/releases/download/v0.4.10/everystate-darwin-$arch.tar.gz" -o everystate.tar.gz
-          echo "$sha  everystate.tar.gz" | shasum -a 256 -c -
-          mkdir -p checker
-          tar -xzf everystate.tar.gz -C checker everystate
+          archive=".build/everystate-v$EVERYSTATE_VERSION-darwin-$arch.tar.gz"
+          if [[ ! -f "$archive" ]]; then
+            mkdir -p .build
+            curl -fsSL --retry 3 "https://github.com/mattzcarey/everystate/releases/download/v$EVERYSTATE_VERSION/everystate-darwin-$arch.tar.gz" -o "$archive"
+          fi
+          printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/checker"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/checker" everystate
           echo "$RUNNER_TEMP/checker" >> "$GITHUB_PATH"
 
       - name: Model-check every specification and run tests
