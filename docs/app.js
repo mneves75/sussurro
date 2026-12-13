@@ -381,7 +381,7 @@
     let startedAt = 0;
     let ticker = 0;
     let settle = 0;
-    let holdSource = null;
+    let owner = null;
 
     const clock = (ms) => {
       const s = Math.floor(ms / 1000);
@@ -400,8 +400,8 @@
     }
 
     function start(source) {
-      if (holdSource || hud.dataset.state === "transcribing") return;
-      holdSource = source;
+      if (owner !== null || hud.dataset.state === "transcribing") return false;
+      owner = source;
       clearTimeout(settle);
       holdBtn.setAttribute("aria-pressed", "true");
       dictated.classList.add("is-pending");
@@ -409,21 +409,32 @@
       startedAt = performance.now();
       setState("recording", null);
       ticker = setInterval(render, 200);
+      return true;
     }
 
-    function finish(cancelled) {
-      if (!holdSource) return;
-      holdSource = null;
+    function releaseOwner() {
+      const previous = owner;
+      owner = null;
       clearInterval(ticker);
       holdBtn.setAttribute("aria-pressed", "false");
-      if (cancelled) {
-        dictated.classList.remove("is-pending");
-        setState("listening", "hudCancelled");
-        return;
+      if (typeof previous === "number" && holdBtn.hasPointerCapture(previous)) {
+        holdBtn.releasePointerCapture(previous);
       }
+    }
+
+    function stop() {
+      if (owner === null && hud.dataset.state !== "transcribing") return;
+      releaseOwner();
+      clearTimeout(settle);
+      dictated.classList.remove("is-pending");
+      setState("listening", "hudCancelled");
+    }
+
+    function finish(source) {
+      if (owner !== source) return;
+      releaseOwner();
       setState("transcribing", "hudTranscribing");
       settle = setTimeout(() => {
-        // History is persisted first in the real app; the paste follows.
         dictated.classList.remove("is-pending");
         dictated.classList.add("is-fresh");
         setState("done", "hudPasted");
@@ -436,41 +447,45 @@
     holdBtn.setAttribute("aria-pressed", "false");
 
     holdBtn.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      holdBtn.setPointerCapture(event.pointerId);
-      start("pointer");
+      if (event.button === 0 && start(event.pointerId)) holdBtn.setPointerCapture(event.pointerId);
     });
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-      holdBtn.addEventListener(type, () => holdSource === "pointer" && finish(false));
+    holdBtn.addEventListener("pointerup", (event) => finish(event.pointerId));
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+      holdBtn.addEventListener(type, (event) => {
+        if (owner === event.pointerId) stop();
+      });
     }
     holdBtn.addEventListener("contextmenu", (event) => event.preventDefault());
     holdBtn.addEventListener("keydown", (event) => {
       if (event.key !== " " && event.key !== "Enter") return;
       event.preventDefault();
-      if (!event.repeat) start("button-key");
+      if (!event.repeat) start(event.key);
     });
     holdBtn.addEventListener("keyup", (event) => {
       if (event.key !== " " && event.key !== "Enter") return;
       event.preventDefault();
-      if (holdSource === "button-key") finish(false);
+      finish(event.key);
+    });
+    holdBtn.addEventListener("blur", () => {
+      if (owner === " " || owner === "Enter") stop();
     });
 
     // Real Right Option push-to-talk while the panel is on screen; chording cancels, like the app.
     document.addEventListener("keydown", (event) => {
-      if (holdSource === "alt" && event.code !== "AltRight") {
-        finish(true);
+      if (owner === "AltRight" && event.code !== "AltRight") {
+        stop();
         return;
       }
       if (event.code === "AltRight" && !event.repeat && activePanel === "panel-live" && demoLive()) {
-        start("alt");
+        start("AltRight");
       }
     });
     document.addEventListener("keyup", (event) => {
-      if (event.code === "AltRight" && holdSource === "alt") finish(false);
+      if (event.code === "AltRight") finish(event.code);
     });
-    window.addEventListener("blur", () => holdSource && finish(true));
+    window.addEventListener("blur", stop);
 
-    return { render, stop: () => holdSource && finish(true) };
+    return { render, stop };
   })();
 
   /* ------------------------------------------------------------------ */
@@ -724,7 +739,7 @@
   function syncDemos() {
     stream.sync();
     if (activePanel !== "panel-reader" || !demoLive()) reader.pause();
-    if (activePanel !== "panel-live") live.stop();
+    if (activePanel !== "panel-live" || !demoLive()) live.stop();
   }
 
   document.querySelectorAll("[data-lang]").forEach((btn) => {
