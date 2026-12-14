@@ -642,19 +642,30 @@ final class AppModel {
         samples: [Float],
         language: SupportedLanguage,
         mode: TranscriptMode,
-        timestamps: Bool = true
+        timestamps: Bool = true,
+        preview: IOSLivePreview? = nil
     ) async throws -> TranscriptionResult {
-        if companionPreference != .localOnly, pairedCompanion != nil {
+        func transcribeOnMac() async throws -> TranscriptionResult {
+            try await companionClient.transcribe(
+                samples: samples,
+                language: language,
+                mode: mode,
+                timestamps: timestamps,
+                quantization: .int4,
+                encoder: .gpu
+            )
+        }
+
+        let localPreview = preview?.prefersLocalCohere(
+            preference: companionPreference, paired: pairedCompanion != nil
+        ) == true
+        if !localPreview, companionPreference != .localOnly, pairedCompanion != nil {
             do {
-                return try await companionClient.transcribe(
-                    samples: samples,
-                    language: language,
-                    mode: mode,
-                    timestamps: timestamps,
-                    quantization: .int4,
-                    encoder: .gpu
-                )
+                let result = try await transcribeOnMac()
+                preview?.receivedCompanionText(result.text)
+                return result
             } catch {
+                try Task.checkCancellation()
                 if companionPreference == .companionOnly { throw error }
             }
         }
@@ -701,6 +712,14 @@ final class AppModel {
             } catch {
                 // Fall through cleanly to Apple Speech if Core ML cannot run on this device.
             }
+        }
+
+        if localPreview {
+            try Task.checkCancellation()
+            guard companionPreference != .localOnly, pairedCompanion != nil else {
+                throw CompanionClientError.notConfigured
+            }
+            return try await transcribeOnMac()
         }
 
         return try await appleSpeechActor.transcribe(
@@ -888,17 +907,17 @@ final class AppModel {
             }
         }
         livePreviewTask = Task { @MainActor [weak self] in
+            let preview = IOSLivePreview()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled, let self, self.isRecording else { break }
-                let snap = self.captureEngine.snapshotSamples()
-                guard snap.count >= 8_000 else { continue }
-                let boundedPreviewSamples = snap.count > 240_000 ? Array(snap.suffix(240_000)) : snap
+                guard let samples = preview.nextSamples(from: self.captureEngine) else { continue }
                 guard let res = try? await self.transcribeBestAvailable(
-                    samples: boundedPreviewSamples,
+                    samples: samples,
                     language: language,
                     mode: mode,
-                    timestamps: false
+                    timestamps: false,
+                    preview: preview
                 ),
                       !Task.isCancelled, self.isRecording, !res.text.isEmpty else { continue }
                 let clean = ReplacementDictionary.apply(res.text, rules: self.replacementRules, vocabulary: self.personalVocabulary)

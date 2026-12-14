@@ -290,6 +290,17 @@ public final class AudioCaptureEngine: Sendable {
         state.withLock { $0.samples }
     }
 
+    /// Copy only the newest 15 seconds so the next tap can append without cloning the full recording.
+    func previewSamples(after previousCount: Int) -> (count: Int, samples: [Float])? {
+        state.withLock { state in
+            let count = state.samples.count
+            guard count >= 8_000, count > previousCount else { return nil }
+            return state.samples.withUnsafeBufferPointer { buffer in
+                (count, Array(buffer.suffix(240_000)))
+            }
+        }
+    }
+
     /// Waits briefly (`maxDrainMs`, cancellable in 30 ms steps) for trailing hardware audio frames before stopping capture.
     @MainActor
     public func stopWithTailDrain(maxDrainMs: Int = 120) async -> CapturedAudio {
