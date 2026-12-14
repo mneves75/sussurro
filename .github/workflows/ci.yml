@@ -35,9 +35,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: swiftnative-27-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
+          key: swiftnative-27-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
           restore-keys: |
-            swiftnative-27-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
+            swiftnative-27-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
 
       - name: Install verified Everystate from the build cache or release
         run: |
@@ -55,6 +55,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/checker"
           tar -xzf "$archive" -C "$RUNNER_TEMP/checker" everystate
           echo "$RUNNER_TEMP/checker" >> "$GITHUB_PATH"
+
+      - name: Restore Swift input timestamps for byte-identical files
+        run: python3 Scripts/ci_source_times.py
 
       - name: Check concurrency, model-check all specs and run Swift tests
         run: ./init.sh check
