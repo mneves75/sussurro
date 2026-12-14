@@ -6,7 +6,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.5.3 (build 12)** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later. [Watch the 45-second film with Portuguese or English captions](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#053---2026-12-12).
+> **Sussurro v0.7.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (Build 20; iOS ships as 1.0 (20)). [Watch the 45-second film with Portuguese or English captions](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#070---2026-12-14).
 
 ## Find your way around
 
@@ -22,10 +22,10 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 ## Highlights
 
 - **In-Process Metal Inference (`~20–35 ms`):** Links `CohereMetal` directly inside `actor CohereMetalActor`, keeping 871 MB weights mmap'd once. Calls `engine.keepWarm()` strictly while recording so M5 Pro GPU clocks stay hot without idle battery drain.
-- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff, keyboard interaction, keyboard planes, keyboard audio, and warm-session state machines are modeled in `Specs/` (`DictationLifecycle.tla`, `PTTStateMachine.tla`, `IOSCaptureHandoff.tla`, `KeyboardInteraction.tla`, `KeyboardPlane.tla`, `KeyboardAudioStream.tla`, `WarmSession.tla`), model-checked, and trace-verified (`everystate conform`) in CI.
+- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff, keyboard interaction, keyboard planes, keyboard audio, warm-session, paste delivery, audio capture lifecycle, and companion session state machines are modeled in `Specs/` (10 TLA+ models, `2,168` distinct states), model-checked, and trace-verified (`everystate conform`) in CI.
 - **Keyboard audio.** The local meter waits for a real microphone signal. If the stream stalls, the keyboard ends capture and processes any audio it received. Warm sessions send the keyboard a level every 150 ms while recording.
 - **Recover dictation on iOS.** With Full Access enabled, tap the history icon beside the voice key to choose from five recent transcripts. The menu loads saved text on demand. Returning from a recording in the app offers Paste so you can confirm the destination. It does not collect clipboard history.
-- **Keyboard and Mac Companion.** The keyboard supports slide-to-select accents, a spacebar trackpad and three suggestion slots. Its voice bar shows the dictation language and recent levels during local and app-assisted dictation. The Mac Companion receives compressed `SRB1` audio (Int16 little-endian PCM + LZFSE). A sample that took 856,851 bytes as JSON took 98,965 bytes with `SRB1`.
+- **Keyboard and Mac Companion.** The keyboard supports slide-to-select accents, a spacebar trackpad and three suggestion slots. Its voice bar shows the dictation language and recent levels during local and app-assisted dictation. The Mac Companion sends adaptive `SRB2` audio (Burg LPC + partitioned Rice + Long-Term Pitch + LZFSE, with `SRB1`/JSON fallback) and `Content-Encoding: lzfse` responses (`856,851 B` JSON -> `98,967 B` `SRB1` -> **`44,165 B`** `SRB2`, `-55.4%` vs `SRB1`).
 - **Tuned for `pt-BR` Out of the Box:** Defaults to Portuguese (`pt`), Clean mode, and **4-bit decoder precision (`INT4`)** for fast long-file throughput and real-time responsiveness, with 1-click switching to `INT8` (max precision), `EN`, `Auto`, or Neural Engine (`ANE`).
 - **Live Streaming Studio & Virtualized Reader:** Opens straight into the **Sussurro Studio** (`1060×680`) with chunk-by-chunk live text streaming (`AudioChunker`), real-time `%`, `× RT`, ETA, instant cancellation, and a lazy `LazyVStack` segmented transcript reader capable of scrolling 12,000+ timed words smoothly.
 - **Authentic macOS 26/27 Liquid Glass UI:** Non-activating floating `NSPanel` HUD (`GlassEffectContainer` + `.glassEffect`) over full-screen apps, `LSUIElement` menu bar popover, native sidebar Settings, and `NavigationSplitView` History.
@@ -53,7 +53,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 ## Requirements & Setup
 
 1. **macOS 26+** on Apple Silicon + **Xcode 27+ with Swift 6.4** (tested on macOS 27.3, Apple M5 Pro, Xcode 27.3 / Swift 6.4.4).
-2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `e7611bee7006809b59dbf3233b163e1f16e95718` automatically — no sibling checkout needed to build) and export the Cohere Transcribe 2.0 Nano weights once to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`.
+2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `08e47d614444fde825a8ec1c75ed0578e4f61c36` automatically — no sibling checkout needed to build) and either export the Cohere Transcribe 2.0 Nano weights to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py` or install the optional Apple Neural Engine Core ML v2 bundle from [`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml) (`519 MB`, 5/15/35 s windows + 10 ms word timestamps) via `./Scripts/fetch_cohere_coreml.sh` or Settings → Engine & AI → Model Variant → **Nano Core ML (ANE)**.
 3. Build, sign with Developer ID, and install into `/Applications/Sussurro.app`:
 
 ```sh
@@ -65,7 +65,7 @@ If SDK cache validation stalls in SwiftPM, run `swift test --build-system native
 For iOS, open the generated project, select your development team and a paired device, then run the SussurroIOS scheme. See [iOS architecture](docs/ios-architecture.md) for keyboard, model and App Group requirements.
 
 ```sh
-swift test
+./init.sh check
 ./Scripts/stage_ios_bundled_model.sh
 xcodegen generate --spec ios/project.yml
 xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
@@ -73,7 +73,7 @@ xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destinat
 
 ---
 
-Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `swift test`. All seven trace checks require it. CI uses the checksum-verified 0.4.10 binary. The full local suite requires the exported weights. Hosted CI excludes only `CohereMetalIntegrationTests`, which runs real inference on the Mac. Language mapping and locale tests still run in CI.
+Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `./init.sh check` or `swift test`. All ten trace checks require it. CI caches the SHA-256 verified 0.4.11 binary. The full local suite requires the exported weights. Hosted CI excludes only `CohereMetalIntegrationTests`, which runs real inference on the Mac. Language mapping and locale tests still run in CI.
 
 ## Architecture
 
@@ -102,6 +102,7 @@ docs/                          # Bilingual (pt-BR / en-US) light/dark GitHub Pag
 ## Credits
 
 - **[`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal)** by Bradley Farquharson — native Apple Silicon Metal / ANE inference runtime powering Sussurro in-process with zero Python at runtime.
+- **[`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml)** by Whisper Notes (Apache 2.0) — Core ML INT8 conversion (`5/15/35 s` adaptive encoder, multifunction `prefill` + `main` decoder, sparse BF16 CTC + boundary word timestamps).
 - **[`Cohere Transcribe 2.0 Nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)** by Cohere Labs — open-weight multilingual speech recognition model (Apache 2.0).
 
 ## License

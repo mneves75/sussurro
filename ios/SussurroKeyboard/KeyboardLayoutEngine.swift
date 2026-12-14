@@ -132,12 +132,16 @@ public struct KeyboardLayoutEngine {
         get { machine.plane }
         set {
             machine = KeyboardPlaneMachine(newValue)
-            lastShiftTapAt = nil
-            lastSpaceTapAt = 0
+            resetTapSequence()
         }
     }
     private var lastShiftTapAt: TimeInterval?
-    private var lastSpaceTapAt: TimeInterval = 0
+    private var lastSpaceTapAt: TimeInterval?
+
+    mutating func resetTapSequence() {
+        lastShiftTapAt = nil
+        lastSpaceTapAt = nil
+    }
 
     enum EmojiGroup: CaseIterable {
         case all, faces, gestures, symbols
@@ -169,22 +173,20 @@ public struct KeyboardLayoutEngine {
         return CGSize(width: floor(width / columns), height: minimum)
     }
 
-    public static let accentVariants: [String: [String]] = [
-        "a": ["á", "à", "â", "ã", "ä", "å"],
-        "e": ["é", "è", "ê", "ë"],
-        "i": ["í", "ì", "î", "ï"],
-        "o": ["ó", "ò", "ô", "õ", "ö"],
-        "u": ["ú", "ù", "û", "ü"],
-        "c": ["ç"],
-        "n": ["ñ"],
-        "A": ["Á", "À", "Â", "Ã", "Ä", "Å"],
-        "E": ["É", "È", "Ê", "Ë"],
-        "I": ["Í", "Ì", "Î", "Ï"],
-        "O": ["Ó", "Ò", "Ô", "Õ", "Ö"],
-        "U": ["Ú", "Ù", "Û", "Ü"],
-        "C": ["Ç"],
-        "N": ["Ñ"],
-    ]
+    public static let accentVariants: [String: [String]] = {
+        // Put common Brazilian accents closest to the held key in both Shift states.
+        let letters = ["a": "áãàâªäåæ", "e": "éêèęėēë", "i": "íîìïįī", "o": "óõôòºöœøō",
+                       "u": "úüùûū", "c": "ç", "n": "ñ"]
+        var variants: [String: [String]] = [:]
+        for (letter, accents) in letters {
+            variants[letter] = accents.map(String.init)
+            variants[letter.uppercased()] = accents.uppercased().map(String.init)
+        }
+        for digit in 1...9 {
+            variants[String(digit)] = ["\(digit)º", "\(digit)ª"]
+        }
+        return variants
+    }()
 
     public init(plane: Plane = .lettersLower) {
         self.plane = plane
@@ -227,6 +229,7 @@ public struct KeyboardLayoutEngine {
     }
 
     public mutating func toggleShift(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        lastSpaceTapAt = nil
         let doubleTap = lastShiftTapAt.map { (0...0.35).contains(now - $0) } ?? false
         let unlocking = plane == .capsLock
         machine.shift(doubleTap: doubleTap)
@@ -253,13 +256,14 @@ public struct KeyboardLayoutEngine {
     public mutating func handleSpaceTap(
         contextBefore: String?,
         returnToLetters: Bool = true,
-        at now: TimeInterval = Date().timeIntervalSince1970
+        at now: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) -> Bool {
+        lastShiftTapAt = nil
         if returnToLetters, plane == .numbers || plane == .symbols {
             plane = .lettersLower
         }
         let shouldConvertToPeriod: Bool
-        if (now - lastSpaceTapAt) <= 0.35,
+        if let lastSpaceTapAt, (0...0.35).contains(now - lastSpaceTapAt),
            let before = contextBefore,
            before.hasSuffix(" "),
            let prevChar = before.dropLast().last,
@@ -273,7 +277,7 @@ public struct KeyboardLayoutEngine {
     }
 
     public mutating func didTypeCharacter() {
-        lastShiftTapAt = nil
+        resetTapSequence()
         machine.didTypeCharacter()
     }
 }

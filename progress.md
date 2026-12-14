@@ -1,3 +1,50 @@
+# Sussurro 0.7.0 (Build 20) — Core ML v2 ANE Runtime & Hardening (2026-12-14)
+
+Release `0.7.0 (20)` (iOS TestFlight / App Store `1.0 (20)`) integrates the Whisper Notes Core ML v2 runtime (`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`, Apache 2.0) alongside `CohereMetal` via `SussurroEngineRouter`, adds lazy `NanoCTC.bf16` + `NanoBoundary` 10 ms word timestamps, hardens installer/runtime security across two `gpt-6.3-astra` review rounds and two `claude-opus-5-5` security-gate rounds, and updates documentation/benchmarks.
+
+Verified gates for `0.7.0 (20)`:
+- **`./init.sh check`:** `0` `@unchecked Sendable` (`Sources/`, `ios/`), `0` `SUSDIAG` leakage, **10/10** `Specs/*.tla` (`2,168` distinct states) pass `everystate` in parallel, and **180/180** tests in 30 suites pass (including real-weight `CohereCoreMLIntegrationTests` with `ANE ratio=1.000`, `pt_br` `145.6 ms` / 13 words, `en_us` `160.9 ms` / 12 words, `code_switch` `171.3 ms` / 16 words).
+- **HF Core ML ZIP & Atomic Upgrade:** `./Scripts/fetch_cohere_coreml.sh` verified fresh `518,807,947 B` download (`SHA-256 978146f4...`), 4-package `.mlmodelc` compilation, `renamex_np(RENAME_SWAP)` in-place upgrade, `chmod 000` / non-bundle rejection, and `CohereCoreMLInstaller` real ZIP install (`2.697s`).
+- **`SussurroIOS` Simulator (`iPhone 18 Pro`):** **24/24** tests in 2 suites passed.
+- **Security Gate & Cross-Model Reviews:** `gpt-6.3-astra` (`high`, 2 rounds) and `claude-opus-5-5` (`high`, security gate) findings resolved (pinned HTTPS mirror enforcement, pre-staging archive size caps, read-only override directory, atomic `replaceItemAt` / `renamex_np`, per-op `OperationLock` + `isRemovingCoreML` entry guards, and graceful timing degradation).
+
+# Sussurro 0.6.0 (Build 19) — Potato 2 Overhaul & Hardening (2026-12-14)
+
+Release candidate `0.6.0 (19)` (iOS TestFlight `1.0 (19)`) completes dependency upgrades, wire-byte reduction, CI/test acceleration, three additional TLA+ state machines, web CLS elimination, and resolves all four open security-gate items from Build 18 below.
+
+Resolved Build 18 security & hardening items:
+- `handleIncomingURL` (`ios/SussurroIOS/SussurroIOSApp.swift:940-952`): `selectedLanguage` now updates only after `consumeRecordingHandoff(jobID:)` verifies the job.
+- `CloudKitSyncEngine.swift:248-273`: `hasICloudContainerEntitlement()` verifies iCloud container entitlement (`SecTaskCopyValueForEntitlement` on macOS, `ubiquityIdentityToken` on iOS) before touching `CKContainer.default()`.
+- `ios/project.yml:60-62` & `ios/SussurroIOS/Info.plist:43-48`: declares `NSLocalNetworkUsageDescription` and `NSBonjourServices: [_sussurro._tcp]`.
+- `Sources/SussurroCore/Storage/HistoryStore.swift:317-334`: applies `.completeFileProtectionUntilFirstUserAuthentication` on iOS history/sidecar writes alongside `0o600`.
+- `.github/workflows/ci.yml:52-55` & `init.sh:16`: enforce CI & release rejection if `SUSSURRO_DIAGNOSTICS` / `SUSDIAG` appears in build configs or release binaries. (Remaining informational item: `ContainingAppOpener` still uses Objective-C runtime `openURL` responder traversal when no App Group extension shortcut exists.)
+
+Verified gates for `0.6.0 (19)`:
+- `./init.sh check`: `0` `@unchecked Sendable` (`Sources/`, `ios/`), `0` `SUSDIAG` leakage, **10/10** `Specs/*.tla` (`2,168` distinct states) pass `everystate 0.4.11` in parallel, and **168/168** tests in 28 suites pass in **`1.492s`** (including `everystate conform` on all 10 machines, `SRB2` LZFSE truncation/bomb-cap tests, and `FuzzyVocabularyMatcher` brute-force oracle checks at **`373.90 ms`**, `~123x` vs `45,944 ms` baseline).
+- `CohereMetalIntegrationTests`: **5/5** tests passed in `3.540s` offline against exported `cohere-transcribe-2.0-nano` FP16 (`08e47d6`).
+- `SussurroIOS` Simulator (`iPhone 18 Pro`): **24/24** tests in 2 suites passed in `6.597s`; `same-input` (light/dark/restored) and 12 `key-plane` PNGs visually verified.
+- Web (`docs/`): **0** CLS shifts and **`36,232 B`** cold wire bytes (`4` requests; `-71.3%` desktop / `-50.8%` mobile) across all 8 slow-3G cache-disabled Chrome runs + `320..1440px` (`styles.css` `2,051 -> 586` LOC, inline `<script>` removed via `@media (scripting: enabled)`).
+
+## Historical iOS 1.0 (18) notes
+
+Build 18 is the first App Store candidate since build 16 was withdrawn. Typing, swipe and correction are unchanged from build 17, including the swipe loss below. It adds diagnostics that only developer builds compile. The device session in plan 004 Phase 0 is still pending.
+
+The release security gate found that iCloud sync crashed the iOS app. The app has no iCloud entitlement, and `CKContainer.default()` raises `CKException` without one. A saved setting crashed every later launch. Build 18 removes the option from iOS and ignores a saved value. `launchWithSavedICloudSettingNeverStartsCloudKit` failed with that crash before the fix. Sync on iOS needs the iCloud capability and a CloudKit container first.
+
+Open items from that gate:
+- `handleIncomingURL` applies the `lang` of a keyboard URL before the handoff check refuses the URL. Apply it only after the check passes.
+- No entitlements file in the repository declares iCloud, yet the Mac coordinator calls the same `CKContainer.default()` path. Check the Mac app before relying on its sync.
+- Mac discovery on iOS has no `NSLocalNetworkUsageDescription` or `NSBonjourServices`.
+- History and WAL files use the default file protection.
+- `ContainingAppOpener` reaches `openURL` through the Objective-C runtime.
+- CI does not yet check release binaries for `SUSDIAG` strings.
+
+# Keyboard status after build 17
+
+On 2026-12-13, Marcus tested build 17 on an iPhone 18 Pro Max in Notes, Messages, Instagram and Slack. The swipe trail appeared but no word was inserted. Autocorrect also missed accents and neighbouring-key typos, changed words it should leave alone, and mishandled contractions.
+
+A replay of real English gestures puts silent swipe loss at 16–24%. The device cause is still unconfirmed. [Plan 004](plans/004-keyboard-decoding-v2.md) starts with a counter-instrumented session on the device. Build 16 was withdrawn from App Store review. Build 17 was only in internal TestFlight.
+
 # Sussurro 0.5.3
 
 Build 12 packages contextual keyboard corrections for both language priorities. The local preview used build 11. See [the regression cases and timing limits](docs/ios-benchmarks.md#053-contextual-autocorrection). Typing in the original third-party field remains unverified.

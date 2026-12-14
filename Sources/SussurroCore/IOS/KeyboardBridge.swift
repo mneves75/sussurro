@@ -462,6 +462,7 @@ public struct KeyboardBridgeStore: Sendable {
         return try? JSONDecoder().decode(KeyboardPresenceReport.self, from: data)
     }
 
+    public static let preferencesChangedNotification = "dev.mneves.Sussurro.keyboardPreferencesChanged"
     public static let presenceChangedNotification = "dev.mneves.Sussurro.keyboardStateChanged"
     public static let commandIssuedNotification = "dev.mneves.Sussurro.keyboardCommand"
     public static let snapshotUpdatedNotification = "dev.mneves.Sussurro.keyboardSnapshot"

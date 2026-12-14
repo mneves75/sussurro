@@ -118,7 +118,7 @@ struct StreamingTranscriptionTests {
         coordinator.transcribeFile(url: tmpWAV)
         let deadline = ContinuousClock.now + .seconds(5)
         while !(await engine.didStartStreaming), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
+            try await Task.sleep(for: .milliseconds(5))
         }
         try #require(await engine.didStartStreaming)
         #expect(coordinator.phase.isBusy)
@@ -126,9 +126,9 @@ struct StreamingTranscriptionTests {
         coordinator.cancelTranscription()
         #expect(coordinator.phase == .idle)
 
-        for _ in 0..<30 {
+        for _ in 0..<120 {
             if await engine.didObserveCancel { break }
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(for: .milliseconds(5))
         }
         #expect(await engine.didObserveCancel)
         #expect(coordinator.history.isEmpty)

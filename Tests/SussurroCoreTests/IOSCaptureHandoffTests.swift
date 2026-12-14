@@ -126,18 +126,20 @@ struct IOSCaptureHandoffTests {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 
-        // Build a minimal stored ZIP containing all required entries
+        // Build a minimal stored ZIP mimicking WhisperNotesHQ/cohere-transcribe-2-nano-coreml
         let archiveEntries: [(name: String, data: Data)] = [
-            ("\(CohereCoreMLModelStore.encoderPackageName)/Manifest.json", Data("{}".utf8)),
-            ("\(CohereCoreMLModelStore.decoderPackageName)/Manifest.json", Data("{}".utf8)),
-            (CohereCoreMLModelStore.embedTokensName, Data(repeating: 1, count: 16)),
-            (CohereCoreMLModelStore.embedScalesName, Data(repeating: 2, count: 16)),
-            (CohereCoreMLModelStore.ropeCosName, Data(repeating: 3, count: 16)),
-            (CohereCoreMLModelStore.ropeSinName, Data(repeating: 4, count: 16)),
-            (CohereCoreMLModelStore.melFiltersName, Data(repeating: 5, count: 16)),
-            (CohereCoreMLModelStore.tokenizerName, Data("{}".utf8)),
-            (CohereCoreMLModelStore.metadataName, Data("{}".utf8)),
-            (CohereCoreMLModelStore.licensesName, Data("Apache 2.0".utf8)),
+            ("cohere-transcribe-2-nano-coreml/LICENSE", Data("Apache-2.0".utf8)),
+            ("cohere-transcribe-2-nano-coreml/NOTICE", Data("Whisper Notes".utf8)),
+            ("cohere-transcribe-2-nano-coreml/verify.py", Data("# ignored".utf8)),
+            ("cohere-transcribe-2-nano-coreml/model/\(CohereCoreMLModelStore.encoderPackageName)/Manifest.json", Data("{}".utf8)),
+            ("cohere-transcribe-2-nano-coreml/model/\(CohereCoreMLModelStore.decoderPackageName)/Manifest.json", Data("{}".utf8)),
+            ("cohere-transcribe-2-nano-coreml/model/\(CohereCoreMLModelStore.crossKVPackageName)/Manifest.json", Data("{}".utf8)),
+            ("cohere-transcribe-2-nano-coreml/model/\(CohereCoreMLModelStore.boundaryPackageName)/Manifest.json", Data("{}".utf8)),
+            ("cohere-transcribe-2-nano-coreml/model/\(CohereCoreMLModelStore.ctcWeightsName)", Data(repeating: 1, count: 16)),
+            ("cohere-transcribe-2-nano-coreml/model/\(CohereCoreMLModelStore.configName)", Data("{}".utf8)),
+            ("cohere-transcribe-2-nano-coreml/model/\(CohereCoreMLModelStore.ctcVocabName)", Data("[]".utf8)),
+            ("cohere-transcribe-2-nano-coreml/model/\(CohereCoreMLModelStore.melFiltersName)", Data(repeating: 5, count: 16)),
+            ("cohere-transcribe-2-nano-coreml/model/\(CohereCoreMLModelStore.tokenizerName)", Data("{}".utf8)),
         ]
         let zipData = makeStoredZip(entries: archiveEntries)
         let sha = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
@@ -162,19 +164,23 @@ struct IOSCaptureHandoffTests {
             }
         )
 
-        let installed = CohereCoreMLModelStore.installed(in: installedDir, release: release, requiresMarker: true)
-        #expect(installed != nil)
+        #expect(CohereCoreMLModelStore.installed(in: installedDir, release: release, requiresMarker: true) != nil)
+        #expect(CohereCoreMLModelStore.installed(in: installedDir, requiresMarker: true) != nil)
+        #expect(!FileManager.default.fileExists(atPath: installedDir.appendingPathComponent("verify.py").path))
+        #expect(FileManager.default.fileExists(atPath: installedDir.appendingPathComponent("LICENSE").path))
 
-        // Verify bad traversal zip is rejected
-        let evilZip = makeStoredZip(entries: [("../evil.txt", Data("bad".utf8))])
-        let evilURL = root.appendingPathComponent("evil.zip")
-        try evilZip.write(to: evilURL)
-        #expect(throws: CohereCoreMLInstaller.InstallError.self) {
-            try CohereCoreMLInstaller.unpackZip(
-                archive: evilURL,
-                destination: root.appendingPathComponent("evil-out"),
-                roots: CohereCoreMLModelStore.archiveEntries
-            )
+        // Verify bad traversal zip is rejected (including after a valid prefix)
+        for badEntry in ["../evil.txt", "cohere-transcribe-2-nano-coreml/../evil.txt"] {
+            let evilZip = makeStoredZip(entries: [(badEntry, Data("bad".utf8))])
+            let evilURL = root.appendingPathComponent("evil-\(UUID().uuidString).zip")
+            try evilZip.write(to: evilURL)
+            #expect(throws: CohereCoreMLInstaller.InstallError.self) {
+                try CohereCoreMLInstaller.unpackZip(
+                    archive: evilURL,
+                    destination: root.appendingPathComponent("evil-out"),
+                    roots: CohereCoreMLModelStore.archiveEntries
+                )
+            }
         }
     }
 

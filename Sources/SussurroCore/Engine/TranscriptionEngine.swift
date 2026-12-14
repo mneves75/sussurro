@@ -15,7 +15,7 @@ public enum EngineStatus: Equatable, Sendable {
     public var label: String {
         switch self {
         case .unloaded: "Model Unloaded"
-        case .loading: "Loading Metal Kernels…"
+        case .loading: "Loading Model…"
         case let .ready(q, enc): "\(q.shortLabel) · \(enc == .gpu ? "Metal GPU" : "ANE")"
         case .missingModel: "Model Missing"
         case let .failed(msg): "Error: \(msg)"
@@ -27,6 +27,7 @@ public enum ModelBundleKind: String, Codable, Equatable, Sendable {
     case standardFP16
     case quantized
     case compact3Bit
+    case coreMLNano
     case full215B
 
     public var displayLabel: String {
@@ -34,6 +35,7 @@ public enum ModelBundleKind: String, Codable, Equatable, Sendable {
         case .standardFP16: "Nano FP16"
         case .quantized: "Nano Q8/Q4"
         case .compact3Bit: "Compact 3-bit"
+        case .coreMLNano: "Nano Core ML (ANE)"
         case .full215B: "2.15B Full"
         }
     }
@@ -74,11 +76,15 @@ public struct ModelFolderStatus: Equatable, Sendable {
     public let hasPreQuantizedDecoder: Bool
 
     public var supportsNeuralEngine: Bool {
-        hasNeuralEngineEncoder && bundleKind != .full215B && bundleKind != .compact3Bit
+        hasNeuralEngineEncoder && bundleKind != .full215B && bundleKind != .compact3Bit && bundleKind != .coreMLNano
     }
 
     public var supportsDecoderPrecisionSelection: Bool {
-        !hasPreQuantizedDecoder && bundleKind != .compact3Bit
+        !hasPreQuantizedDecoder && bundleKind != .compact3Bit && bundleKind != .coreMLNano
+    }
+
+    public var supportsBeamSearch: Bool {
+        bundleKind != .coreMLNano
     }
 
     public init(
@@ -115,7 +121,9 @@ public protocol TranscriptionEngine: Sendable {
     func warmUp(quantization: QuantizationMode, encoder: EncoderPreference) async throws
     func keepWarm() async
     func unload() async
+    func setModelVariant(_ variant: ModelVariant) async
     func setModelFolder(_ folderURL: URL) async
+    func configure(variant: ModelVariant, folderURL: URL) async
     func setBeamSearchEnabled(_ enabled: Bool) async
     func loadedEngineInfo() async -> LoadedEngineInfo?
     func align(samples: [Float], text: String, language: SupportedLanguage) async throws -> [TimedWord]
@@ -148,7 +156,12 @@ public protocol TranscriptionEngine: Sendable {
 }
 
 public extension TranscriptionEngine {
+    func setModelVariant(_ variant: ModelVariant) async {}
     func setModelFolder(_ folderURL: URL) async {}
+    func configure(variant: ModelVariant, folderURL: URL) async {
+        await setModelVariant(variant)
+        await setModelFolder(folderURL)
+    }
     func setBeamSearchEnabled(_ enabled: Bool) async {}
     func loadedEngineInfo() async -> LoadedEngineInfo? { nil }
     func align(samples: [Float], text: String, language: SupportedLanguage) async throws -> [TimedWord] {

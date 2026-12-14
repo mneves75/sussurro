@@ -1,12 +1,42 @@
 import Foundation
 import Metal
 import SussurroCore
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
 @testable import SussurroIOS
 
 private final class TestBundleAnchor {}
+
+private final class KeyTouch: UITouch {
+    var point = CGPoint.zero
+    override func location(in view: UIView?) -> CGPoint { point }
+}
+
+@MainActor
+private final class KeyRecorder: SussurroKeyPlaneDelegate {
+    var actions: [SussurroKeyPlaneView.Action] = []
+    let canUndoGlide = false
+    var glideTarget: KeyboardDocumentSnapshot?
+    func finishGlide(_ path: [CGPoint], centers: [Character: CGPoint], target: KeyboardDocumentSnapshot) {
+        Issue.record("Unexpected swipe")
+    }
+    func keyPlane(_ plane: SussurroKeyPlaneView, didPerform action: SussurroKeyPlaneView.Action) {
+        actions.append(action)
+        if action == .layerSwitch(.numbers) { configure(plane, .numbers) }
+        if action == .space { configure(plane, .lettersLower) }
+    }
+    func configure(_ view: SussurroKeyPlaneView, _ layer: KeyboardLayoutEngine.Plane) {
+        let metrics = KeyboardMetrics.resolve(.init(isPad: false, isFloating: false, isLandscape: false,
+            containerWidth: 390, screenMaxDimension: 844))
+        let rows = KeyboardLayoutEngine(plane: layer).rowsForCurrentPlane()
+        view.frame.size = CGSize(width: 390, height: metrics.keyPlaneHeight(rowCount: rows.count))
+        let keys = SussurroKeyboardLayout.layoutKeys(rows: rows, width: 390, metrics: metrics, showGlobe: true)
+        view.configure(keys: keys, metrics: metrics, shiftState: .lower, spaceLabel: "Space",
+                       returnLabel: "Return", returnUsesAction: false, language: .system)
+    }
+}
 
 private struct LexiconOnlyChecker: KeyboardSpellChecking {
     func isWordValid(_ word: String, language: String) -> Bool { false }
@@ -15,7 +45,132 @@ private struct LexiconOnlyChecker: KeyboardSpellChecking {
 }
 
 struct SussurroIOSTests {
-    @MainActor @Test func contextualCorrectionCommitsAndRevertsInUIKit() throws {
+    @MainActor @Test func dictationFeedbackFollowsTheFixedButton() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let model = AppModel()
+        let host = UIHostingController(rootView: HexHomeIOSView(model: model)
+            .environment(\.horizontalSizeClass, .compact)
+            .frame(width: 375, height: 600))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(250))
+        func scrollingView(in view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height {
+                return scroll
+            }
+            for child in view.subviews {
+                if let found = scrollingView(in: child) { return found }
+            }
+            return nil
+        }
+        let scroll = try #require(scrollingView(in: host.view))
+        func showSettings() {
+            scroll.contentOffset.y = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+        }
+        model.isRecording = true
+        try await Task.sleep(for: .milliseconds(150))
+        showSettings()
+        let settingsOffset = scroll.contentOffset.y
+        try #require(settingsOffset > 100)
+        await model.stopAndTranscribe()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(!model.statusText.isEmpty)
+        #expect(scroll.contentOffset.y < settingsOffset - 80, "Stopping without audio should reveal the status")
+
+        model.isTranscribing = true
+        try await Task.sleep(for: .milliseconds(150))
+        showSettings()
+        model.polishMode = .off
+        model.formatting = DictationFormattingOptions(style: .polished)
+        model.replacementRules = []
+        model.personalVocabulary = []
+        let empty = await model.formattedTranscript("  \n", language: .pt)
+        #expect(empty == nil)
+        let text = await model.formattedTranscript("Uma frase de teste.", language: .pt)
+        model.lastTranscript = try #require(text)
+        #expect(model.lastTranscript == "Uma frase de teste.")
+        model.isTranscribing = false
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(scroll.contentOffset.y < settingsOffset - 80, "A completed transcript should be visible above settings")
+    }
+
+    @MainActor @Test func overlappingTapsFollowTheNewLayerAndOffKeyboardReleasesCancel() throws {
+        let recorder = KeyRecorder()
+        let plane = SussurroKeyPlaneView(frame: .zero)
+        plane.delegate = recorder
+        recorder.configure(plane, .lettersLower)
+        func touch(_ label: String) throws -> KeyTouch {
+            let frame = try #require(plane.keys.first { $0.rawLabel == label }?.frame)
+            let touch = KeyTouch()
+            touch.point = CGPoint(x: frame.midX, y: frame.midY)
+            return touch
+        }
+        let numberLayer = try touch("123")
+        let firstDigit = try touch("q")
+        let letter = try touch("m")
+        plane.touchesBegan([numberLayer], with: nil)
+        plane.touchesBegan([firstDigit], with: nil)
+        plane.touchesEnded([firstDigit], with: nil)
+        plane.touchesEnded([numberLayer], with: nil)
+        #expect(recorder.actions == [.layerSwitch(.numbers), .character("1")])
+
+        recorder.actions.removeAll()
+        let space = try touch("space")
+        plane.touchesBegan([space], with: nil)
+        plane.touchesBegan([letter], with: nil)
+        plane.touchesEnded([space], with: nil)
+        plane.touchesEnded([letter], with: nil)
+        #expect(recorder.actions == [.space, .character("m")])
+
+        recorder.actions.removeAll()
+        let cancelled = try touch("a")
+        plane.touchesBegan([cancelled], with: nil)
+        cancelled.point.y = -100
+        plane.touchesMoved([cancelled], with: nil)
+        plane.touchesEnded([cancelled], with: nil)
+        #expect(recorder.actions.isEmpty)
+    }
+
+    @MainActor @Test func doubleTapShortcutsRequireConsecutiveKeys() {
+        var engine = KeyboardLayoutEngine()
+        engine.toggleShift(at: 100)
+        _ = engine.handleSpaceTap(contextBefore: "oi", at: 100.1)
+        engine.toggleShift(at: 100.2)
+        #expect(engine.plane != .capsLock)
+        let insertedPeriod = engine.handleSpaceTap(contextBefore: "oi ", at: 100.3)
+        #expect(!insertedPeriod)
+    }
+
+    @MainActor @Test func undoCannotRewriteAnotherOccurrenceOfTheCorrectedWord() throws {
+        let input = UITextView()
+        input.text = "Agora faca"
+        let target = KeyboardDocumentSnapshot(documentID: UUID(), beforeInput: input.text, selectedText: nil, afterInput: nil)
+        let choice = KeyboardSuggestion(displayText: "faça", replacement: "faça", kind: .primary(autoReplace: true))
+        let edit = try #require(choice.commit(token: "faca", boundary: " ", target: target, current: target, before: input.text, input: input))
+        for text in ["Agora faça outra coisa. Por favor, faça ", "Agora faça outra coisa. Agora faça "] {
+            input.text = text
+            input.selectedRange = NSRange(location: text.utf16.count, length: 0)
+            let moved = KeyboardDocumentSnapshot(documentID: target.documentID, beforeInput: text, selectedText: nil, afterInput: nil)
+            #expect(!edit.revert(at: moved, before: text, keepBoundary: false, input: input))
+            #expect(input.text == text)
+        }
+        input.text = "Agora faça "
+        for other in [
+            KeyboardDocumentSnapshot(documentID: UUID(), beforeInput: input.text, selectedText: nil, afterInput: nil),
+            KeyboardDocumentSnapshot(documentID: target.documentID, beforeInput: input.text, selectedText: "a", afterInput: nil),
+            KeyboardDocumentSnapshot(documentID: target.documentID, beforeInput: input.text, selectedText: nil, afterInput: "b")
+        ] {
+            #expect(!edit.revert(at: other, before: input.text, keepBoundary: true, input: input))
+        }
+        let original = KeyboardDocumentSnapshot(documentID: target.documentID, beforeInput: input.text, selectedText: nil, afterInput: nil)
+        #expect(edit.revert(at: original, before: input.text, keepBoundary: true, input: input))
+        #expect(input.text == "Agora faca ")
+    }
+
+    @MainActor @Test(arguments: [SupportedLanguage.pt, .en], ["Agora", "Uma vez quero que você"])
+    func contextualCorrectionCommitsAndRevertsInUIKit(_ language: SupportedLanguage, _ prefix: String) throws {
         var engine = KeyboardAutocorrectEngine()
         let strip = SussurroStripView(frame: CGRect(x: 0, y: 0, width: 390, height: 48))
         let input = UITextView()
@@ -24,31 +179,31 @@ struct SussurroIOSTests {
             .init(documentID: id, beforeInput: input.text, selectedText: nil, afterInput: after)
         }
         func refresh() throws -> KeyboardSuggestion {
-            strip.setSuggestions(engine.suggestions(contextBefore: input.text, primaryLanguage: .pt,
+            strip.setSuggestions(engine.suggestions(contextBefore: input.text, primaryLanguage: language,
                 checker: UITextCheckerBridge(), learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: []))
             return try #require(strip.primarySuggestion)
         }
         for boundary in [" ", ".", ",", "!", "?", "\n"] {
-            input.text = "Agora faca"
+            input.text = prefix + " faca"
             input.selectedRange = NSRange(location: input.text.utf16.count, length: 0)
             let target = snapshot()
             let choice = try refresh()
             #expect(choice.willAutoReplace && choice.replacement == "faça")
-            #expect(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot("s"), input: input) == nil)
+            #expect(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot("s"), before: input.text, input: input) == nil)
             let inside = snapshot("s")
-            #expect(choice.commit(token: "faca", boundary: boundary, target: inside, current: inside, input: input) == nil)
-            let edit = try #require(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot(), input: input))
-            #expect(input.text == "Agora faça" + boundary)
-            #expect(!edit.revert(before: boundary, input: input))
-            #expect(input.text == "Agora faça" + boundary)
-            #expect(edit.revert(before: input.text, input: input))
-            #expect(input.text == "Agora faca")
+            #expect(choice.commit(token: "faca", boundary: boundary, target: inside, current: inside, before: input.text, input: input) == nil)
+            let edit = try #require(choice.commit(token: "faca", boundary: boundary, target: target, current: snapshot(), before: input.text, input: input))
+            #expect(input.text == prefix + " faça" + boundary)
+            #expect(!edit.revert(at: snapshot(), before: boundary, keepBoundary: false, input: input))
+            #expect(input.text == prefix + " faça" + boundary)
+            #expect(edit.revert(at: snapshot(), before: input.text, keepBoundary: false, input: input))
+            #expect(input.text == prefix + " faca")
         }
         input.text = "uma faca"
         let noun = try refresh()
         #expect(!noun.willAutoReplace && noun.replacement == "faça")
         engine.isAutocorrectEnabled = false
-        input.text = "Agora faca"
+        input.text = prefix + " faca"
         let disabled = try refresh()
         #expect(!disabled.willAutoReplace)
     }
@@ -212,6 +367,19 @@ struct SussurroIOSTests {
         }
     }
 
+    // The iOS targets have no iCloud entitlement, and CKContainer.default() raises CKException without one.
+    // A sync setting saved by an earlier build must not crash every launch.
+    @MainActor @Test func launchWithSavedICloudSettingNeverStartsCloudKit() async throws {
+        let defaults = try #require(KeyboardBridgeStore().sharedDefaults)
+        let saved = AppSettings.load(from: defaults)
+        defer { saved.save(to: defaults) }
+        var settings = saved
+        settings.iCloudSyncEnabled = true
+        settings.save(to: defaults)
+
+        await AppModel().bootstrap()
+    }
+
     @Test func appGroupHandoffAndWALRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ios-wal-\(UUID().uuidString)", isDirectory: true)
@@ -310,7 +478,9 @@ struct SussurroIOSTests {
         engine.toggleShift(at: 100.5)
         #expect(engine.plane == .lettersLower)
 
-        #expect(KeyboardLayoutEngine.accentVariants["a"]?.contains("ã") == true)
+        #expect(KeyboardLayoutEngine.accentVariants["a"]?.prefix(2) == ["á", "ã"])
+        #expect(KeyboardLayoutEngine.accentVariants["O"]?.prefix(2) == ["Ó", "Õ"])
+        #expect(KeyboardLayoutEngine.accentVariants["1"] == ["1º", "1ª"])
         #expect(KeyboardLayoutEngine.accentVariants["c"] == ["ç"])
         #expect(KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: "Olá. "))
         #expect(!KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: "olá "))
@@ -468,15 +638,16 @@ struct SussurroIOSTests {
                     samples: clip.samples,
                     language: clip.lang,
                     mode: .clean,
-                    timestamps: false,
+                    timestamps: true,
                     quantization: .int8,
                     encoder: .neuralEngine
                 )
                 let post = MachMemoryTelemetry.sample()
-                print(String(format: "[PHASE0][CohereCoreML] %@ (%.2fs): total=%.1f ms RTFx=%.1fx footprint=%.1f MB text=\"%@\"",
+                print(String(format: "[PHASE0][CohereCoreML] %@ (%.2fs): total=%.1f ms RTFx=%.1fx words=%d footprint=%.1f MB text=\"%@\"",
                              clip.name, res.timing.audioSeconds, res.timing.totalMs,
-                             res.timing.rtfx, post.footprintMB, res.text))
+                             res.timing.rtfx, res.words.count, post.footprintMB, res.text))
                 #expect(!res.text.isEmpty)
+                #expect(!res.words.isEmpty)
             }
             await coreML.unload()
         }

@@ -264,6 +264,15 @@ public struct KeyboardAutocorrectEngine: Sendable {
             return slots
         }
 
+        // Both dictionaries may accept the unaccented spelling. Keep musical expressions literal.
+        if (lower == "voce" || lower == "amanha"), !hasInnerCapitalizationOrAcronym(token),
+           let replacement = deterministicCorrection(for: token) {
+            let previous = context.dropLast(token.count).suffix(24).split(whereSeparator: \.isWhitespace).last?.lowercased()
+            let musical = lower == "voce" && (previous == "sotto" || previous == "mezza")
+            return correctionSlots(token, replacement: replacement,
+                                   automatic: !musical, alternative: customPrefixMatches.first)
+        }
+
         // A strong local cue can disambiguate two valid spellings. Skip the two
         // dictionary probes when context alone decides whether a tap is required.
         let cue = contextualLocale(for: lower, token: token, in: context)
@@ -420,7 +429,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
     // allowed after an introductory phrase, never between subject and verb.
     private func contextualLocale(for word: String, token: String, in context: String) -> String? {
         switch word {
-        case "faca", "esta", "estao", "sao", "sera", "serao", "cant", "wont": break
+        case "faca", "voce", "esta", "estao", "sao", "sera", "serao", "cant", "wont": break
         default: return nil
         }
         guard token.dropFirst().allSatisfy(\.isLowercase) else { return nil }
@@ -450,7 +459,17 @@ public struct KeyboardAutocorrectEngine: Sendable {
         case "faca":
             if previous == "favor", consumeSpaces(), precedingWord() == "por" { return Self.ptBRLocale }
             if ["agora", "depois", "então", "entao"].contains(previous) { return Self.ptBRLocale }
-            if !comma && ["não", "nao", "nunca", "talvez"].contains(previous) { return Self.ptBRLocale }
+            guard !comma else { return nil }
+            if ["não", "nao", "nunca", "talvez", "você"].contains(previous) { return Self.ptBRLocale }
+            // “Que faca” alone can introduce a noun. Look one word further for a verb cue.
+            if ["eu", "ele", "ela", "voce"].contains(previous), consumeSpaces(),
+               precedingWord() == "que" { return Self.ptBRLocale }
+            // Keep “Você quer que faca?” literal when there is no subject after “que”.
+            if previous == "que", consumeSpaces(), let verb = precedingWord(),
+               ["quero", "espero", "preciso", "peço", "peco"].contains(verb) { return Self.ptBRLocale }
+        case "voce":
+            // The English dictionary accepts “voce”, even in “quero que voce”.
+            if previous == "que" { return Self.ptBRLocale }
         case "esta", "sera":
             if previous == "como" {
                 // “Como está?” but “quero uma como esta”.
@@ -589,7 +608,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
                     dp[i - 1][j - 1] + subCost
                 )
                 if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
-                    best = min(best, dp[i - 2][j - 2] + 0.65)
+                    // A transposition preserves both letters, unlike a neighboring key substitution.
+                    best = min(best, dp[i - 2][j - 2] + 0.5)
                 }
                 dp[i][j] = best
             }
