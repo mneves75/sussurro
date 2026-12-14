@@ -12,6 +12,11 @@ Sussurro incorporates or adapts ideas, code, and model artifacts from the follow
 - **License:** Apache License 2.0
 - **Usage:** Pre-trained 450M-parameter multilingual speech recognition and word-alignment model weights (14 languages + automatic language identification).
 
+## Whisper Notes Core ML Conversion (`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`)
+- **Source:** https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml · https://huggingface.co/whispernotes/cohere-transcribe-2-nano-coreml
+- **License:** Apache License 2.0 — Copyright 2026 Whisper Notes
+- **Usage:** Open Core ML conversion of `CohereLabs/cohere-transcribe-2.0-nano` (`CohereEncoder.mlpackage` with 5/15/35 s enumerated shapes, `NanoCrossKV.mlpackage`, multifunction `NanoDecoderStep.mlpackage` with `prefill` + `main`, `NanoBoundary.mlpackage`, sparse BF16 `NanoCTC.bf16`, `cohere_v2.json`, `ctc_vocab.json`, `mel_filters.bin`, `tokenizer.json`). Sussurro's Swift `CohereCoreMLActor`, `CohereCoreMLAlignment`, and `CohereCoreMLFrontend` implement the corresponding Swift 6.4 strict-concurrency Core ML host runtime, sparse BF16 CTC Viterbi alignment, and ordered boundary DP refinement.
+
 ## Hex (`anomalyco/hex`)
 - **Source:** https://github.com/anomalyco/hex
 - **License:** MIT License — Copyright (c) 2026 Christopher Langton

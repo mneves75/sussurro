@@ -287,12 +287,42 @@ private struct EngineSettingsTab: View {
             Section("Cohere Transcribe 2.0") {
                 Picker("Model Variant", selection: $coordinator.settings.modelVariant) {
                     ForEach(ModelVariant.allCases) { variant in
-                        let installed = CohereMetalActor.inspectModelFolder(
-                            CohereMetalActor.defaultModelFolder(for: variant)
-                        ).hasRequiredWeights
-                        Text(installed ? variant.displayName : "\(variant.displayName) · Not Exported")
+                        let installed = SussurroEngineRouter.inspectModelFolder(for: variant).hasRequiredWeights
+                        let missingLabel = variant == .nanoCoreML ? "Not Installed" : "Not Exported"
+                        Text(installed ? variant.displayName : "\(variant.displayName) · \(missingLabel)")
                             .tag(variant)
                     }
+                }
+
+                if coordinator.settings.modelVariant == .nanoCoreML {
+                    let coreMLInstalled = SussurroEngineRouter.inspectModelFolder(for: .nanoCoreML).hasRequiredWeights
+                    let usingOverride = CohereCoreMLModelStore.isUsingOverrideDirectory
+                    if coordinator.isInstallingCoreML {
+                        ProgressView(coordinator.coreMLInstallStatus)
+                    } else if !coreMLInstalled {
+                        Button("Download & Compile Core ML (~519 MB)") {
+                            Task { await coordinator.downloadCoreMLModel() }
+                        }
+                        .disabled(usingOverride)
+                    } else {
+                        Button("Remove Core ML Bundle", role: .destructive) {
+                            Task { await coordinator.removeCoreMLModel() }
+                        }
+                        .disabled(usingOverride || coordinator.isDictationActive)
+                    }
+                    if usingOverride {
+                        Text("Custom directory override (SUSSURRO_COHERE_COREML_DIR) is managed externally and read-only.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if !coordinator.isInstallingCoreML && !coordinator.coreMLInstallStatus.isEmpty {
+                        Text(coordinator.coreMLInstallStatus)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("Apple Neural Engine INT8 encoder (5/15/35 s) & decoder with 10 ms word timestamps (Whisper Notes Apache 2.0 conversion).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Picker("Default Language", selection: $coordinator.settings.language) {
@@ -329,13 +359,22 @@ private struct EngineSettingsTab: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Toggle("Micro-Beam Search (Higher Accuracy, ~2x Slower)", isOn: $coordinator.settings.beamSearchEnabled)
+                let beamSearchBinding = coordinator.modelFolderStatus.supportsBeamSearch
+                    ? $coordinator.settings.beamSearchEnabled
+                    : .constant(false)
+
+                Toggle("Micro-Beam Search (Higher Accuracy, ~2x Slower)", isOn: beamSearchBinding)
                     .disabled(
-                        (coordinator.settings.wordTimestampsEnabled && coordinator.modelFolderStatus.hasWordTimestamps)
+                        !coordinator.modelFolderStatus.supportsBeamSearch
+                            || (coordinator.settings.wordTimestampsEnabled && coordinator.modelFolderStatus.hasWordTimestamps)
                             || (coordinator.settings.quantization != .int4 && coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
                     )
 
-                if coordinator.settings.wordTimestampsEnabled && coordinator.modelFolderStatus.hasWordTimestamps {
+                if !coordinator.modelFolderStatus.supportsBeamSearch {
+                    Text("Micro-beam search is not available with the Core ML runtime.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if coordinator.settings.wordTimestampsEnabled && coordinator.modelFolderStatus.hasWordTimestamps {
                     Text("Beam search runs when word timestamps are turned off.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -345,16 +384,20 @@ private struct EngineSettingsTab: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Picker("Encoder Backend", selection: $coordinator.settings.encoderPreference) {
-                    Text("Metal GPU (Default · Word Timestamps)").tag(EncoderPreference.gpu)
-                    Text(
-                        coordinator.modelFolderStatus.supportsNeuralEngine
-                        ? "Neural Engine (ANE · Fast, No Word Timestamps)"
-                        : "Neural Engine (Nano + encoder.mlmodelc only)"
-                    )
-                    .tag(EncoderPreference.neuralEngine)
+                if coordinator.modelFolderStatus.bundleKind == .coreMLNano {
+                    LabeledContent("Encoder Backend", value: "Apple Neural Engine (Core ML · 10 ms Word Timestamps)")
+                } else {
+                    Picker("Encoder Backend", selection: $coordinator.settings.encoderPreference) {
+                        Text("Metal GPU (Default · Word Timestamps)").tag(EncoderPreference.gpu)
+                        Text(
+                            coordinator.modelFolderStatus.supportsNeuralEngine
+                            ? "Neural Engine (ANE · Fast, No Word Timestamps)"
+                            : "Neural Engine (Nano + encoder.mlmodelc only)"
+                        )
+                        .tag(EncoderPreference.neuralEngine)
+                    }
+                    .disabled(!coordinator.modelFolderStatus.supportsNeuralEngine)
                 }
-                .disabled(!coordinator.modelFolderStatus.supportsNeuralEngine)
 
                 Picker("Unload Idle Model", selection: $coordinator.settings.idleUnloadMinutes) {
                     Text("Keep Loaded (~30 ms Latency)").tag(0)

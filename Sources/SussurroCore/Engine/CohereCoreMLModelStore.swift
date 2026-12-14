@@ -3,8 +3,9 @@ import Foundation
 import os
 #endif
 
-/// Manifest & App Group storage layout for the pre-quantized `int8` Core ML Cohere Transcribe 2.0 Nano bundle.
-/// Only the host app (`SussurroIOS` / macOS CLI) downloads, unpacks, and compiles `.mlpackage` -> `.mlmodelc`.
+/// Manifest & App Group storage layout for the pre-quantized `int8` Core ML Cohere Transcribe 2.0 Nano bundle
+/// converted by Whisper Notes (`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`, Apache 2.0).
+/// Only the host app (`SussurroIOS` / macOS app) downloads, unpacks, and compiles `.mlpackage` -> `.mlmodelc`.
 /// Extensions (`SussurroKeyboard`) load only pre-compiled `.mlmodelc` bundles guarded by `.complete`.
 public enum CohereCoreMLModelStore {
     public struct Release: Equatable, Sendable {
@@ -28,90 +29,138 @@ public enum CohereCoreMLModelStore {
             self.downloadURL = downloadURL
         }
 
-        public var compiledEncoderName: String { "CohereNanoEncoder.\(sha256.prefix(16)).mlmodelc" }
-        public var compiledDecoderName: String { "CohereNanoDecoder.\(sha256.prefix(16)).mlmodelc" }
+        private var tag: String { String(sha256.prefix(16)).lowercased() }
+
+        public var compiledEncoderName: String { "CohereEncoder.\(tag).mlmodelc" }
+        public var compiledCrossKVName: String { "NanoCrossKV.\(tag).mlmodelc" }
+        public var compiledDecoderName: String { "NanoDecoderStep.\(tag).mlmodelc" }
+        public var compiledBoundaryName: String { "NanoBoundary.\(tag).mlmodelc" }
     }
 
     public struct Installed: Equatable, Sendable {
         public let directory: URL
         public let encoder: URL
+        public let crossKV: URL
         public let decoder: URL
-        public let embedTokens: URL
-        public let embedScales: URL
-        public let ropeCos: URL
-        public let ropeSin: URL
+        public let boundary: URL?
+        public let ctcWeights: URL?
+        public let config: URL
+        public let ctcVocab: URL?
         public let melFilters: URL
         public let tokenizer: URL
-        public let metadata: URL
-        public let licenses: URL
+        public let license: URL?
+        public let notice: URL?
+        public let marker: String?
+
+        public var hasTimingAssets: Bool {
+            boundary != nil && ctcWeights != nil && ctcVocab != nil
+        }
 
         public init(
             directory: URL,
             encoder: URL,
+            crossKV: URL,
             decoder: URL,
-            embedTokens: URL,
-            embedScales: URL,
-            ropeCos: URL,
-            ropeSin: URL,
+            boundary: URL? = nil,
+            ctcWeights: URL? = nil,
+            config: URL,
+            ctcVocab: URL? = nil,
             melFilters: URL,
             tokenizer: URL,
-            metadata: URL,
-            licenses: URL
+            license: URL? = nil,
+            notice: URL? = nil,
+            marker: String? = nil
         ) {
             self.directory = directory
             self.encoder = encoder
+            self.crossKV = crossKV
             self.decoder = decoder
-            self.embedTokens = embedTokens
-            self.embedScales = embedScales
-            self.ropeCos = ropeCos
-            self.ropeSin = ropeSin
+            self.boundary = boundary
+            self.ctcWeights = ctcWeights
+            self.config = config
+            self.ctcVocab = ctcVocab
             self.melFilters = melFilters
             self.tokenizer = tokenizer
-            self.metadata = metadata
-            self.licenses = licenses
+            self.license = license
+            self.notice = notice
+            self.marker = marker
         }
     }
 
     public static let appGroupIdentifier = "group.dev.mneves.sussurro"
-    public static let folderName = "cohere-nano-v1"
-    public static let encoderPackageName = "CohereNanoEncoder.mlpackage"
-    public static let decoderPackageName = "CohereNanoDecoder.mlpackage"
-    public static let embedTokensName = "embed_tokens_16384x1024_i8.bin"
-    public static let embedScalesName = "embed_scales_16384_f16.bin"
-    public static let ropeCosName = "dec_rope_cos_256x128_f16.bin"
-    public static let ropeSinName = "dec_rope_sin_256x128_f16.bin"
-    public static let melFiltersName = "mel_filters_128x257_f32.bin"
+    public static let folderName = "cohere-nano-coreml-v2"
+    public static let legacyFolderNames = ["cohere-nano-v1"]
+
+    public static let encoderPackageName = "CohereEncoder.mlpackage"
+    public static let crossKVPackageName = "NanoCrossKV.mlpackage"
+    public static let decoderPackageName = "NanoDecoderStep.mlpackage"
+    public static let boundaryPackageName = "NanoBoundary.mlpackage"
+
+    public static let ctcWeightsName = "NanoCTC.bf16"
+    public static let configName = "cohere_v2.json"
+    public static let ctcVocabName = "ctc_vocab.json"
+    public static let melFiltersName = "mel_filters.bin"
     public static let tokenizerName = "tokenizer.json"
-    public static let metadataName = "metadata.json"
-    public static let licensesName = "LICENSES.md"
+
+    public static let licenseName = "LICENSE"
+    public static let noticeName = "NOTICE"
+    public static let modelManifestName = "MODEL.json"
+    public static let readmeName = "README.md"
+    public static let checksumsName = "SHA256SUMS"
     public static let completeMarker = ".complete"
 
-    public static let sidecarFiles = [
-        embedTokensName,
-        embedScalesName,
-        ropeCosName,
-        ropeSinName,
-        melFiltersName,
-    ]
-
-    public static let requiredFiles = sidecarFiles + [
-        tokenizerName,
-        metadataName,
-        licensesName,
-    ]
-
-    public static let archiveEntries = [
+    /// Compiled largest-first to minimize peak staging disk footprint during installation.
+    public static let requiredPackageNames = [
         encoderPackageName,
         decoderPackageName,
-    ] + requiredFiles
+        crossKVPackageName,
+        boundaryPackageName,
+    ]
 
-    /// Default release descriptor; override `downloadURL` via `SUSSURRO_COHERE_COREML_URL` or user settings.
+    public static let coreRequiredFiles = [
+        configName,
+        melFiltersName,
+        tokenizerName,
+    ]
+
+    public static let requiredFiles = [
+        ctcWeightsName,
+        configName,
+        ctcVocabName,
+        melFiltersName,
+        tokenizerName,
+    ]
+
+    public static let optionalFiles = [
+        licenseName,
+        noticeName,
+        modelManifestName,
+        readmeName,
+        checksumsName,
+    ]
+
+    public static let archiveEntries = requiredPackageNames + requiredFiles + optionalFiles
+
+    public static let archiveOptionalPrefixes = [
+        "cohere-transcribe-2-nano-coreml/model/",
+        "cohere-transcribe-2-nano-coreml/",
+        "model/",
+    ]
+
+    public static let archiveIgnoredEntries: Set<String> = ["verify.py"]
+
+    public static let hfRevision = "212777cb7025541cf20a715c95cfd022e6ad11d1"
+    public static let defaultDownloadURL = URL(
+        string: "https://huggingface.co/whispernotes/cohere-transcribe-2-nano-coreml/resolve/212777cb7025541cf20a715c95cfd022e6ad11d1/cohere-transcribe-2-nano-coreml.zip"
+    )!
+
+    /// Default release descriptor pinned to WhisperNotesHQ/cohere-transcribe-2-nano-coreml.
     public static let defaultRelease = Release(
-        id: "cohere-nano-coreml-v1",
-        asset: "CohereTranscribe2Nano-v1-int8.zip",
-        bytes: 417_967_250,
-        sha256: "4bfe3d3d008bb4637cd9124ebf4f4c1548b7bc7c7a83ed23cf5c557ac170ca76",
-        downloadURL: nil
+        id: "whispernotes-cohere-transcribe-2-nano-coreml-v2",
+        asset: "cohere-transcribe-2-nano-coreml.zip",
+        bytes: 518_807_947,
+        sha256: "978146f4df1c52f6ea76775f37abbeb07a6067a3c899604d73b495ec64ad60cd",
+        downloadURL: defaultDownloadURL
     )
 
     /// Minimum physical device RAM (7 GB, covering 8 GB+ iPhones/iPads) for in-keyboard ANE Cohere loading.
@@ -123,6 +172,10 @@ public enum CohereCoreMLModelStore {
             return URL(fileURLWithPath: env, isDirectory: true)
         }
         return nil
+    }
+
+    public static var isUsingOverrideDirectory: Bool {
+        overrideDirectory != nil
     }
 
     public static func defaultModelsRoot(appGroupID: String = appGroupIdentifier) -> URL {
@@ -168,52 +221,136 @@ public enum CohereCoreMLModelStore {
 
     public static func installed(
         in directory: URL = defaultDirectory(),
-        release: Release = defaultRelease,
+        release: Release? = nil,
         requiresMarker: Bool = overrideDirectory == nil
     ) -> Installed? {
         let fm = FileManager.default
+        let resolvedMarker: String?
+        let resolvedTag: String?
         if requiresMarker {
-            guard let marker = try? String(
+            guard let rawMarker = try? String(
                 contentsOf: directory.appendingPathComponent(completeMarker),
                 encoding: .utf8
-            ), marker.trimmingCharacters(in: .whitespacesAndNewlines) == release.sha256 else {
+            ) else {
                 return nil
             }
+            let marker = rawMarker.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard isValidSHA256Hex(marker) else {
+                return nil
+            }
+            if let release, marker != release.sha256.lowercased() {
+                return nil
+            }
+            resolvedMarker = marker
+            resolvedTag = String(marker.prefix(16))
+        } else if let release {
+            resolvedMarker = nil
+            resolvedTag = String(release.sha256.prefix(16)).lowercased()
+        } else if let rawMarker = try? String(
+            contentsOf: directory.appendingPathComponent(completeMarker),
+            encoding: .utf8
+        ) {
+            let marker = rawMarker.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            resolvedMarker = isValidSHA256Hex(marker) ? marker : nil
+            resolvedTag = resolvedMarker.map { String($0.prefix(16)) }
+        } else {
+            resolvedMarker = nil
+            resolvedTag = nil
         }
-        guard let encoder = resolveCompiled(
-            pinned: release.compiledEncoderName,
-            fallback: "CohereNanoEncoder.mlmodelc",
-            in: directory,
-            allowFallback: !requiresMarker,
-            fm: fm
-        ),
-        let decoder = resolveCompiled(
-            pinned: release.compiledDecoderName,
-            fallback: "CohereNanoDecoder.mlmodelc",
-            in: directory,
-            allowFallback: !requiresMarker,
-            fm: fm
-        ) else {
+
+        let allowFallback = !requiresMarker
+        func compiledURL(_ baseName: String) -> URL? {
+            let pinnedName = resolvedTag.map { "\(baseName).\($0).mlmodelc" } ?? "\(baseName).mlmodelc"
+            return resolveCompiled(
+                pinned: pinnedName,
+                fallback: "\(baseName).mlmodelc",
+                in: directory,
+                allowFallback: allowFallback,
+                fm: fm
+            )
+        }
+
+        guard let encoder = compiledURL("CohereEncoder"),
+              let crossKV = compiledURL("NanoCrossKV"),
+              let decoder = compiledURL("NanoDecoderStep") else {
             return nil
         }
-        for name in requiredFiles {
+        for name in coreRequiredFiles {
             guard isRegularFile(directory.appendingPathComponent(name), fm) else {
                 return nil
             }
         }
+        let boundaryURL = compiledURL("NanoBoundary")
+        let ctcWeightsURL = directory.appendingPathComponent(ctcWeightsName)
+        let ctcVocabURL = directory.appendingPathComponent(ctcVocabName)
+        let licenseURL = directory.appendingPathComponent(licenseName)
+        let noticeURL = directory.appendingPathComponent(noticeName)
         return Installed(
             directory: directory,
             encoder: encoder,
+            crossKV: crossKV,
             decoder: decoder,
-            embedTokens: directory.appendingPathComponent(embedTokensName),
-            embedScales: directory.appendingPathComponent(embedScalesName),
-            ropeCos: directory.appendingPathComponent(ropeCosName),
-            ropeSin: directory.appendingPathComponent(ropeSinName),
+            boundary: boundaryURL,
+            ctcWeights: isRegularFile(ctcWeightsURL, fm) ? ctcWeightsURL : nil,
+            config: directory.appendingPathComponent(configName),
+            ctcVocab: isRegularFile(ctcVocabURL, fm) ? ctcVocabURL : nil,
             melFilters: directory.appendingPathComponent(melFiltersName),
             tokenizer: directory.appendingPathComponent(tokenizerName),
-            metadata: directory.appendingPathComponent(metadataName),
-            licenses: directory.appendingPathComponent(licensesName)
+            license: isRegularFile(licenseURL, fm) ? licenseURL : nil,
+            notice: isRegularFile(noticeURL, fm) ? noticeURL : nil,
+            marker: resolvedMarker
         )
+    }
+
+    public static func inspectModelFolder(
+        in directory: URL = defaultDirectory(),
+        requiresMarker: Bool = overrideDirectory == nil
+    ) -> ModelFolderStatus {
+        let fm = FileManager.default
+        let installedBundle = installed(in: directory, requiresMarker: requiresMarker)
+        let isInstalled = installedBundle != nil
+        var missing: [String] = []
+        if !isInstalled {
+            for pkg in requiredPackageNames {
+                let base = pkg.replacingOccurrences(of: ".mlpackage", with: "")
+                let hasCompiled = (try? fm.contentsOfDirectory(atPath: directory.path))?.contains {
+                    $0.hasPrefix(base) && $0.hasSuffix(".mlmodelc")
+                } ?? false
+                if !hasCompiled {
+                    missing.append("\(base).mlmodelc")
+                }
+            }
+            for file in requiredFiles where !isRegularFile(directory.appendingPathComponent(file), fm) {
+                missing.append(file)
+            }
+        }
+        return ModelFolderStatus(
+            folderURL: directory,
+            hasRequiredWeights: isInstalled,
+            hasNeuralEngineEncoder: true,
+            missingFiles: missing,
+            hasWordTimestamps: installedBundle?.hasTimingAssets ?? true,
+            bundleKind: .coreMLNano,
+            hasPreQuantizedDecoder: true
+        )
+    }
+
+    public static func removeInstalled(in root: URL = defaultModelsRoot()) {
+        let fm = FileManager.default
+        // Never remove `SUSSURRO_COHERE_COREML_DIR` overrides: only app-managed folders under `root`.
+        for name in [folderName] + legacyFolderNames {
+            try? fm.removeItem(at: root.appendingPathComponent(name, isDirectory: true))
+        }
+    }
+
+    private static func isValidSHA256Hex(_ value: String) -> Bool {
+        guard value.count == 64 else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 48...57, 97...102: true
+            default: false
+            }
+        }
     }
 
     private static func resolveCompiled(

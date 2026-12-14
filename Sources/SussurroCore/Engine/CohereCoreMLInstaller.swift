@@ -19,105 +19,423 @@ public enum CohereCoreMLInstaller {
 
     public enum InstallError: Error, Equatable, LocalizedError, Sendable {
         case missingDownloadURL
+        case operationInProgress
         case badStatus(Int)
         case sizeMismatch(got: Int64, expected: Int64)
         case checksumMismatch
         case invalidBundle(String)
         case compileFailed(String)
 
-        public var errorDescription: String? {
+        public func localizedDescription(portuguese: Bool) -> String {
             switch self {
             case .missingDownloadURL:
-                "No Core ML model URL configured."
+                portuguese ? "Nenhuma URL de modelo Core ML configurada." : "No Core ML model URL configured."
+            case .operationInProgress:
+                portuguese
+                    ? "Já existe uma instalação ou remoção do modelo Core ML em andamento."
+                    : "A Core ML model install or removal is already in progress."
             case let .badStatus(status):
-                "Model download failed with HTTP \(status)."
+                portuguese ? "Falha ao baixar o modelo (HTTP \(status))." : "Model download failed with HTTP \(status)."
             case let .sizeMismatch(got, expected):
-                "Downloaded \(got) bytes, expected \(expected)."
+                portuguese
+                    ? "Tamanho inesperado no download: \(got) bytes (esperado \(expected))."
+                    : "Downloaded \(got) bytes, expected \(expected)."
             case .checksumMismatch:
-                "Downloaded model SHA-256 checksum mismatch."
+                portuguese
+                    ? "Falha na verificação SHA-256 do modelo baixado."
+                    : "Downloaded model SHA-256 checksum mismatch."
             case let .invalidBundle(reason):
-                "Invalid Core ML bundle: \(reason)."
+                portuguese ? "Pacote Core ML inválido: \(reason)." : "Invalid Core ML bundle: \(reason)."
             case let .compileFailed(message):
-                "Could not compile Core ML model: \(message)."
+                portuguese
+                    ? "Não foi possível compilar o modelo Core ML: \(message)."
+                    : "Could not compile Core ML model: \(message)."
+            }
+        }
+
+        public var errorDescription: String? {
+            let isPT = Locale.preferredLanguages.first?.lowercased().hasPrefix("pt") == true
+            return localizedDescription(portuguese: isPT)
+        }
+    }
+
+    public enum InstallStage: Equatable, Sendable {
+        case downloading
+        case verifying
+        case unpacking
+        case compiling(name: String, index: Int, total: Int)
+
+        public func localizedDescription(portuguese: Bool) -> String {
+            switch self {
+            case .downloading:
+                portuguese ? "Baixando pacote Core ML (~519 MB)…" : "Downloading Core ML (~519 MB)…"
+            case .verifying:
+                portuguese ? "Verificando SHA-256…" : "Verifying SHA-256…"
+            case .unpacking:
+                portuguese ? "Descompactando modelos Core ML…" : "Unpacking Core ML packages…"
+            case let .compiling(name, index, total):
+                portuguese ? "Compilando \(name) (\(index)/\(total))…" : "Compiling \(name) (\(index)/\(total))…"
             }
         }
     }
 
-    public static let archiveLimits = Limits(entries: 64, bytes: 600 << 20)
+    private actor OperationLock {
+        private var activeRoots: Set<String> = []
+
+        func acquire(rootKey: String) throws {
+            guard activeRoots.insert(rootKey).inserted else {
+                throw InstallError.operationInProgress
+            }
+        }
+
+        func release(rootKey: String) {
+            activeRoots.remove(rootKey)
+        }
+
+        func isActive(rootKey: String) -> Bool {
+            activeRoots.contains(rootKey)
+        }
+    }
+
+    private static let operationLock = OperationLock()
+    public static let archiveLimits = Limits(entries: 128, bytes: 600 << 20)
+
+    public static func isOperationInProgress(
+        in root: URL = CohereCoreMLModelStore.defaultModelsRoot()
+    ) async -> Bool {
+        await operationLock.isActive(rootKey: root.standardizedFileURL.path)
+    }
+
+    @concurrent
+    public static func removeInstalled(
+        in root: URL = CohereCoreMLModelStore.defaultModelsRoot()
+    ) async throws {
+        try await withOperationLock(root: root) {
+            CohereCoreMLModelStore.removeInstalled(in: root)
+        }
+    }
 
     public static func partialURL(for release: CohereCoreMLModelStore.Release, in root: URL) -> URL {
         root.appendingPathComponent("\(release.asset).partial", isDirectory: false)
     }
 
-    private static func stagingURL(in root: URL) -> URL {
-        root.appendingPathComponent(".\(CohereCoreMLModelStore.folderName).unpacking", isDirectory: true)
+    private static func partialURL(
+        for release: CohereCoreMLModelStore.Release,
+        in root: URL,
+        opID: String
+    ) -> URL {
+        root.appendingPathComponent(".\(release.asset).\(opID).partial", isDirectory: false)
     }
 
+    private static func stagingURL(in root: URL, opID: String) -> URL {
+        root.appendingPathComponent(".\(CohereCoreMLModelStore.folderName).\(opID).unpacking", isDirectory: true)
+    }
+
+    @concurrent
+    @discardableResult
+    public static func downloadAndInstall(
+        release: CohereCoreMLModelStore.Release = CohereCoreMLModelStore.defaultRelease,
+        from url: URL? = nil,
+        root: URL = CohereCoreMLModelStore.defaultModelsRoot(),
+        compile: @escaping @Sendable (URL) async throws -> URL = { try await MLModel.compileModel(at: $0) },
+        onStage: (@Sendable (InstallStage) -> Void)? = nil
+    ) async throws -> URL {
+        guard let remoteURL = url ?? release.downloadURL else {
+            throw InstallError.missingDownloadURL
+        }
+        return try await install(
+            release: release,
+            root: root,
+            fetch: { partial in
+                onStage?(.downloading)
+                var headRequest = URLRequest(url: remoteURL)
+                headRequest.httpMethod = "HEAD"
+                if let (_, headResponse) = try? await URLSession.shared.data(for: headRequest),
+                   let headHTTP = headResponse as? HTTPURLResponse,
+                   (200...299).contains(headHTTP.statusCode),
+                   headHTTP.expectedContentLength > 0,
+                   headHTTP.expectedContentLength != release.bytes {
+                    throw InstallError.sizeMismatch(got: headHTTP.expectedContentLength, expected: release.bytes)
+                }
+                let (tempURL, response) = try await URLSession.shared.download(from: remoteURL)
+                defer { try? FileManager.default.removeItem(at: tempURL) }
+                if let http = response as? HTTPURLResponse {
+                    if !(200...299).contains(http.statusCode) {
+                        throw InstallError.badStatus(http.statusCode)
+                    }
+                    if http.expectedContentLength > 0, http.expectedContentLength != release.bytes {
+                        throw InstallError.sizeMismatch(got: http.expectedContentLength, expected: release.bytes)
+                    }
+                }
+                if let downloadedSize = fileSize(of: tempURL), downloadedSize != release.bytes {
+                    throw InstallError.sizeMismatch(got: downloadedSize, expected: release.bytes)
+                }
+                let fm = FileManager.default
+                try? fm.removeItem(at: partial)
+                try fm.moveItem(at: tempURL, to: partial)
+            },
+            compile: compile,
+            onStage: onStage
+        )
+    }
+
+    @concurrent
+    @discardableResult
+    public static func installLocalArchive(
+        at fileURL: URL,
+        root: URL = CohereCoreMLModelStore.defaultModelsRoot(),
+        compile: @escaping @Sendable (URL) async throws -> URL = { try await MLModel.compileModel(at: $0) },
+        onStage: (@Sendable (InstallStage) -> Void)? = nil
+    ) async throws -> URL {
+        try await withOperationLock(root: root) {
+            let fm = FileManager.default
+            try CohereCoreMLModelStore.prepareRoot(root)
+            let opID = UUID().uuidString
+            let assetName = fileURL.lastPathComponent
+            let partial = root.appendingPathComponent(".\(assetName).\(opID).partial", isDirectory: false)
+            let staging = stagingURL(in: root, opID: opID)
+            defer {
+                try? fm.removeItem(at: partial)
+                try? fm.removeItem(at: staging)
+            }
+
+            onStage?(.verifying)
+            let (bytes, digest) = try copyAndHash(from: fileURL, to: partial)
+            try Task.checkCancellation()
+
+            let release = CohereCoreMLModelStore.Release(
+                id: "local",
+                asset: assetName,
+                bytes: bytes,
+                sha256: digest
+            )
+            let target = root.appendingPathComponent(CohereCoreMLModelStore.folderName, isDirectory: true)
+            if CohereCoreMLModelStore.installed(in: target, release: release, requiresMarker: true) != nil {
+                return target
+            }
+
+            return try await unpackCompileAndPublish(
+                release: release,
+                partial: partial,
+                staging: staging,
+                target: target,
+                root: root,
+                compile: compile,
+                publish: { stagingDir, targetDir in
+                    try replaceDirectoryAtomically(
+                        staging: stagingDir,
+                        target: targetDir,
+                        backupName: ".\(CohereCoreMLModelStore.folderName).\(opID).backup"
+                    )
+                },
+                onStage: onStage
+            )
+        }
+    }
+
+    @concurrent
     @discardableResult
     public static func install(
         release: CohereCoreMLModelStore.Release = CohereCoreMLModelStore.defaultRelease,
         root: URL = CohereCoreMLModelStore.defaultModelsRoot(),
-        fetch: (URL) async throws -> Void,
-        compile: @Sendable (URL) async throws -> URL = { try await MLModel.compileModel(at: $0) },
-        preparing: () -> Void = {}
+        fetch: @escaping @Sendable (URL) async throws -> Void,
+        compile: @escaping @Sendable (URL) async throws -> URL = { try await MLModel.compileModel(at: $0) },
+        preparing: @escaping @Sendable () -> Void = {},
+        onStage: (@Sendable (InstallStage) -> Void)? = nil
     ) async throws -> URL {
-        let fm = FileManager.default
-        try CohereCoreMLModelStore.prepareRoot(root)
-        let target = root.appendingPathComponent(CohereCoreMLModelStore.folderName, isDirectory: true)
-        if CohereCoreMLModelStore.installed(in: target, release: release, requiresMarker: true) != nil {
-            return target
-        }
+        let opID = UUID().uuidString
+        return try await install(
+            release: release,
+            root: root,
+            opID: opID,
+            fetch: fetch,
+            compile: compile,
+            preparing: preparing,
+            publish: { staging, target in
+                try replaceDirectoryAtomically(
+                    staging: staging,
+                    target: target,
+                    backupName: ".\(CohereCoreMLModelStore.folderName).\(opID).backup"
+                )
+            },
+            onStage: onStage
+        )
+    }
 
-        let partial = partialURL(for: release, in: root)
-        if let size = fileSize(of: partial), size > release.bytes {
-            try? fm.removeItem(at: partial)
-        }
-        try await fetch(partial)
-        try Task.checkCancellation()
-
-        do {
-            try verify(file: partial, expectedBytes: release.bytes, expectedSHA256: release.sha256)
-        } catch {
-            try? fm.removeItem(at: partial)
-            throw error
-        }
-        preparing()
-
-        let staging = stagingURL(in: root)
-        try? fm.removeItem(at: staging)
-        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        do {
-            try unpackZip(
-                archive: partial,
-                destination: staging,
-                roots: CohereCoreMLModelStore.archiveEntries,
-                limits: archiveLimits
-            )
-            let encPkg = staging.appendingPathComponent(CohereCoreMLModelStore.encoderPackageName, isDirectory: true)
-            let decPkg = staging.appendingPathComponent(CohereCoreMLModelStore.decoderPackageName, isDirectory: true)
-            guard isDirectory(encPkg, fm),
-                  isDirectory(decPkg, fm),
-                  CohereCoreMLModelStore.requiredFiles.allSatisfy({
-                      fm.fileExists(atPath: staging.appendingPathComponent($0).path)
-                  }) else {
-                throw InstallError.invalidBundle("missing expected packages or sidecars")
+    @concurrent
+    @discardableResult
+    static func install(
+        release: CohereCoreMLModelStore.Release = CohereCoreMLModelStore.defaultRelease,
+        root: URL = CohereCoreMLModelStore.defaultModelsRoot(),
+        opID: String = UUID().uuidString,
+        fetch: @escaping @Sendable (URL) async throws -> Void,
+        compile: @escaping @Sendable (URL) async throws -> URL = { try await MLModel.compileModel(at: $0) },
+        preparing: @escaping @Sendable () -> Void = {},
+        publish: @escaping @Sendable (URL, URL) throws -> Void,
+        onStage: (@Sendable (InstallStage) -> Void)? = nil
+    ) async throws -> URL {
+        try await withOperationLock(root: root) {
+            let fm = FileManager.default
+            try CohereCoreMLModelStore.prepareRoot(root)
+            let target = root.appendingPathComponent(CohereCoreMLModelStore.folderName, isDirectory: true)
+            if CohereCoreMLModelStore.installed(in: target, release: release, requiresMarker: true) != nil {
+                return target
             }
+
+            let partial = partialURL(for: release, in: root, opID: opID)
+            let staging = stagingURL(in: root, opID: opID)
+            defer {
+                try? fm.removeItem(at: partial)
+                try? fm.removeItem(at: staging)
+            }
+
+            try await fetch(partial)
             try Task.checkCancellation()
 
-            try await compileAndReplace(package: encPkg, outputName: release.compiledEncoderName, in: staging, compile: compile)
-            try await compileAndReplace(package: decPkg, outputName: release.compiledDecoderName, in: staging, compile: compile)
+            onStage?(.verifying)
+            try verify(file: partial, expectedBytes: release.bytes, expectedSHA256: release.sha256)
+            preparing()
 
-            try fm.removeItem(at: partial)
-            try? fm.removeItem(at: target)
-            try fm.moveItem(at: staging, to: target)
+            return try await unpackCompileAndPublish(
+                release: release,
+                partial: partial,
+                staging: staging,
+                target: target,
+                root: root,
+                compile: compile,
+                publish: publish,
+                onStage: onStage
+            )
+        }
+    }
 
-            let marker = target.appendingPathComponent(CohereCoreMLModelStore.completeMarker, isDirectory: false)
-            try Data(release.sha256.utf8).write(to: marker, options: .atomic)
-            return target
+    private static func withOperationLock<T: Sendable>(
+        root: URL,
+        _ body: @Sendable () async throws -> T
+    ) async throws -> T {
+        let rootKey = root.standardizedFileURL.path
+        try await operationLock.acquire(rootKey: rootKey)
+        do {
+            let result = try await body()
+            await operationLock.release(rootKey: rootKey)
+            return result
         } catch {
-            try? fm.removeItem(at: staging)
+            await operationLock.release(rootKey: rootKey)
             throw error
         }
+    }
+
+    private static func unpackCompileAndPublish(
+        release: CohereCoreMLModelStore.Release,
+        partial: URL,
+        staging: URL,
+        target: URL,
+        root: URL,
+        compile: @Sendable (URL) async throws -> URL,
+        publish: @Sendable (URL, URL) throws -> Void,
+        onStage: (@Sendable (InstallStage) -> Void)?
+    ) async throws -> URL {
+        let fm = FileManager.default
+        try? fm.removeItem(at: staging)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+
+        onStage?(.unpacking)
+        try unpackZip(
+            archive: partial,
+            destination: staging,
+            roots: CohereCoreMLModelStore.archiveEntries,
+            optionalPrefixes: CohereCoreMLModelStore.archiveOptionalPrefixes,
+            ignoredEntries: CohereCoreMLModelStore.archiveIgnoredEntries,
+            limits: archiveLimits
+        )
+        let packages: [(packageName: String, compiledName: String, label: String)] = [
+            (CohereCoreMLModelStore.encoderPackageName, release.compiledEncoderName, "CohereEncoder"),
+            (CohereCoreMLModelStore.decoderPackageName, release.compiledDecoderName, "NanoDecoderStep"),
+            (CohereCoreMLModelStore.crossKVPackageName, release.compiledCrossKVName, "NanoCrossKV"),
+            (CohereCoreMLModelStore.boundaryPackageName, release.compiledBoundaryName, "NanoBoundary"),
+        ]
+        guard packages.allSatisfy({ isDirectory(staging.appendingPathComponent($0.packageName, isDirectory: true), fm) }),
+              CohereCoreMLModelStore.requiredFiles.allSatisfy({
+                  fm.fileExists(atPath: staging.appendingPathComponent($0).path)
+              }) else {
+            throw InstallError.invalidBundle("missing expected packages or sidecars")
+        }
+
+        for (index, item) in packages.enumerated() {
+            try Task.checkCancellation()
+            onStage?(.compiling(name: item.label, index: index + 1, total: packages.count))
+            let pkgURL = staging.appendingPathComponent(item.packageName, isDirectory: true)
+            try await compileAndReplace(package: pkgURL, outputName: item.compiledName, in: staging, compile: compile)
+        }
+
+        let marker = staging.appendingPathComponent(CohereCoreMLModelStore.completeMarker, isDirectory: false)
+        try Data(release.sha256.lowercased().utf8).write(to: marker, options: .atomic)
+        guard let staged = CohereCoreMLModelStore.installed(in: staging, release: release, requiresMarker: true),
+              staged.hasTimingAssets else {
+            throw InstallError.invalidBundle("compiled staging bundle failed validation")
+        }
+
+        try Task.checkCancellation()
+        try? fm.removeItem(at: partial)
+        try publish(staging, target)
+
+        for legacy in CohereCoreMLModelStore.legacyFolderNames {
+            try? fm.removeItem(at: root.appendingPathComponent(legacy, isDirectory: true))
+        }
+        return target
+    }
+
+    private static func replaceDirectoryAtomically(
+        staging: URL,
+        target: URL,
+        backupName: String
+    ) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: target.path) {
+            _ = try fm.replaceItemAt(
+                target,
+                withItemAt: staging,
+                backupItemName: backupName,
+                options: []
+            )
+        } else {
+            try fm.moveItem(at: staging, to: target)
+        }
+    }
+
+    internal static func copyAndHash(
+        from source: URL,
+        to destination: URL,
+        maxBytes: Int64 = Int64(archiveLimits.bytes)
+    ) throws -> (bytes: Int64, sha256: String) {
+        if let sourceSize = fileSize(of: source), sourceSize > maxBytes {
+            throw InstallError.invalidBundle("archive size exceeds limit")
+        }
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+
+        let fd = open(destination.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+        guard fd >= 0 else {
+            throw InstallError.invalidBundle("cannot create local archive staging copy")
+        }
+        let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? output.close() }
+
+        var hasher = SHA256()
+        var totalBytes: Int64 = 0
+        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+            try Task.checkCancellation()
+            let chunkBytes = Int64(chunk.count)
+            guard chunkBytes <= maxBytes - totalBytes else {
+                throw InstallError.invalidBundle("archive size exceeds limit")
+            }
+            hasher.update(data: chunk)
+            try output.write(contentsOf: chunk)
+            totalBytes += chunkBytes
+        }
+        try output.synchronize()
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return (totalBytes, digest)
     }
 
     public static func verify(file: URL, expectedBytes: Int64, expectedSHA256: String) throws {
@@ -166,8 +484,13 @@ public enum CohereCoreMLInstaller {
 
     // MARK: - Strict Bounded ZIP Reader (no shell-out, iOS-safe)
 
+    enum ArchivePathResolution: Equatable {
+        case extract(String)
+        case skip
+    }
+
     private struct ZipEntry {
-        let relativePath: String
+        let relativePath: String?
         let isDirectory: Bool
         let method: UInt16
         let crc: UInt32
@@ -181,14 +504,23 @@ public enum CohereCoreMLInstaller {
         archive: URL,
         destination: URL,
         roots: [String],
+        optionalPrefixes: [String] = CohereCoreMLModelStore.archiveOptionalPrefixes,
+        ignoredEntries: Set<String> = CohereCoreMLModelStore.archiveIgnoredEntries,
         limits: Limits = archiveLimits
     ) throws {
         let handle = try FileHandle(forReadingFrom: archive)
         defer { try? handle.close() }
-        let entries = try readEntries(from: handle, roots: roots, limits: limits)
+        let entries = try readEntries(
+            from: handle,
+            roots: roots,
+            optionalPrefixes: optionalPrefixes,
+            ignoredEntries: ignoredEntries,
+            limits: limits
+        )
         let fm = FileManager.default
         for entry in entries {
-            let target = destination.appendingPathComponent(entry.relativePath, isDirectory: entry.isDirectory)
+            guard let relativePath = entry.relativePath else { continue }
+            let target = destination.appendingPathComponent(relativePath, isDirectory: entry.isDirectory)
             if entry.isDirectory {
                 try fm.createDirectory(at: target, withIntermediateDirectories: true)
                 continue
@@ -196,6 +528,53 @@ public enum CohereCoreMLInstaller {
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try writeEntry(from: handle, entry: entry, to: target)
         }
+    }
+
+    static func resolveArchivePath(
+        _ rawName: String,
+        isDirectory: Bool,
+        roots: [String],
+        optionalPrefixes: [String] = CohereCoreMLModelStore.archiveOptionalPrefixes,
+        ignoredEntries: Set<String> = CohereCoreMLModelStore.archiveIgnoredEntries
+    ) -> ArchivePathResolution? {
+        if rawName.isEmpty || rawName.hasPrefix("/") || rawName.contains("\\") || rawName.contains("\0") || rawName.contains(":") {
+            return nil
+        }
+        let rawTrimmed = isDirectory && rawName.hasSuffix("/") ? String(rawName.dropLast()) : rawName
+        let rawParts = rawTrimmed.split(separator: "/", omittingEmptySubsequences: false)
+        guard !rawParts.isEmpty else { return nil }
+        for part in rawParts {
+            if part.isEmpty || part == "." || part == ".." {
+                return nil
+            }
+        }
+
+        let orderedPrefixes = optionalPrefixes.sorted { $0.count > $1.count }
+        for prefix in orderedPrefixes {
+            let bare = prefix.hasSuffix("/") ? String(prefix.dropLast()) : prefix
+            if rawTrimmed == bare {
+                return isDirectory ? .skip : nil
+            }
+        }
+
+        var stripped = rawName
+        for prefix in orderedPrefixes {
+            let normalizedPrefix = prefix.hasSuffix("/") ? prefix : "\(prefix)/"
+            if rawName.hasPrefix(normalizedPrefix) {
+                stripped = String(rawName.dropFirst(normalizedPrefix.count))
+                break
+            }
+        }
+
+        let strippedTrimmed = isDirectory && stripped.hasSuffix("/") ? String(stripped.dropLast()) : stripped
+        if !isDirectory && ignoredEntries.contains(strippedTrimmed) {
+            return .skip
+        }
+
+        guard let clean = roots.lazy.compactMap({ pathUnder(stripped, root: $0) }).first else {
+            return nil
+        }
+        return .extract(clean)
     }
 
     static func pathUnder(_ name: String, root: String) -> String? {
@@ -215,7 +594,13 @@ public enum CohereCoreMLInstaller {
         return clean.joined(separator: "/")
     }
 
-    private static func readEntries(from handle: FileHandle, roots: [String], limits: Limits) throws -> [ZipEntry] {
+    private static func readEntries(
+        from handle: FileHandle,
+        roots: [String],
+        optionalPrefixes: [String],
+        ignoredEntries: Set<String>,
+        limits: Limits
+    ) throws -> [ZipEntry] {
         let endLength = 22
         let longestComment = Int(UInt16.max)
         let length = try handle.seekToEnd()
@@ -271,11 +656,23 @@ public enum CohereCoreMLInstaller {
             guard next <= directory.count else { throw InstallError.invalidBundle("truncated entry header") }
 
             let rawName = directory.subdata(in: (at + 46)..<afterName)
-            guard let text = String(data: rawName, encoding: .utf8),
-                  let relativePath = roots.lazy.compactMap({ pathUnder(text, root: $0) }).first else {
+            guard let text = String(data: rawName, encoding: .utf8) else {
                 throw InstallError.invalidBundle("disallowed archive path")
             }
             let isDir = text.hasSuffix("/")
+            guard let resolution = resolveArchivePath(
+                text,
+                isDirectory: isDir,
+                roots: roots,
+                optionalPrefixes: optionalPrefixes,
+                ignoredEntries: ignoredEntries
+            ) else {
+                throw InstallError.invalidBundle("disallowed archive path")
+            }
+            let relativePath: String? = switch resolution {
+            case let .extract(path): path
+            case .skip: nil
+            }
             let madeBy = u16(directory, at + 4)
             let flags = u16(directory, at + 8)
             let method = u16(directory, at + 10)

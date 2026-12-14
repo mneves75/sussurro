@@ -148,7 +148,7 @@ struct Phase0DiagnosticsView: View {
             aneRatio = await CohereCoreMLActor.encoderNeuralEngineRatio(encoderURL: installed.encoder)
             do {
                 let res = try await model.runCoreMLBenchmark(samples: samples)
-                coreMLStatus = "OK (\(res.timing.tokenCount) tok)"
+                coreMLStatus = "OK (\(res.timing.tokenCount) tok, \(res.words.count) words)"
                 coreMLMs = res.timing.totalMs
                 coreMLPeakMB = MachMemoryTelemetry.sample().footprintMB
             } catch {

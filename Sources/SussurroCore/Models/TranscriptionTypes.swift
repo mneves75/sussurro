@@ -82,6 +82,7 @@ public enum ModelVariant: String, CaseIterable, Codable, Sendable, Identifiable 
     case nano
     case nanoQ8
     case nanoCompact
+    case nanoCoreML
     case full215B
 
     public var id: String { rawValue }
@@ -91,6 +92,7 @@ public enum ModelVariant: String, CaseIterable, Codable, Sendable, Identifiable 
         case .nano: "nano"
         case .nanoQ8: "nano-q8q4"
         case .nanoCompact: "nano-compact"
+        case .nanoCoreML: "cohere-nano-coreml-v2"
         case .full215B: "full"
         }
     }
@@ -100,6 +102,7 @@ public enum ModelVariant: String, CaseIterable, Codable, Sendable, Identifiable 
         case .nano: "Nano (FP16 · ~913 MB · Timestamps)"
         case .nanoQ8: "Nano 8-bit (Q8/Q4 · ~485 MB · Timestamps)"
         case .nanoCompact: "Nano Compact (3-bit · ~210 MB · Fast)"
+        case .nanoCoreML: "Nano Core ML (ANE · ~519 MB · Timestamps)"
         case .full215B: "Transcribe 2.0 (2.15B · ~4.27 GB · Max Accuracy)"
         }
     }
@@ -109,6 +112,7 @@ public enum ModelVariant: String, CaseIterable, Codable, Sendable, Identifiable 
         case .nano: "Nano FP16"
         case .nanoQ8: "Nano Q8/Q4"
         case .nanoCompact: "Compact 3-bit"
+        case .nanoCoreML: "Core ML ANE"
         case .full215B: "2.15B Full"
         }
     }
@@ -286,7 +290,7 @@ public enum TranscriptionStage: String, Codable, Equatable, Sendable {
 
     public var displayLabel: String {
         switch self {
-        case .loadingModel: "Aquecendo motor Metal"
+        case .loadingModel: "Aquecendo motor de fala"
         case .decoding: "Decodificando áudio"
         case .transcribing: "Transcrevendo"
         case .polishing: "Polindo com Apple Intelligence"

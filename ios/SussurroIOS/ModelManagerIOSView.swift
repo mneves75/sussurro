@@ -6,12 +6,15 @@ struct ModelManagerIOSView: View {
     @Bindable var model: AppModel
     @State private var customZipURLString = ""
     @State private var showZipImporter = false
-    @State private var isInstalling = false
-    @State private var installMessage = ""
-    @State private var coreMLInstalled = CohereCoreMLModelStore.installed() != nil
     @State private var killCount = LoadGuard(modelKey: "cohereCoreML").consecutiveKills
 
     private var l: AppUILanguage { model.uiLanguage }
+
+    private var hasValidHTTPSURL: Bool {
+        let trimmed = customZipURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed) else { return false }
+        return url.scheme?.lowercased() == "https" && url.host != nil
+    }
 
     var body: some View {
         List {
@@ -48,10 +51,17 @@ struct ModelManagerIOSView: View {
                 )
             }
 
-            Section(l.resolvedIsPortuguese ? "Cohere Core ML (Teclado no Neural Engine)" : "Cohere Core ML (Keyboard on ANE)") {
+            Section {
+                SettingsSummary(
+                    symbol: "brain.head.profile",
+                    title: "Cohere Transcribe 2 Nano · Core ML",
+                    detail: l.resolvedIsPortuguese
+                        ? "519 MB · janelas 5/15/35 s no Neural Engine + carimbo por palavra de 10 ms (Whisper Notes, Apache 2.0)."
+                        : "519 MB · 5/15/35 s Neural Engine windows + 10 ms word timestamps (Whisper Notes, Apache 2.0)."
+                )
                 LabeledContent(
                     "Status",
-                    value: coreMLInstalled
+                    value: model.coreMLInstalled
                         ? (l.resolvedIsPortuguese ? "Instalado e compilado (.mlmodelc)" : "Installed & Compiled (.mlmodelc)")
                         : (l.resolvedIsPortuguese ? "Não instalado" : "Not Installed")
                 )
@@ -73,10 +83,17 @@ struct ModelManagerIOSView: View {
                     }
                 }
 
+                if !model.coreMLInstalled {
+                    Button(l.resolvedIsPortuguese ? "Baixar e compilar modelo Core ML (~519 MB)" : "Download & Compile Core ML Model (~519 MB)") {
+                        Task { await model.installDefaultCoreML() }
+                    }
+                    .disabled(model.isInstallingCoreML || CohereCoreMLModelStore.isUsingOverrideDirectory)
+                }
+
                 Button(l.resolvedIsPortuguese ? "Instalar de arquivo .zip local…" : "Install from Local .zip Archive…") {
                     showZipImporter = true
                 }
-                .disabled(isInstalling)
+                .disabled(model.isInstallingCoreML || CohereCoreMLModelStore.isUsingOverrideDirectory)
 
                 HStack {
                     TextField(l.resolvedIsPortuguese ? "URL HTTPS opcional (.zip)" : "Optional HTTPS .zip URL", text: $customZipURLString)
@@ -84,20 +101,31 @@ struct ModelManagerIOSView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Button(l.resolvedIsPortuguese ? "Baixar" : "Download") {
-                        Task { await installFromURL() }
+                        Task { await model.installCoreMLFromURL(customZipURLString) }
                     }
-                    .disabled(isInstalling || URL(string: customZipURLString) == nil)
+                    .disabled(model.isInstallingCoreML || !hasValidHTTPSURL || CohereCoreMLModelStore.isUsingOverrideDirectory)
                 }
 
-                if isInstalling {
-                    ProgressView(installMessage)
+                if model.isInstallingCoreML {
+                    ProgressView(model.coreMLInstallMessage)
                 }
-                if coreMLInstalled {
+                if model.coreMLInstalled {
                     Button(l.resolvedIsPortuguese ? "Remover pacote Core ML" : "Remove Core ML Bundle", role: .destructive) {
-                        try? FileManager.default.removeItem(at: CohereCoreMLModelStore.defaultDirectory())
-                        refreshStatuses()
+                        Task { await model.removeCoreMLModel() }
                     }
+                    .disabled(model.isInstallingCoreML || model.isCoreMLBusyWithDictation || CohereCoreMLModelStore.isUsingOverrideDirectory)
                 }
+                if CohereCoreMLModelStore.isUsingOverrideDirectory {
+                    Text(
+                        l.resolvedIsPortuguese
+                            ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                            : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text(l.resolvedIsPortuguese ? "Cohere Core ML (Teclado no Neural Engine)" : "Cohere Core ML (Keyboard on ANE)")
             }
 
             Section("Apple SpeechAnalyzer (iOS 26+)") {
@@ -107,9 +135,9 @@ struct ModelManagerIOSView: View {
                 )
             }
 
-            if !isInstalling && !installMessage.isEmpty {
+            if !model.isInstallingCoreML && !model.coreMLInstallMessage.isEmpty {
                 Section(l.resolvedIsPortuguese ? "Registro" : "Installer Log") {
-                    Text(installMessage)
+                    Text(model.coreMLInstallMessage)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -120,56 +148,13 @@ struct ModelManagerIOSView: View {
         .onAppear(perform: refreshStatuses)
         .fileImporter(isPresented: $showZipImporter, allowedContentTypes: [.zip]) { result in
             if case let .success(url) = result {
-                Task { await installFromLocalZip(url) }
+                Task { await model.installLocalCoreMLArchive(at: url) }
             }
         }
     }
 
     private func refreshStatuses() {
-        coreMLInstalled = CohereCoreMLModelStore.installed() != nil
         killCount = LoadGuard(modelKey: "cohereCoreML").consecutiveKills
         model.refreshSetupStatus()
-    }
-
-    private func installFromLocalZip(_ url: URL) async {
-        isInstalling = true
-        defer { isInstalling = false }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            installMessage = l.resolvedIsPortuguese ? "Verificando e compilando pacotes Core ML…" : "Verifying & compiling Core ML packages…"
-            let sha = try CohereCoreMLInstaller.sha256(file: url)
-            let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            let rel = CohereCoreMLModelStore.Release(id: "local", asset: url.lastPathComponent, bytes: size, sha256: sha)
-            _ = try await CohereCoreMLInstaller.install(release: rel, fetch: { partial in
-                try? FileManager.default.removeItem(at: partial)
-                try FileManager.default.copyItem(at: url, to: partial)
-            })
-            installMessage = l.resolvedIsPortuguese ? "Instalado e compilado com sucesso." : "Installed and compiled successfully."
-            refreshStatuses()
-        } catch {
-            installMessage = error.localizedDescription
-        }
-    }
-
-    private func installFromURL() async {
-        guard let remoteURL = URL(string: customZipURLString) else { return }
-        isInstalling = true
-        defer { isInstalling = false }
-        do {
-            installMessage = l.resolvedIsPortuguese ? "Baixando \(remoteURL.lastPathComponent)…" : "Downloading \(remoteURL.lastPathComponent)…"
-            _ = try await CohereCoreMLInstaller.install(fetch: { partial in
-                let (tempURL, response) = try await URLSession.shared.download(from: remoteURL)
-                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                    throw CohereCoreMLInstaller.InstallError.badStatus(http.statusCode)
-                }
-                try? FileManager.default.removeItem(at: partial)
-                try FileManager.default.moveItem(at: tempURL, to: partial)
-            })
-            installMessage = l.resolvedIsPortuguese ? "Instalado e compilado com sucesso." : "Installed and compiled successfully."
-            refreshStatuses()
-        } catch {
-            installMessage = error.localizedDescription
-        }
     }
 }

@@ -638,15 +638,16 @@ struct SussurroIOSTests {
                     samples: clip.samples,
                     language: clip.lang,
                     mode: .clean,
-                    timestamps: false,
+                    timestamps: true,
                     quantization: .int8,
                     encoder: .neuralEngine
                 )
                 let post = MachMemoryTelemetry.sample()
-                print(String(format: "[PHASE0][CohereCoreML] %@ (%.2fs): total=%.1f ms RTFx=%.1fx footprint=%.1f MB text=\"%@\"",
+                print(String(format: "[PHASE0][CohereCoreML] %@ (%.2fs): total=%.1f ms RTFx=%.1fx words=%d footprint=%.1f MB text=\"%@\"",
                              clip.name, res.timing.audioSeconds, res.timing.totalMs,
-                             res.timing.rtfx, post.footprintMB, res.text))
+                             res.timing.rtfx, res.words.count, post.footprintMB, res.text))
                 #expect(!res.text.isEmpty)
+                #expect(!res.words.isEmpty)
             }
             await coreML.unload()
         }
