@@ -1,10 +1,6 @@
 import SussurroCore
 import SwiftUI
 
-extension HistoryEntry {
-    var preferredTranscript: String { finalText.isEmpty ? rawText : finalText }
-}
-
 struct HistoryIOSView: View {
     @Bindable var model: AppModel
     @State private var searchText = ""

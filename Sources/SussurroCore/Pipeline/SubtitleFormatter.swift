@@ -101,7 +101,7 @@ public enum SubtitleFormatter {
             let words: [TimedWord]
         }
         let payload = Payload(
-            text: entry.finalText,
+            text: entry.preferredTranscript,
             rawText: entry.rawText,
             language: entry.language.rawValue,
             mode: entry.mode.rawValue,
@@ -120,9 +120,9 @@ public enum SubtitleFormatter {
 
     public static func exportString(entry: HistoryEntry, format: SubtitleExportFormat) -> String {
         switch format {
-        case .txt: entry.finalText
-        case .srt: formatSRT(words: entry.words, fallbackText: entry.finalText)
-        case .vtt: formatVTT(words: entry.words, fallbackText: entry.finalText)
+        case .txt: entry.preferredTranscript
+        case .srt: formatSRT(words: entry.words, fallbackText: entry.preferredTranscript)
+        case .vtt: formatVTT(words: entry.words, fallbackText: entry.preferredTranscript)
         case .json: formatJSON(entry: entry)
         }
     }

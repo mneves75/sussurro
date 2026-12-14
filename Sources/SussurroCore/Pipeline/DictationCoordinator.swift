@@ -656,7 +656,7 @@ public final class DictationCoordinator {
             if selectedHistoryID == nil { selectedHistoryID = loaded.first?.id }
         }
         pasteLastLoaded()
-        return history.first?.finalText ?? ""
+        return history.first?.preferredTranscript ?? ""
     }
 
     private func pasteLastLoaded() {
@@ -666,7 +666,7 @@ public final class DictationCoordinator {
             return
         }
         let outcome = TextInjector.inject(
-            latest.finalText,
+            latest.preferredTranscript,
             autoPaste: settings.autoPasteEnabled,
             restoreDelayMs: settings.restoreClipboardDelayMs,
             directAXInsertion: settings.directAXInsertionEnabled,
@@ -679,7 +679,7 @@ public final class DictationCoordinator {
     public func pasteEntry(_ entry: HistoryEntry) {
         guard !phase.isBusy else { return }
         let outcome = TextInjector.inject(
-            entry.finalText,
+            entry.preferredTranscript,
             autoPaste: true,
             restoreDelayMs: settings.restoreClipboardDelayMs,
             directAXInsertion: settings.directAXInsertionEnabled
@@ -689,7 +689,7 @@ public final class DictationCoordinator {
     }
 
     public func copyEntry(_ entry: HistoryEntry) {
-        ClipboardManager.writeText(entry.finalText, transient: false)
+        ClipboardManager.writeText(entry.preferredTranscript, transient: false)
     }
 
     public func transcribeFile(url: URL) {

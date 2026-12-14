@@ -445,6 +445,8 @@ public struct HistoryEntry: Codable, Hashable, Sendable, Identifiable {
         timing = try c.decode(TimingMetrics.self, forKey: .timing)
     }
 
+    public var preferredTranscript: String { finalText.isEmpty ? rawText : finalText }
+
     /// Returns a compact copy without inline word arrays so `history.json` stays small while preserving `wordCount`.
     public func strippingInlineWords() -> HistoryEntry {
         HistoryEntry(
