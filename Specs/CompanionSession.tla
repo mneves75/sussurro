@@ -113,6 +113,14 @@ FinishInferenceStartSend ==
                  authenticated, bodyExceedsUnauthCap, receiveWatchdogArmed,
                  codec, tlsPinValid>>
 
+StartDirectSend ==
+    /\ connPhase \in {"readingHeaders", "readingBody"}
+    /\ connPhase' = "sending"
+    /\ receiveWatchdogArmed' = FALSE
+    /\ sendWatchdogArmed' = TRUE
+    /\ UNCHANGED <<pairingTokenState, issuedForToken, openConnections,
+                 authenticated, bodyExceedsUnauthCap, codec, tlsPinValid>>
+
 RejectOrCloseConnection ==
     /\ connPhase # "idle"
     /\ openConnections > 0
@@ -148,6 +156,7 @@ Next ==
     \/ ConsumePairingToken
     \/ FinishBodyStartInference
     \/ FinishInferenceStartSend
+    \/ StartDirectSend
     \/ RejectOrCloseConnection
     \/ PeerArriveConcurrent
     \/ PeerLeaveConcurrent

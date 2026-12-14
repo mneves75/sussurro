@@ -143,12 +143,10 @@ public enum TextInjector {
                 slots[slotKey]?.verify?.cancel()
                 slots[slotKey]?.verify = nil
                 let canSubmit = autoSubmitKey != .off && (expectedAppPID == nil || frontmostPIDProvider() == expectedAppPID)
+                let didSubmit = canSubmit ? postSubmitEvent(autoSubmitKey) : false
                 var machine = PasteDeliveryMachine()
-                machine.apply(.directAXInsert(autoSubmit: canSubmit))
+                machine.apply(.directAXInsert(autoSubmit: didSubmit))
                 assert(machine.holdsAllInvariants)
-                if canSubmit {
-                    _ = postSubmitEvent(autoSubmitKey)
-                }
                 onVerification?(.confirmed(method: method))
                 return .insertedDirectly
             case .unverifiableAfterWrite(let reason):

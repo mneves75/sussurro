@@ -272,9 +272,6 @@
     .frame-body > .panel { grid-area: 1 / 1; border-bottom: 0; }
     .panel.is-inactive { visibility: hidden; opacity: 0; }
   }
-  @media not (scripting: enabled) {
-    .frame-tabs, .js-only, img[data-src] { display: none; }
-  }
   .panel { display: flex; flex-direction: column; min-width: 0; &:not(:last-child) { border-bottom: 1px solid var(--line); } &:focus-visible { outline-offset: -3px; } }
   .stage { position: relative; flex: 1; min-height: 460px; padding: clamp(16px, 3vw, 32px); background: var(--stage); }
   .panel-note {
@@ -547,6 +544,10 @@
 }
 
 @layer motion {
+  @media not (scripting: enabled) {
+    .frame-tabs, .js-only, img[data-src] { display: none; }
+  }
+
   @media (pointer: coarse) {
     button:enabled:active, .btn:active { opacity: 0.74; }
     .lang-switch button, .mode-switch button, .frame-tabs [role="tab"], .site-nav a, .icon-btn, .copy-btn, .btn-small, .hold-btn { min-height: 44px; }

@@ -248,10 +248,7 @@ public actor CompanionServer {
                     assert(self.sessionMachine.holdsAllInvariants)
                 }
                 let response = await routeRequest(request, isLoopbackPeer: isLoopbackPeer, isPrimarySession: isPrimarySession)
-                if isPrimarySession, self.sessionMachine.connPhase == .inferencing {
-                    self.sessionMachine.apply(.finishInferenceStartSend)
-                    assert(self.sessionMachine.holdsAllInvariants)
-                }
+                prepareSendResponse(isPrimarySession: isPrimarySession)
                 // A peer that stops reading must not pin the connection: bound delivery separately.
                 let sendWatchdog = Task {
                     try await Task.sleep(for: receiveTimeout)
@@ -260,13 +257,26 @@ public actor CompanionServer {
                 defer { sendWatchdog.cancel() }
                 try await Self.sendHTTPResponse(response, acceptEncoding: request.headers["accept-encoding"], on: connection)
             } catch CompanionServerError.unauthorized {
+                prepareSendResponse(isPrimarySession: isPrimarySession)
                 try? await Self.sendHTTPResponse((401, "Unauthorized", "application/json", Self.jsonError("unauthorized")), on: connection)
             } catch CompanionServerError.payloadTooLarge {
+                prepareSendResponse(isPrimarySession: isPrimarySession)
                 try? await Self.sendHTTPResponse((413, "Payload Too Large", "application/json", Self.jsonError("payload_too_large")), on: connection)
             } catch {
+                prepareSendResponse(isPrimarySession: isPrimarySession)
                 try? await Self.sendHTTPResponse((400, "Bad Request", "application/json", Self.jsonError("bad_request")), on: connection)
             }
         }
+    }
+
+    private func prepareSendResponse(isPrimarySession: Bool) {
+        guard isPrimarySession else { return }
+        if sessionMachine.connPhase == .inferencing {
+            sessionMachine.apply(.finishInferenceStartSend)
+        } else {
+            sessionMachine.apply(.startDirectSend)
+        }
+        assert(sessionMachine.holdsAllInvariants)
     }
 
     private static func jsonError(_ message: String) -> Data {

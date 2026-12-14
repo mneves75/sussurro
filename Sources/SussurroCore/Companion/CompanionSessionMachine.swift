@@ -32,6 +32,7 @@ public struct CompanionSessionMachine: Sendable, Equatable {
         case consumePairingToken
         case finishBodyStartInference(codec: CodecKind)
         case finishInferenceStartSend
+        case startDirectSend
         case rejectOrCloseConnection
         case peerArriveConcurrent
         case peerLeaveConcurrent
@@ -137,6 +138,12 @@ public struct CompanionSessionMachine: Sendable, Equatable {
         case .finishInferenceStartSend:
             guard connPhase == .inferencing else { break }
             connPhase = .sending
+            sendWatchdogArmed = true
+
+        case .startDirectSend:
+            guard connPhase == .readingHeaders || connPhase == .readingBody else { break }
+            connPhase = .sending
+            receiveWatchdogArmed = false
             sendWatchdogArmed = true
 
         case .rejectOrCloseConnection:
