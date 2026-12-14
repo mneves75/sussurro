@@ -746,7 +746,7 @@ public enum CompanionBinaryCodec {
                         }
 
                         let roBuf = UnsafeBufferPointer(resBuf)
-                        // Option A: 1 partition across the block.
+                        // Option A: 1 partition across the block across all Burg candidate orders.
                         let single = optimalRiceK(for: roBuf, lo: 0, hi: resCount)
                         let headerBytes0 = 1 + 1 + 1 + 1 + order * 2 + coeffBytes
                         let bits0 = headerBytes0 * 8 + single.bits
@@ -757,25 +757,30 @@ public enum CompanionBinaryCodec {
                             bestPartK[0] = single.k
                             for i in 0..<resCount { bestResiduals[i] = roBuf[i] }
                         }
+                    }
+                }
 
-                        // Option B: 4 sub-block partitions to isolate transients/voiced changes.
-                        if resCount >= 16 {
+                // Evaluate 4-partition split ONLY on the winning Burg order (3x fewer Rice scans).
+                if bestCandidateIdx >= 0 {
+                    let winCand = candidateCoeffs[bestCandidateIdx]
+                    let winOrder = winCand.order
+                    let resCount = m - winOrder
+                    let coeffBytes = winOrder * (winCand.wideCoeffs ? 4 : 2)
+                    if resCount >= 16 {
+                        bestResiduals.withUnsafeBufferPointer { bestBuf in
                             let partCount = 4
-                            let headerBytes4 = 1 + 1 + 1 + partCount + order * 2 + coeffBytes
-                            var bits4 = headerBytes4 * 8
+                            var bits4 = (1 + 1 + 1 + partCount + winOrder * 2 + coeffBytes) * 8
                             for p in 0..<partCount {
                                 let lo = (p * resCount) / partCount
                                 let hi = ((p + 1) * resCount) / partCount
-                                let opt = optimalRiceK(for: roBuf, lo: lo, hi: hi)
+                                let opt = optimalRiceK(for: bestBuf, lo: lo, hi: hi)
                                 partK[p] = opt.k
                                 bits4 += opt.bits
                             }
                             if bits4 < bestTotalBits {
                                 bestTotalBits = bits4
-                                bestCandidateIdx = cIdx
                                 bestPartExp = 2
                                 for p in 0..<partCount { bestPartK[p] = partK[p] }
-                                for i in 0..<resCount { bestResiduals[i] = roBuf[i] }
                             }
                         }
                     }
