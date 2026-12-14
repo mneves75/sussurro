@@ -1,22 +1,36 @@
 # Landing page measurements
 
-## Replay against 0.7.0 (2026-12-14)
+## 0.8.0 replay against 0.7.0 (2026-12-14)
 
 Chrome 159.0.8154.59 loaded the only public page, `docs/index.html`, from a local HTTP server. Each run used a fresh profile, disabled caching, 240 ms latency, 80,000 B/s down and 40,000 B/s up. Both languages and both color schemes ran at each width. The cold load ended before any interaction.
 
-| Measurement | 0.7.0 (`ce8cdc3`) | Updated page |
+| Measurement | 0.7.0 (`ce8cdc3`) | 0.8.0 |
 | --- | ---: | ---: |
-| Median initial response bytes including HTTP headers | 36,236 B | 35,883 B |
-| Median encoded bodies, gzip level 6 and AVIF | 35,468 B | 35,115 B |
+| Median initial response bytes including HTTP headers | 36,236 B | 35,904 B |
+| Median encoded bodies, gzip level 6 and AVIF | 35,468 B | 35,136 B |
+| Median bidirectional HTTP bytes at 375 and 1440 px | 39,033 B | 38,701 B |
+| Median largest contentful paint at those widths | 836 ms | 830 ms |
+| Median load event at those widths | 886 ms | 865 ms |
 | Initial requests | 4 | 4 |
 | Lines in HTML, CSS and JavaScript | 1,692 | 1,669 |
 | Gap between the save notice and dictation indicator at 390 px, pt-BR | 597 px | 32 px |
 | Shifts during the 768 px language switch, four runs | 4 | 0 |
 | Full MP4, downloaded on demand | 11,386,088 B | 5,472,579 B |
 
-Cold responses shrank by 1.0%. The full video shrank by 51.9%. The player requests it only after Play. The replay checks that playback advances and both caption tracks exist. The MP4 row counts file bytes separately from the browser's partial requests.
+Cold responses shrank by 0.92%. The full video shrank by 51.9%. The player requests it only after Play. The replay checks that playback advances and both caption tracks exist. The MP4 row counts file bytes separately from the browser's partial requests.
+
+On an eight-profile concurrent run, first contentful paint stayed at 830 ms and median time to first byte changed from 244 to 246 ms. The median slowest observed event rose from 292 to 408 ms. These synthetic maxima include controlled key holds and browser scheduling. They are not a field INP estimate. No long task was reported. A second comparison ran one Portuguese light profile at a time in alternating order. Both builds produced a 40 ms maximum at 375 px. At 1440 px both produced a median of 420 ms. The longest event was pointerout after selecting Reader Segments, with zero measured handler time. For a complete response to every recorded request, including both keyboard images and the entire film once, the HTTP budget fell from 11,449,162 to 5,535,318 bytes. The interactive test pauses the film early, so it does not measure a completed download.
+
+The page keeps native buttons, a single tab stop in the tab list, selected-state announcements, arrow/Home/End navigation and inactive panels outside the accessibility tree. The [UI SDK behavior guide](https://ui-sdk.dev/web.md), [Chrome guidance](https://developer.chrome.com/docs/modern-web-guidance) and [Vercel guidelines](https://vercel.com/design/guidelines) informed these checks. The demo remains self-contained with no third-party script, runtime UI package or external font request.
 
 At 768 px, switching languages moved the tab buttons horizontally by up to 12 px. Each event scored 0.000511 with recent input, so ordinary CLS excluded all four. Equal grid columns keep the tab positions stable. At narrow widths, Dictation now sets the frame height and longer panels scroll inside it. Simply hiding inactive panels moved the next section twice during a simulated tab switch, so that approach was discarded.
+
+| Baseline language switch at 768 px | Light | Dark | Affected tab movement | Final |
+| --- | ---: | ---: | --- | --- |
+| English to Portuguese | 8,815 ms | 8,814 ms | Files −11.88 px, Reader +11.45 px, Keyboard +7.06 px | 0 events |
+| Portuguese to English | 8,829 ms | 8,828 ms | Files +11.88 px, Reader −11.45 px, Keyboard −7.06 px | 0 events |
+
+Times above are milliseconds from navigation when the shift occurred. The script records rectangles and recent input for every event. The film and keyboard images already reserve intrinsic dimensions. The reader uses tabular numerals. No skeleton or remote font was needed.
 
 The final 16 runs at 375, 390, 768 and 1440 px recorded **zero layout shifts**, including those immediately after interaction. They covered the theme and language controls, ten input ownership cases per run, cancellation and restart, all Reader modes, playback and seeking, keyboard navigation, denied clipboard access and video startup. The script checks accessible control names in Chrome's accessibility tree. A separate 320 px run in both languages and themes with invalid stored preferences and motion enabled also passed.
 

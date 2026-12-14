@@ -4,6 +4,27 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-14
+
+Source build 21 for macOS and iOS.
+
+### Changed
+
+- Automatic iOS previews use a bounded local window after a useful Mac response. A paired eight-second loopback replay transferred 146,326 HTTP bytes, down from 1,220,164 with stub recognition. The full final request still uses the selected route.
+- The 45-second film weighs 5,472,579 bytes, down 51.9%. Switching languages keeps the tablet tabs in place. Inactive panels no longer leave a large gap under mobile dictation.
+- SwiftPM and the package builder pin Cohere Metal at 0a2e85f. CI verifies Everystate 0.4.12 and restores timestamps for byte-identical sources before running the same checks as local development.
+
+### Fixed
+
+- Home and keyboard Stop finish one original job. The host coalesces overlapping inbox scans. Expiry cannot reactivate an old microphone session.
+- A live audio log stays locked through commit. Sharing publishes a complete file and recovery reuses its UUID.
+- Empty formatted transcripts fall back to the original for paste, display and export. Timed subtitle cues keep their original words.
+- The vocabulary matcher retains boundary scores and ordered ties. A 4,000-word SRT plus VTT export fell from 9.40 to 1.74 ms. Subsecond hook deadlines take effect.
+
+### Verification
+
+The [native report](docs/ios-benchmarks.md) covers 197 Swift tests, 25 Simulator tests, eleven state models and timing regressions. The [browser report](docs/web-benchmarks.md) records all four tablet shifts and the 16 clean replays. Physical iPhone measurements remain outstanding.
+
 ## [0.7.0] - 2026-12-14
 
 Build 20 (iOS TestFlight / App Store submitted as `1.0 (20)`).

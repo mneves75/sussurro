@@ -1,3 +1,17 @@
+# Sussurro 0.8.0 (build 21) · 2026-12-14
+
+Baseline ce8cdc3. The [CI update](https://github.com/mneves75/sussurro/pull/14) is included in the [integrated change](https://github.com/mneves75/sussurro/pull/15). Source version 0.8.0 does not imply a new App Store or TestFlight build.
+
+- Swift 6.4.4 passed 197 tests across 33 suites with both real model backends and the verified Core ML archive enabled. The iPhone 18 Pro Simulator passed 25 tests and produced 15 keyboard attachments. Developer ID signing and strict bundle verification passed for the Mac package. The simulator bundle also verified.
+- Everystate 0.4.12 checked 11 models and 2,184 distinct states. All 1,047 trace observations matched. Clearing a pending scan on Finish failed the temporal check. See the [state and regression map](docs/ios-benchmarks.md).
+- In paired local runs the full native median went from 10.26 to 8.33 seconds. The warm fast gate went from 2.55 to 3.16 seconds. All quick-run counts exclude the real Metal suite and skip the optional archive when it is absent.
+- The [page replay](docs/web-benchmarks.md) covered four widths, two languages and both themes. Four recent-input shifts at 768 px became zero. The 51.9% video reduction applies to a full play. Cold response bytes fell 0.92%.
+- The measured production subset covers Swift in Sources and ios excluding iOS tests, plus the landing HTML, JavaScript and CSS. It fell from 35,705 to 35,689 lines. New verification code increased the repository total. Global 100× speed and 50% source reduction remain unmet.
+- Physical-device capture, thermal and power behavior, a complete proof of every implicit invariant and generated tests for every historical defect remain unverified. The report distinguishes modeled logic, example tests and device checks.
+
+---
+
+
 # Sussurro 0.7.0 (Build 20) — Core ML v2 ANE Runtime & Hardening (2026-12-14)
 
 Release `0.7.0 (20)` (iOS TestFlight / App Store `1.0 (20)`) integrates the Whisper Notes Core ML v2 runtime (`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`, Apache 2.0) alongside `CohereMetal` via `SussurroEngineRouter`, adds lazy `NanoCTC.bf16` + `NanoBoundary` 10 ms word timestamps, hardens installer/runtime security across two `gpt-6.3-astra` review rounds and two `claude-opus-5-5` security-gate rounds, and updates documentation/benchmarks.

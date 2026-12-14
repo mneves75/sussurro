@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.7.0 (build 20) · host, keyboard, Live Activities and sharing
+**Status:** v0.8.0 (build 21) · host, keyboard, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -17,7 +17,7 @@
 | `SussurroKeyboard` | `dev.mneves.Sussurro.ios.keyboard` | Custom Keyboard Extension (`UIInputViewController`): App Review 4.4.1 Full-Access-OFF QWERTY + Voice Bar, `WebKitKeyboardCapture`, `LoadGuard` + `os_proc_available_memory` gating |
 | `SussurroWidgets` | `dev.mneves.Sussurro.ios.widgets` | ActivityKit Live Activity + Dynamic Island recording HUD, Control Center toggle, Lock Screen widget, Action Button `AppIntents` |
 | `SussurroShare` | `dev.mneves.Sussurro.ios.share` | Share Extension accepting `public.audio` and `public.movie` (WhatsApp, Voice Memos, Files) |
-| `SussurroIOSTests` | XCTest / Swift Testing | Simulator & device tests for `KeyboardBridge`, `IOSCaptureHandoffMachine`, `CohereCoreMLInstaller`, `MachMemoryTelemetry`, and Full-Access-OFF typing |
+| `SussurroIOSTests` | XCTest / Swift Testing | Simulator & device tests for `KeyboardBridge`, `IOSCaptureHandoffMachine`, `IOSHostWork`, `CohereCoreMLInstaller`, `MachMemoryTelemetry`, and Full-Access-OFF typing |
 
 ---
 
@@ -59,11 +59,33 @@ The meter shows recent levels from local samples or the warm host. Only levels c
 
 ## 2. Protocol-Isolated Transports & Inference Engines
 
+### Host work ownership
+
+`AppModel` claims one `IOSHostWork` phase before any suspension. The main actor serializes transitions. A running task can suspend while another activation, URL or keyboard event arrives.
+
+| From | Event | Next and effect |
+| --- | --- | --- |
+| Idle | Microphone start | Preparing waits for audio retirement, then records with the optional handoff job. Failed starts release ownership. |
+| Idle | Warm keyboard Start | Recording owns the original job, language and mode. The warm timer sets the maximum reactivation deadline. |
+| Recording | Home Stop or a matching warm Stop | Transcribing consumes the original owner exactly once. Another Stop has no effect. |
+| Idle | Import or remove model | Importing or removing holds the slot across every await. |
+| Idle | Scan | Recovering reads finished logs and visible shared files. |
+| Busy | Scan | Preserve the owner and set one pending bit. Finishing schedules a single new scan. |
+| Active | Completion, cancellation or failure | Release ownership. A failed recovery leaves its input for a later request. |
+
+A separate warm machine controls the microphone. Disabling it during transcription prevents a late completion from opening the input. A finished warm job can rearm only until the existing deadline. The model abstracts job identifiers to owner classes. Generated Swift cases check concrete IDs and stale Stop commands.
+
+The share extension copies to a hidden file and renames it on completion. The host uses the leading UUID as the history key so a retry after a successful commit cannot append a duplicate.
+
 ### Microphone routing
 1. `WebKitKeyboardCapture` runs a local page after Full Access is granted. The controller derives recording state from `KeyboardInteractionMachine`. Each page message carries a recording ID. The first nonzero PCM buffer starts the meter. The watchdog allows 4.5 seconds for startup and checks for missing buffers throughout recording.
 2. `DirectAVAudioCapture`: foreground `AVAudioEngine` in `SussurroIOS` using `AVAudioSession` (`.playAndRecord`, `.measurement`, `.allowBluetoothHFP`) activated strictly during active capture and deactivated with `.notifyOthersOnDeactivation` so AirPods return to A2DP.
 3. The opt-in warm host captures audio for 5, 15 or 60 minutes. During dictation, it publishes the current job ID and a peak level through the App Group at most once per 150 ms poll. Stops and cancellations must match that job. If updates cease for five seconds, the keyboard cancels the job and restores its controls.
 4. `OneShotAppHopCapture`: official compliant fallback (`sussurro-dictation://keyboard/record?job=…`, honoured only for a fresh single-use handoff the keyboard wrote to the App Group first; `/start` merely opens the app) capturing in `SussurroIOS` and returning transcript via App Group (`30s` post-close delivery window).
+
+### Preview routing
+
+One preview cursor belongs to each live recording. It ignores unchanged sample counts and copies at most the latest 240,000 samples (15 seconds at 16 kHz). In paired Automatic mode, the first nonblank Mac result enables local Cohere previews. If no local Cohere engine succeeds, the paired Mac remains the fallback. Local only never sends audio to the Mac. Final recognition uses the complete recording with no preview cursor.
 
 ### `TranscriptionEngine` Routing Matrix
 1. **Mac Companion (`MacCompanionEngine`, Phase 5):** Preferred when paired, reachable via Bonjour `_sussurro._tcp` or Tailscale, and user selects Auto/Companion. Zero keyboard RAM, ~15–30 ms Mac GPU inference + word timestamps.
@@ -75,7 +97,7 @@ The meter shows recent levels from local samples or the warm host. Only levels c
 
 ## 3. Zero-Vanishing-Audio & Zero-Vanishing-Text
 
-- **Audio WAL.** While recording, the keyboard appends 16 kHz samples to a per-job `.f32` file in the shared container. The writer closes after the final chunk. Cancellation and successful persistence wait for the writer before discarding the file.
+- **Audio WAL.** While recording, the keyboard appends 16 kHz samples to a per-job `.f32` file in the shared container. The writer holds an exclusive lock through recognition and commit. A nonblocking recovery read skips a live owner. A failure closes the file for recovery. Cancellation and successful persistence discard the file before releasing the lock.
 - **Text Persistence First:** `HistoryStore.prepend(...)` (under the App Group history lock) commits **before** `UITextDocumentProxy.insertText(...)` or pasteboard insertion, enforced by `Specs/IOSCaptureHandoff.tla`.
 
 ---
