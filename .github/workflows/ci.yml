@@ -29,33 +29,53 @@ jobs:
             Scripts
             Resources
 
-      - name: Cache SwiftPM artifacts
+      - name: Cache SwiftPM native build artifacts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          # Caches are immutable. Refresh once per release and seed from the last compatible build.
-          key: swiftbuild-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('version.env') }}
+          key: swiftnative-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
           restore-keys: |
-            swiftbuild-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
+            swiftnative-27-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
 
-      - name: Check concurrency and install Everystate
+      - name: Cache Everystate 0.4.11
+        id: cache-everystate
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/everystate-0.4.11
+          key: everystate-0.4.11-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Check concurrency and ensure Everystate 0.4.11
         run: |
           if git grep -n '@unchecked Sendable' -- Sources ios; then
             exit 1
           fi
-          case "$(uname -m)" in
-            arm64) arch=arm64; sha=49fc985b57519767d215a3a6a1857dbdc64f7ff3606047bafd3119fa137d85be ;;
-            x86_64) arch=x64; sha=6f63286331b50f2ef26dd2992630a70881d96e1e8e5888bc47e444233ddb6a44 ;;
-            *) exit 1 ;;
-          esac
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 "https://github.com/mattzcarey/everystate/releases/download/v0.4.10/everystate-darwin-$arch.tar.gz" -o everystate.tar.gz
-          echo "$sha  everystate.tar.gz" | shasum -a 256 -c -
-          mkdir -p checker
-          tar -xzf everystate.tar.gz -C checker everystate
-          echo "$RUNNER_TEMP/checker" >> "$GITHUB_PATH"
+          if git grep -n 'SUSSURRO_DIAGNOSTICS' -- ios/project.yml Scripts/package_app.sh; then
+            echo "Release configuration must never enable SUSSURRO_DIAGNOSTICS"
+            exit 1
+          fi
+          ES_DIR="$RUNNER_TEMP/everystate-0.4.11"
+          if [[ ! -x "$ES_DIR/everystate" ]]; then
+            case "$(uname -m)" in
+              arm64) arch=arm64; sha=1edffffbd1c8f13681ac89d3d8d1a2c7041c2fb9d3a14fd0704490fe646de0f4 ;;
+              x86_64) arch=x64; sha=470f13609e6b89716bd72248388c04770683e3fc3b62a91cc0ff3f0fd77d4bac ;;
+              *) exit 1 ;;
+            esac
+            curl -fsSL --retry 3 "https://github.com/mattzcarey/everystate/releases/download/v0.4.11/everystate-darwin-$arch.tar.gz" -o "$RUNNER_TEMP/everystate.tar.gz"
+            echo "$sha  $RUNNER_TEMP/everystate.tar.gz" | shasum -a 256 -c -
+            mkdir -p "$ES_DIR"
+            tar -xzf "$RUNNER_TEMP/everystate.tar.gz" -C "$ES_DIR" everystate
+            rm -f "$RUNNER_TEMP/everystate.tar.gz"
+          fi
+          echo "$ES_DIR" >> "$GITHUB_PATH"
 
-      - name: Model-check every specification and run tests
+      - name: Model-check specifications in parallel and run Swift tests
         run: |
-          for spec in Specs/*.tla; do everystate -workers auto "$spec"; done
-          swift test --force-resolved-versions --disable-index-store -debug-info-format none --skip CohereMetalIntegrationTests
+          pids=()
+          for spec in Specs/*.tla; do
+            everystate -workers auto "$spec" &
+            pids+=($!)
+          done
+          for pid in "${pids[@]}"; do
+            wait "$pid"
+          done
+          swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --skip CohereMetalIntegrationTests

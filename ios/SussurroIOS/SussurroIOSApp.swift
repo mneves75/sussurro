@@ -59,20 +59,19 @@ final class AppModel {
     var companionPreference: CompanionEnginePreference = .auto
     var warmDuration: WarmSessionDuration = .off
     var warmRemainingSeconds: Int = 0
-    var iCloudSyncEnabled: Bool = false
     var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
     var personalVocabulary: [String] = []
     var learnedWordsCount: Int = 0
     var pairedCompanion: CompanionPairingRecord?
-    var cloudSyncStatus: CloudSyncStatus = .disabled
 
     var onboardingCompleted: Bool = false
     var micGranted: Bool = false
     var keyboardAdded: Bool = false
     var fullAccessConfirmed: Bool = false
     var fullAccessKnownOff: Bool = false
-    var bundledModelReady: Bool = false
-    var bundledModelSizeMB: Int?
+    let metalStatus: ModelFolderStatus
+    let bundledModelSizeMB: Int?
+    var bundledModelReady: Bool { metalStatus.hasRequiredWeights }
 
     var isRecording = false
     /// True from the moment a capture start is requested until the engine is running or the attempt failed; closes the window opened by `await prepareForNextCapture()`.
@@ -90,6 +89,13 @@ final class AppModel {
     var showSwipeBackCue = false
     var showSetupSheet = false
     var showAcknowledgementsSheet = false
+    var isInstallingCoreML = false
+    var isRemovingCoreML = false
+    var coreMLInstallMessage = ""
+    var coreMLInstalled = CohereCoreMLModelStore.installed() != nil
+    var isCoreMLBusyWithDictation: Bool {
+        isRecording || isStartingCapture || isTranscribing
+    }
 
     private let captureEngine = AudioCaptureEngine()
     private let historyStore: HistoryStore
@@ -97,8 +103,7 @@ final class AppModel {
     private let wal = AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory())
     private let keychainStore = CompanionKeychainStore()
     private let companionClient: CompanionClient
-    private let cloudSyncActor = SussurroCloudSyncActor()
-    private let metalActor = CohereMetalActor(folderURL: CohereMetalActor.bestAvailableModelFolder().folderURL)
+    private let metalActor: CohereMetalActor
     private let coreMLActor = CohereCoreMLActor()
     private let appleSpeechActor = AppleSpeechActor()
     private let learnedWordsStore = LearnedWordsStore()
@@ -128,6 +133,11 @@ final class AppModel {
     }
 
     init() {
+        // Only the optional Core ML model is installable at runtime.
+        let metal = CohereMetalActor.bestAvailableModelFolder()
+        metalStatus = metal
+        metalActor = CohereMetalActor(folderURL: metal.folderURL)
+        bundledModelSizeMB = CohereMetalActor.bundledModelSizeBytes().map { max(1, Int($0 / (1024 * 1024))) }
         let root: URL
         if let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: CohereCoreMLModelStore.appGroupIdentifier
@@ -152,7 +162,6 @@ final class AppModel {
         self.replacementRules = savedSettings.replacementRules
         self.personalVocabulary = savedSettings.personalVocabulary
         self.learnedWordsCount = learnedWordsStore.count
-        self.iCloudSyncEnabled = savedSettings.iCloudSyncEnabled
 
         let prefs = IOSKeyboardPreferences.load(from: defaults)
         self.keyboardPrefs = prefs
@@ -171,9 +180,6 @@ final class AppModel {
         refreshSetupStatus()
         await recoverPendingWALIfAny()
         await processSharedInbox()
-        if iCloudSyncEnabled {
-            await syncWithICloud()
-        }
         if !onboardingCompleted && micGranted && keyboardAdded && fullAccessConfirmed {
             completeOnboarding()
         }
@@ -210,7 +216,8 @@ final class AppModel {
         s.replacementRules = replacementRules
         ruleTombstones = s.ruleTombstones
         s.personalVocabulary = personalVocabulary
-        s.iCloudSyncEnabled = iCloudSyncEnabled
+        // The iOS targets have no iCloud entitlement, so never keep the sync option earlier builds offered.
+        s.iCloudSyncEnabled = false
         s.save(to: defaults)
 
         var prefs = keyboardPrefs
@@ -223,6 +230,7 @@ final class AppModel {
         prefs.onboardingCompleted = onboardingCompleted
         prefs.save(to: defaults)
         keyboardPrefs = prefs
+        bridge.postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
         bridge.postDarwinNotification(KeyboardBridgeStore.presenceChangedNotification)
     }
 
@@ -234,7 +242,7 @@ final class AppModel {
         setupPollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard let self else { break }
+                guard !Task.isCancelled, let self else { break }
                 self.refreshSetupStatus()
             }
         }
@@ -269,16 +277,9 @@ final class AppModel {
             fullAccessConfirmed: fullAccessConfirmed
         )
 
-        let metalStatus = CohereMetalActor.bestAvailableModelFolder()
-        bundledModelReady = metalStatus.hasRequiredWeights
-        if let bytes = CohereMetalActor.bundledModelSizeBytes() {
-            bundledModelSizeMB = max(1, Int(bytes / (1024 * 1024)))
-        } else {
-            bundledModelSizeMB = nil
-        }
-
         learnedWordsStore.reload()
         learnedWordsCount = learnedWordsStore.count
+        coreMLInstalled = CohereCoreMLModelStore.installed() != nil
 
         if !keyboardAdded {
             lastBecameActiveAt = Date().timeIntervalSince1970
@@ -420,7 +421,7 @@ final class AppModel {
         switch command.kind {
         case .start:
             let age = Date().timeIntervalSince1970 - command.sentAt
-            guard !isRecording, (-1...5).contains(age), warmMachine.state == .warmIdle else { return }
+            guard !isRecording, !isRemovingCoreML, (-1...5).contains(age), warmMachine.state == .warmIdle else { return }
             warmMachine.apply(.keyboardStart)
             pendingWarmLevel = nil
             // The keyboard started recording at `sentAt`; this poll sees it up to ~150 ms later. Keep only the audio
@@ -497,8 +498,9 @@ final class AppModel {
     }
 
     func startRecording(keyboardJobID: String?) async {
-        guard !isRecording, !isTranscribing, !isStartingCapture else { return }
+        guard !isRecording, !isTranscribing, !isStartingCapture, !isRemovingCoreML else { return }
         isStartingCapture = true
+        lastTranscript = ""
         defer { isStartingCapture = false }
         if warmSessionTask != nil {
             stopWarmSession()
@@ -527,6 +529,8 @@ final class AppModel {
         guard isRecording else { return }
         stopIOSLivePreviewAndAFM()
         let captured = captureEngine.stop()
+        let jobID = activeKeyboardJobID
+        activeKeyboardJobID = nil
         isRecording = false
         audioLevels = Array(repeating: 0.05, count: 14)
         guard !captured.samples.isEmpty else {
@@ -535,12 +539,13 @@ final class AppModel {
             return
         }
 
-        await transcribeAndSave(samples: captured.samples, sourceName: "iOS Mic", keyboardJobID: activeKeyboardJobID)
-        activeKeyboardJobID = nil
+        await transcribeAndSave(samples: captured.samples, sourceName: "iOS Mic", keyboardJobID: jobID)
         await endLiveActivity()
     }
 
     func importAndTranscribeFile(url: URL) async {
+        guard !isRecording, !isTranscribing, !isRemovingCoreML else { return }
+        lastTranscript = ""
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         isTranscribing = true
@@ -564,6 +569,7 @@ final class AppModel {
     ) async -> Bool {
         let lang = overrideLanguage ?? selectedLanguage
         let mode = overrideMode ?? selectedMode
+        lastTranscript = ""
         isTranscribing = true
         statusText = L10n.transcribingPill(uiLanguage)
         await updateLiveActivity(label: L10n.transcribingPill(uiLanguage), isRecording: false)
@@ -571,11 +577,10 @@ final class AppModel {
 
         do {
             let result = try await transcribeBestAvailable(samples: samples, language: lang, mode: mode, timestamps: true)
-            let replaced = ReplacementDictionary.apply(result.text, rules: replacementRules, vocabulary: personalVocabulary)
-            let styled = DictationStyleFormatter.format(replaced, options: formatting, language: lang)
-            let finalText = polishMode == .off
-                ? styled
-                : await FoundationModelsPolisher.polish(styled, mode: polishMode, language: lang)
+            guard let finalText = await formattedTranscript(result.text, language: lang) else {
+                statusText = L10n.noSpeechCaptured(uiLanguage)
+                return false
+            }
 
             let entryID = UUID()
             let clipDest = historyStore.newClipDestination(id: entryID, ext: "m4a")
@@ -624,6 +629,15 @@ final class AppModel {
         }
     }
 
+    func formattedTranscript(_ text: String, language: SupportedLanguage) async -> String? {
+        let replaced = ReplacementDictionary.apply(text, rules: replacementRules, vocabulary: personalVocabulary)
+        let styled = DictationStyleFormatter.format(replaced, options: formatting, language: language)
+        guard !styled.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard polishMode != .off else { return styled }
+        let polished = await FoundationModelsPolisher.polish(styled, mode: polishMode, language: language)
+        return polished.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? styled : polished
+    }
+
     private func transcribeBestAvailable(
         samples: [Float],
         language: SupportedLanguage,
@@ -647,11 +661,9 @@ final class AppModel {
 
         // Bundled or locally installed Cohere Transcribe 2.0 Nano (Metal 4 GPU + word timestamps)
         #if !targetEnvironment(simulator)
-        let metalStatus = CohereMetalActor.bestAvailableModelFolder()
         if metalStatus.hasRequiredWeights {
             do {
-                await metalActor.setModelFolder(metalStatus.folderURL)
-                return try await metalActor.transcribe(
+                let result = try await metalActor.transcribe(
                     samples: samples,
                     language: language,
                     mode: mode,
@@ -659,21 +671,36 @@ final class AppModel {
                     quantization: .int4,
                     encoder: .gpu
                 )
+                // Retry empty final results locally, without starting a second recognizer for previews.
+                if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return result
+                }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 // Fall through cleanly to Core ML ANE / Apple Speech if Metal 4 cannot run on this device.
             }
         }
         #endif
 
-        if CohereCoreMLModelStore.installed() != nil {
-            return try await coreMLActor.transcribe(
-                samples: samples,
-                language: language,
-                mode: mode,
-                timestamps: false,
-                quantization: .int8,
-                encoder: .neuralEngine
-            )
+        if !isRemovingCoreML, CohereCoreMLModelStore.installed() != nil {
+            do {
+                let result = try await coreMLActor.transcribe(
+                    samples: samples,
+                    language: language,
+                    mode: mode,
+                    timestamps: timestamps,
+                    quantization: .int8,
+                    encoder: .neuralEngine
+                )
+                if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return result
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Fall through cleanly to Apple Speech if Core ML cannot run on this device.
+            }
         }
 
         return try await appleSpeechActor.transcribe(
@@ -806,38 +833,6 @@ final class AppModel {
         saveDateMap(tombstones, forKey: Self.vocabTombstonesKey)
     }
 
-    func syncWithICloud() async {
-        func snapshot() -> SyncSnapshot {
-            SyncSnapshot(
-                entries: history, entryTombstones: entryTombstones,
-                rules: replacementRules, ruleTombstones: ruleTombstones,
-                personalVocabulary: personalVocabulary,
-                vocabularyTombstones: loadVocabularyTombstones(),
-                vocabularyAddedAt: loadDateMap(forKey: Self.vocabAddedAtKey)
-            )
-        }
-        let snap = snapshot()
-        let synced = await cloudSyncActor.sync(local: snap, enabled: iCloudSyncEnabled)
-        cloudSyncStatus = await cloudSyncActor.status()
-        if iCloudSyncEnabled {
-            // `snap` predates the await: anything saved meanwhile must survive the sync (and a failed sync).
-            let merged = CloudSyncMerger.reconcile(current: snapshot(), syncResult: synced)
-            entryTombstones = merged.entryTombstones
-            ruleTombstones = merged.ruleTombstones
-            replacementRules = merged.rules
-            personalVocabulary = merged.personalVocabulary
-            saveVocabularyTombstones(merged.vocabularyTombstones)
-            saveDateMap(merged.vocabularyAddedAt, forKey: Self.vocabAddedAtKey)
-            persistSettings()
-            do {
-                history = try await historyStore.reconcileHistory(with: merged, maxEntries: 200)
-            } catch {
-                statusText = error.localizedDescription
-                return
-            }
-        }
-    }
-
     func addReplacementRule(find: String, replace: String) {
         replacementRules.append(ReplacementRule(find: find, replace: replace))
         persistSettings()
@@ -963,16 +958,16 @@ final class AppModel {
             // Any app can open this URL: it only brings Sussurro forward. Warm mode (an open mic) is enabled in-app.
             showSwipeBackCue = false
         case let .startRecording(jobID, _, language):
-            if let language {
-                selectedLanguage = language
-            }
             // Only a fresh, single-use handoff written by our keyboard may start the mic; a bare URL from another app
-            // (or a replayed one) is refused.
+            // (or a replayed one) is refused before applying any state mutation such as language selection.
             if !bridge.consumeRecordingHandoff(jobID: jobID) {
                 handoffBanner = uiLanguage.resolvedIsPortuguese
                     ? "Tempo de transição expirado (>10s)."
                     : "Handoff timed out (>10s)."
             } else {
+                if let language {
+                    selectedLanguage = language
+                }
                 Task { await startRecording(keyboardJobID: jobID) }
             }
         }
@@ -1021,13 +1016,11 @@ final class AppModel {
     }
 
     func runMetal4Benchmark(samples: [Float]) async throws -> TranscriptionResult {
-        let status = CohereMetalActor.bestAvailableModelFolder()
-        await metalActor.setModelFolder(status.folderURL)
         return try await metalActor.transcribe(
             samples: samples,
             language: selectedLanguage,
             mode: selectedMode,
-            timestamps: status.hasWordTimestamps,
+            timestamps: metalStatus.hasWordTimestamps,
             quantization: .int4,
             encoder: .gpu
         )
@@ -1038,7 +1031,7 @@ final class AppModel {
             samples: samples,
             language: selectedLanguage,
             mode: selectedMode,
-            timestamps: false,
+            timestamps: true,
             quantization: .int8,
             encoder: .neuralEngine
         )
@@ -1053,5 +1046,158 @@ final class AppModel {
             quantization: .int8,
             encoder: .neuralEngine
         )
+    }
+
+    // MARK: - Core ML Model Install & Lifecycle
+
+    private func stageMessage(_ stage: CohereCoreMLInstaller.InstallStage) -> String {
+        stage.localizedDescription(portuguese: uiLanguage.resolvedIsPortuguese)
+    }
+
+    private func localizedInstallError(_ error: Error) -> String {
+        if let installError = error as? CohereCoreMLInstaller.InstallError {
+            return installError.localizedDescription(portuguese: uiLanguage.resolvedIsPortuguese)
+        }
+        return error.localizedDescription
+    }
+
+    func installDefaultCoreML() async {
+        guard !isInstallingCoreML else { return }
+        let isPT = uiLanguage.resolvedIsPortuguese
+        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
+            coreMLInstallMessage = isPT
+                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingCoreML = true
+        defer { isInstallingCoreML = false }
+        coreMLInstallMessage = stageMessage(.downloading)
+        do {
+            _ = try await CohereCoreMLInstaller.downloadAndInstall(onStage: { [weak self] stage in
+                let message = stage.localizedDescription(portuguese: isPT)
+                Task { @MainActor in
+                    self?.coreMLInstallMessage = message
+                }
+            })
+            await coreMLActor.unload()
+            coreMLInstallMessage = isPT
+                ? "Instalado e compilado com sucesso."
+                : "Installed and compiled successfully."
+            refreshSetupStatus()
+        } catch {
+            coreMLInstallMessage = localizedInstallError(error)
+        }
+    }
+
+    func installLocalCoreMLArchive(at url: URL) async {
+        guard !isInstallingCoreML else { return }
+        let isPT = uiLanguage.resolvedIsPortuguese
+        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
+            coreMLInstallMessage = isPT
+                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingCoreML = true
+        defer { isInstallingCoreML = false }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        coreMLInstallMessage = isPT
+            ? "Verificando e compilando pacotes Core ML…"
+            : "Verifying & compiling Core ML packages…"
+        do {
+            _ = try await CohereCoreMLInstaller.installLocalArchive(at: url, onStage: { [weak self] stage in
+                let message = stage.localizedDescription(portuguese: isPT)
+                Task { @MainActor in
+                    self?.coreMLInstallMessage = message
+                }
+            })
+            await coreMLActor.unload()
+            coreMLInstallMessage = isPT
+                ? "Instalado e compilado com sucesso."
+                : "Installed and compiled successfully."
+            refreshSetupStatus()
+        } catch {
+            coreMLInstallMessage = localizedInstallError(error)
+        }
+    }
+
+    func installCoreMLFromURL(_ rawURLString: String) async {
+        guard !isInstallingCoreML else { return }
+        let isPT = uiLanguage.resolvedIsPortuguese
+        let trimmed = rawURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let remoteURL = URL(string: trimmed),
+              remoteURL.scheme?.lowercased() == "https",
+              remoteURL.host != nil else {
+            coreMLInstallMessage = isPT
+                ? "Informe uma URL HTTPS válida (.zip)."
+                : "Enter a valid HTTPS .zip URL."
+            return
+        }
+        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
+            coreMLInstallMessage = isPT
+                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingCoreML = true
+        defer { isInstallingCoreML = false }
+        coreMLInstallMessage = isPT
+            ? "Baixando \(remoteURL.lastPathComponent)…"
+            : "Downloading \(remoteURL.lastPathComponent)…"
+        do {
+            // Treat custom HTTPS URLs strictly as mirrors verified against the pinned release byte length and SHA-256.
+            _ = try await CohereCoreMLInstaller.downloadAndInstall(from: remoteURL, onStage: { [weak self] stage in
+                let message = stage.localizedDescription(portuguese: isPT)
+                Task { @MainActor in
+                    self?.coreMLInstallMessage = message
+                }
+            })
+            await coreMLActor.unload()
+            coreMLInstallMessage = isPT
+                ? "Instalado e compilado com sucesso."
+                : "Installed and compiled successfully."
+            refreshSetupStatus()
+        } catch {
+            coreMLInstallMessage = localizedInstallError(error)
+        }
+    }
+
+    func removeCoreMLModel() async {
+        guard !isInstallingCoreML else { return }
+        let isPT = uiLanguage.resolvedIsPortuguese
+        guard !isCoreMLBusyWithDictation else {
+            coreMLInstallMessage = isPT
+                ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
+                : "Finish the active recording or transcription before removing the Core ML model."
+            return
+        }
+        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
+            coreMLInstallMessage = isPT
+                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingCoreML = true
+        isRemovingCoreML = true
+        defer {
+            isRemovingCoreML = false
+            isInstallingCoreML = false
+        }
+        await coreMLActor.unload()
+        guard !isCoreMLBusyWithDictation else {
+            coreMLInstallMessage = isPT
+                ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
+                : "Finish the active recording or transcription before removing the Core ML model."
+            return
+        }
+        do {
+            try await CohereCoreMLInstaller.removeInstalled()
+            coreMLInstallMessage = ""
+            refreshSetupStatus()
+        } catch {
+            coreMLInstallMessage = localizedInstallError(error)
+        }
     }
 }

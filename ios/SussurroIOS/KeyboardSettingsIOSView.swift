@@ -18,6 +18,9 @@ struct KeyboardSettingsIOSView: View {
                     // A third-party keyboard may replace the short system input bar after focus.
                     if practicing { reader.scrollTo("practice", anchor: .center) }
                 }
+#if SUSSURRO_DIAGNOSTICS
+                .modifier(DiagnosticPracticeFlag(practicing: practicing))
+#endif
         }
     }
 
@@ -191,3 +194,23 @@ struct KeyboardSettingsIOSView: View {
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: intensity)
     }
 }
+
+#if SUSSURRO_DIAGNOSTICS
+/// Plan 004 Phase 0. The diagnostic keyboard logs coordinates and typed words only while this
+/// practice field has focus in the foreground. Release builds do not compile this type.
+private struct DiagnosticPracticeFlag: ViewModifier {
+    let practicing: Bool
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: practicing, initial: true) { update() }
+            .onChange(of: scenePhase) { update() }
+    }
+
+    private func update() {
+        let until = practicing && scenePhase == .active ? Date().timeIntervalSince1970 + 1800 : 0
+        UserDefaults(suiteName: CohereCoreMLModelStore.appGroupIdentifier)?.set(until, forKey: "diag.practiceUntil")
+    }
+}
+#endif

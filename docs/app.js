@@ -2,11 +2,12 @@
 
 (() => {
   const root = document.documentElement;
-  root.classList.add("js");
-
-  /* ------------------------------------------------------------------ */
-  /* i18n: pt-BR is the source text in index.html; en-US lives here.     */
-  /* ------------------------------------------------------------------ */
+  try {
+    const s = localStorage.getItem("color-scheme");
+    if (s === "light" || s === "dark" || s === "light dark") {
+      document.querySelector('meta[name="color-scheme"]').content = s;
+    }
+  } catch {}
 
   const EN = {
     "meta.title": "Sussurro · Offline dictation and transcription for macOS and iOS",
@@ -27,23 +28,18 @@
     "hero.video": "Sussurro in 45 seconds, in Portuguese",
     "hero.fallback": "Playback unavailable. Open the MP4 video.",
     "product.title": "Try Sussurro",
-    "product.intro": "Explore the demo without installing anything or turning on your microphone.",
+    "product.intro": "Explore the demo and see the iPhone keyboard without installing anything or turning on your microphone.",
     "demo.tablist": "Sussurro demo",
     "demo.tabLive": "Dictation",
     "demo.tabFile": "Files",
     "demo.tabReader": "Reader",
     "demo.tabIOS": "Keyboard",
-    "demo.caption": "Interactive interface demo. Numbers in the file panel are simulated.",
-    "ios.sampleLine": "Inline dictation inside any iPhone app with the bundled Nano model and optional Companion delegation.",
-    "ios.kbdStatus": "Ready · 238 MB",
-    "ios.dictateCTA": "Dictate",
-    "ios.spaceKey": "space",
-    "ios.returnKey": "return",
-    "ios.badgeGpu": "A20 Pro GPU · Bundled Q8/Q4 (463 MB)",
-    "ios.badgeSpeed": "31.5 ms · 164.9× RT",
-    "ios.badgeComp": "Mac Companion SRB1",
-    "ios.badgeWire": "−88.45% bytes · LZFSE",
-    "ios.note": "Native iOS &amp; iPadOS 26+ app bundling offline Cohere Nano Q8/Q4 weights (<code>463 MB</code>), custom Sussurro Keyboard with anti-Jetsam <code>LoadGuard</code>, <code>Share Extension</code>, <code>Widgets</code>, and compact <code>SRB1</code> binary offloading to Mac Companion over local Wi-Fi.",
+    "demo.caption": "Sussurro Keyboard 0.6.0 (19) captured in the iPhone simulator. Numbers in the file panel are simulated.",
+    "ios.verbAlt": "Light keyboard showing “Quero que você faça” with an option to restore “faca”.",
+    "ios.verb": "After “<span lang='pt-BR'>você</span>”, the keyboard changes “<span lang='pt-BR'>faca</span>” to the verb “<span lang='pt-BR'>faça</span>”.",
+    "ios.nounAlt": "Dark keyboard showing “Preciso de uma faca” and next-word suggestions.",
+    "ios.noun": "After “<span lang='pt-BR'>uma</span>”, the keyboard keeps the noun “<span lang='pt-BR'>faca</span>”.",
+    "ios.note": "Type “<span lang='pt-BR'>Quero que voce faca</span>” and press Space. Tap Backspace once to undo the last correction. This works with either Portuguese or English as your primary language.",
     "live.docTitle": "Notes",
     "live.docP1": "Thursday meeting agenda",
     "live.docP2": "Review the prototype with the design team and lock the scope for the next release.",
@@ -92,28 +88,30 @@
     "rel.kbdText": "Swipe through letters to write a word on iPhone or iPad. The keyboard checks Brazilian Portuguese and US English by default. Tap an alternative or press Backspace once to undo a swipe.",
     "rel.kbdDetail": "Swipe typing runs on device. Dictation requires Microphone and Full Access.",
     "rel.srbTitle": "Let your Mac transcribe",
-    "rel.srbText": "Optionally, Mac Companion receives audio from your iPhone over the local network and sends back the text. Sussurro compresses audio before sending it to Macs that support SRB1.",
+    "rel.srbText": "Optionally, Mac Companion receives audio from your iPhone over the local network and streams back LZFSE responses. The new SRB2 codec (Burg LPC + Rice + 3-tap pitch LTP) compresses audio before it leaves iPhone.",
     "rel.barJson": "JSON with Float32",
     "rel.barJsonVal": "856,851 bytes",
-    "rel.barSrb": "SRB1 (Int16 + LZFSE)",
-    "rel.barSrbVal": "98,965 bytes",
-    "rel.srbDetail": "Measured on a 10 s, 16 kHz synthetic speech-like test signal: <strong class=\"num\">88.45%</strong> fewer bytes on the wire. Real speech will vary.",
+    "rel.barSrb1": "SRB1 (Int16 + LZFSE)",
+    "rel.barSrb1Val": "98,967 bytes",
+    "rel.barSrb": "SRB2 (LPC + Rice + Pitch LTP)",
+    "rel.barSrbVal": "44,165 bytes",
+    "rel.srbDetail": "Measured on 10 s at 16 kHz lossless at Int16 resolution: <strong class=\"num\">94.85%</strong> smaller than JSON (<strong class=\"num\">55.4%</strong> smaller than SRB1). Real speech will vary.",
     "arch.title": "Inside Sussurro",
     "arch.p1Metric": "23.47 ms",
     "arch.p1Label": "end to end on pt-BR, 218.8× real time",
     "arch.p1Title": "In-process Metal inference",
     "arch.p1Text": "<a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> links straight into the app, isolated inside <code>actor CohereMetalActor</code>. The 871 MB of weights are memory-mapped once, and <code>keepWarm()</code> keeps the GPU warm only while you're recording.",
     "arch.p1Detail": "Release build benchmark. INT4 decoder by default on Mac, with one-click switching to INT8 or Neural Engine (ANE); on iPhone 18 Pro Max (A20 Pro GPU), bundled Q8/Q4 hits 31.5 ms (164.9× RT) at 238.2 MB peak memory.",
-    "arch.p2MetricA": "6 specs",
+    "arch.p2MetricA": "10 specs",
     "arch.p2LabelA": "formal TLA+ state machines",
-    "arch.p2MetricB": "1,399",
+    "arch.p2MetricB": "2,168",
     "arch.p2LabelB": "distinct states checked with Everystate",
     "arch.p2Title": "Formally verified state machines",
-    "arch.p2Text": "Everystate checks six TLA+ models in <code>Specs/</code>. They cover dictation (190 states), push-to-talk (1,007), iOS handoff (147), keyboard gestures (46), keyboard audio (4) and the warm microphone (5). <code>everystate conform</code> verifies real Swift traces inside <code>swift test</code>.",
+    "arch.p2Text": "Everystate 0.4.11 checks ten TLA+ models in <code>Specs/</code>: dictation (190), push-to-talk (1,007), iOS handoff (147), gestures (46), planes (7), keyboard audio (4), warm mic (5), paste delivery (27), audio capture (6) and Companion session (729). <code>everystate conform</code> checks real Swift traces in <code>swift test</code>.",
     "arch.p2Detail": "Swift 6.4 strict concurrency, with zero <code>@unchecked Sendable</code> across <code>Sources/</code> and <code>ios/</code>.",
-    "arch.p3Label": "permissions on history files",
+    "arch.p3Label": "permissions and data-at-rest protection",
     "arch.p3Title": "Privacy and security",
-    "arch.p3Text": "Speech recognition is 100% offline. History lives in an <code>actor</code>, with <code>0o700</code> folders, <code>0o600</code> files (including <code>words/</code> and <code>clips/</code>) and symlink rejection. Pasting resolves <code>⌘V</code> per layout (<code>UCKeyTranslate</code>) and verifies delivery, while the local OpenAI API (<code>127.0.0.1</code>) blocks CSRF/DNS rebinding and iOS Mac Companion ships compact <code>SRB1</code> LZFSE binary audio (<code>−88.45%</code> wire bytes) with one-time pairing.",
+    "arch.p3Text": "Speech recognition is 100% offline. History lives in an <code>actor</code>, with <code>0o700</code> folders, <code>0o600</code> files (iOS protected until first unlock) and symlink rejection. Pasting resolves <code>⌘V</code> per layout and verifies delivery, the local API blocks CSRF/DNS rebinding, and Companion pairs with one-time tokens, <code>SRB2</code>, and size-capped LZFSE.",
     "arch.p3Detail": "Apple Intelligence polish is opt-in, per-app, runs on device, and isolates text inside <code>&lt;transcript&gt;</code> and <code>&lt;context&gt;</code> tags.",
     "arch.p4Metric": "−90.3%",
     "arch.p4Label": "clip size compared to 16-bit WAV",
@@ -152,7 +150,7 @@
     "inst.reqLicense": "License",
     "inst.reqLicenseVal": "MIT. Model weights under Apache 2.0, from Cohere Labs.",
     "inst.s1Title": "Clone Sussurro",
-    "inst.s1Text": "SwiftPM fetches <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> (pinned to commit <code>e7611be</code>) automatically during build.",
+    "inst.s1Text": "SwiftPM fetches <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> (pinned to commit <code>08e47d6</code>) automatically during build.",
     "inst.s2Title": "Export the model once",
     "inst.s2Text": "Python is only used here to write weights to <code>~/.cache/cohere-metal/nano</code>. The app doesn't depend on it at runtime.",
     "inst.s3Title": "Build, sign and install on Mac",
@@ -166,72 +164,40 @@
 
   const UI = {
     "pt-BR": {
-      themeToDark: "Mudar para o tema escuro",
-      themeToLight: "Mudar para o tema claro",
-      themeSystem: "Voltar ao tema do sistema",
-      copy: "Copiar",
-      copied: "Copiado",
-      copyFail: "Use ⌘C",
-      copiedAnnounce: "Comandos copiados",
-      statusRunning: "Transcrevendo…",
-      statusDone: "Concluído",
-      statusCancelled: "Cancelado",
-      cancel: "Cancelar",
-      restart: "Recomeçar",
-      play: "Reproduzir",
-      pause: "Pausar",
-      hudTranscribing: "Transcrevendo…",
-      hudPasted: "✓ Colado · 23,5 ms",
-      hudCancelled: "Cancelado",
+      themeToDark: "Mudar para o tema escuro", themeToLight: "Mudar para o tema claro", themeSystem: "Voltar ao tema do sistema",
+      copy: "Copiar", copied: "Copiado", copyFail: "Use ⌘C", copiedAnnounce: "Comandos copiados",
+      statusRunning: "Transcrevendo…", statusDone: "Concluído", statusCancelled: "Cancelado",
+      cancel: "Cancelar", restart: "Recomeçar", play: "Reproduzir", pause: "Pausar",
+      hudTranscribing: "Transcrevendo…", hudPasted: "✓ Colado · 23,5 ms", hudCancelled: "Cancelado",
       announcePasted: "Texto salvo no histórico e colado",
     },
     "en-US": {
-      themeToDark: "Switch to dark theme",
-      themeToLight: "Switch to light theme",
-      themeSystem: "Use system theme",
-      copy: "Copy",
-      copied: "Copied",
-      copyFail: "Press ⌘C",
-      copiedAnnounce: "Commands copied",
-      statusRunning: "Transcribing…",
-      statusDone: "Done",
-      statusCancelled: "Cancelled",
-      cancel: "Cancel",
-      restart: "Restart",
-      play: "Play",
-      pause: "Pause",
-      hudTranscribing: "Transcribing…",
-      hudPasted: "✓ Pasted · 23.5 ms",
-      hudCancelled: "Cancelled",
+      themeToDark: "Switch to dark theme", themeToLight: "Switch to light theme", themeSystem: "Use system theme",
+      copy: "Copy", copied: "Copied", copyFail: "Press ⌘C", copiedAnnounce: "Commands copied",
+      statusRunning: "Transcribing…", statusDone: "Done", statusCancelled: "Cancelled",
+      cancel: "Cancel", restart: "Restart", play: "Play", pause: "Pause",
+      hudTranscribing: "Transcribing…", hudPasted: "✓ Pasted · 23.5 ms", hudCancelled: "Cancelled",
       announcePasted: "Text saved to history and pasted",
     },
   };
 
   const LANG_KEY = "sussurro-lang";
+  const THEME_KEY = "color-scheme";
   const descMeta = document.querySelector('meta[name="description"]');
   const liveRegion = document.getElementById("live-region");
+  const attrPairs = (el) => el.dataset.i18nAttr.split(";").map((p) => p.split(":").map((s) => s.trim()));
 
-  const attrPairs = (el) =>
-    el.dataset.i18nAttr.split(";").map((pair) => pair.split(":").map((s) => s.trim()));
-
-  // Capture pt-BR originals from the markup so the Portuguese copy has one source.
   const PT = { "meta.title": document.title, "meta.desc": descMeta.content };
-  document.querySelectorAll("[data-i18n]").forEach((el) => {
-    PT[el.dataset.i18n] ??= el.innerHTML;
-  });
+  document.querySelectorAll("[data-i18n]").forEach((el) => { PT[el.dataset.i18n] ??= el.innerHTML; });
   document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
     for (const [attr, key] of attrPairs(el)) PT[key] ??= el.getAttribute(attr);
   });
 
   const DICT = { "pt-BR": PT, "en-US": EN };
   let lang = "pt-BR";
-  const t = (key) => DICT[lang][key] ?? PT[key];
-  const ui = (key) => UI[lang][key];
-
-  const announce = (msg) => {
-    liveRegion.textContent = "";
-    requestAnimationFrame(() => (liveRegion.textContent = msg));
-  };
+  const t = (k) => DICT[lang][k] ?? PT[k];
+  const ui = (k) => UI[lang][k];
+  const announce = (msg) => { liveRegion.textContent = ""; requestAnimationFrame(() => (liveRegion.textContent = msg)); };
 
   function detectLang() {
     try {
@@ -247,33 +213,22 @@
     document.title = t("meta.title");
     descMeta.content = t("meta.desc");
     document.querySelectorAll("[data-i18n]").forEach((el) => {
-      const value = t(el.dataset.i18n);
-      if (el.innerHTML !== value) el.innerHTML = value;
+      const val = t(el.dataset.i18n);
+      if (el.innerHTML !== val) el.innerHTML = val;
     });
     document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
       for (const [attr, key] of attrPairs(el)) el.setAttribute(attr, t(key));
     });
-    document.querySelectorAll("[data-lang]").forEach((btn) => {
-      btn.setAttribute("aria-pressed", String(btn.dataset.lang === lang));
-    });
-    if (persist) {
-      try {
-        localStorage.setItem(LANG_KEY, lang);
-      } catch {}
-    }
+    document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
+    if (persist) { try { localStorage.setItem(LANG_KEY, lang); } catch {} }
     reader.rebuildWords();
     refreshDynamic();
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Theme: system default vs. explicit override of the rendered scheme. */
-  /* ------------------------------------------------------------------ */
-
-  const THEME_KEY = "color-scheme";
+  // Theme
   const schemeMeta = document.querySelector('meta[name="color-scheme"]');
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
   const themeBtn = document.getElementById("theme-toggle");
-
   const override = () => (schemeMeta.content === "light" || schemeMeta.content === "dark" ? schemeMeta.content : null);
   const systemScheme = () => (prefersDark.matches ? "dark" : "light");
   const renderedScheme = () => override() ?? systemScheme();
@@ -282,60 +237,39 @@
     try {
       const v = localStorage.getItem(THEME_KEY);
       return v === "light" || v === "dark" ? v : null;
-    } catch {
-      return null;
-    }
+    } catch { return null; }
   }
-
-  function setScheme(value) {
-    schemeMeta.content = value ?? "light dark";
-    updateThemeLabel();
-  }
-
   function updateThemeLabel() {
-    const current = override();
-    let label;
-    if (current && current !== systemScheme()) label = ui("themeSystem");
-    else label = renderedScheme() === "dark" ? ui("themeToLight") : ui("themeToDark");
+    const cur = override();
+    const label = (cur && cur !== systemScheme()) ? ui("themeSystem") : (renderedScheme() === "dark" ? ui("themeToLight") : ui("themeToDark"));
     themeBtn.setAttribute("aria-label", label);
     themeBtn.title = label;
   }
+  function setScheme(value) { schemeMeta.content = value ?? "light dark"; updateThemeLabel(); }
 
   themeBtn.addEventListener("click", () => {
-    const current = override();
-    if (current && current !== systemScheme()) {
-      // Back to system default: drop the stored override.
-      try {
-        localStorage.removeItem(THEME_KEY);
-      } catch {}
+    const cur = override();
+    if (cur && cur !== systemScheme()) {
+      try { localStorage.removeItem(THEME_KEY); } catch {}
       setScheme(null);
       return;
     }
     const next = renderedScheme() === "dark" ? "light" : "dark";
-    try {
-      localStorage.setItem(THEME_KEY, next);
-    } catch {}
+    try { localStorage.setItem(THEME_KEY, next); } catch {}
     setScheme(next);
   });
-
-  // The OS preference changing never clears a stored override; it only refreshes the label.
   prefersDark.addEventListener("change", updateThemeLabel);
-
-  window.addEventListener("storage", (event) => {
-    if (event.key === THEME_KEY || event.key === null) setScheme(readStoredScheme());
-    if (event.key === LANG_KEY && event.newValue && Object.hasOwn(DICT, event.newValue)) applyLang(event.newValue, false);
+  window.addEventListener("storage", (e) => {
+    if (e.key === THEME_KEY || e.key === null) setScheme(readStoredScheme());
+    if (e.key === LANG_KEY && e.newValue && Object.hasOwn(DICT, e.newValue)) applyLang(e.newValue, false);
   });
 
-  /* ------------------------------------------------------------------ */
-  /* Demo frame: tabs + visibility gating.                                */
-  /* ------------------------------------------------------------------ */
-
+  // Tabs & deferred panel media
   const frame = document.getElementById("app-frame");
   const tabs = [...document.querySelectorAll('.frame-tabs [role="tab"]')];
   const panels = tabs.map((tab) => document.getElementById(tab.getAttribute("aria-controls")));
   let activePanel = panels[0].id;
   let frameVisible = false;
-
   const demoLive = () => frameVisible && !document.hidden;
 
   function activateTab(index, focus) {
@@ -346,6 +280,12 @@
       panels[i].classList.toggle("is-inactive", !selected);
       panels[i].inert = !selected;
       panels[i].tabIndex = selected ? 0 : -1;
+      if (selected) {
+        panels[i].querySelectorAll("img[data-src]").forEach((img) => {
+          img.src = img.dataset.src;
+          img.removeAttribute("data-src");
+        });
+      }
     });
     activePanel = panels[index].id;
     if (focus) tabs[index].focus();
@@ -356,44 +296,27 @@
     tab.addEventListener("click", () => activateTab(i, false));
     tab.addEventListener("keydown", (event) => {
       const last = tabs.length - 1;
-      const target = {
-        ArrowRight: i === last ? 0 : i + 1,
-        ArrowLeft: i === 0 ? last : i - 1,
-        Home: 0,
-        End: last,
-      }[event.key];
+      const target = { ArrowRight: i === last ? 0 : i + 1, ArrowLeft: i === 0 ? last : i - 1, Home: 0, End: last }[event.key];
       if (target === undefined) return;
       event.preventDefault();
       activateTab(target, true);
     });
   });
 
-  /* ------------------------------------------------------------------ */
-  /* Live dictation: hold-to-talk with Zero-Vanishing-Text reveal.        */
-  /* ------------------------------------------------------------------ */
-
+  // Hold-to-talk with explicit input ownership FSM
   const live = (() => {
     const hud = document.getElementById("hud");
     const hudText = document.getElementById("hud-text");
     const holdBtn = document.getElementById("hold-btn");
     const dictated = document.getElementById("dictated");
-    let textKey = null; // null = show elapsed timer
+    let textKey = null;
     let startedAt = 0;
     let ticker = 0;
     let settle = 0;
     let owner = null;
 
-    const clock = (ms) => {
-      const s = Math.floor(ms / 1000);
-      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-    };
-
-    function setState(state, key) {
-      hud.dataset.state = state;
-      textKey = key;
-      render();
-    }
-
+    const clock = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+    function setState(state, key) { hud.dataset.state = state; textKey = key; render(); }
     function render() {
       if (textKey) hudText.textContent = ui(textKey);
       else if (hud.dataset.state === "recording") hudText.textContent = clock(performance.now() - startedAt);
@@ -445,53 +368,37 @@
 
     holdBtn.hidden = false;
     holdBtn.setAttribute("aria-pressed", "false");
-
-    holdBtn.addEventListener("pointerdown", (event) => {
-      if (event.button === 0 && start(event.pointerId)) holdBtn.setPointerCapture(event.pointerId);
-    });
-    holdBtn.addEventListener("pointerup", (event) => finish(event.pointerId));
+    holdBtn.addEventListener("pointerdown", (e) => { if (e.button === 0 && start(e.pointerId)) holdBtn.setPointerCapture(e.pointerId); });
+    holdBtn.addEventListener("pointerup", (e) => finish(e.pointerId));
     for (const type of ["pointercancel", "lostpointercapture"]) {
-      holdBtn.addEventListener(type, (event) => {
-        if (owner === event.pointerId) stop();
-      });
+      holdBtn.addEventListener(type, (e) => { if (owner === e.pointerId) stop(); });
     }
-    holdBtn.addEventListener("contextmenu", (event) => event.preventDefault());
-    holdBtn.addEventListener("keydown", (event) => {
-      if (event.key !== " " && event.key !== "Enter") return;
-      event.preventDefault();
-      if (!event.repeat) start(event.key);
+    holdBtn.addEventListener("contextmenu", (e) => e.preventDefault());
+    holdBtn.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { stop(); return; }
+      if (e.key !== " " && e.key !== "Enter") return;
+      e.preventDefault();
+      if (!e.repeat) start(e.key);
     });
-    holdBtn.addEventListener("keyup", (event) => {
-      if (event.key !== " " && event.key !== "Enter") return;
-      event.preventDefault();
-      finish(event.key);
+    holdBtn.addEventListener("keyup", (e) => {
+      if (e.key !== " " && e.key !== "Enter") return;
+      e.preventDefault();
+      finish(e.key);
     });
-    holdBtn.addEventListener("blur", () => {
-      if (owner === " " || owner === "Enter") stop();
-    });
+    holdBtn.addEventListener("blur", () => { if (owner === " " || owner === "Enter") stop(); });
 
-    // Real Right Option push-to-talk while the panel is on screen; chording cancels, like the app.
-    document.addEventListener("keydown", (event) => {
-      if (owner === "AltRight" && event.code !== "AltRight") {
-        stop();
-        return;
-      }
-      if (event.code === "AltRight" && !event.repeat && activePanel === "panel-live" && demoLive()) {
-        start("AltRight");
-      }
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { stop(); reader.pause(); return; }
+      if (owner === "AltRight" && e.code !== "AltRight") { stop(); return; }
+      if (e.code === "AltRight" && !e.repeat && activePanel === "panel-live" && demoLive()) start("AltRight");
     });
-    document.addEventListener("keyup", (event) => {
-      if (event.code === "AltRight") finish(event.code);
-    });
+    document.addEventListener("keyup", (e) => { if (e.code === "AltRight") finish(e.code); });
     window.addEventListener("blur", stop);
 
     return { render, stop };
   })();
 
-  /* ------------------------------------------------------------------ */
-  /* File streaming: simulated chunk-by-chunk progress.                   */
-  /* ------------------------------------------------------------------ */
-
+  // File stream simulator
   const stream = (() => {
     const TOTAL_SECONDS = 95 * 60 + 12;
     const DEMO_SECONDS = 48;
@@ -522,61 +429,40 @@
       audio.textContent = clock(progress * TOTAL_SECONDS);
       eta.textContent = state === "done" ? "0:00" : `~${clock((1 - progress) * DEMO_SECONDS)}`;
       status.dataset.state = state;
-      status.textContent = ui(
-        { running: "statusRunning", done: "statusDone", cancelled: "statusCancelled" }[state],
-      );
+      status.textContent = ui({ running: "statusRunning", done: "statusDone", cancelled: "statusCancelled" }[state]);
       btn.textContent = ui(state === "running" ? "cancel" : "restart");
-
       const visible = state === "done" ? chunks.length : progress === 0 ? 0 : Math.min(chunks.length, Math.ceil(progress * chunks.length));
-      chunks.forEach((chunk, i) => {
-        chunk.classList.toggle("is-pending", i >= visible);
-        chunk.classList.toggle("is-new", state === "running" && i === visible - 1);
+      chunks.forEach((c, i) => {
+        c.classList.toggle("is-pending", i >= visible);
+        c.classList.toggle("is-new", state === "running" && i === visible - 1);
       });
     }
 
+    function pause() { clearInterval(timer); timer = 0; }
     function tick() {
       progress = Math.min(1, progress + TICK_MS / 1000 / DEMO_SECONDS);
-      if (progress >= 1) {
-        state = "done";
-        pause();
-      }
+      if (progress >= 1) { state = "done"; pause(); }
       render();
     }
-
-    function pause() {
-      clearInterval(timer);
-      timer = 0;
-    }
-
     function sync() {
-      const shouldRun = state === "running" && activePanel === "panel-file" && demoLive();
-      if (shouldRun && !timer) timer = setInterval(tick, TICK_MS);
-      if (!shouldRun) pause();
+      const run = state === "running" && activePanel === "panel-file" && demoLive();
+      if (run && !timer) timer = setInterval(tick, TICK_MS);
+      if (!run) pause();
     }
 
     btn.hidden = false;
     btn.removeAttribute("data-i18n");
     status.removeAttribute("data-i18n");
     btn.addEventListener("click", () => {
-      if (state === "running") {
-        state = "cancelled";
-        pause();
-      } else {
-        state = "running";
-        progress = 0;
-      }
-      render();
-      sync();
+      if (state === "running") { state = "cancelled"; pause(); }
+      else { state = "running"; progress = 0; }
+      render(); sync();
     });
-
     speed.textContent = `${Math.round(TOTAL_SECONDS / DEMO_SECONDS)}× RT`;
     return { render, sync };
   })();
 
-  /* ------------------------------------------------------------------ */
-  /* Word-synced reader: segments, scrubber, karaoke words, modes.        */
-  /* ------------------------------------------------------------------ */
-
+  // Word-synced reader
   const reader = (() => {
     const DURATION = 48;
     const list = document.getElementById("segments");
@@ -585,13 +471,12 @@
     const timeNow = document.getElementById("time-now");
     const playBtn = document.getElementById("play-btn");
     const modeButtons = [...document.querySelectorAll(".mode-switch [data-mode]")];
-    let words = []; // { el, start, end }
+    const starts = segments.map((s) => Number(s.dataset.start));
+    let words = [];
     let position = 0;
     let playing = false;
     let lastFrame = 0;
     let raf = 0;
-
-    const starts = segments.map((seg) => Number(seg.dataset.start));
 
     function rebuildWords() {
       words = [];
@@ -602,10 +487,10 @@
         const segEnd = (starts[i + 1] ?? DURATION) - 0.4;
         const step = (segEnd - segStart) / tokens.length;
         textEl.textContent = "";
-        tokens.forEach((token, j) => {
+        tokens.forEach((tok, j) => {
           const span = document.createElement("span");
           span.className = "w";
-          span.textContent = token;
+          span.textContent = tok;
           if (j) textEl.append(" ");
           textEl.append(span);
           words.push({ el: span, start: segStart + j * step, end: segStart + (j + 1) * step });
@@ -615,14 +500,12 @@
     }
 
     function render() {
-      const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-      const time = fmt(position);
+      const time = `${String(Math.floor(position / 60)).padStart(2, "0")}:${String(Math.floor(position % 60)).padStart(2, "0")}`;
       if (timeNow.textContent !== time) timeNow.textContent = time;
       scrubber.value = String(Math.round(position * 10));
+      scrubber.setAttribute("aria-valuetext", time);
       let active = 0;
-      starts.forEach((start, i) => {
-        if (position >= start) active = i;
-      });
+      starts.forEach((s, i) => { if (position >= s) active = i; });
       segments.forEach((seg, i) => seg.classList.toggle("is-active", i === active));
       const started = position > 0 || playing;
       for (const w of words) {
@@ -632,15 +515,11 @@
     }
 
     function frameStep(now) {
-      const previousTick = Math.floor(position * 10);
+      const prevTick = Math.floor(position * 10);
       position = Math.min(DURATION, position + (now - lastFrame) / 1000);
       lastFrame = now;
-      if (position >= DURATION) {
-        setPlaying(false);
-        return;
-      }
-      // The slider advances in tenths of a second, independent of display refresh rate.
-      if (Math.floor(position * 10) !== previousTick) render();
+      if (position >= DURATION) { setPlaying(false); return; }
+      if (Math.floor(position * 10) !== prevTick) render();
       raf = requestAnimationFrame(frameStep);
     }
 
@@ -659,35 +538,21 @@
 
     playBtn.removeAttribute("data-i18n-attr");
     playBtn.addEventListener("click", () => setPlaying(!playing));
-    scrubber.addEventListener("input", () => {
-      position = Number(scrubber.value) / 10;
+    scrubber.addEventListener("input", () => { position = Number(scrubber.value) / 10; render(); });
+    segments.forEach((seg, i) => seg.querySelector(".seg-time").addEventListener("click", () => {
+      position = starts[i];
+      if (playing) lastFrame = performance.now();
       render();
-    });
-    segments.forEach((seg, i) => {
-      seg.querySelector(".seg-time").addEventListener("click", () => {
-        position = starts[i];
-        if (playing) lastFrame = performance.now();
-        render();
-      });
-    });
-    modeButtons.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        list.dataset.mode = btn.dataset.mode;
-        modeButtons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
-      });
-    });
+    }));
+    modeButtons.forEach((btn) => btn.addEventListener("click", () => {
+      list.dataset.mode = btn.dataset.mode;
+      modeButtons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    }));
 
-    return {
-      rebuildWords,
-      refresh: () => playBtn.setAttribute("aria-label", ui(playing ? "pause" : "play")),
-      pause: () => playing && setPlaying(false),
-    };
+    return { rebuildWords, refresh: () => playBtn.setAttribute("aria-label", ui(playing ? "pause" : "play")), pause: () => playing && setPlaying(false) };
   })();
 
-  /* ------------------------------------------------------------------ */
-  /* Copy buttons                                                         */
-  /* ------------------------------------------------------------------ */
-
+  // Copy buttons
   const copyButtons = [...document.querySelectorAll(".copy-btn")];
   function renderCopyButton(btn) {
     const state = btn.dataset.copied;
@@ -695,7 +560,6 @@
     btn.textContent = label;
     btn.setAttribute("aria-label", label + " · " + btn.closest(".step").querySelector("h3").textContent);
   }
-
   copyButtons.forEach((btn) => {
     btn.hidden = false;
     let reset = 0;
@@ -707,26 +571,18 @@
         btn.dataset.copied = "true";
         announce(ui("copiedAnnounce"));
       } catch {
-        // Clipboard API unavailable (insecure context or denied): select for manual copy.
         const range = document.createRange();
         range.selectNodeContents(source);
-        const selection = window.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
         btn.dataset.copied = "false";
         announce(ui("copyFail"));
       }
       renderCopyButton(btn);
-      reset = setTimeout(() => {
-        delete btn.dataset.copied;
-        renderCopyButton(btn);
-      }, 1800);
+      reset = setTimeout(() => { delete btn.dataset.copied; renderCopyButton(btn); }, 1800);
     });
   });
-
-  /* ------------------------------------------------------------------ */
-  /* Wiring                                                               */
-  /* ------------------------------------------------------------------ */
 
   function refreshDynamic() {
     updateThemeLabel();
@@ -735,25 +591,15 @@
     reader.refresh();
     copyButtons.forEach(renderCopyButton);
   }
-
   function syncDemos() {
     stream.sync();
     if (activePanel !== "panel-reader" || !demoLive()) reader.pause();
     if (activePanel !== "panel-live" || !demoLive()) live.stop();
   }
 
-  document.querySelectorAll("[data-lang]").forEach((btn) => {
-    btn.addEventListener("click", () => applyLang(btn.dataset.lang, true));
-  });
-
+  document.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", () => applyLang(b.dataset.lang, true)));
   if ("IntersectionObserver" in window) {
-    new IntersectionObserver(
-      ([entry]) => {
-        frameVisible = entry.isIntersecting;
-        syncDemos();
-      },
-      { threshold: 0.25 },
-    ).observe(frame);
+    new IntersectionObserver(([entry]) => { frameVisible = entry.isIntersecting; syncDemos(); }, { threshold: 0.25 }).observe(frame);
   } else {
     frameVisible = true;
   }
@@ -761,12 +607,7 @@
 
   const film = document.querySelector(".film video");
   const watch = document.querySelector(".watch");
-  function playbackError() {
-    watch.hidden = true;
-    film.controls = true;
-    document.querySelector(".film-error").hidden = false;
-  }
-
+  function playbackError() { watch.hidden = true; film.controls = true; document.querySelector(".film-error").hidden = false; }
   if (film.canPlayType("video/mp4") && !film.error) {
     film.controls = false;
     watch.hidden = false;
@@ -775,9 +616,7 @@
       film.controls = true;
       film.focus({ preventScroll: true });
       if (lang === "en-US" && film.textTracks[1]) film.textTracks[1].mode = "showing";
-      film.play().catch((error) => {
-        if (error.name !== "AbortError") playbackError();
-      });
+      film.play().catch((err) => { if (err.name !== "AbortError") playbackError(); });
     });
     film.addEventListener("error", playbackError);
   } else {

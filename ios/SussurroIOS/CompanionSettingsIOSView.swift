@@ -1,7 +1,7 @@
 import SussurroCore
 import SwiftUI
 
-/// Hex-inspired Privacy & Sync page: on-device privacy posture + Mac Companion offload + iCloud Sync.
+/// Hex-inspired Privacy & Sync page: on-device privacy posture + Mac Companion offload.
 struct CompanionSettingsIOSView: View {
     @Bindable var model: AppModel
     @State private var pairingJSONInput = ""
@@ -20,8 +20,8 @@ struct CompanionSettingsIOSView: View {
                         ? (l.resolvedIsPortuguese ? "Ditado neste dispositivo" : "On-device dictation")
                         : model.companionPreference.displayName,
                     detail: l.resolvedIsPortuguese
-                        ? "O Mac pareado pode processar o áudio quando selecionado. O iCloud sincroniza o histórico e o dicionário se você ativar essa opção."
-                        : "A paired Mac can process audio when selected. Turn on iCloud to sync your history and dictionary."
+                        ? "O Mac pareado pode processar o áudio quando selecionado."
+                        : "A paired Mac can process audio when selected."
                 )
             }
 
@@ -104,21 +104,6 @@ struct CompanionSettingsIOSView: View {
                 if !companionStatusText.isEmpty {
                     LabeledContent("Status", value: companionStatusText)
                 }
-            }
-
-            Section(l.resolvedIsPortuguese ? "Sincronização iCloud" : "iCloud Sync") {
-                Toggle(l.resolvedIsPortuguese ? "Sincronizar Histórico e Dicionário" : "Sync History & Dictionary", isOn: Binding(
-                    get: { model.iCloudSyncEnabled },
-                    set: {
-                        model.iCloudSyncEnabled = $0
-                        model.persistSettings()
-                    }
-                ))
-                LabeledContent("Status", value: model.cloudSyncStatus.label)
-                Button(l.resolvedIsPortuguese ? "Sincronizar Agora" : "Sync Now") {
-                    Task { await model.syncWithICloud() }
-                }
-                .disabled(!model.iCloudSyncEnabled)
             }
         }
         .scrollDismissesKeyboard(.interactively)

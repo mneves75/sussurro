@@ -1,5 +1,41 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.7.0 (Build 20) Core ML v2 ANE verification (2026-12-14)
+
+- **Real-weight Core ML v2 (`CohereCoreMLIntegrationTests`, M5 Pro ANE):**
+  - `CohereEncoder.mlmodelc` (`5/15/35 s` adaptive buckets): **`ANE ratio=1.000`**.
+  - `pt_br_sample.wav` (`4.70 s`, clean + 10 ms alignment): **`145.6 ms`** (`enc=16.9 ms`, `dec=81.5 ms`, `align=16.6 ms`, `13` words) in full `./init.sh check`; **`187.4 ms`** in cold `/Volumes/MARCUS_S7` integration run.
+  - `en_us_sample.wav` (`5.19 s`): **`160.9 ms`** (`12` words).
+  - `code_switch_sample.wav` (`6.82 s`): **`171.3 ms`** (`16` words).
+  - `CohereCoreMLInstaller` real 519 MB ZIP install: **`2.697 s`** (`Scripts/fetch_cohere_coreml.sh` `renamex_np` in-place swap verified).
+- **Core & iOS Simulator suites:** **180/180** SwiftPM tests (`30` suites, `./init.sh check`), **10/10** TLA+ models (`everystate`), and **24/24** `SussurroIOS` Simulator tests (`iPhone 18 Pro`) passed.
+
+## 0.6.0 (Build 19) verification & core speedups (2026-12-14)
+
+- **`iPhone 18 Pro` Simulator (`xcodebuild test`):** **24/24 tests in 2 suites passed** (`6.597s` run on `8565616`), including WebKit audio capture (`keyboardWebKitDeliversOnlyCurrentAudiblePCM`), contextual correction & single-Backspace undo (`contextualCorrectionCommitsAndRevertsInUIKit`), light → dark → light `same-input` PNG invariance, and 12 multi-geometry `key-plane` PNG renders (visually inspected).
+- **Offline `CohereMetalIntegrationTests` (macOS debug against exported `nano` FP16):** **5/5 tests in 1 suite passed in `3.540s`** (`pt-BR` 8-bit, `zh`/`ja`, Int4 multi-chunk streaming, `BAL` alignment + beam search, multilingual fixtures).
+- **`CompanionProtocol` `SRB2` & HTTP LZFSE (`HillclimbBaselineTests`):**
+  - 10 s 16 kHz sample: `856,851 B` JSON → `98,967 B` `SRB1` → **`44,165 B` `SRB2`** (**`-55.4%` vs `SRB1`**, `-94.8%` vs JSON).
+  - Real `pt-BR` sample: `134,258 B` `SRB1` → **`86,214 B` `SRB2`** (`-35.8%`).
+  - HTTP JSON response compression: `19,829 B` raw → **`6,215 B` `Content-Encoding: lzfse`** (`-68.7%`).
+- **`FuzzyVocabularyMatcher` 2-gram index (`HillclimbBaselineTests`):** `fuzzy_10x_ms` improved from **`45,944 ms`** to **`373.90 ms`** (`~123x` faster) while matching brute-force priority tie-breaking in `BugRegressionPropertyTests`.
+- **Formal state machines (`Specs/*.tla`):** **10/10** models verified with `everystate 0.4.11` (`2,168` total distinct states, `0` errors) and `everystate conform` trace validation across `swift test` (**`168/168`** core tests in `1.492s`).
+- **Limits:** Simulator tests and synthetic audio/text benchmarks do not verify physical keyboard extension microphone routing, App Store distribution binaries on-device, or `plan 004` real-gesture hardware capture on iPhone; TestFlight `1.0 (19)` upload covers device distribution verification next.
+
+## Build 17 swipe baseline on real gestures
+
+This replay used 17,838 English strokes from 1,338 people in the [How We Swipe](https://osf.io/sj67f/) dataset (MIT). The strokes were mapped key-for-key onto the iPhone 18 Pro Max portrait layout and run through the build 17 glide pipeline.
+
+| Measure | Result |
+| --- | ---: |
+| Strokes that insert nothing | 16.2–24.0% |
+| Correct word first | 51.3–57.8% |
+| Correct word in the top 3 | 61.2–69.2% |
+
+The range comes from the vertical mapping, plain versus row-calibrated. The largest cause is losing the intended word before scoring, at 6.2–9.5%. Key-centre fixtures passed for builds 16 and 17, and both builds failed on the phone.
+
+These numbers do not cover Portuguese gestures, device sampling or host apps. See [plan 004](../plans/004-keyboard-decoding-v2.md).
+
 ## 0.5.3 contextual autocorrection
 
 The iOS simulator test `contextualCorrectionCommitsAndRevertsInUIKit` uses the system spelling provider, suggestion strip and a text view. Check “Agora faca” → “Agora faça” on space, “uma faca” unchanged, immediate Backspace, disabled correction and edits inside a word. The simulator test does not exercise a third-party host or the physical keyboard.

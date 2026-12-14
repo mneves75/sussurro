@@ -4,7 +4,66 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-14
+
+Build 20 (iOS TestFlight / App Store submitted as `1.0 (20)`).
+
+### Added
+- **Whisper Notes Core ML v2 Neural Engine runtime (`CohereCoreMLActor`):** Upgraded to [`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml) (pinned Hugging Face revision `212777c`, Apache 2.0) using 4 compiled packages (`CohereEncoder` 5/15/35 s adaptive windows, `NanoCrossKV`, multifunction `NanoDecoderStep` `prefill` + `main` with 351-slot KV cache, and `.cpuOnly` `NanoBoundary` + `NanoCTC.bf16` word timestamps loaded lazily only when timestamps or forced alignment are requested).
+- **`SussurroEngineRouter`:** Unified macOS engine routing between `CohereMetalActor` and `CohereCoreMLActor`, unloading the inactive backend on switch and guarding concurrent backend switches with `switchGeneration` + `configure(variant:folderURL:)`.
+- **1-click Core ML download & fetch tooling:** Added `@concurrent` streaming ZIP verifier & Core ML compiler (`CohereCoreMLInstaller`, with pinned byte-length + SHA-256 verification on both default and custom HTTPS mirror URLs, pre-staging size caps, per-operation lock & cleanup, and atomic `replaceItemAt`) across macOS Settings, iOS `ModelManagerIOSView`, and [`Scripts/fetch_cohere_coreml.sh`](Scripts/fetch_cohere_coreml.sh) (kernel-atomic `renamex_np(RENAME_SWAP)`).
+
+### Security, Reliability & UI
+- Rejects non-finite audio before silence classification in `CohereCoreMLActor` / `CohereCoreMLFrontend`, degrades gracefully to text + `alignmentError` if timing assets or outputs are missing while keeping `align()` strict, treats `SUSSURRO_COHERE_COREML_DIR` overrides as strictly read-only, prevents concurrent dictation starts during active Core ML model removal (`isRemovingCoreML`), and updates Settings/About attribution and pt-BR/en-US installer localization.
+
+### Verified
+- **`./init.sh check`:** **180/180** tests in 30 suites passed (`0` `@unchecked Sendable`, `0` `SUSSURRO_DIAGNOSTICS`, `10/10` TLA+ specs), including live Core ML `CohereCoreMLIntegrationTests` (`ANE ratio=1.000`; `145.6 ms` `pt-BR`, `160.9 ms` `en-US`, `171.3 ms` code-switch) and real HF ZIP install (`2.697s`) + `renamex_np` in-place upgrade.
+- **`SussurroIOS` Simulator (`iPhone 18 Pro`):** **24/24** tests in 2 suites passed.
+
+## [0.6.0] - 2026-12-14
+
+Build 19 (iOS TestFlight shipped as `1.0 (19)`).
+
+### Performance, Wire Efficiency & Dependencies
+- **Updated `cohere-metal` dependency:** Pinned [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) to `08e47d6` across `Package.swift`, `Package.resolved`, and `Scripts/package_app.sh`.
+- **Adaptive `SRB2` wire codec + HTTP LZFSE compression:** Added blockwise Burg LPC + partitioned Rice + 3-tap Long-Term Pitch (`SRB2`) and HTTP `Content-Encoding: lzfse` with automatic fallback (`SRB2` -> `SRB1` -> JSON). In `HillclimbBaselineTests`, a 10 s 16 kHz sample dropped from `856,851 B` JSON / `98,967 B` `SRB1` to **`44,165 B`** (`-55.4%` vs `SRB1`, `-94.8%` vs JSON); compressed Portuguese audio fell from `134,258 B` to `86,214 B` (`-35.8%`), and HTTP JSON responses shrank from `19,829 B` to `6,215 B` (`-68.7%`).
+- **`FuzzyVocabularyMatcher` 2-gram pigeonhole index:** Replaced linear vocabulary scans with unboxed parallel arrays, char/bigram bitmask pruning, and pigeonhole 2-gram bucketing (`fuzzy_10x_ms` improved from `45,944 ms` to **`373.90 ms`**, `~123x` faster) while preserving exact vocabulary priority tie-breaking against a brute-force oracle.
+
+### Formal Verification & Test Speedup
+- **Ten TLA+ models (`2,168` distinct states):** Added `Specs/PasteDelivery.tla` (`27` states), `Specs/AudioCaptureLifecycle.tla` (`6` states), and `Specs/CompanionSession.tla` (`729` states) wired directly to `PasteDeliveryMachine`, `AudioCaptureLifecycleMachine`, and `CompanionSessionMachine`. All ten specs pass parallel `everystate 0.4.11` model checking and `everystate conform` trace verification.
+- **Fast suite & property regressions:** Expanded `BugRegressionPropertyTests.swift`, cut poll/hook/shared-model overhead across test suites (`168` unit tests in `28` suites run in `1.492s` locally), and added `./init.sh check`.
+- **Faster CI:** Updated `.github/workflows/ci.yml` with cached SHA-256 verified `everystate v0.4.11`, parallel TLA+ model checking, `--build-system native` + SwiftPM caching, and a `SUSSURRO_DIAGNOSTICS` leakage guard.
+
+### Security & Hardening
+- **Closed four security-gate findings:** Ordered `consumeRecordingHandoff` ahead of applying URL `lang` in `SussurroIOSApp`; guarded `CKContainer.default()` with `hasICloudContainerEntitlement()` in `CloudKitSyncEngine`; enabled iOS `.completeFileProtectionUntilFirstUserAuthentication` in `HistoryStore`; and declared `NSLocalNetworkUsageDescription` + `_sussurro._tcp` in `ios/project.yml`.
+- **Codec & HTTP bounds:** Hardened `decompressLZFSE` against silent `compression_decode_buffer` truncation (`expectedSize + 1` check), enforced `16 MiB` decompression-bomb and `CompanionClient` receive size caps, checked `SecRandomCopyBytes` return status, and revalidated macOS Secure Input + `postSubmitEvent` results after the clipboard-restore grace period.
+
+### Website (`docs/`)
+- **Over 50% fewer bytes & zero CLS:** Cut throttled cold-load Chrome 3G response wire bytes to **`36,232 B`** (`4` requests; `-71.3%` vs desktop baseline `126,307 B`, `-50.8%` vs mobile `73,713 B`), converted `docs/` styles to `@layer` + `light-dark()` + logical properties (`2,051 -> 586` CSS LOC; `3,304 -> 1,692` total web LOC, `-48.8%`), eliminated inline `<script>` via `@media (scripting: enabled)` with `<noscript>` iOS preview fallbacks, locked Reader heights across modes, and verified **`0` layout shifts** across all 8 scenarios and `320..1440px` in [landing page measurements](docs/web-benchmarks.md).
+
+## iOS 1.0 (18) - 2026-12-13
+
+- Typing, swipe and correction behave as in build 17. Some swipes on the device still insert nothing. [Plan 004](plans/004-keyboard-decoding-v2.md) tracks the fix.
+- Developer builds made with `SUSSURRO_DIAGNOSTICS` record why a swipe or correction was dropped. Release builds contain none of this code.
+- The privacy manifest now declares the keyboard's elapsed-time check (35F9.1) and the host app's active-keyboard check (3EC4.1).
+- **iCloud sync is no longer offered on iPhone and iPad.** The iOS app has no iCloud entitlement, so turning the option on made the app close at every launch. Build 18 ignores the setting if an earlier build saved it. The Mac keeps its own option.
+- The privacy policy now covers the iPhone and iPad app: it collects no data, and audio leaves the device only for a Mac you pair.
+
+## iOS 1.0 (17) - 2026-12-13
+
+- Swipe typing now works in ordinary text fields even with spell checking disabled. The decoder considers neighboring start and end keys, and can reload its indexes after memory pressure.
+- Brazilian Portuguese and US English corrections prioritize swapped letters and restore common accents in either language order. The space bar shows that order. Long presses put Brazilian accents first and offer ordinal forms on digits.
+
+## iOS 1.0 (16) - 2026-12-13
+
+- Dictation brings the recording status and finished text into view even when started from the bottom of Home. Empty final Nano results get a local fallback. Blank transcripts no longer appear as successful dictations.
+- Settings rows respond across their full width. Home no longer polls setup every second or repeatedly inspects bundled model metadata.
+
 ## [0.5.3] - 2026-12-12
+
+Build 14 (internal TestFlight, 2026-12-13)
+
+- The bilingual iOS keyboard corrects “Quero que voce faca” to “Quero que você faça” with either language first. It keeps “uma faca” and supports immediate undo.
 
 Build 12
 

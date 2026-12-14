@@ -37,6 +37,7 @@ public actor CompanionServer {
     private var localOpenAIAPIEnabled = false
     private var pendingPairingTokens: Set<String> = []
     private var issuedBearerTokens: Set<String> = []
+    private var sessionMachine = CompanionSessionMachine()
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionServer")
     private let requestReceiveTimeout: Duration
 
@@ -65,6 +66,8 @@ public actor CompanionServer {
     ) -> CompanionPairingPayload {
         let secret = CompanionAuth.generateSecretToken()
         pendingPairingTokens.insert(secret)
+        sessionMachine.apply(.issuePairingToken)
+        assert(sessionMachine.holdsAllInvariants)
         return CompanionPairingPayload(
             host: host,
             port: activePort,
@@ -198,6 +201,13 @@ public actor CompanionServer {
             return
         }
         openConnections += 1
+        let isPrimarySession = (sessionMachine.connPhase == .idle)
+        if isPrimarySession {
+            sessionMachine.apply(.acceptConnection)
+        } else {
+            sessionMachine.apply(.peerArriveConcurrent)
+        }
+        assert(sessionMachine.holdsAllInvariants)
         connection.start(queue: queue)
         let isLoopbackPeer = Self.isLoopbackEndpoint(connection.endpoint)
         let bearerTokens = issuedBearerTokens
@@ -221,26 +231,52 @@ public actor CompanionServer {
                 watchdog.cancel()
                 connection.cancel()
                 self.openConnections -= 1
+                if isPrimarySession {
+                    self.sessionMachine.apply(.rejectOrCloseConnection)
+                } else {
+                    self.sessionMachine.apply(.peerLeaveConcurrent)
+                }
+                assert(self.sessionMachine.holdsAllInvariants)
             }
             do {
                 let request = try await Self.receiveHTTPRequest(on: connection, bodyLimit: bodyLimit)
                 watchdog.cancel()
-                let response = await routeRequest(request, isLoopbackPeer: isLoopbackPeer)
+                if isPrimarySession {
+                    let isAuth = bodyLimit(request.path, request.headers) == Self.maxAuthenticatedBodyBytes
+                    let exceedsUnauthCap = isAuth && (request.body.count > Self.maxUnauthenticatedBodyBytes)
+                    self.sessionMachine.apply(.validateHeaders(authenticated: isAuth, bodyExceedsUnauthCap: exceedsUnauthCap))
+                    assert(self.sessionMachine.holdsAllInvariants)
+                }
+                let response = await routeRequest(request, isLoopbackPeer: isLoopbackPeer, isPrimarySession: isPrimarySession)
+                prepareSendResponse(isPrimarySession: isPrimarySession)
                 // A peer that stops reading must not pin the connection: bound delivery separately.
                 let sendWatchdog = Task {
                     try await Task.sleep(for: receiveTimeout)
                     connection.cancel()
                 }
                 defer { sendWatchdog.cancel() }
-                try await Self.sendHTTPResponse(response, on: connection)
+                try await Self.sendHTTPResponse(response, acceptEncoding: request.headers["accept-encoding"], on: connection)
             } catch CompanionServerError.unauthorized {
+                prepareSendResponse(isPrimarySession: isPrimarySession)
                 try? await Self.sendHTTPResponse((401, "Unauthorized", "application/json", Self.jsonError("unauthorized")), on: connection)
             } catch CompanionServerError.payloadTooLarge {
+                prepareSendResponse(isPrimarySession: isPrimarySession)
                 try? await Self.sendHTTPResponse((413, "Payload Too Large", "application/json", Self.jsonError("payload_too_large")), on: connection)
             } catch {
+                prepareSendResponse(isPrimarySession: isPrimarySession)
                 try? await Self.sendHTTPResponse((400, "Bad Request", "application/json", Self.jsonError("bad_request")), on: connection)
             }
         }
+    }
+
+    private func prepareSendResponse(isPrimarySession: Bool) {
+        guard isPrimarySession else { return }
+        if sessionMachine.connPhase == .inferencing {
+            sessionMachine.apply(.finishInferenceStartSend)
+        } else {
+            sessionMachine.apply(.startDirectSend)
+        }
+        assert(sessionMachine.holdsAllInvariants)
     }
 
     private static func jsonError(_ message: String) -> Data {
@@ -270,7 +306,7 @@ public actor CompanionServer {
         }
     }
 
-    private func routeRequest(_ req: HTTPRequest, isLoopbackPeer: Bool) async -> (Int, String, String, Data) {
+    private func routeRequest(_ req: HTTPRequest, isLoopbackPeer: Bool, isPrimarySession: Bool) async -> (Int, String, String, Data) {
         let pathOnly = req.path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? req.path
 
         switch (req.method, pathOnly) {
@@ -289,6 +325,10 @@ public actor CompanionServer {
             }
             // One-time secret: consume immediately so replay fails.
             pendingPairingTokens.remove(matched)
+            if isPrimarySession {
+                sessionMachine.apply(.consumePairingToken)
+                assert(sessionMachine.holdsAllInvariants)
+            }
             let bearer = CompanionAuth.generateSecretToken()
             issuedBearerTokens.insert(bearer)
             let resp = CompanionPairResponse(bearerToken: bearer, serverName: serverName)
@@ -304,6 +344,10 @@ public actor CompanionServer {
                 return (400, "Bad Request", "application/json", Data("{\"error\":\"invalid_audio_payload\"}".utf8))
             }
             do {
+                if isPrimarySession {
+                    sessionMachine.apply(.finishBodyStartInference(codec: .json))
+                    assert(sessionMachine.holdsAllInvariants)
+                }
                 let result = try await engine.transcribe(
                     samples: samples,
                     language: transReq.language,
@@ -327,6 +371,11 @@ public actor CompanionServer {
                 return (400, "Bad Request", "application/json", Data("{\"error\":\"invalid_binary_audio_payload\"}".utf8))
             }
             do {
+                if isPrimarySession {
+                    let codec: CompanionSessionMachine.CodecKind = req.body.starts(with: CompanionBinaryCodec.magicV2) ? .srb2 : .srb1
+                    sessionMachine.apply(.finishBodyStartInference(codec: codec))
+                    assert(sessionMachine.holdsAllInvariants)
+                }
                 let result = try await engine.transcribe(
                     samples: samples,
                     language: header.language,
@@ -361,7 +410,7 @@ public actor CompanionServer {
             if let rejection = authorizeOpenAIRoute(req, isLoopbackPeer: isLoopbackPeer) {
                 return rejection
             }
-            return await handleOpenAITranscription(req)
+            return await handleOpenAITranscription(req, isPrimarySession: isPrimarySession)
 
         default:
             return (404, "Not Found", "application/json", Self.jsonError("not_found"))
@@ -416,7 +465,7 @@ public actor CompanionServer {
         return maxUnauthenticatedBodyBytes
     }
 
-    private func handleOpenAITranscription(_ req: HTTPRequest) async -> (Int, String, String, Data) {
+    private func handleOpenAITranscription(_ req: HTTPRequest, isPrimarySession: Bool) async -> (Int, String, String, Data) {
         guard let boundary = LocalAPIRequestGuard.extractMultipartBoundary(from: req.headers["content-type"]) else {
             return (400, "Bad Request", "application/json", Data("{\"error\":\"multipart_boundary_required\"}".utf8))
         }
@@ -443,6 +492,10 @@ public actor CompanionServer {
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
 
             let samples = try await AudioFileDecoder.decode16kMonoFloat(url: tempURL)
+            if isPrimarySession {
+                sessionMachine.apply(.finishBodyStartInference(codec: .json))
+                assert(sessionMachine.holdsAllInvariants)
+            }
             let wantTimestamps = responseFormat == "verbose_json" || responseFormat == "srt" || responseFormat == "vtt"
             let result = try await engine.transcribe(
                 samples: samples,
@@ -613,9 +666,22 @@ public actor CompanionServer {
         return HTTPRequest(method: method, path: path, headers: headers, body: Data(body))
     }
 
-    private static func sendHTTPResponse(_ response: (Int, String, String, Data), on connection: NWConnection) async throws {
-        let (code, reason, contentType, body) = response
-        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+    private static func sendHTTPResponse(
+        _ response: (Int, String, String, Data),
+        acceptEncoding: String? = nil,
+        on connection: NWConnection
+    ) async throws {
+        let (code, reason, contentType, rawBody) = response
+        var body = rawBody
+        var encodingHeader = ""
+        if rawBody.count >= 256,
+           let acceptEncoding,
+           acceptEncoding.split(separator: ",").contains(where: { $0.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("lzfse") }),
+           let compressed = CompanionBinaryCodec.compressLZFSE(rawBody) {
+            body = compressed
+            encodingHeader = "Content-Encoding: lzfse\r\nVary: Accept-Encoding\r\n"
+        }
+        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(contentType)\r\n\(encodingHeader)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         var packet = Data(header.utf8)
         packet.append(body)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
