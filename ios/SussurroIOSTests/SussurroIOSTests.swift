@@ -367,6 +367,19 @@ struct SussurroIOSTests {
         }
     }
 
+    // The iOS targets have no iCloud entitlement, and CKContainer.default() raises CKException without one.
+    // A sync setting saved by an earlier build must not crash every launch.
+    @MainActor @Test func launchWithSavedICloudSettingNeverStartsCloudKit() async throws {
+        let defaults = try #require(KeyboardBridgeStore().sharedDefaults)
+        let saved = AppSettings.load(from: defaults)
+        defer { saved.save(to: defaults) }
+        var settings = saved
+        settings.iCloudSyncEnabled = true
+        settings.save(to: defaults)
+
+        await AppModel().bootstrap()
+    }
+
     @Test func appGroupHandoffAndWALRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ios-wal-\(UUID().uuidString)", isDirectory: true)

@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Typing, swipe and correction behave as in build 17. Some swipes on the device still insert nothing. [Plan 004](plans/004-keyboard-decoding-v2.md) tracks the fix.
 - Developer builds made with `SUSSURRO_DIAGNOSTICS` record why a swipe or correction was dropped. Release builds contain none of this code.
 - The privacy manifest now declares the keyboard's elapsed-time check (35F9.1) and the host app's active-keyboard check (3EC4.1).
+- **iCloud sync is no longer offered on iPhone and iPad.** The iOS app has no iCloud entitlement, so turning the option on made the app close at every launch. Build 18 ignores the setting if an earlier build saved it. The Mac keeps its own option.
+- The privacy policy now covers the iPhone and iPad app: it collects no data, and audio leaves the device only for a Mac you pair.
 
 ## iOS 1.0 (17) - 2026-12-13
 

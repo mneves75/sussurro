@@ -1,6 +1,16 @@
 # iOS 1.0 (18)
 
-Build 18 is the first App Store candidate since build 16 was withdrawn. Its behavior is unchanged from build 17, including the swipe loss below. It adds diagnostics that only developer builds compile. The device session in plan 004 Phase 0 is still pending.
+Build 18 is the first App Store candidate since build 16 was withdrawn. Typing, swipe and correction are unchanged from build 17, including the swipe loss below. It adds diagnostics that only developer builds compile. The device session in plan 004 Phase 0 is still pending.
+
+The release security gate found that iCloud sync crashed the iOS app. The app has no iCloud entitlement, and `CKContainer.default()` raises `CKException` without one. A saved setting crashed every later launch. Build 18 removes the option from iOS and ignores a saved value. `launchWithSavedICloudSettingNeverStartsCloudKit` failed with that crash before the fix. Sync on iOS needs the iCloud capability and a CloudKit container first.
+
+Open items from that gate:
+- `handleIncomingURL` applies the `lang` of a keyboard URL before the handoff check refuses the URL. Apply it only after the check passes.
+- No entitlements file in the repository declares iCloud, yet the Mac coordinator calls the same `CKContainer.default()` path. Check the Mac app before relying on its sync.
+- Mac discovery on iOS has no `NSLocalNetworkUsageDescription` or `NSBonjourServices`.
+- History and WAL files use the default file protection.
+- `ContainingAppOpener` reaches `openURL` through the Objective-C runtime.
+- CI does not yet check release binaries for `SUSDIAG` strings.
 
 # Keyboard status after build 17
 

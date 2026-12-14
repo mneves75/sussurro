@@ -59,12 +59,10 @@ final class AppModel {
     var companionPreference: CompanionEnginePreference = .auto
     var warmDuration: WarmSessionDuration = .off
     var warmRemainingSeconds: Int = 0
-    var iCloudSyncEnabled: Bool = false
     var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
     var personalVocabulary: [String] = []
     var learnedWordsCount: Int = 0
     var pairedCompanion: CompanionPairingRecord?
-    var cloudSyncStatus: CloudSyncStatus = .disabled
 
     var onboardingCompleted: Bool = false
     var micGranted: Bool = false
@@ -98,7 +96,6 @@ final class AppModel {
     private let wal = AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory())
     private let keychainStore = CompanionKeychainStore()
     private let companionClient: CompanionClient
-    private let cloudSyncActor = SussurroCloudSyncActor()
     private let metalActor: CohereMetalActor
     private let coreMLActor = CohereCoreMLActor()
     private let appleSpeechActor = AppleSpeechActor()
@@ -158,7 +155,6 @@ final class AppModel {
         self.replacementRules = savedSettings.replacementRules
         self.personalVocabulary = savedSettings.personalVocabulary
         self.learnedWordsCount = learnedWordsStore.count
-        self.iCloudSyncEnabled = savedSettings.iCloudSyncEnabled
 
         let prefs = IOSKeyboardPreferences.load(from: defaults)
         self.keyboardPrefs = prefs
@@ -177,9 +173,6 @@ final class AppModel {
         refreshSetupStatus()
         await recoverPendingWALIfAny()
         await processSharedInbox()
-        if iCloudSyncEnabled {
-            await syncWithICloud()
-        }
         if !onboardingCompleted && micGranted && keyboardAdded && fullAccessConfirmed {
             completeOnboarding()
         }
@@ -216,7 +209,8 @@ final class AppModel {
         s.replacementRules = replacementRules
         ruleTombstones = s.ruleTombstones
         s.personalVocabulary = personalVocabulary
-        s.iCloudSyncEnabled = iCloudSyncEnabled
+        // The iOS targets have no iCloud entitlement, so never keep the sync option earlier builds offered.
+        s.iCloudSyncEnabled = false
         s.save(to: defaults)
 
         var prefs = keyboardPrefs
@@ -817,38 +811,6 @@ final class AppModel {
 
     private func saveVocabularyTombstones(_ tombstones: [String: Date]) {
         saveDateMap(tombstones, forKey: Self.vocabTombstonesKey)
-    }
-
-    func syncWithICloud() async {
-        func snapshot() -> SyncSnapshot {
-            SyncSnapshot(
-                entries: history, entryTombstones: entryTombstones,
-                rules: replacementRules, ruleTombstones: ruleTombstones,
-                personalVocabulary: personalVocabulary,
-                vocabularyTombstones: loadVocabularyTombstones(),
-                vocabularyAddedAt: loadDateMap(forKey: Self.vocabAddedAtKey)
-            )
-        }
-        let snap = snapshot()
-        let synced = await cloudSyncActor.sync(local: snap, enabled: iCloudSyncEnabled)
-        cloudSyncStatus = await cloudSyncActor.status()
-        if iCloudSyncEnabled {
-            // `snap` predates the await: anything saved meanwhile must survive the sync (and a failed sync).
-            let merged = CloudSyncMerger.reconcile(current: snapshot(), syncResult: synced)
-            entryTombstones = merged.entryTombstones
-            ruleTombstones = merged.ruleTombstones
-            replacementRules = merged.rules
-            personalVocabulary = merged.personalVocabulary
-            saveVocabularyTombstones(merged.vocabularyTombstones)
-            saveDateMap(merged.vocabularyAddedAt, forKey: Self.vocabAddedAtKey)
-            persistSettings()
-            do {
-                history = try await historyStore.reconcileHistory(with: merged, maxEntries: 200)
-            } catch {
-                statusText = error.localizedDescription
-                return
-            }
-        }
     }
 
     func addReplacementRule(find: String, replace: String) {
