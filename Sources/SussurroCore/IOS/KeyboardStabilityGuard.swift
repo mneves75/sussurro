@@ -150,48 +150,25 @@ public actor KeyboardWALWriter {
 
     public func append(samples: [Float], jobID: String) throws {
         guard !samples.isEmpty, let url = wal.fileURL(for: jobID) else { return }
-        let handle = try ensureHandle(for: jobID, url: url)
-        let writeError: Error? = samples.withUnsafeBytes { raw in
-            do {
-                try handle.write(contentsOf: Data(raw))
-                return nil
-            } catch {
-                return error
-            }
-        }
-        if let writeError {
-            throw writeError
-        }
+        let handle = try openHandles[jobID] ?? wal.openWriter(at: url)
+        openHandles[jobID] = handle
+        try samples.withUnsafeBytes { try handle.write(contentsOf: $0) }
     }
 
     public func finish(jobID: String) {
         if let handle = openHandles.removeValue(forKey: jobID) {
-            try? handle.close()
+            wal.closeWriter(handle)
         }
     }
 
     public func discard(jobID: String) {
-        finish(jobID: jobID)
         wal.discard(jobID: jobID)
+        finish(jobID: jobID)
     }
 
     public func readSamples(jobID: String) throws -> [Float] {
         finish(jobID: jobID)
         return try wal.readSamples(jobID: jobID)
-    }
-
-    private func ensureHandle(for jobID: String, url: URL) throws -> FileHandle {
-        if let existing = openHandles[jobID] {
-            return existing
-        }
-        try FileManager.default.createDirectory(at: wal.directory, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil)
-        }
-        let handle = try FileHandle(forWritingTo: url)
-        try handle.seekToEnd()
-        openHandles[jobID] = handle
-        return handle
     }
 }
 

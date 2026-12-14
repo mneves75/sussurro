@@ -177,6 +177,13 @@ struct BugRegressionPropertyTests {
         machine.apply(.disableOrExpireWarm, recordTrace: true)
         #expect(machine.state == .off && !machine.audioEngineOpen)
 
+        machine.apply(.enableWarm, recordTrace: true)
+        machine.apply(.keyboardStart, recordTrace: true)
+        machine.apply(.keyboardStop, recordTrace: true)
+        machine.apply(.disableOrExpireWarm, recordTrace: true)
+        machine.apply(.finishTranscribe(stayWarm: true), recordTrace: true)
+        #expect(machine.state == .off && !machine.audioEngineOpen)
+
         try checkTraceConformance(machine.trace.map(TraceLine.init), specName: "WarmSession")
     }
 
