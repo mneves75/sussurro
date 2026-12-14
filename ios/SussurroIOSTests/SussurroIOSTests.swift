@@ -97,6 +97,28 @@ struct SussurroIOSTests {
         #expect(scroll.contentOffset.y < settingsOffset - 80, "A completed transcript should be visible above settings")
     }
 
+    @MainActor @Test func homeStopFinishesTheWarmJobEvenWithoutSamples() async throws {
+        let bridge = KeyboardBridgeStore()
+        let defaults = try #require(bridge.sharedDefaults)
+        let key = "sussurro.keyboard.snapshot"
+        let previous = defaults.data(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        let model = AppModel()
+        let job = KeyboardCommand(kind: .start, jobID: UUID().uuidString)
+        let started = model.work.startWarm(job)
+        try #require(started)
+        await model.stopAndTranscribe(warmJobID: "stale")
+        #expect(model.isRecording)
+        await model.toggleRecording()
+        #expect(!model.isRecording && !model.isTranscribing)
+        let snapshot = try #require(bridge.readSnapshot())
+        #expect(snapshot.jobID == job.jobID)
+        #expect(snapshot.state == .failed)
+        #expect(snapshot.transcript == nil)
+        await model.stopAndTranscribe(warmJobID: job.jobID)
+        #expect(bridge.readSnapshot() == snapshot)
+    }
+
     @MainActor @Test func overlappingTapsFollowTheNewLayerAndOffKeyboardReleasesCancel() throws {
         let recorder = KeyRecorder()
         let plane = SussurroKeyPlaneView(frame: .zero)
@@ -444,7 +466,7 @@ struct SussurroIOSTests {
     }
 
     @Test func keyboardVoiceBarKeepsStopAndCancelApartWithoutCoveringTheMeter() {
-        for width: CGFloat in [280, 320, 375, 393, 430, 744, 1024, 1366] {
+        for width in stride(from: CGFloat(280), through: 1366, by: 1) {
             let size = CGSize(width: width, height: 44)
             let idle = KeyboardVoiceLayout(size: size, capturing: false, titleWidth: 64)
             let history = KeyboardVoiceLayout(size: size, capturing: false, titleWidth: 132, showsHistory: true)

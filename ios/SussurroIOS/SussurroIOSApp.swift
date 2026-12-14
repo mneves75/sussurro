@@ -431,7 +431,8 @@ final class AppModel {
             ))
             startLiveActivity(jobID: command.jobID)
         case .stop:
-            await stopAndTranscribe(warmJobID: command.jobID)
+            // Expiring the poller must not cancel an accepted final transcription.
+            await Task { await stopAndTranscribe(warmJobID: command.jobID) }.value
         case .cancel:
             guard command.jobID == work.warmJobID else { return }
             warmMachine.apply(.keyboardCancel)

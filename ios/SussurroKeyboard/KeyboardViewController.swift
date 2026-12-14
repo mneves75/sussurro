@@ -2026,8 +2026,14 @@ class KeyboardViewController: UIInputViewController {
         warmWaitTask = Task { @MainActor [weak self] in
             for _ in 0..<80 {
                 guard let self, !Task.isCancelled else { return }
-                if let snap = self.bridge.readSnapshot(),
-                   snap.jobID == jobID,
+                let snapshot = self.bridge.readSnapshot()
+                if snapshot?.jobID == jobID, snapshot?.state == .failed {
+                    self.abandonWarmWait()
+                    self.refreshVoiceStatus()
+                    self.showStatusMessage(L10n.noSpeechCaptured(self.uiLanguage))
+                    return
+                }
+                if let snap = snapshot, snap.jobID == jobID,
                    snap.state == .ready,
                    let text = snap.transcript,
                    !text.isEmpty,
