@@ -101,7 +101,7 @@ public enum SubtitleFormatter {
             let words: [TimedWord]
         }
         let payload = Payload(
-            text: entry.finalText,
+            text: entry.preferredTranscript,
             rawText: entry.rawText,
             language: entry.language.rawValue,
             mode: entry.mode.rawValue,
@@ -120,9 +120,9 @@ public enum SubtitleFormatter {
 
     public static func exportString(entry: HistoryEntry, format: SubtitleExportFormat) -> String {
         switch format {
-        case .txt: entry.finalText
-        case .srt: formatSRT(words: entry.words, fallbackText: entry.finalText)
-        case .vtt: formatVTT(words: entry.words, fallbackText: entry.finalText)
+        case .txt: entry.preferredTranscript
+        case .srt: formatSRT(words: entry.words, fallbackText: entry.preferredTranscript)
+        case .vtt: formatVTT(words: entry.words, fallbackText: entry.preferredTranscript)
         case .json: formatJSON(entry: entry)
         }
     }
@@ -134,7 +134,10 @@ public enum SubtitleFormatter {
         let s = (totalMs % 60_000) / 1_000
         let ms = totalMs % 1_000
         let sep = comma ? "," : "."
-        return String(format: "%02d:%02d:%02d%@%03d", h, m, s, sep, ms)
+        func twoDigits(_ value: Int) -> String {
+            value < 10 ? "0\(value)" : String(value)
+        }
+        return "\(twoDigits(h)):\(twoDigits(m)):\(twoDigits(s))\(sep)\(ms / 100)\(twoDigits(ms % 100))"
     }
 
     /// O(log N) binary search for the active word index at `time` seconds inside sorted `words`.

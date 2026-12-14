@@ -291,28 +291,43 @@ public struct AudioCaptureWAL: Sendable {
 
     public func append(samples: [Float], jobID: String) throws {
         guard !samples.isEmpty, let url = fileURL(for: jobID) else { return }
+        let handle = try openWriter(at: url)
+        defer { closeWriter(handle) }
+        try samples.withUnsafeBytes { try handle.write(contentsOf: $0) }
+    }
+
+    // A writer holds this lock through history commit. Process death releases it for recovery.
+    func openWriter(at url: URL) throws -> FileHandle {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil)
-        }
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-        try samples.withUnsafeBytes { raw in
-            try handle.write(contentsOf: Data(raw))
-        }
+        let fd = open(url.path, O_CREAT | O_APPEND | O_WRONLY | O_EXLOCK | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    func closeWriter(_ handle: FileHandle) {
+        // Release ownership immediately, including when a concurrent process spawn inherited the fd.
+        _ = flock(handle.fileDescriptor, LOCK_UN)
+        try? handle.close()
     }
 
     public func readSamples(jobID: String) throws -> [Float] {
-        guard let url = fileURL(for: jobID),
-              FileManager.default.fileExists(atPath: url.path) else {
-            return []
+        guard let url = fileURL(for: jobID) else { return [] }
+        let fd = open(url.path, O_RDONLY | O_SHLOCK | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT || errno == EWOULDBLOCK { return [] }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        let data = try Data(contentsOf: url)
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        guard let data = try handle.readToEnd() else { return [] }
         let count = data.count / MemoryLayout<Float>.size
         var samples = [Float](repeating: 0, count: count)
         _ = samples.withUnsafeMutableBytes { data.copyBytes(to: $0, count: count * MemoryLayout<Float>.size) }
         return samples
+    }
+
+    @concurrent public func recoverySamples(jobID: String) async throws -> [Float] {
+        try readSamples(jobID: jobID)
     }
 
     public func pendingJobIDs() -> [String] {
@@ -422,11 +437,15 @@ public struct KeyboardBridgeStore: Sendable {
         defaults.set(data, forKey: Self.recordingHandoffKey)
     }
 
+    public func pendingRecordingHandoff(now: TimeInterval = Date().timeIntervalSince1970) -> String? {
+        guard let data = sharedDefaults?.data(forKey: Self.recordingHandoffKey),
+              let pending = try? JSONDecoder().decode(KeyboardRecordingHandoff.self, from: data),
+              Self.handoffMatches(pending, jobID: pending.jobID, now: now) else { return nil }
+        return pending.jobID
+    }
+
     public func consumeRecordingHandoff(jobID: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
-        guard let defaults = sharedDefaults else { return false }
-        let pending = defaults.data(forKey: Self.recordingHandoffKey)
-            .flatMap { try? JSONDecoder().decode(KeyboardRecordingHandoff.self, from: $0) }
-        guard Self.handoffMatches(pending, jobID: jobID, now: now) else { return false }
+        guard pendingRecordingHandoff(now: now) == jobID, let defaults = sharedDefaults else { return false }
         defaults.removeObject(forKey: Self.recordingHandoffKey)
         return true
     }

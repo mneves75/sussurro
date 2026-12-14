@@ -9,14 +9,16 @@ cmd="${1:-check}"
 case "$cmd" in
   check)
     echo "==> Checking @unchecked Sendable and SUSSURRO_DIAGNOSTICS..."
-    if rg -n '@unchecked Sendable' Sources/ ios/; then
-      echo "Error: forbidden @unchecked Sendable found" >&2
-      exit 1
-    fi
-    if rg -n 'SUSSURRO_DIAGNOSTICS' ios/project.yml Scripts/package_app.sh; then
-      echo "Error: SUSSURRO_DIAGNOSTICS must never appear in release templates" >&2
-      exit 1
-    fi
+    reject_matches() {
+      if git grep --untracked -n -F "$@"; then
+        echo "Disallowed release setting: $1" >&2
+        exit 1
+      else
+        [[ $? == 1 ]] || exit 1
+      fi
+    }
+    reject_matches '@unchecked Sendable' -- Sources ios
+    reject_matches SUSSURRO_DIAGNOSTICS -- ios/project.yml Scripts/package_app.sh
 
     echo "==> Checking all TLA+ models with everystate in parallel..."
     pids=()

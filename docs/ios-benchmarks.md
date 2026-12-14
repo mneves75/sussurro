@@ -1,5 +1,81 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.8.0 (build 21) compared with 0.7.0 (ce8cdc3)
+
+The test machine ran Swift 6.4.4 and Xcode 27.3. These results concern individual workloads. They do not establish a 100× app or test-suite speedup, half as much source, or half the traffic for every user.
+
+### Companion HTTP replay
+
+Three trials per row used the production loopback server, a fresh synthetic pairing, the client request and response buffers, and stub engines. The clock injected one new chunk per tick. The host received the first preview and the entire final recording. Local Cohere handled the intervening previews. The two eight-second cases combine the Portuguese and English WAV fixtures. The separate 20-second case repeats the code-switch fixture. Counts cover HTTP headers and bodies for transcription only, excluding pairing, discovery and lower network layers.
+
+| Audio and tick | Previews | HTTP calls | Bytes before | Bytes after | Change |
+| --- | ---: | --- | ---: | ---: | ---: |
+| 8 s, 500 ms | 15 | 16 → 2 | 1,220,164 | 146,326 | −88.01% |
+| 8 s, 2 s | 3 | 4 → 2 | 355,306 | 173,780 | −51.09% |
+| 20 s, 500 ms | 39 | 40 → 2 | 5,651,659 | 210,609 | −96.27% |
+
+For the first row the median request went from 1,215,586 to 145,670 B summed across the session, and responses from 4,578 to 656 B. Fifteen route and fallback cases passed. Local inference consumes device resources. Automatic mode can still send later previews if local inference fails. No reduction is promised in Mac-only mode. Real iPhone latency, thermals, memory pressure, microphone routing and transcript quality remain unmeasured.
+
+A separate stress case retained a preview while appending to a 180-second recording. A bounded suffix and count cursor cut the median append from 256.750 to 1.042 microseconds in five runs. With new audio on 30 of 60 polls it emitted 30 windows instead of 60. This isolates copy-on-write cost. It excludes recognition and rendering.
+
+### Runtime and build measurements
+
+Six alternating optimized replay pairs compared the same inputs. SRT plus VTT export for 4,000 words went from 9.400 to 1.735 ms. The timestamp outputs matched in 40,022 comparisons. A floating-point pruning boundary previously lost seven of 600 scalar cases. An additional exact-match threshold case failed. Both are now covered. The dictionary medians in milliseconds were 3.209 → 2.962 on the large case, 3.078 → 2.952 held out and 1.077 → 0.915 on clustered vocabulary. The small case rose from 0.705 to 0.743 and the repository case from 2.759 to 3.042. An additional 1,000 synthetic texts matched the old output byte-for-byte.
+
+| Gate, median wall time | Baseline | Candidate |
+| --- | ---: | ---: |
+| Fresh checkout timestamps with an existing Swift build, three local runs each | 14.136 s | 6.066 s |
+| Warm local fast gate, three alternating pairs | 2.55 s | 3.16 s |
+| Full native Swift suite, three alternating pairs | 10.26 s | 8.33 s |
+
+The first row isolates timestamp restoration on the updated dependency graph. Touching every Swift source forced 106 compilations. Restoring only byte-identical inputs reduced that to zero. A changed test recompiled and failed, and the restored test passed. A damaged Everystate archive failed its checksum. GitHub Actions has separate runner and cache costs. The first cold jobs for PRs 14 and 15 took 144 and 128 seconds, versus 82 seconds on the earlier main job. A [cached repeat on 56630a6](https://github.com/mneves75/sussurro/actions/runs/49364988698) took 44 seconds on the runner, including 6 seconds for restore, 3.30 seconds of Swift build time and 4.556 seconds of tests. It waited nearly eight minutes for a runner. Cold and cached jobs have different inputs.
+
+For paired local runs, use the same exported FP16 weights, installed Core ML model, and no optional ZIP. Warm each checkout once, then alternate old/new, new/old, old/new. Run the following commands separately.
+
+~~~sh
+./init.sh check
+swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --no-parallel
+~~~
+
+The [partial cache hit on ae6d108](https://github.com/mneves75/sussurro/actions/runs/49367588981) took 56 seconds including a 15.77 second Swift build. A repeat of the full local suite with the archive enabled passed in 177.73 seconds wall time under concurrent load, including 151.84 seconds installing the archive. The fast check with the archive enabled took 156.45 seconds. These deliberately include a prerequisite omitted in the paired timings.
+
+The candidate added 12 tests. An earlier set run during simulator and build load measured 8.71 s fast and 11.58 s full versus 2.99 and 9.23 s before. Timing is sensitive to machine load. A separate normal Swift run enabled the verified 518,807,947-byte Core ML ZIP and passed all 197 tests in 33 suites. All 27 iPhone 18 Pro Simulator tests passed, including the WebKit bridge and every integral voice bar width from 280 to 1,366 points.
+
+### Model and regression coverage
+
+Everystate 0.4.12 checked 2,184 distinct states across eleven independent specifications. Swift traces matched 1,050 observations. These are finite abstractions checked individually. They do not prove all possible app interleavings or all implementations.
+
+| Model | States | Trace observations | Transition and invariant |
+| --- | ---: | ---: | --- |
+| DictationLifecycle | 190 | 19 | Start, stop, polish, cancel and load keep capture and mic tests exclusive |
+| PTTStateMachine | 1,007 | 13 | Press, chord and release preserve hold and hands-free intent |
+| IOSCaptureHandoff | 147 | 11 | Capture, termination, recovery and insertion preserve persistence order |
+| IOSHostWork | 16 | 198 | Claim, defer for keyboard, queue, stop and finish preserve ownership and pending work |
+| KeyboardInteraction | 46 | 14 | Hold, slide, audio and stop gate recording and insertion |
+| KeyboardPlane | 7 | 501 | Shift and plane switches restrict overrides to letters |
+| KeyboardAudioStream | 4 | 228 | Start, signal, drain and abort gate listening on current PCM |
+| WarmSession | 5 | 13 | Authorization, record, stop and expiry close idle unauthorized inputs |
+| PasteDelivery | 27 | 21 | Validate, paste, verify and submit at most once with matching focus |
+| AudioCaptureLifecycle | 6 | 12 | Drain, prepare and start enforce retirement before capture |
+| CompanionSession | 729 | 20 | Pair, receive, infer and send separate watchdog responsibilities |
+
+A negative control cleared the pending flag on Finish. Everystate rejected the trace idle → preparing → queued while preparing → idle with no pending request, reporting OnlyInboxConsumesPending. The fixed model retains the request until recovery starts. Swift also rejects stale job IDs across 256 generated sequences.
+
+The Simulator reproduced a scan racing a keyboard URL. Before the fix the scan failed to defer, and the busy host consumed the one-use handoff. The regression now checks the pending bit, language, busy notice and single-use claim without opening a microphone. Installer checks also cover an invalid mirror, a missing archive and exclusion during removal.
+
+The 21 non-merge fix subjects in history up to ce8cdc3 map to these checks. Some still depend on simulator or visual tests. A commit subject cannot establish that every historical defect has a generated property.
+
+| Earlier fixes | Current check and remaining limit |
+| --- | --- |
+| 8565616, 683e078 | Audio, Companion and paste model traces, codec parity and truncation, fuzzy oracle and browser probes. OS paste still needs manual verification. |
+| 212390d, 32f587f, b650d8c | Launch with old sync settings, compile the keyboard test target, validate both privacy reason declarations. |
+| 264eb9f, 65355a3, 1e394f8, d0ab5c1 | Bilingual priorities, Portuguese context, delayed host edits and Return undo in UIKit. |
+| 78c6327, 7c47639, 9070534, cb57e86 | Simulated Home scroll and 1,087 voice bar widths. Practice-field viewport changes still require device inspection. |
+| 95e8830, 06eddb2 | Slow mobile and desktop browser runs, keyboard navigation, recent-input shifts and viewport checks. |
+| 8ced919, 17e4689 | Same-field light/dark/light snapshots, plane geometry, weight, suggestions and feedback settings. |
+| 1364290, 3068a54, 3c18b32 | Gesture ownership, all six priority orders with repeated samples, formatted and raw export with and without timed words. |
+| d59bc52 | Synthetic WebKit audio, stream trace and timeout cases. A physical microphone remains a separate check. |
+
 ## 0.7.0 (Build 20) Core ML v2 ANE verification (2026-12-14)
 
 - **Real-weight Core ML v2 (`CohereCoreMLIntegrationTests`, M5 Pro ANE):**

@@ -2,13 +2,6 @@
 
 (() => {
   const root = document.documentElement;
-  try {
-    const s = localStorage.getItem("color-scheme");
-    if (s === "light" || s === "dark" || s === "light dark") {
-      document.querySelector('meta[name="color-scheme"]').content = s;
-    }
-  } catch {}
-
   const EN = {
     "meta.title": "Sussurro · Offline dictation and transcription for macOS and iOS",
     "meta.desc": "Open-source native apps for macOS 26+ (Apple Silicon) and iOS/iPadOS 26+. Dictate into any app, use Sussurro Keyboard on iPhone/iPad, and transcribe files 100% offline with Cohere Transcribe 2.0 Nano via BradleyFarquharson/cohere-metal.",
@@ -20,7 +13,7 @@
     "nav.architecture": "Architecture",
     "nav.triggers": "Shortcuts",
     "nav.install": "Install",
-    "hero.release": "Now with Neural Engine support",
+    "hero.release": "Less data per dictation",
     "hero.title": "Your voice.<br><span>Your text.</span>",
     "hero.lead": "Dictate or transcribe offline in 14 languages on Mac, iPhone, and iPad. Click a word to hear the original audio.",
     "hero.ctaInstall": "How to install",
@@ -31,7 +24,7 @@
     "hero.voo": "Flight change",
     "hero.fallback": "Playback unavailable. Open the MP4 video.",
     "product.title": "Try Sussurro",
-    "product.intro": "Explore the demo and see the iPhone keyboard without installing anything or turning on your microphone.",
+    "product.intro": "See dictation and the iPhone keyboard in action without installing anything or using your mic.",
     "demo.tablist": "Sussurro demo",
     "demo.tabLive": "Dictation",
     "demo.tabFile": "Files",
@@ -47,19 +40,17 @@
     "live.docP1": "Thursday meeting agenda",
     "live.docP2": "Review the prototype with the design team and lock the scope for the next release.",
     "live.dictated": "Remember to send everyone the summary by Friday afternoon.",
-    "live.badge": "Zero-Vanishing-Text: saved before paste",
+    "live.badge": "Text saved before pasting",
     "live.badgeMetric": "~23.5 ms · 218.8× RT",
-    "live.note": "Hold <kbd>Right ⌥</kbd> (or press <kbd>⌥ Space</kbd>) and speak. When you let go, the text is saved to history before it's pasted into the focused app, so nothing is lost if the paste fails.",
+    "live.note": "On Mac, hold <kbd>Right ⌥</kbd> or press <kbd>⌥ Space</kbd> and speak. If the app blocks pasting, recover the text from History.",
     "live.hold": "Hold to dictate",
     "file.int4": "INT4 Fast",
     "file.int8": "INT8 Max",
     "file.name": "weekly-meeting.m4a",
-    "file.statusRunning": "Transcribing…",
     "file.statProgress": "Progress",
     "file.statAudio": "Audio processed",
     "file.statSpeed": "Speed",
     "file.statEta": "Remaining",
-    "file.cancel": "Cancel",
     "file.liveTitle": "Live Transcript",
     "file.c1": "Morning, everyone. First of all, thanks for joining a bit early today.",
     "file.c2": "First up is the launch: the test build went out last night and we haven't had any serious reports so far.",
@@ -75,7 +66,6 @@
     "reader.modeSegments": "Segments",
     "reader.modeText": "Text",
     "reader.modeWords": "Words",
-    "reader.play": "Play",
     "reader.scrub": "Playback position",
     "reader.s1": "Morning. Let's start with a quick review of the week.",
     "reader.s2": "The new prototype was ready on Friday and it's already with the design team.",
@@ -105,12 +95,12 @@
     "arch.p1Title": "In-process Metal inference",
     "arch.p1Text": "<a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> links straight into the app, isolated inside <code>actor CohereMetalActor</code>. The 871 MB of weights are memory-mapped once, and <code>keepWarm()</code> keeps the GPU warm only while you're recording.",
     "arch.p1Detail": "Release build benchmark. INT4 decoder by default on Mac, with one-click switching to INT8 or Neural Engine (ANE); on iPhone 18 Pro Max (A20 Pro GPU), bundled Q8/Q4 hits 31.5 ms (164.9× RT) at 238.2 MB peak memory.",
-    "arch.p2MetricA": "10 specs",
+    "arch.p2MetricA": "11 specs",
     "arch.p2LabelA": "formal TLA+ state machines",
-    "arch.p2MetricB": "2,168",
+    "arch.p2MetricB": "2,184",
     "arch.p2LabelB": "distinct states checked with Everystate",
     "arch.p2Title": "Formally verified state machines",
-    "arch.p2Text": "Everystate 0.4.11 checks ten TLA+ models in <code>Specs/</code>: dictation (190), push-to-talk (1,007), iOS handoff (147), gestures (46), planes (7), keyboard audio (4), warm mic (5), paste delivery (27), audio capture (6) and Companion session (729). <code>everystate conform</code> checks real Swift traces in <code>swift test</code>.",
+    "arch.p2Text": "Everystate 0.4.12 checks eleven TLA+ models in <code>Specs/</code>: dictation (190), push-to-talk (1,007), iOS handoff (147), host tasks (16), gestures (46), planes (7), keyboard audio (4), warm mic (5), paste delivery (27), audio capture (6) and Companion session (729). <code>everystate conform</code> checks real Swift traces in <code>swift test</code>.",
     "arch.p2Detail": "Swift 6.4 strict concurrency, with zero <code>@unchecked Sendable</code> across <code>Sources/</code> and <code>ios/</code>.",
     "arch.p3Label": "permissions and data-at-rest protection",
     "arch.p3Title": "Privacy and security",
@@ -153,7 +143,7 @@
     "inst.reqLicense": "License",
     "inst.reqLicenseVal": "MIT. Model weights under Apache 2.0, from Cohere Labs.",
     "inst.s1Title": "Clone Sussurro",
-    "inst.s1Text": "SwiftPM fetches <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> (pinned to commit <code>08e47d6</code>) automatically during build.",
+    "inst.s1Text": "SwiftPM fetches <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> (pinned to commit <code>0a2e85f</code>) automatically during build.",
     "inst.s2Title": "Export the model once",
     "inst.s2Text": "Python is only used here to write weights to <code>~/.cache/cohere-metal/nano</code>. The app doesn't depend on it at runtime.",
     "inst.s3Title": "Build, sign and install on Mac",
@@ -171,7 +161,7 @@
       copy: "Copiar", copied: "Copiado", copyFail: "Use ⌘C", copiedAnnounce: "Comandos copiados",
       statusRunning: "Transcrevendo…", statusDone: "Concluído", statusCancelled: "Cancelado",
       cancel: "Cancelar", restart: "Recomeçar", play: "Reproduzir", pause: "Pausar",
-      hudTranscribing: "Transcrevendo…", hudPasted: "✓ Colado · 23,5 ms", hudCancelled: "Cancelado",
+      hudPasted: "✓ Colado · 23,5 ms",
       announcePasted: "Texto salvo no histórico e colado",
     },
     "en-US": {
@@ -179,7 +169,7 @@
       copy: "Copy", copied: "Copied", copyFail: "Press ⌘C", copiedAnnounce: "Commands copied",
       statusRunning: "Transcribing…", statusDone: "Done", statusCancelled: "Cancelled",
       cancel: "Cancel", restart: "Restart", play: "Play", pause: "Pause",
-      hudTranscribing: "Transcribing…", hudPasted: "✓ Pasted · 23.5 ms", hudCancelled: "Cancelled",
+      hudPasted: "✓ Pasted · 23.5 ms",
       announcePasted: "Text saved to history and pasted",
     },
   };
@@ -188,13 +178,14 @@
   const THEME_KEY = "color-scheme";
   const descMeta = document.querySelector('meta[name="description"]');
   const liveRegion = document.getElementById("live-region");
-  const attrPairs = (el) => el.dataset.i18nAttr.split(";").map((p) => p.split(":").map((s) => s.trim()));
+  const labels = [...document.querySelectorAll("[data-i18n-attr]")].map(el => {
+    const [attr, key] = el.dataset.i18nAttr.split(":");
+    return { el, attr, key };
+  });
 
   const PT = { "meta.title": document.title, "meta.desc": descMeta.content };
   document.querySelectorAll("[data-i18n]").forEach((el) => { PT[el.dataset.i18n] ??= el.innerHTML; });
-  document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
-    for (const [attr, key] of attrPairs(el)) PT[key] ??= el.getAttribute(attr);
-  });
+  for (const { el, attr, key } of labels) PT[key] ??= el.getAttribute(attr);
 
   const DICT = { "pt-BR": PT, "en-US": EN };
   let lang = "pt-BR";
@@ -222,9 +213,7 @@
       const val = t(el.dataset.i18n);
       if (el.innerHTML !== val) el.innerHTML = val;
     });
-    document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
-      for (const [attr, key] of attrPairs(el)) el.setAttribute(attr, t(key));
-    });
+    for (const { el, attr, key } of labels) el.setAttribute(attr, t(key));
     document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
     if (persist) { try { localStorage.setItem(LANG_KEY, lang); } catch {} }
     if (film.lang !== lang) selectFilm(selectedFilm);
@@ -232,7 +221,6 @@
     refreshDynamic();
   }
 
-  // Theme
   const schemeMeta = document.querySelector('meta[name="color-scheme"]');
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
   const themeBtn = document.getElementById("theme-toggle");
@@ -254,6 +242,7 @@
   }
   function setScheme(value) { schemeMeta.content = value ?? "light dark"; updateThemeLabel(); }
 
+  setScheme(readStoredScheme());
   themeBtn.addEventListener("click", () => {
     const cur = override();
     if (cur && cur !== systemScheme()) {
@@ -271,7 +260,6 @@
     if (e.key === LANG_KEY && e.newValue && Object.hasOwn(DICT, e.newValue)) applyLang(e.newValue, false);
   });
 
-  // Tabs & deferred panel media
   const frame = document.getElementById("app-frame");
   const tabs = [...document.querySelectorAll('.frame-tabs [role="tab"]')];
   const panels = tabs.map((tab) => document.getElementById(tab.getAttribute("aria-controls")));
@@ -310,7 +298,6 @@
     });
   });
 
-  // Hold-to-talk with explicit input ownership FSM
   const live = (() => {
     const hud = document.getElementById("hud");
     const hudText = document.getElementById("hud-text");
@@ -357,13 +344,13 @@
       releaseOwner();
       clearTimeout(settle);
       dictated.classList.remove("is-pending");
-      setState("listening", "hudCancelled");
+      setState("listening", "statusCancelled");
     }
 
     function finish(source) {
       if (owner !== source) return;
       releaseOwner();
-      setState("transcribing", "hudTranscribing");
+      setState("transcribing", "statusRunning");
       settle = setTimeout(() => {
         dictated.classList.remove("is-pending");
         dictated.classList.add("is-fresh");
@@ -373,7 +360,6 @@
       }, 450);
     }
 
-    holdBtn.hidden = false;
     holdBtn.setAttribute("aria-pressed", "false");
     holdBtn.addEventListener("pointerdown", (e) => { if (e.button === 0 && start(e.pointerId)) holdBtn.setPointerCapture(e.pointerId); });
     holdBtn.addEventListener("pointerup", (e) => finish(e.pointerId));
@@ -405,7 +391,6 @@
     return { render, stop };
   })();
 
-  // File stream simulator
   const stream = (() => {
     const TOTAL_SECONDS = 95 * 60 + 12;
     const DEMO_SECONDS = 48;
@@ -457,9 +442,6 @@
       if (!run) pause();
     }
 
-    btn.hidden = false;
-    btn.removeAttribute("data-i18n");
-    status.removeAttribute("data-i18n");
     btn.addEventListener("click", () => {
       if (state === "running") { state = "cancelled"; pause(); }
       else { state = "running"; progress = 0; }
@@ -469,7 +451,6 @@
     return { render, sync };
   })();
 
-  // Word-synced reader
   const reader = (() => {
     const DURATION = 48;
     const list = document.getElementById("segments");
@@ -543,7 +524,6 @@
       render();
     }
 
-    playBtn.removeAttribute("data-i18n-attr");
     playBtn.addEventListener("click", () => setPlaying(!playing));
     scrubber.addEventListener("input", () => { position = Number(scrubber.value) / 10; render(); });
     segments.forEach((seg, i) => seg.querySelector(".seg-time").addEventListener("click", () => {
@@ -559,7 +539,6 @@
     return { rebuildWords, refresh: () => playBtn.setAttribute("aria-label", ui(playing ? "pause" : "play")), pause: () => playing && setPlaying(false) };
   })();
 
-  // Copy buttons
   const copyButtons = [...document.querySelectorAll(".copy-btn")];
   function renderCopyButton(btn) {
     const state = btn.dataset.copied;
@@ -568,7 +547,6 @@
     btn.setAttribute("aria-label", label + " · " + btn.closest(".step").querySelector("h3").textContent);
   }
   copyButtons.forEach((btn) => {
-    btn.hidden = false;
     let reset = 0;
     btn.addEventListener("click", async () => {
       const source = document.getElementById(btn.dataset.copy);

@@ -6,4 +6,6 @@ Follow the [bilingual typing and swipe checks](docs/ios-architecture.md#bilingua
 
 Check [contextual correction and undo](docs/ios-benchmarks.md#053-contextual-autocorrection) separately from tap-only next-word predictions.
 
-Keep all ten TLA+ models and Swift traces aligned. Test light → dark → light with the same keyboard open. Compare both the keys and the suggestion strip. Check [keyboard rendering and latency](docs/ios-benchmarks.md) after changing typography, touch handling or vocabulary indexing. See [verification results and limits](progress.md).
+Keep all eleven TLA+ models and Swift traces aligned. Test light → dark → light with the same keyboard open. Compare both the keys and the suggestion strip. Check [keyboard rendering and latency](docs/ios-benchmarks.md) after changing typography, touch handling or vocabulary indexing. See [verification results and limits](progress.md).
+
+Check [host work ownership and recovery](docs/ios-architecture.md#host-work-ownership) and [the slow-network replay](docs/web-benchmarks.md) before publishing a release. Keep the session deadline, per-job delivery and full final audio independent of preview routing.

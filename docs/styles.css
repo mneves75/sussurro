@@ -221,12 +221,15 @@
   }
 
   .release-link {
-    display: inline-flex; gap: 8px; align-items: center; margin-bottom: 18px;
+    display: inline-grid; grid-template-columns: auto 1fr auto; inline-size: min(100%, 18em);
+    gap: 8px; align-items: center; margin-bottom: 18px;
     color: var(--text-2); font-size: 14px; text-decoration: none; text-align: start;
     & strong { color: var(--accent); font: 650 14px var(--font-mono); }
     &:hover { text-decoration: underline; }
   }
-  .film-picker:not([hidden]) {
+  .film-picker {
+    /* Reserve both choices while the deferred script wires up playback. */
+    &[hidden] { visibility: hidden; }
     display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px;
     & button {
       min-height: 48px; display: flex; gap: 8px; justify-content: space-between; align-items: center;
@@ -272,13 +275,12 @@
   .frame-title { color: var(--text-2); font-size: 13px; font-weight: 600; }
 
   .frame-tabs {
-    display: inline-flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; scroll-snap-type: inline proximity;
+    display: grid; grid-template-columns: repeat(4, minmax(126px, 1fr));
     padding: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--glass);
     backdrop-filter: blur(14px) saturate(1.5); -webkit-backdrop-filter: blur(14px) saturate(1.5);
-    &::-webkit-scrollbar { display: none; }
     & [role="tab"] {
-      position: relative; flex: 0 0 auto; min-width: 126px; padding: 6px 12px 8px; border: 0; border-radius: 8px;
-      background: transparent; color: var(--text-2); font: 600 13px/1.25 var(--font-sans); white-space: nowrap; cursor: pointer; scroll-snap-align: start;
+      position: relative; padding: 6px 12px 8px; border: 0; border-radius: 8px;
+      background: transparent; color: var(--text-2); font: 600 13px/1.25 var(--font-sans); white-space: nowrap; cursor: pointer;
       @media (hover: hover) and (pointer: fine) { &:hover { color: var(--text); } }
       &[aria-selected="true"] {
         background: var(--bg); color: var(--text); box-shadow: 0 1px 3px var(--shadow), 0 0 0 0.5px var(--line);
@@ -302,13 +304,12 @@
   }
 
   /* Live stage */
-  .stage-desktop { display: grid; place-items: start center; align-content: start; padding-bottom: 120px; }
+  .stage-desktop { display: grid; place-items: start center; align-content: center; padding-bottom: 120px; }
   .doc-window { width: min(100%, 620px); overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); box-shadow: 0 18px 40px -24px var(--shadow); }
   .doc-bar { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 12px; font-weight: 600; }
   .doc-body { display: grid; gap: 10px; padding: 20px 24px 28px; font-size: 15px; & p:first-child { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; } }
-  .dictated { border-radius: 4px; &.is-fresh { background: var(--accent-soft); } }
-  .dictated.is-pending, .dictated.is-pending + .caret, .chunks span.is-pending { visibility: hidden; }
-  .caret { display: inline-block; width: 2px; height: 1.1em; margin-left: 2px; background: var(--accent); vertical-align: text-bottom; }
+  .dictated { border-inline-end: 2px solid var(--accent); padding-inline-end: 2px; border-radius: 4px; &.is-fresh { background: var(--accent-soft); } }
+  .dictated.is-pending, .chunks span.is-pending { visibility: hidden; }
 
   .safe-badge {
     position: absolute; right: 32px; bottom: 36px; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
@@ -498,8 +499,12 @@
 
 @layer layout {
   @media (max-width: 1020px) {
+    @media (scripting: enabled) {
+      /* Keep the demo anchored to Dictation while longer panels scroll inside it. */
+      .panel:not(#panel-live) { contain: size; overflow: auto; display: block; }
+    }
     .frame-titlebar { grid-template-columns: auto 1fr; }
-    .frame-tabs { grid-column: 1 / -1; width: 100%; & [role="tab"] { flex: 1 0 auto; min-width: 110px; } }
+    .frame-tabs { grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .stage-studio { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; }
     .safe-badge { position: static; max-width: none; margin-top: 14px; }
   }
@@ -523,9 +528,8 @@
     .brand { font-size: 18px; }
     .lang-switch button { min-width: 32px; padding-inline: 6px; }
     .header-actions > a { display: none; }
-    .product .section-title { min-block-size: 2lh; }
     .intro { min-block-size: 3lh; }
-    .frame-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); & [role="tab"] { min-height: 40px; min-width: 0; padding-inline: 6px; font-size: 12px; } }
+    .frame-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); & [role="tab"] { min-height: 40px; padding-inline: 6px; font-size: 12px; } }
     .stage { min-height: 0; }
     .stage-desktop { place-items: stretch; align-content: start; padding-bottom: 104px; }
     .stage-ios { grid-template-columns: minmax(0, 352px); align-content: start; }
@@ -554,7 +558,6 @@
 
   @media (max-width: 480px) {
     h1 { min-block-size: 2lh; }
-    .lead { min-block-size: 4lh; }
     .btn { min-width: 11em; padding: 0 12px; gap: 6px; font-size: 14px; }
     .cta-row { gap: 8px; margin-top: 22px; }
     .watch:not([hidden]) { font-size: 15px; gap: 10px; line-height: 38px; & svg { width: 38px; height: 38px; } }
@@ -565,7 +568,7 @@
 
 @layer motion {
   @media not (scripting: enabled) {
-    .frame-tabs, .js-only, img[data-src] { display: none; }
+    .film-picker, .frame-tabs, .js-only, img[data-src] { display: none; }
   }
 
   @media (pointer: coarse) {
@@ -592,7 +595,7 @@
     .hud[data-state="listening"] .wave i, .hud[data-state="recording"] .wave i { animation: wave 0.9s ease-in-out var(--d) infinite alternate; }
     .wave i { transition: transform 0.25s ease; }
     .hud[data-state="recording"] .hud-rec { animation: pulse 1.2s ease-in-out infinite; }
-    .caret { animation: blink 1.1s steps(1) infinite; }
+    .dictated { animation: blink 1.1s steps(1) infinite; }
     .progress-fill { transition: transform 0.2s linear; }
     @supports ((animation-timeline: view()) and (animation-range: entry)) {
       .bytes-bar::after { animation: bar-draw linear both; animation-timeline: view(); animation-range: entry 0% entry 100%; }
@@ -602,5 +605,5 @@
 
 @keyframes wave { from { transform: scaleY(calc(var(--h) * 0.3)); } to { transform: scaleY(var(--h)); } }
 @keyframes pulse { 50% { opacity: 0.35; } }
-@keyframes blink { 50% { opacity: 0; } }
+@keyframes blink { 50% { border-inline-end-color: transparent; } }
 @keyframes bar-draw { from { scale: 0 1; } }

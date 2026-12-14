@@ -69,7 +69,8 @@ struct SussurroIOSTests {
         func showSettings() {
             scroll.contentOffset.y = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
         }
-        model.isRecording = true
+        try #require(model.work.prepare() == true)
+        model.work.startMicrophone(jobID: nil)
         try await Task.sleep(for: .milliseconds(150))
         showSettings()
         let settingsOffset = scroll.contentOffset.y
@@ -79,7 +80,7 @@ struct SussurroIOSTests {
         #expect(!model.statusText.isEmpty)
         #expect(scroll.contentOffset.y < settingsOffset - 80, "Stopping without audio should reveal the status")
 
-        model.isTranscribing = true
+        try #require(model.work.beginImport() == true)
         try await Task.sleep(for: .milliseconds(150))
         showSettings()
         model.polishMode = .off
@@ -91,9 +92,31 @@ struct SussurroIOSTests {
         let text = await model.formattedTranscript("Uma frase de teste.", language: .pt)
         model.lastTranscript = try #require(text)
         #expect(model.lastTranscript == "Uma frase de teste.")
-        model.isTranscribing = false
+        model.work.finish()
         try await Task.sleep(for: .milliseconds(250))
         #expect(scroll.contentOffset.y < settingsOffset - 80, "A completed transcript should be visible above settings")
+    }
+
+    @MainActor @Test func homeStopFinishesTheWarmJobEvenWithoutSamples() async throws {
+        let bridge = KeyboardBridgeStore()
+        let defaults = try #require(bridge.sharedDefaults)
+        let key = "sussurro.keyboard.snapshot"
+        let previous = defaults.data(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        let model = AppModel()
+        let job = KeyboardCommand(kind: .start, jobID: UUID().uuidString)
+        let started = model.work.startWarm(job)
+        try #require(started)
+        await model.stopAndTranscribe(warmJobID: "stale")
+        #expect(model.isRecording)
+        await model.toggleRecording()
+        #expect(!model.isRecording && !model.isTranscribing)
+        let snapshot = try #require(bridge.readSnapshot())
+        #expect(snapshot.jobID == job.jobID)
+        #expect(snapshot.state == .failed)
+        #expect(snapshot.transcript == nil)
+        await model.stopAndTranscribe(warmJobID: job.jobID)
+        #expect(bridge.readSnapshot() == snapshot)
     }
 
     @MainActor @Test func overlappingTapsFollowTheNewLayerAndOffKeyboardReleasesCancel() throws {
@@ -380,6 +403,58 @@ struct SussurroIOSTests {
         await AppModel().bootstrap()
     }
 
+    @MainActor @Test func failedModelSourcesReleaseTheirProgress() async throws {
+        let model = AppModel()
+        let valid = "https://example.org/model.zip"
+        #expect(AppModel.ModelSource.mirrorURL(" \(valid)\n")?.absoluteString == valid)
+        for input in ["", "http://example.org/model.zip", "https:///model.zip"] {
+            try #require(AppModel.ModelSource.mirrorURL(input) == nil)
+            await model.installCoreML(.mirror(input))
+            #expect(!model.isInstallingCoreML)
+            #expect(model.coreMLInstallMessage.contains("HTTPS"))
+        }
+
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).zip")
+        await model.installCoreML(.archive(missing))
+        let failure = model.coreMLInstallMessage
+        await Task.yield()
+        #expect(!model.isInstallingCoreML)
+        #expect(!failure.isEmpty && !failure.contains("HTTPS"))
+        #expect(model.coreMLInstallMessage == failure)
+        try #require(model.work.beginRemoval() == true)
+        #expect(model.isInstallingCoreML)
+        await model.installCoreML(.mirror(""))
+        #expect(model.coreMLInstallMessage == failure)
+        model.work.finish()
+        #expect(!model.isInstallingCoreML)
+    }
+
+    @MainActor @Test func keyboardHandoffTakesPriorityOverRecovery() async throws {
+        let model = AppModel()
+        let bridge = KeyboardBridgeStore()
+        let defaults = try #require(bridge.sharedDefaults)
+        let key = "sussurro.keyboard.recordingHandoff"
+        let saved = defaults.data(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+
+        let id = UUID().uuidString
+        bridge.issueRecordingHandoff(jobID: id)
+        await model.processSharedInbox()
+        #expect(model.work.phase == .idle)
+        #expect(model.work.inboxPending)
+
+        // If a scan was already in progress, the URL must not spend the one-use request.
+        try #require(model.work.requestInbox() == true)
+        model.selectedLanguage = .pt
+        let url = KeyboardLaunchRequest.startRecording(jobID: id, requestedAt: nil, language: .en).url()
+        model.handleIncomingURL(url)
+        #expect(model.work.phase == .recovering)
+        #expect(model.selectedLanguage == .pt)
+        #expect(model.handoffBanner != nil)
+        #expect(bridge.consumeRecordingHandoff(jobID: id))
+        #expect(!bridge.consumeRecordingHandoff(jobID: id))
+    }
+
     @Test func appGroupHandoffAndWALRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ios-wal-\(UUID().uuidString)", isDirectory: true)
@@ -443,7 +518,7 @@ struct SussurroIOSTests {
     }
 
     @Test func keyboardVoiceBarKeepsStopAndCancelApartWithoutCoveringTheMeter() {
-        for width: CGFloat in [280, 320, 375, 393, 430, 744, 1024, 1366] {
+        for width in stride(from: CGFloat(280), through: 1366, by: 1) {
             let size = CGSize(width: width, height: 44)
             let idle = KeyboardVoiceLayout(size: size, capturing: false, titleWidth: 64)
             let history = KeyboardVoiceLayout(size: size, capturing: false, titleWidth: 132, showsHistory: true)

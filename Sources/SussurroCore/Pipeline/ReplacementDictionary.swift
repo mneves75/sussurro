@@ -217,25 +217,18 @@ public enum ReplacementDictionary {
 public enum FuzzyVocabularyMatcher {
     private struct VocabKey {
         let canonical: String
-        let key: String
         let bytes: [UInt8]
+        let length: Int
         let mask: UInt64
         let bigramMask: UInt64
-        let soundexCode: UInt32?
-        let origOrder: Int
     }
 
     private struct Token {
-        let raw: String
         let range: NSRange
         let leadingPunct: String
         let core: String
         let trailingPunct: String
         let key: String
-        let keyBytes: [UInt8]
-        let mask: UInt64
-        let bigramMask: UInt64
-        let protected: Bool
         let hasNewlineBefore: Bool
     }
 
@@ -280,9 +273,6 @@ public enum FuzzyVocabularyMatcher {
     }
 
     public static func levenshteinDistance(_ a: String, _ b: String) -> Int {
-        if a.utf8.allSatisfy({ $0 < 0x80 }) && b.utf8.allSatisfy({ $0 < 0x80 }) {
-            return asciiEditDistance(Array(a.utf8), Array(b.utf8))
-        }
         let lhs = Array(a.unicodeScalars)
         let rhs = Array(b.unicodeScalars)
         if lhs.isEmpty { return rhs.count }
@@ -306,67 +296,57 @@ public enum FuzzyVocabularyMatcher {
         return prev[rhs.count]
     }
 
-    private static func asciiEditDistance(_ lhs: [UInt8], _ rhs: [UInt8], maxDist: Int? = nil) -> Int {
-        let m = lhs.count
-        let n = rhs.count
-        if m == 0 { return n }
-        if n == 0 { return m }
-        var prev = ContiguousArray<Int>(0...n)
-        var curr = ContiguousArray<Int>(repeating: 0, count: n + 1)
-        return asciiEditDistance(lhs, rhs, maxDist: maxDist, prev: &prev, curr: &curr)
-    }
+    /// Myers' bit-vector Levenshtein distance. The candidate has at most 50
+    /// ASCII bytes, so one word stores an entire column of the edit matrix.
+    private struct ASCIIPattern {
+        let length: Int
+        let lastBit: UInt64
+        let equalityMasks: [UInt64]
 
-    private static func asciiEditDistance(
-        _ lhs: [UInt8],
-        _ rhs: [UInt8],
-        maxDist: Int? = nil,
-        prev: inout ContiguousArray<Int>,
-        curr: inout ContiguousArray<Int>
-    ) -> Int {
-        let m = lhs.count
-        let n = rhs.count
-        if m == 0 { return n }
-        if n == 0 { return m }
-        if let maxDist, abs(m - n) > maxDist { return maxDist + 1 }
-
-        if prev.count < n + 1 {
-            prev = ContiguousArray<Int>(0...n)
-            curr = ContiguousArray<Int>(repeating: 0, count: n + 1)
-        } else {
-            for j in 0...n { prev[j] = j }
-        }
-        let bound = maxDist ?? Int.max
-
-        for i in 0..<m {
-            let lb = lhs[i]
-            curr[0] = i + 1
-            var rowMin = curr[0]
-            for j in 0..<n {
-                let cost = lb == rhs[j] ? 0 : 1
-                let val = min(prev[j + 1] + 1, curr[j] + 1, prev[j] + cost)
-                curr[j + 1] = val
-                if val < rowMin { rowMin = val }
+        init(_ candidate: [UInt8]) {
+            length = candidate.count
+            lastBit = 1 << (length - 1)
+            var masks = [UInt64](repeating: 0, count: 128)
+            for (index, byte) in candidate.enumerated() {
+                masks[Int(byte)] |= 1 << index
             }
-            if rowMin > bound {
-                return bound + 1
-            }
-            swap(&prev, &curr)
+            equalityMasks = masks
         }
-        return prev[n]
+
+        func distance(to bytes: [UInt8]) -> Int {
+            var positive = UInt64.max
+            var negative: UInt64 = 0
+            var distance = length
+            for byte in bytes {
+                let equal = equalityMasks[Int(byte)]
+                let vertical = equal | negative
+                let horizontal = (((equal & positive) &+ positive) ^ positive) | equal
+                let increase = negative | ~(horizontal | positive)
+                let decrease = positive & horizontal
+                if increase & lastBit != 0 { distance += 1 }
+                if decrease & lastBit != 0 { distance -= 1 }
+
+                let shiftedIncrease = (increase << 1) | 1
+                let shiftedDecrease = decrease << 1
+                positive = shiftedDecrease | ~(vertical | shiftedIncrease)
+                negative = shiftedIncrease & vertical
+            }
+            return distance
+        }
     }
 
     public static func apply(_ text: String, vocabulary: [String], threshold: Double = 0.28) -> String {
         guard !text.isEmpty, !vocabulary.isEmpty, threshold.isFinite, threshold > 0, let regex = nonWhitespaceRegex else { return text }
 
-        let keys = buildVocabularyKeys(vocabulary)
-        guard !keys.isEmpty else { return text }
+        let index = VocabularyIndex(vocabulary, threshold: threshold)
+        guard !index.keys.isEmpty else { return text }
 
         let nsText = text as NSString
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
         guard !matches.isEmpty else { return text }
 
         let protectedSpans = ProtectedSpanScanner.protectedRanges(in: text)
-        var tokenNormCache: [String: (leading: String, core: String, trailing: String, key: String, bytes: [UInt8], mask: UInt64, bigramMask: UInt64)] = [:]
+        var tokenNormCache: [String: (leading: String, core: String, trailing: String, key: String)] = [:]
         tokenNormCache.reserveCapacity(min(matches.count, 512))
         var tokens: [Token] = []
         tokens.reserveCapacity(matches.count)
@@ -387,29 +367,23 @@ public enum FuzzyVocabularyMatcher {
             prevEnd = NSMaxRange(match.range)
 
             let raw = nsText.substring(with: match.range)
-            let norm: (leading: String, core: String, trailing: String, key: String, bytes: [UInt8], mask: UInt64, bigramMask: UInt64)
+            let norm: (leading: String, core: String, trailing: String, key: String)
             if let cached = tokenNormCache[raw] {
                 norm = cached
             } else {
                 let (leading, core, trailing) = splitOuterPunctuation(raw)
                 let key = normalizeASCIIKey(core)
-                let keyBytes = Array(key.utf8)
-                let computed = (leading, core, trailing, key, keyBytes, asciiAlnumBitmask(keyBytes), asciiBigramMask(keyBytes))
+                let computed = (leading, core, trailing, key)
                 tokenNormCache[raw] = computed
                 norm = computed
             }
             let isProtected = !protectedSpans.isEmpty && ProtectedSpanScanner.intersects(match.range, protectedSpans: protectedSpans)
             tokens.append(Token(
-                raw: raw,
                 range: match.range,
                 leadingPunct: norm.leading,
                 core: norm.core,
                 trailingPunct: norm.trailing,
-                key: norm.key,
-                keyBytes: norm.bytes,
-                mask: norm.mask,
-                bigramMask: norm.bigramMask,
-                protected: isProtected,
+                key: isProtected ? "" : norm.key,
                 hasNewlineBefore: hasNewlineBefore
             ))
         }
@@ -419,142 +393,55 @@ public enum FuzzyVocabularyMatcher {
             let text: String
         }
 
-        // Unboxed parallel arrays + pigeonhole 2-gram index avoid O(|vocab|) scans on cache misses.
-        let keyCount = keys.count
-        var flatLens = ContiguousArray<Int>()
-        var flatMasks = ContiguousArray<UInt64>()
-        var flatBigramMasks = ContiguousArray<UInt64>()
-        flatLens.reserveCapacity(keyCount)
-        flatMasks.reserveCapacity(keyCount)
-        flatBigramMasks.reserveCapacity(keyCount)
-        var exactByKey: [String: String] = [:]
-        exactByKey.reserveCapacity(keyCount)
-        var soundexBuckets: [UInt32: [Int]] = [:]
-        var pigeonholeBuckets: [UInt16: [Int]] = [:]
-        pigeonholeBuckets.reserveCapacity(keyCount * 3)
-        var fallbackKeys: [Int] = []
-        var maxEntryLen = 0
-
-        for (idx, entry) in keys.enumerated() {
-            let len = entry.bytes.count
-            if len > maxEntryLen { maxEntryLen = len }
-            flatLens.append(len)
-            flatMasks.append(entry.mask)
-            flatBigramMasks.append(entry.bigramMask)
-            if exactByKey[entry.key] == nil {
-                exactByKey[entry.key] = entry.canonical
-            }
-            if let sx = entry.soundexCode {
-                soundexBuckets[sx, default: []].append(idx)
-            }
-            let maxValidCandLen = max(len + 2, Int(ceil(Double(len) / 0.75)))
-            let maxD = maxEditDistance(cutoff: threshold, maxLen: Double(maxValidCandLen), inclusive: false)
-            let pieces = maxD + 1
-            if threshold <= 0.34 && len >= 2 * pieces && (len - maxD) >= 2 {
-                for p in 0..<pieces {
-                    let pos = p * 2
-                    let pair = (UInt16(entry.bytes[pos]) << 8) | UInt16(entry.bytes[pos + 1])
-                    pigeonholeBuckets[pair, default: []].append(idx)
-                }
-            } else {
-                fallbackKeys.append(idx)
-            }
-        }
-        let maxCandidateLen = min(50, Int(ceil(Double(maxEntryLen) * 1.4)) + 3)
+        let maxCandidateLen = min(50, Int(ceil(Double(index.maxEntryLen) * 1.4)) + 3)
 
         var edits: [ReplacementEdit] = []
         var matchCache: [String: (canonical: String, score: Double)?] = [:]
         matchCache.reserveCapacity(min(tokens.count * 2, 1024))
-        var dpPrev = ContiguousArray<Int>(0...64)
-        var dpCurr = ContiguousArray<Int>(repeating: 0, count: 65)
-        var candBytesBuf: [UInt8] = []
-        candBytesBuf.reserveCapacity(64)
-        var visitedStamp = ContiguousArray<Int>(repeating: 0, count: keyCount)
+        var visitedStamp = ContiguousArray<Int>(repeating: 0, count: index.keys.count)
         var stampGen = 1
 
         var i = 0
         while i < tokens.count {
-            if tokens[i].protected {
-                i += 1
-                continue
-            }
-
             var best: (n: Int, canonical: String, score: Double)?
-            for n in stride(from: 3, through: 1, by: -1) {
-                guard i + n <= tokens.count else { continue }
-                var hasProtectedOrEmpty = false
-                var combinedLen = 0
-                for k in i..<(i + n) {
-                    if tokens[k].protected || tokens[k].keyBytes.isEmpty {
-                        hasProtectedOrEmpty = true
-                        break
-                    }
-                    combinedLen += tokens[k].keyBytes.count
+            var candidateKey = ""
+            for end in i..<min(i + 3, tokens.count) {
+                let token = tokens[end]
+                guard !token.key.isEmpty else { break }
+                if end > i && (token.hasNewlineBefore || !token.leadingPunct.isEmpty || !tokens[end - 1].trailingPunct.isEmpty) {
+                    break
                 }
-                if hasProtectedOrEmpty || combinedLen > maxCandidateLen { continue }
-
-                if n > 1 {
-                    var crossesBoundary = false
-                    for k in i..<(i + n - 1) {
-                        if !tokens[k].trailingPunct.isEmpty || !tokens[k + 1].leadingPunct.isEmpty || tokens[k + 1].hasNewlineBefore {
-                            crossesBoundary = true
-                            break
-                        }
-                    }
-                    if crossesBoundary { continue }
-                }
-
-                let candidateKey: String
-                if n == 1 {
-                    candidateKey = tokens[i].key
-                } else {
-                    candBytesBuf.removeAll(keepingCapacity: true)
-                    for k in i..<(i + n) {
-                        candBytesBuf.append(contentsOf: tokens[k].keyBytes)
-                    }
-                    candidateKey = String(decoding: candBytesBuf, as: UTF8.self)
-                }
+                guard candidateKey.utf8.count + token.key.utf8.count <= maxCandidateLen else { break }
+                candidateKey += token.key
 
                 let match: (canonical: String, score: Double)?
-                if let exact = exactByKey[candidateKey] {
+                if let exact = index.exactByKey[candidateKey] {
                     match = (exact, 0.0)
                 } else if let cached = matchCache[candidateKey] {
                     match = cached
                 } else {
-                    if n == 1 {
-                        candBytesBuf.removeAll(keepingCapacity: true)
-                        candBytesBuf.append(contentsOf: tokens[i].keyBytes)
-                    }
-                    let candMask = n == 1 ? tokens[i].mask : asciiAlnumBitmask(candBytesBuf)
-                    let candBigramMask = n == 1 ? tokens[i].bigramMask : asciiBigramMask(candBytesBuf)
+                    let bytes = Array(candidateKey.utf8)
                     stampGen &+= 1
                     if stampGen == 0 {
                         for z in 0..<visitedStamp.count { visitedStamp[z] = 0 }
                         stampGen = 1
                     }
                     let computed = bestMatchFast(
-                        candBytes: candBytesBuf,
-                        candMask: candMask,
-                        candBigramMask: candBigramMask,
-                        keys: keys,
-                        flatLens: flatLens,
-                        flatMasks: flatMasks,
-                        flatBigramMasks: flatBigramMasks,
-                        pigeonholeBuckets: pigeonholeBuckets,
-                        fallbackKeys: fallbackKeys,
-                        soundexBuckets: soundexBuckets,
+                        candBytes: bytes,
+                        candMask: asciiAlnumBitmask(bytes),
+                        candBigramMask: asciiBigramMask(bytes),
+                        index: index,
                         visitedStamp: &visitedStamp,
                         stampGen: stampGen,
-                        threshold: threshold,
-                        dpPrev: &dpPrev,
-                        dpCurr: &dpCurr
+                        threshold: threshold
                     )
                     matchCache[candidateKey] = computed
                     match = computed
                 }
                 guard let match else { continue }
-                if best == nil || match.score < best!.score {
-                    best = (n, match.canonical, match.score)
+                // On equal scores, the longest phrase wins.
+                if best == nil || match.score <= best!.score {
+                    best = (end - i + 1, match.canonical, match.score)
                 }
             }
 
@@ -584,42 +471,55 @@ public enum FuzzyVocabularyMatcher {
         return mutable as String
     }
 
-    private static func buildVocabularyKeys(_ vocabulary: [String]) -> [VocabKey] {
-        var out: [VocabKey] = []
-        out.reserveCapacity(vocabulary.count)
-        for word in vocabulary {
-            let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let primary = normalizeASCIIKey(trimmed)
-            if !primary.isEmpty {
-                let bytes = Array(primary.utf8)
-                out.append(VocabKey(
-                    canonical: trimmed,
-                    key: primary,
-                    bytes: bytes,
-                    mask: asciiAlnumBitmask(bytes),
-                    bigramMask: asciiBigramMask(bytes),
-                    soundexCode: soundexCodePacked(bytes),
-                    origOrder: out.count
-                ))
-            }
-            if trimmed.contains("&") {
-                let expanded = normalizeASCIIKey(trimmed.replacingOccurrences(of: "&", with: " and "))
-                if !expanded.isEmpty, expanded != primary {
-                    let bytes = Array(expanded.utf8)
-                    out.append(VocabKey(
-                        canonical: trimmed,
-                        key: expanded,
-                        bytes: bytes,
-                        mask: asciiAlnumBitmask(bytes),
-                        bigramMask: asciiBigramMask(bytes),
-                        soundexCode: soundexCodePacked(bytes),
-                        origOrder: out.count
-                    ))
+    private struct VocabularyIndex {
+        var keys: [VocabKey] = []
+        var exactByKey: [String: String] = [:]
+        var soundexBuckets: [UInt32: [Int]] = [:]
+        var pigeonholeBuckets: [UInt16: [Int]] = [:]
+        var fallbackKeys: [Int] = []
+        var maxEntryLen = 0
+
+        init(_ vocabulary: [String], threshold: Double) {
+            keys.reserveCapacity(vocabulary.count)
+            exactByKey.reserveCapacity(vocabulary.count)
+            pigeonholeBuckets.reserveCapacity(vocabulary.count * 3)
+            for word in vocabulary {
+                let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+                insert(trimmed, canonical: trimmed, threshold: threshold)
+                if trimmed.contains("&") {
+                    insert(trimmed.replacingOccurrences(of: "&", with: " and "), canonical: trimmed, threshold: threshold)
                 }
             }
         }
-        return out
+
+        private mutating func insert(_ spelling: String, canonical: String, threshold: Double) {
+            let key = normalizeASCIIKey(spelling)
+            // Equal keys have identical scores. Keep the first spelling for ties.
+            guard !key.isEmpty, exactByKey[key] == nil else { return }
+            exactByKey[key] = canonical
+            let bytes = Array(key.utf8)
+            let idx = keys.count
+            keys.append(VocabKey(
+                canonical: canonical, bytes: bytes, length: bytes.count,
+                mask: asciiAlnumBitmask(bytes), bigramMask: asciiBigramMask(bytes)
+            ))
+            maxEntryLen = max(maxEntryLen, bytes.count)
+            if let code = soundexCodePacked(bytes) {
+                soundexBuckets[code, default: []].append(idx)
+            }
+
+            // At most d edits can break d disjoint pairs. One of d + 1 must survive.
+            let maxLength = max(bytes.count + 2, Int(ceil(Double(bytes.count) / 0.75)))
+            let pieces = maxEditDistance(cutoff: threshold, maxLen: Double(maxLength)) + 1
+            guard bytes.count >= 2 * pieces else {
+                fallbackKeys.append(idx)
+                return
+            }
+            for pos in stride(from: 0, to: 2 * pieces, by: 2) {
+                let pair = (UInt16(bytes[pos]) << 8) | UInt16(bytes[pos + 1])
+                pigeonholeBuckets[pair, default: []].append(idx)
+            }
+        }
     }
 
     @inline(__always)
@@ -679,80 +579,64 @@ public enum FuzzyVocabularyMatcher {
         return mask
     }
 
-    @inline(__always)
-    private static func maxEditDistance(cutoff: Double, maxLen: Double, inclusive: Bool) -> Int {
-        guard cutoff.isFinite, cutoff > 0, maxLen > 0 else { return 0 }
-        let maxInt = Int(maxLen)
-        if cutoff >= 1.0 { return inclusive ? maxInt : max(0, maxInt - 1) }
-        var d = min(maxInt, Int((cutoff + (inclusive ? 1e-12 : 0.0)) * maxLen))
-        if inclusive {
-            while d > 0 && (Double(d) / maxLen) > cutoff + 1e-12 { d -= 1 }
-        } else {
-            while d > 0 && (Double(d) / maxLen) >= cutoff { d -= 1 }
-        }
-        return max(0, d)
+    // Round outwards when undoing score normalization. The final score comparison
+    // decides strict thresholds and ties, even one ULP apart.
+    private static func maxEditDistance(cutoff: Double, maxLen: Double) -> Int {
+        Int(min(1, cutoff.nextUp) * maxLen)
     }
 
     private static func bestMatchFast(
         candBytes: [UInt8],
         candMask: UInt64,
         candBigramMask: UInt64,
-        keys: [VocabKey],
-        flatLens: ContiguousArray<Int>,
-        flatMasks: ContiguousArray<UInt64>,
-        flatBigramMasks: ContiguousArray<UInt64>,
-        pigeonholeBuckets: [UInt16: [Int]],
-        fallbackKeys: [Int],
-        soundexBuckets: [UInt32: [Int]],
+        index: VocabularyIndex,
         visitedStamp: inout ContiguousArray<Int>,
         stampGen: Int,
-        threshold: Double,
-        dpPrev: inout ContiguousArray<Int>,
-        dpCurr: inout ContiguousArray<Int>
+        threshold: Double
     ) -> (canonical: String, score: Double)? {
         let candLen = candBytes.count
         guard candLen > 0, candLen <= 50 else { return nil }
         let candidateSoundex = soundexCodePacked(candBytes)
+        let pattern = ASCIIPattern(candBytes)
 
         var bestCanonical: String?
         var bestScore = Double.greatestFiniteMagnitude
         var bestOrigIdx = Int.max
 
         @inline(__always) func evaluateEntry(_ idx: Int, phoneticBoost: Bool) {
-            let entryLen = flatLens[idx]
+            let entryLen = index.keys[idx].length
             let maxLenInt = candLen > entryLen ? candLen : entryLen
             let maxLen = Double(maxLenInt)
             let lenDiff = abs(candLen - entryLen)
             guard Double(lenDiff) <= max(2.0, maxLen * 0.25) else { return }
 
-            let allowEqual = (bestCanonical != nil) && (idx < bestOrigIdx)
             let rawCutoff = min(threshold, bestScore)
-            let cutoff = phoneticBoost ? (rawCutoff / 0.3) : rawCutoff
-            let maxDist = maxEditDistance(cutoff: cutoff, maxLen: maxLen, inclusive: allowEqual)
+            let cutoff = phoneticBoost ? (rawCutoff.nextUp / 0.3) : rawCutoff
+            let maxDist = maxEditDistance(cutoff: cutoff, maxLen: maxLen)
             if lenDiff > maxDist { return }
 
-            let mask = flatMasks[idx]
+            let mask = index.keys[idx].mask
             if (candMask & ~mask).nonzeroBitCount > maxDist { return }
             if (mask & ~candMask).nonzeroBitCount > maxDist { return }
 
-            let bMask = flatBigramMasks[idx]
+            let bMask = index.keys[idx].bigramMask
             let maxBigramDiff = maxDist * 2
             if (candBigramMask & ~bMask).nonzeroBitCount > maxBigramDiff { return }
             if (bMask & ~candBigramMask).nonzeroBitCount > maxBigramDiff { return }
 
-            let dist = asciiEditDistance(candBytes, keys[idx].bytes, maxDist: maxDist, prev: &dpPrev, curr: &dpCurr)
+            let dist = pattern.distance(to: index.keys[idx].bytes)
             guard dist <= maxDist else { return }
             let baseScore = maxLen > 0 ? Double(dist) / maxLen : 1.0
             let score = phoneticBoost ? baseScore * 0.3 : baseScore
             if score < threshold && (score < bestScore || (score == bestScore && idx < bestOrigIdx)) {
                 bestScore = score
                 bestOrigIdx = idx
-                bestCanonical = keys[idx].canonical
+                bestCanonical = index.keys[idx].canonical
             }
         }
 
         // Check exact phonetic (Soundex) bucket first.
-        if let candidateSoundex, let bucket = soundexBuckets[candidateSoundex] {
+        if let candidateSoundex, let bucket = index.soundexBuckets[candidateSoundex] {
             for idx in bucket {
                 visitedStamp[idx] = stampGen
                 evaluateEntry(idx, phoneticBoost: true)
@@ -763,7 +647,7 @@ public enum FuzzyVocabularyMatcher {
         if candLen >= 2 {
             for p in 0..<(candLen - 1) {
                 let pair = (UInt16(candBytes[p]) << 8) | UInt16(candBytes[p + 1])
-                guard let bucket = pigeonholeBuckets[pair] else { continue }
+                guard let bucket = index.pigeonholeBuckets[pair] else { continue }
                 for idx in bucket where visitedStamp[idx] != stampGen {
                     visitedStamp[idx] = stampGen
                     evaluateEntry(idx, phoneticBoost: false)
@@ -772,7 +656,7 @@ public enum FuzzyVocabularyMatcher {
         }
 
         // Short keys (not split into disjoint 2-gram chunks).
-        for idx in fallbackKeys where visitedStamp[idx] != stampGen {
+        for idx in index.fallbackKeys where visitedStamp[idx] != stampGen {
             visitedStamp[idx] = stampGen
             evaluateEntry(idx, phoneticBoost: false)
         }

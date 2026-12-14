@@ -187,7 +187,7 @@ struct MenuBarPopoverView: View {
                 openHistoryWindow()
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.finalText)
+                    Text(entry.preferredTranscript)
                         .font(.callout)
                         .foregroundStyle(.primary)
                         .lineLimit(2)

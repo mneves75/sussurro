@@ -96,6 +96,31 @@ struct KeyboardStabilityGuardTests {
         #expect(ownership.owner == nil)
     }
 
+    @Test func recoveryOnlySeesFinishedJobs() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let wal = AudioCaptureWAL(directory: dir)
+        let writer = KeyboardWALWriter(wal: wal)
+        var random = SplitMix64(seed: 218)
+        for i in 0..<64 {
+            let id = String(i)
+            var expected: [Float] = []
+            for _ in 0...random.nextInt(5) {
+                let chunk = (0...random.nextInt(128)).map { Float($0) / 128 }
+                try await writer.append(samples: chunk, jobID: id)
+                expected += chunk
+                #expect(try wal.readSamples(jobID: id).isEmpty)
+            }
+            if random.nextInt(2) == 0 {
+                await writer.discard(jobID: id)
+                expected = []
+            } else {
+                await writer.finish(jobID: id)
+            }
+            #expect(try wal.readSamples(jobID: id) == expected)
+        }
+    }
+
     @Test func walWriterAppendsStreamsInOrderAndDiscardsCleanly() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("KeyboardStabilityWALTests-\(UUID().uuidString)", isDirectory: true)
@@ -106,10 +131,11 @@ struct KeyboardStabilityGuardTests {
         let jobID = "job-1"
 
         try await writer.append(samples: [0.1, 0.2], jobID: jobID)
+        #expect(try wal.readSamples(jobID: jobID).isEmpty, "Recovery must skip live keyboard audio")
         try await writer.append(samples: [0.3, -0.4, 0.5], jobID: jobID)
 
         let recovered = try await writer.readSamples(jobID: jobID)
-        #expect(recovered.count == 5)
+        try #require(recovered.count == 5)
         #expect(abs(recovered[0] - 0.1) < 1e-6)
         #expect(abs(recovered[3] + 0.4) < 1e-6)
         #expect(abs(recovered[4] - 0.5) < 1e-6)

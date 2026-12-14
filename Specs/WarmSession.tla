@@ -34,7 +34,7 @@ EnableWarm ==
     /\ UNCHANGED micAuthorized
 
 DisableOrExpireWarm ==
-    /\ state \in {"warmIdle", "warmRecording"}
+    /\ state \in {"warmIdle", "warmRecording", "warmTranscribing"}
     /\ state' = "off"
     /\ audioEngineOpen' = FALSE
     /\ UNCHANGED micAuthorized
@@ -90,5 +90,8 @@ EngineClosedWhenOff ==
 
 NoUnauthorizedWarm ==
     ~micAuthorized => (state = "off" /\ audioEngineOpen = FALSE)
+
+EngineFollowsState ==
+    audioEngineOpen = (state \in {"warmIdle", "warmRecording"})
 
 ====

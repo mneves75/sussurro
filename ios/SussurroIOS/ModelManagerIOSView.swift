@@ -10,12 +10,6 @@ struct ModelManagerIOSView: View {
 
     private var l: AppUILanguage { model.uiLanguage }
 
-    private var hasValidHTTPSURL: Bool {
-        let trimmed = customZipURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed) else { return false }
-        return url.scheme?.lowercased() == "https" && url.host != nil
-    }
-
     var body: some View {
         List {
             Section {
@@ -85,7 +79,7 @@ struct ModelManagerIOSView: View {
 
                 if !model.coreMLInstalled {
                     Button(l.resolvedIsPortuguese ? "Baixar e compilar modelo Core ML (~519 MB)" : "Download & Compile Core ML Model (~519 MB)") {
-                        Task { await model.installDefaultCoreML() }
+                        Task { await model.installCoreML(.official) }
                     }
                     .disabled(model.isInstallingCoreML || CohereCoreMLModelStore.isUsingOverrideDirectory)
                 }
@@ -101,9 +95,9 @@ struct ModelManagerIOSView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Button(l.resolvedIsPortuguese ? "Baixar" : "Download") {
-                        Task { await model.installCoreMLFromURL(customZipURLString) }
+                        Task { await model.installCoreML(.mirror(customZipURLString)) }
                     }
-                    .disabled(model.isInstallingCoreML || !hasValidHTTPSURL || CohereCoreMLModelStore.isUsingOverrideDirectory)
+                    .disabled(model.isInstallingCoreML || AppModel.ModelSource.mirrorURL(customZipURLString) == nil || CohereCoreMLModelStore.isUsingOverrideDirectory)
                 }
 
                 if model.isInstallingCoreML {
@@ -148,7 +142,7 @@ struct ModelManagerIOSView: View {
         .onAppear(perform: refreshStatuses)
         .fileImporter(isPresented: $showZipImporter, allowedContentTypes: [.zip]) { result in
             if case let .success(url) = result {
-                Task { await model.installLocalCoreMLArchive(at: url) }
+                Task { await model.installCoreML(.archive(url)) }
             }
         }
     }

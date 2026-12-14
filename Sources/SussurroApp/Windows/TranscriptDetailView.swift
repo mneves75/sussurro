@@ -268,7 +268,7 @@ struct TranscriptDetailView: View {
                             }
                         }
                     } else {
-                        Text(entry.finalText)
+                        Text(entry.preferredTranscript)
                             .font(.system(.title3, design: .default))
                             .lineSpacing(5)
                             .textSelection(.enabled)
@@ -276,7 +276,7 @@ struct TranscriptDetailView: View {
                             .padding(.vertical, 12)
                     }
 
-                    if entry.rawText != entry.finalText {
+                    if !entry.rawText.isEmpty && entry.rawText != entry.preferredTranscript {
                         DisclosureGroup("Original antes das correções") {
                             Text(entry.rawText)
                                 .font(.callout)

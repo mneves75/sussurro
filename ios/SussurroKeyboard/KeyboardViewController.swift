@@ -1799,7 +1799,7 @@ class KeyboardViewController: UIInputViewController {
             for await chunk in stream {
                 try? await writer.append(samples: chunk, jobID: jobID)
             }
-            await writer.finish(jobID: jobID)
+            if Task.isCancelled { await writer.finish(jobID: jobID) }
         }
     }
 
@@ -1825,7 +1825,13 @@ class KeyboardViewController: UIInputViewController {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled, let self, self.isWarmRemoteActive, self.activeJobID == jobID else { return }
-                if let snap = self.bridge.readSnapshot(), snap.jobID == jobID,
+                let snapshot = self.bridge.readSnapshot()
+                if let snap = snapshot, snap.jobID == jobID, snap.state == .failed {
+                    self.cancelDictation()
+                    self.showStatusMessage(snap.errorMessage ?? L10n.noSpeechCaptured(self.uiLanguage))
+                    return
+                }
+                if let snap = snapshot, snap.jobID == jobID,
                    snap.state == .recording, snap.updatedAt > lastUpdate, let level = snap.level {
                     lastUpdate = snap.updatedAt
                     lastProgress = .now
@@ -1917,20 +1923,17 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func finalizeLocalInKeyboardDictation() {
-        guard isTranscribing, activeJobID != nil else { return }
+        guard isTranscribing, let jobID = activeJobID else { return }
         activeCapture = nil
         KeyboardWebCapturePool.shared.endCapture(ownerID: keyboardID)
         if !isShown {
             KeyboardWebCapturePool.shared.park(ownerID: keyboardID)
         }
         let samples = capturedSamples
-        let jobID = activeJobID
         capturedSamples.removeAll(keepingCapacity: false)
         activeJobID = nil
         guard !samples.isEmpty else {
-            if let jobID {
-                finishWALWriter(discardJobID: jobID)
-            }
+            finishWALWriter(discardJobID: jobID)
             dictationDocumentSnapshot = nil
             interactionMachine.apply(.transcriptionFailed)
             refreshVoiceStatus()
@@ -1981,6 +1984,7 @@ class KeyboardViewController: UIInputViewController {
                 let text = styled.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty {
                     let entry = HistoryEntry(
+                        id: UUID(uuidString: jobID) ?? UUID(),
                         rawText: result.text,
                         finalText: text,
                         language: self.appSettings.language,
@@ -1993,19 +1997,20 @@ class KeyboardViewController: UIInputViewController {
                     )
                     // Zero-Vanishing-Text: persist BEFORE any insertion attempt.
                     try await self.historyStore.prepend(entry, maxEntries: 200)
-                    if let jobID { await self.walWriter.discard(jobID: jobID) }
+                    await self.walWriter.discard(jobID: jobID)
                     self.interactionMachine.apply(.transcriptionSucceeded(persistedBeforeInsert: true))
                     self.deliverPersistedTranscript(text)
                     self.successfulDictations += 1
                     self.reportPresence(isVisible: true, force: true)
                 } else {
-                    if let jobID { await self.walWriter.discard(jobID: jobID) }
+                    await self.walWriter.discard(jobID: jobID)
                     self.dictationDocumentSnapshot = nil
                     self.interactionMachine.apply(.transcriptionFailed)
                     self.showStatusMessage(L10n.noSpeechCaptured(self.uiLanguage))
                 }
                 self.refreshVoiceStatus()
             } catch {
+                await self.walWriter.finish(jobID: jobID)
                 self.dictationDocumentSnapshot = nil
                 self.interactionMachine.apply(.transcriptionFailed)
                 self.refreshVoiceStatus()
@@ -2027,8 +2032,14 @@ class KeyboardViewController: UIInputViewController {
         warmWaitTask = Task { @MainActor [weak self] in
             for _ in 0..<80 {
                 guard let self, !Task.isCancelled else { return }
-                if let snap = self.bridge.readSnapshot(),
-                   snap.jobID == jobID,
+                let snapshot = self.bridge.readSnapshot()
+                if snapshot?.jobID == jobID, snapshot?.state == .failed {
+                    self.abandonWarmWait()
+                    self.refreshVoiceStatus()
+                    self.showStatusMessage(snapshot?.errorMessage ?? L10n.noSpeechCaptured(self.uiLanguage))
+                    return
+                }
+                if let snap = snapshot, snap.jobID == jobID,
                    snap.state == .ready,
                    let text = snap.transcript,
                    !text.isEmpty,

@@ -73,10 +73,9 @@ final class AppModel {
     let bundledModelSizeMB: Int?
     var bundledModelReady: Bool { metalStatus.hasRequiredWeights }
 
-    var isRecording = false
-    /// True from the moment a capture start is requested until the engine is running or the attempt failed; closes the window opened by `await prepareForNextCapture()`.
-    private var isStartingCapture = false
-    var isTranscribing = false
+    var work = IOSHostWork()
+    var isRecording: Bool { work.capture != nil }
+    var isTranscribing: Bool { work.isTranscribing }
     var isLiveAFMRefining = false
     var livePreviewTranscript: LivePreviewTranscript?
     var audioLevels: [Float] = Array(repeating: 0.05, count: 14)
@@ -89,18 +88,20 @@ final class AppModel {
     var showSwipeBackCue = false
     var showSetupSheet = false
     var showAcknowledgementsSheet = false
-    var isInstallingCoreML = false
-    var isRemovingCoreML = false
+    private var activeInstallID: UUID?
+    var isInstallingCoreML: Bool { activeInstallID != nil || isRemovingCoreML }
+    private var isRemovingCoreML: Bool { work.phase == .removing }
     var coreMLInstallMessage = ""
     var coreMLInstalled = CohereCoreMLModelStore.installed() != nil
     var isCoreMLBusyWithDictation: Bool {
-        isRecording || isStartingCapture || isTranscribing
+        isRecording || work.phase == .preparing || isTranscribing
     }
 
     private let captureEngine = AudioCaptureEngine()
     private let historyStore: HistoryStore
     private let bridge = KeyboardBridgeStore()
     private let wal = AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory())
+    private var failedRecoveryJobs = Set<String>()
     private let keychainStore = CompanionKeychainStore()
     private let companionClient: CompanionClient
     private let metalActor: CohereMetalActor
@@ -114,11 +115,9 @@ final class AppModel {
     private var lastAFMInput: String = ""
     private var lastAFMOutput: String = ""
     private var activeActivityID: String?
-    private var activeKeyboardJobID: String?
     private var lastBecameActiveAt: TimeInterval = Date().timeIntervalSince1970
     private var warmSessionEndDate: Date?
     private var warmSessionTask: Task<Void, Never>?
-    private var warmRecordingJobID: String?
     private var warmMachine = WarmSessionMachine()
     private var lastProcessedCommandID: String?
     private var setupPollTask: Task<Void, Never>?
@@ -178,7 +177,6 @@ final class AppModel {
     func bootstrap() async {
         history = await historyStore.loadEntries()
         refreshSetupStatus()
-        await recoverPendingWALIfAny()
         await processSharedInbox()
         if !onboardingCompleted && micGranted && keyboardAdded && fullAccessConfirmed {
             completeOnboarding()
@@ -255,6 +253,7 @@ final class AppModel {
 
     func refreshSetupStatus() {
         micGranted = AVAudioApplication.shared.recordPermission == .granted
+        if !micGranted, warmMachine.state != .off { stopWarmSession() }
         warmMachine.apply(.updateMicAuthorization(micGranted))
 
         let presence = bridge.readPresence()
@@ -310,12 +309,10 @@ final class AppModel {
     private var warmStartGeneration = 0
     private var pendingWarmLevel: Float?
 
-    func startWarmSessionIfAuthorized(duration: WarmSessionDuration) async {
+    private func startWarmSessionIfAuthorized(duration: WarmSessionDuration, until: Date? = nil) async {
         refreshSetupStatus()
-        guard micGranted, let seconds = duration.seconds else { return }
-        guard !isStartingCapture, !isRecording else { return }
-        isStartingCapture = true
-        defer { isStartingCapture = false }
+        guard duration == warmDuration, micGranted, let seconds = duration.seconds, work.prepare() else { return }
+        defer { finishWork() }
         stopWarmSession()
         let generation = warmStartGeneration
 
@@ -324,13 +321,15 @@ final class AppModel {
         // worked once per process). Always drain pending retirements before starting again.
         await captureEngine.prepareForNextCapture()
         // Warm was turned off (or restarted) while we were suspended: never open the mic for it.
-        guard generation == warmStartGeneration, warmDuration != .off else { return }
+        guard generation == warmStartGeneration, warmDuration == duration,
+              AVAudioApplication.shared.recordPermission == .granted,
+              until.map({ $0 > Date() }) ?? true else { return }
 
         do {
             try captureEngine.start(pinnedDeviceUID: nil) { [weak self] bands in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    guard generation == self.warmStartGeneration, self.warmRecordingJobID != nil else { return }
+                    guard generation == self.warmStartGeneration, self.work.warmJobID != nil else { return }
                     self.audioLevels = bands
                     self.pendingWarmLevel = max(self.pendingWarmLevel ?? 0, bands.max() ?? 0)
                 }
@@ -343,9 +342,9 @@ final class AppModel {
         // Idle warm audio is ambient: keep only a short rolling pre-roll so it can never be transcribed later.
         captureEngine.setIdleRetentionLimit(Self.warmIdlePreRollSamples)
 
-        let deadline = Date().addingTimeInterval(seconds)
+        let deadline = until ?? Date().addingTimeInterval(seconds)
         warmSessionEndDate = deadline
-        warmRemainingSeconds = Int(seconds)
+        warmRemainingSeconds = max(0, Int(ceil(deadline.timeIntervalSinceNow)))
         bridge.writeSnapshot(KeyboardSnapshot(
             state: .ready,
             updatedAt: Date().timeIntervalSince1970,
@@ -354,8 +353,8 @@ final class AppModel {
 
         warmSessionTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                guard let self, let end = self.warmSessionEndDate else { break }
-                let remaining = Int(end.timeIntervalSinceNow.rounded(.down))
+                guard let self, generation == self.warmStartGeneration, let end = self.warmSessionEndDate else { break }
+                let remaining = Int(ceil(end.timeIntervalSinceNow))
                 // Expiry never strands a keyboard dictation: keep polling until its Stop/Cancel arrives.
                 if remaining <= 0, !self.isRecording {
                     self.stopWarmSession()
@@ -364,12 +363,6 @@ final class AppModel {
                 // A capture nobody stops (keyboard dismissed mid-dictation) is cancelled after a bounded grace.
                 if self.isRecording, let started = self.warmRecordingStartedAt,
                    -started.timeIntervalSinceNow > Self.warmOrphanAfterSeconds {
-                    self.warmMachine.apply(.keyboardCancel)
-                    self.captureEngine.discardBufferedSamples()
-                    self.isRecording = false
-                    self.warmRecordingJobID = nil
-                    self.warmRecordingStartedAt = nil
-                    await self.endLiveActivity()
                     self.stopWarmSession()
                     break
                 }
@@ -378,7 +371,8 @@ final class AppModel {
                     self.lastProcessedCommandID = cmd.id
                     await self.handleWarmKeyboardCommand(cmd)
                 }
-                if let id = self.warmRecordingJobID, let level = self.pendingWarmLevel {
+                guard generation == self.warmStartGeneration else { break }
+                if let id = self.work.warmJobID, let level = self.pendingWarmLevel {
                     self.pendingWarmLevel = nil
                     self.bridge.writeSnapshot(KeyboardSnapshot(
                         state: .recording, jobID: id, warmUntil: end.timeIntervalSince1970, level: level
@@ -396,10 +390,9 @@ final class AppModel {
         warmSessionTask = nil
         warmSessionEndDate = nil
         warmRemainingSeconds = 0
-        if isRecording, warmRecordingJobID != nil {
+        if work.warmJobID != nil {
             captureEngine.cancel()
-            isRecording = false
-            warmRecordingJobID = nil
+            finishWork()
             warmRecordingStartedAt = nil
             audioLevels = Array(repeating: 0.05, count: 14)
             if let id = activeActivityID {
@@ -421,7 +414,14 @@ final class AppModel {
         switch command.kind {
         case .start:
             let age = Date().timeIntervalSince1970 - command.sentAt
-            guard !isRecording, !isRemovingCoreML, (-1...5).contains(age), warmMachine.state == .warmIdle else { return }
+            guard (-1...5).contains(age), warmMachine.state == .warmIdle else { return }
+            guard work.startWarm(command) else {
+                bridge.writeSnapshot(KeyboardSnapshot(
+                    state: .failed, jobID: command.jobID, errorMessage: L10n.hostBusy(uiLanguage),
+                    warmUntil: warmSessionEndDate?.timeIntervalSince1970
+                ))
+                return
+            }
             warmMachine.apply(.keyboardStart)
             pendingWarmLevel = nil
             // The keyboard started recording at `sentAt`; this poll sees it up to ~150 ms later. Keep only the audio
@@ -429,9 +429,7 @@ final class AppModel {
             let lagSamples = Int(max(0, age) * 16_000)
             captureEngine.setIdleRetentionLimit(min(Self.warmIdlePreRollSamples, lagSamples))
             captureEngine.setIdleRetentionLimit(nil)
-            warmRecordingJobID = command.jobID
             warmRecordingStartedAt = Date()
-            isRecording = true
             statusText = L10n.recordingForKeyboardStatus(uiLanguage)
             bridge.writeSnapshot(KeyboardSnapshot(
                 state: .recording,
@@ -441,45 +439,15 @@ final class AppModel {
             ))
             startLiveActivity(jobID: command.jobID)
         case .stop:
-            guard isRecording, command.jobID == warmRecordingJobID else { return }
-            warmMachine.apply(.keyboardStop)
-            let captured = captureEngine.stop()
-            isRecording = false
-            audioLevels = Array(repeating: 0.05, count: 14)
-            let jobID = command.jobID
-            warmRecordingJobID = nil
-            if !captured.samples.isEmpty {
-                await transcribeAndSave(
-                    samples: captured.samples,
-                    sourceName: L10n.keyboardTitle(uiLanguage),
-                    keyboardJobID: jobID,
-                    overrideLanguage: command.language,
-                    overrideMode: command.mode
-                )
-            } else {
-                bridge.writeSnapshot(KeyboardSnapshot(
-                    state: .failed,
-                    jobID: jobID,
-                    errorMessage: L10n.noSpeechCaptured(uiLanguage),
-                    updatedAt: Date().timeIntervalSince1970
-                ))
-            }
-            await endLiveActivity()
-            // A Stop that lands after expiry must not open a fresh warm period.
-            let stayWarm = warmDuration != .off && (warmSessionEndDate.map { $0 > Date() } ?? false)
-            warmMachine.apply(.finishTranscribe(stayWarm: stayWarm))
-            if stayWarm {
-                await startWarmSessionIfAuthorized(duration: warmDuration)
-            } else {
-                stopWarmSession()
-            }
+            // Expiring the poller must not cancel an accepted final transcription.
+            await Task { await stopAndTranscribe(warmJobID: command.jobID) }.value
         case .cancel:
-            guard isRecording, command.jobID == warmRecordingJobID else { return }
+            guard command.jobID == work.warmJobID else { return }
             warmMachine.apply(.keyboardCancel)
             captureEngine.discardBufferedSamples()
             captureEngine.setIdleRetentionLimit(Self.warmIdlePreRollSamples)
-            isRecording = false
-            warmRecordingJobID = nil
+            warmRecordingStartedAt = nil
+            finishWork()
             await endLiveActivity()
             bridge.writeSnapshot(KeyboardSnapshot(
                 state: .ready,
@@ -492,16 +460,13 @@ final class AppModel {
     func toggleRecording() async {
         if isRecording {
             await stopAndTranscribe()
-        } else {
-            await startRecording(keyboardJobID: nil)
+        } else if work.prepare() {
+            await startPreparedRecording(keyboardJobID: nil)
         }
     }
 
-    func startRecording(keyboardJobID: String?) async {
-        guard !isRecording, !isTranscribing, !isStartingCapture, !isRemovingCoreML else { return }
-        isStartingCapture = true
+    private func startPreparedRecording(keyboardJobID: String?) async {
         lastTranscript = ""
-        defer { isStartingCapture = false }
         if warmSessionTask != nil {
             stopWarmSession()
         }
@@ -512,8 +477,7 @@ final class AppModel {
                     self?.audioLevels = bands
                 }
             }
-            activeKeyboardJobID = keyboardJobID
-            isRecording = true
+            work.startMicrophone(jobID: keyboardJobID)
             showSwipeBackCue = (keyboardJobID != nil)
             statusText = keyboardJobID == nil
                 ? L10n.listeningStatus(uiLanguage)
@@ -521,36 +485,73 @@ final class AppModel {
             startLiveActivity(jobID: keyboardJobID ?? UUID().uuidString)
             startIOSLivePreviewAndAFM(language: selectedLanguage, mode: selectedMode)
         } catch {
+            finishWork()
             statusText = error.localizedDescription
         }
     }
 
-    func stopAndTranscribe() async {
-        guard isRecording else { return }
-        stopIOSLivePreviewAndAFM()
-        let captured = captureEngine.stop()
-        let jobID = activeKeyboardJobID
-        activeKeyboardJobID = nil
-        isRecording = false
-        audioLevels = Array(repeating: 0.05, count: 14)
-        guard !captured.samples.isEmpty else {
-            statusText = L10n.noSpeechCaptured(uiLanguage)
-            await endLiveActivity()
-            return
+    func stopAndTranscribe(warmJobID: String? = nil) async {
+        guard let owner = work.stop(warmJobID: warmJobID) else { return }
+        let warm: KeyboardCommand?
+        switch owner {
+        case .warm(let command):
+            warm = command
+            warmMachine.apply(.keyboardStop)
+            warmRecordingStartedAt = nil
+        case .microphone:
+            warm = nil
+            stopIOSLivePreviewAndAFM()
         }
-
-        await transcribeAndSave(samples: captured.samples, sourceName: "iOS Mic", keyboardJobID: jobID)
+        let captured = captureEngine.stop()
+        audioLevels = Array(repeating: 0.05, count: 14)
+        let saved: Bool
+        if captured.samples.isEmpty {
+            statusText = L10n.noSpeechCaptured(uiLanguage)
+            saved = false
+        } else {
+            saved = await transcribeAndSave(
+                samples: captured.samples,
+                sourceName: warm == nil ? "iOS Mic" : L10n.keyboardTitle(uiLanguage),
+                keyboardJobID: owner.jobID,
+                overrideLanguage: warm?.language,
+                overrideMode: warm?.mode
+            )
+        }
         await endLiveActivity()
+        finishWork()
+        if warm != nil {
+            warmMachine.apply(.finishTranscribe(stayWarm: false))
+            if let end = warmSessionEndDate, end > Date(), warmDuration != .off {
+                await startWarmSessionIfAuthorized(duration: warmDuration, until: end)
+            } else {
+                stopWarmSession()
+            }
+        }
+        if !saved, let id = owner.jobID {
+            bridge.writeSnapshot(KeyboardSnapshot(
+                state: .failed, jobID: id, errorMessage: L10n.noSpeechCaptured(uiLanguage),
+                warmUntil: warmSessionEndDate?.timeIntervalSince1970
+            ))
+        }
+    }
+
+    private func finishWork() {
+        work.finish()
+        if work.inboxPending {
+            Task { [weak self] in
+                guard let self, self.work.inboxPending else { return }
+                await self.processSharedInbox()
+            }
+        }
     }
 
     func importAndTranscribeFile(url: URL) async {
-        guard !isRecording, !isTranscribing, !isRemovingCoreML else { return }
+        guard work.beginImport() else { return }
+        defer { finishWork() }
         lastTranscript = ""
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        isTranscribing = true
         statusText = L10n.transcribingPill(uiLanguage)
-        defer { isTranscribing = false }
         do {
             let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url)
             await transcribeAndSave(samples: samples, sourceName: url.lastPathComponent, keyboardJobID: nil)
@@ -565,15 +566,14 @@ final class AppModel {
         sourceName: String,
         keyboardJobID: String?,
         overrideLanguage: SupportedLanguage? = nil,
-        overrideMode: TranscriptMode? = nil
+        overrideMode: TranscriptMode? = nil,
+        entryID: UUID = UUID()
     ) async -> Bool {
         let lang = overrideLanguage ?? selectedLanguage
         let mode = overrideMode ?? selectedMode
         lastTranscript = ""
-        isTranscribing = true
         statusText = L10n.transcribingPill(uiLanguage)
         await updateLiveActivity(label: L10n.transcribingPill(uiLanguage), isRecording: false)
-        defer { isTranscribing = false }
 
         do {
             let result = try await transcribeBestAvailable(samples: samples, language: lang, mode: mode, timestamps: true)
@@ -582,7 +582,6 @@ final class AppModel {
                 return false
             }
 
-            let entryID = UUID()
             let clipDest = historyStore.newClipDestination(id: entryID, ext: "m4a")
             let entry = HistoryEntry(
                 id: entryID,
@@ -642,19 +641,30 @@ final class AppModel {
         samples: [Float],
         language: SupportedLanguage,
         mode: TranscriptMode,
-        timestamps: Bool = true
+        timestamps: Bool = true,
+        preview: IOSLivePreview? = nil
     ) async throws -> TranscriptionResult {
-        if companionPreference != .localOnly, pairedCompanion != nil {
+        func transcribeOnMac() async throws -> TranscriptionResult {
+            try await companionClient.transcribe(
+                samples: samples,
+                language: language,
+                mode: mode,
+                timestamps: timestamps,
+                quantization: .int4,
+                encoder: .gpu
+            )
+        }
+
+        let localPreview = preview?.prefersLocalCohere(
+            preference: companionPreference, paired: pairedCompanion != nil
+        ) == true
+        if !localPreview, companionPreference != .localOnly, pairedCompanion != nil {
             do {
-                return try await companionClient.transcribe(
-                    samples: samples,
-                    language: language,
-                    mode: mode,
-                    timestamps: timestamps,
-                    quantization: .int4,
-                    encoder: .gpu
-                )
+                let result = try await transcribeOnMac()
+                preview?.receivedCompanionText(result.text)
+                return result
             } catch {
+                try Task.checkCancellation()
                 if companionPreference == .companionOnly { throw error }
             }
         }
@@ -703,6 +713,14 @@ final class AppModel {
             }
         }
 
+        if localPreview {
+            try Task.checkCancellation()
+            guard companionPreference != .localOnly, pairedCompanion != nil else {
+                throw CompanionClientError.notConfigured
+            }
+            return try await transcribeOnMac()
+        }
+
         return try await appleSpeechActor.transcribe(
             samples: samples,
             language: language,
@@ -713,18 +731,25 @@ final class AppModel {
         )
     }
 
-    func recoverPendingWALIfAny() async {
-        let pending = wal.pendingJobIDs()
-        for jobID in pending {
-            if let samples = try? wal.readSamples(jobID: jobID), !samples.isEmpty {
-                handoffBanner = "WAL: \(samples.count) samples (\(jobID))."
-                guard await transcribeAndSave(samples: samples, sourceName: "WAL Recovery", keyboardJobID: nil) else { continue }
+    func processSharedInbox() async {
+        // Scene activation can arrive before the URL for the same keyboard request.
+        guard work.requestInbox(deferForHandoff: bridge.pendingRecordingHandoff() != nil) else { return }
+        defer { finishWork() }
+        for jobID in wal.pendingJobIDs() {
+            let id = UUID(uuidString: jobID) ?? UUID()
+            if history.contains(where: { $0.id == id }) {
                 wal.discard(jobID: jobID)
+                continue
+            }
+            guard !failedRecoveryJobs.contains(jobID),
+                  let samples = try? await wal.recoverySamples(jobID: jobID), !samples.isEmpty else { continue }
+            if await transcribeAndSave(samples: samples, sourceName: "WAL Recovery", keyboardJobID: nil, entryID: id) {
+                wal.discard(jobID: jobID)
+            } else {
+                // Keep the audio for the next launch. Never re-run inference on each activation.
+                failedRecoveryJobs.insert(jobID)
             }
         }
-    }
-
-    func processSharedInbox() async {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: CohereCoreMLModelStore.appGroupIdentifier
         ) else {
@@ -741,10 +766,16 @@ final class AppModel {
 
         for fileURL in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             do {
-                statusText = L10n.transcribingPill(uiLanguage)
-                let samples = try await AudioFileDecoder.decode16kMonoFloat(url: fileURL)
-                guard await transcribeAndSave(samples: samples, sourceName: fileURL.lastPathComponent, keyboardJobID: nil) else { continue }
-                try? FileManager.default.removeItem(at: fileURL)
+                guard try fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+                let id = UUID(uuidString: String(fileURL.lastPathComponent.prefix(36))) ?? UUID()
+                if !history.contains(where: { $0.id == id }) {
+                    statusText = L10n.transcribingPill(uiLanguage)
+                    let samples = try await AudioFileDecoder.decode16kMonoFloat(url: fileURL)
+                    guard await transcribeAndSave(
+                        samples: samples, sourceName: fileURL.lastPathComponent, keyboardJobID: nil, entryID: id
+                    ) else { continue }
+                }
+                try FileManager.default.removeItem(at: fileURL)
                 handoffBanner = fileURL.lastPathComponent
             } catch {
                 handoffBanner = "\(fileURL.lastPathComponent): \(error.localizedDescription)"
@@ -888,17 +919,17 @@ final class AppModel {
             }
         }
         livePreviewTask = Task { @MainActor [weak self] in
+            let preview = IOSLivePreview()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled, let self, self.isRecording else { break }
-                let snap = self.captureEngine.snapshotSamples()
-                guard snap.count >= 8_000 else { continue }
-                let boundedPreviewSamples = snap.count > 240_000 ? Array(snap.suffix(240_000)) : snap
+                guard let samples = preview.nextSamples(from: self.captureEngine) else { continue }
                 guard let res = try? await self.transcribeBestAvailable(
-                    samples: boundedPreviewSamples,
+                    samples: samples,
                     language: language,
                     mode: mode,
-                    timestamps: false
+                    timestamps: false,
+                    preview: preview
                 ),
                       !Task.isCancelled, self.isRecording, !res.text.isEmpty else { continue }
                 let clean = ReplacementDictionary.apply(res.text, rules: self.replacementRules, vocabulary: self.personalVocabulary)
@@ -960,16 +991,19 @@ final class AppModel {
         case let .startRecording(jobID, _, language):
             // Only a fresh, single-use handoff written by our keyboard may start the mic; a bare URL from another app
             // (or a replayed one) is refused before applying any state mutation such as language selection.
-            if !bridge.consumeRecordingHandoff(jobID: jobID) {
+            guard work.prepare() else {
+                handoffBanner = L10n.hostBusy(uiLanguage)
+                return
+            }
+            guard bridge.consumeRecordingHandoff(jobID: jobID) else {
+                finishWork()
                 handoffBanner = uiLanguage.resolvedIsPortuguese
                     ? "Tempo de transição expirado (>10s)."
                     : "Handoff timed out (>10s)."
-            } else {
-                if let language {
-                    selectedLanguage = language
-                }
-                Task { await startRecording(keyboardJobID: jobID) }
+                return
             }
+            if let language { selectedLanguage = language }
+            Task { await startPreparedRecording(keyboardJobID: jobID) }
         }
     }
 
@@ -1050,8 +1084,14 @@ final class AppModel {
 
     // MARK: - Core ML Model Install & Lifecycle
 
-    private func stageMessage(_ stage: CohereCoreMLInstaller.InstallStage) -> String {
-        stage.localizedDescription(portuguese: uiLanguage.resolvedIsPortuguese)
+    enum ModelSource {
+        case official, mirror(String), archive(URL)
+
+        static func mirrorURL(_ input: String) -> URL? {
+            guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  url.scheme?.lowercased() == "https", url.host?.isEmpty == false else { return nil }
+            return url
+        }
     }
 
     private func localizedInstallError(_ error: Error) -> String {
@@ -1061,7 +1101,7 @@ final class AppModel {
         return error.localizedDescription
     }
 
-    func installDefaultCoreML() async {
+    func installCoreML(_ source: ModelSource) async {
         guard !isInstallingCoreML else { return }
         let isPT = uiLanguage.resolvedIsPortuguese
         guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
@@ -1070,90 +1110,37 @@ final class AppModel {
                 : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
             return
         }
-        isInstallingCoreML = true
-        defer { isInstallingCoreML = false }
-        coreMLInstallMessage = stageMessage(.downloading)
+        let id = UUID()
+        activeInstallID = id
+        defer { activeInstallID = nil }
+        let onStage: @Sendable (CohereCoreMLInstaller.InstallStage) -> Void = { [weak self] stage in
+            Task { @MainActor in
+                guard let self, self.activeInstallID == id else { return }
+                self.coreMLInstallMessage = stage.localizedDescription(portuguese: isPT)
+            }
+        }
         do {
-            _ = try await CohereCoreMLInstaller.downloadAndInstall(onStage: { [weak self] stage in
-                let message = stage.localizedDescription(portuguese: isPT)
-                Task { @MainActor in
-                    self?.coreMLInstallMessage = message
+            switch source {
+            case .official:
+                coreMLInstallMessage = CohereCoreMLInstaller.InstallStage.downloading.localizedDescription(portuguese: isPT)
+                try await CohereCoreMLInstaller.downloadAndInstall(onStage: onStage)
+            case .mirror(let input):
+                guard let url = ModelSource.mirrorURL(input) else {
+                    coreMLInstallMessage = isPT
+                        ? "Informe uma URL HTTPS válida (.zip)."
+                        : "Enter a valid HTTPS .zip URL."
+                    return
                 }
-            })
-            await coreMLActor.unload()
-            coreMLInstallMessage = isPT
-                ? "Instalado e compilado com sucesso."
-                : "Installed and compiled successfully."
-            refreshSetupStatus()
-        } catch {
-            coreMLInstallMessage = localizedInstallError(error)
-        }
-    }
-
-    func installLocalCoreMLArchive(at url: URL) async {
-        guard !isInstallingCoreML else { return }
-        let isPT = uiLanguage.resolvedIsPortuguese
-        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
-            coreMLInstallMessage = isPT
-                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
-                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
-            return
-        }
-        isInstallingCoreML = true
-        defer { isInstallingCoreML = false }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        coreMLInstallMessage = isPT
-            ? "Verificando e compilando pacotes Core ML…"
-            : "Verifying & compiling Core ML packages…"
-        do {
-            _ = try await CohereCoreMLInstaller.installLocalArchive(at: url, onStage: { [weak self] stage in
-                let message = stage.localizedDescription(portuguese: isPT)
-                Task { @MainActor in
-                    self?.coreMLInstallMessage = message
-                }
-            })
-            await coreMLActor.unload()
-            coreMLInstallMessage = isPT
-                ? "Instalado e compilado com sucesso."
-                : "Installed and compiled successfully."
-            refreshSetupStatus()
-        } catch {
-            coreMLInstallMessage = localizedInstallError(error)
-        }
-    }
-
-    func installCoreMLFromURL(_ rawURLString: String) async {
-        guard !isInstallingCoreML else { return }
-        let isPT = uiLanguage.resolvedIsPortuguese
-        let trimmed = rawURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let remoteURL = URL(string: trimmed),
-              remoteURL.scheme?.lowercased() == "https",
-              remoteURL.host != nil else {
-            coreMLInstallMessage = isPT
-                ? "Informe uma URL HTTPS válida (.zip)."
-                : "Enter a valid HTTPS .zip URL."
-            return
-        }
-        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
-            coreMLInstallMessage = isPT
-                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
-                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
-            return
-        }
-        isInstallingCoreML = true
-        defer { isInstallingCoreML = false }
-        coreMLInstallMessage = isPT
-            ? "Baixando \(remoteURL.lastPathComponent)…"
-            : "Downloading \(remoteURL.lastPathComponent)…"
-        do {
-            // Treat custom HTTPS URLs strictly as mirrors verified against the pinned release byte length and SHA-256.
-            _ = try await CohereCoreMLInstaller.downloadAndInstall(from: remoteURL, onStage: { [weak self] stage in
-                let message = stage.localizedDescription(portuguese: isPT)
-                Task { @MainActor in
-                    self?.coreMLInstallMessage = message
-                }
-            })
+                coreMLInstallMessage = isPT ? "Baixando \(url.lastPathComponent)…" : "Downloading \(url.lastPathComponent)…"
+                try await CohereCoreMLInstaller.downloadAndInstall(from: url, onStage: onStage)
+            case .archive(let url):
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                coreMLInstallMessage = isPT
+                    ? "Verificando e compilando pacotes Core ML…"
+                    : "Verifying & compiling Core ML packages…"
+                try await CohereCoreMLInstaller.installLocalArchive(at: url, onStage: onStage)
+            }
             await coreMLActor.unload()
             coreMLInstallMessage = isPT
                 ? "Instalado e compilado com sucesso."
@@ -1179,19 +1166,9 @@ final class AppModel {
                 : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
             return
         }
-        isInstallingCoreML = true
-        isRemovingCoreML = true
-        defer {
-            isRemovingCoreML = false
-            isInstallingCoreML = false
-        }
+        guard work.beginRemoval() else { return }
+        defer { finishWork() }
         await coreMLActor.unload()
-        guard !isCoreMLBusyWithDictation else {
-            coreMLInstallMessage = isPT
-                ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
-                : "Finish the active recording or transcription before removing the Core ML model."
-            return
-        }
         do {
             try await CohereCoreMLInstaller.removeInstalled()
             coreMLInstallMessage = ""

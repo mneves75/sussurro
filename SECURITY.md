@@ -1,7 +1,7 @@
 # Security & Privacy Policy
 
 ## Privacy Architecture
-Sussurro runs **100% locally on your Mac**:
+By default Sussurro processes speech locally. The optional Mac Companion and sync features are described below.
 - Speech recognition runs in-process on Apple Silicon GPU/ANE via [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) (`CohereMetal`, no network audio uploads).
 - Optional post-processing uses Apple's on-device `FoundationModels` framework (`SystemLanguageModel`) with regex-escaped `<transcript>` and `<context>` delimiter isolation (`wrapUntrustedTranscript`, `wrapUntrustedContext`, blocking whitespace/nested-tag bypasses), chunk count bounds (24 chunks), and output length sanity checks to defend against prompt injection inside dictated speech or screen context.
 - Transcript history and optional `.m4a` clips are stored locally under `~/Library/Application Support/Sussurro/` inside `0o700` directories with `0o600` file permissions, serialized by `actor HistoryStore` with symlink-escape path containment.
@@ -17,10 +17,12 @@ Sussurro runs **100% locally on your Mac**:
 - The iOS app does not sync to iCloud. Once you pair your own Mac, Sussurro can send dictation audio to that Mac over your network before trying the device, unless you choose Local On-Device Only in Privacy & Sync (see the Companion limitations below).
 - Delete individual dictations in History. Deleting the app removes its dictations, dictionary and preferences. The Mac pairing is kept in the iOS Keychain, which can outlast the app, so choose Unpair in Privacy & Sync before you delete the app.
 
+In Automatic mode the iOS host asks the paired Mac for the first useful preview, then prefers local Cohere for overlapping windows. If those engines fail, previews may still go to the paired Mac. Final recognition still sends the full recording when using the Mac. Select **Local only** to keep recognition on the device.
+
 ## Keyboard suggestions and recent items
 - Optional Apple Foundation Models prediction is off by default. It uses up to six words on the device and only offers a word for manual insertion. The keyboard checks field eligibility, selection, memory and document context. It skips protected input and fields that disable predictions.
 - The recent dictations menu reads up to five entries on demand with Full Access. It does not maintain a clipboard history. Recent emoji and dictionary preferences are stored separately from transcripts.
-- The host and keyboard coordinate history changes with a lock in the shared container. An import may remain in the inbox for recovery if processing fails.
+- The host and keyboard coordinate history changes with a lock in the shared container. An import may remain in the inbox for recovery if processing fails. Unfinished keyboard audio stays in the shared container after a recognition failure. The host retries failed recognition on the next launch.
 
 ## Media & File Input Hardening
 - `AudioFileDecoder` accepts local regular files only (`url.isFileURL`, symlink resolution, 512 MB file limit, 2-hour 16 kHz decoded sample cap).

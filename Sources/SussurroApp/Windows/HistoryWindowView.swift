@@ -91,7 +91,7 @@ struct HistoryWindowView: View {
                             }
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            Text(entry.finalText)
+                            Text(entry.preferredTranscript)
                                 .font(.callout)
                                 .lineLimit(2)
                             HStack(spacing: 6) {

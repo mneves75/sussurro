@@ -47,9 +47,9 @@ public struct WarmSessionMachine: Sendable, Equatable {
     }
 
     public var holdsAllInvariants: Bool {
-        let engineClosedWhenOff = (state != .off) || !audioEngineOpen
+        let engineFollowsState = audioEngineOpen == (state == .warmIdle || state == .warmRecording)
         let noUnauthorizedWarm = micAuthorized || (state == .off && !audioEngineOpen)
-        return engineClosedWhenOff && noUnauthorizedWarm
+        return engineFollowsState && noUnauthorizedWarm
     }
 
     @discardableResult
@@ -69,10 +69,8 @@ public struct WarmSessionMachine: Sendable, Equatable {
             }
 
         case .disableOrExpireWarm:
-            if state == .warmIdle || state == .warmRecording {
-                state = .off
-                audioEngineOpen = false
-            }
+            state = .off
+            audioEngineOpen = false
 
         case .keyboardStart:
             if state == .warmIdle && micAuthorized {

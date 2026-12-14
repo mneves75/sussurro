@@ -132,11 +132,13 @@ struct IOSWarmAndKeyboardFixesTests {
         #expect(!bridge.consumeRecordingHandoff(jobID: "job-1", now: t0))
 
         bridge.issueRecordingHandoff(jobID: "job-1", at: t0)
+        #expect(bridge.pendingRecordingHandoff(now: t0 + 10) == "job-1")
         #expect(!bridge.consumeRecordingHandoff(jobID: "forged", now: t0 + 1))
         #expect(bridge.consumeRecordingHandoff(jobID: "job-1", now: t0 + 1))
         #expect(!bridge.consumeRecordingHandoff(jobID: "job-1", now: t0 + 2))
 
         bridge.issueRecordingHandoff(jobID: "job-2", at: t0)
+        #expect(bridge.pendingRecordingHandoff(now: t0 + 10.5) == nil)
         #expect(!bridge.consumeRecordingHandoff(jobID: "job-2", now: t0 + 10.5))
     }
 }

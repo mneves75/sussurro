@@ -4,6 +4,22 @@ import Testing
 
 /// Regressions for the v0.3.0 security-gate blockers (SG-H3, SG-H4) and the iOS version drift.
 struct ReleaseBlockerRegressionTests {
+    @Test func declaredPrivacyReasonsMatchTheHostAndKeyboard() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("ios/Shared/PrivacyInfo.xcprivacy"))
+        let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
+        let manifest = try #require(plist as? [String: Any])
+        let categories = try #require(manifest["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        for (category, reason) in [("SystemBootTime", "35F9.1"), ("ActiveKeyboards", "3EC4.1")] {
+            let item = try #require(categories.first {
+                $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategory" + category
+            })
+            let reasons = try #require(item["NSPrivacyAccessedAPITypeReasons"] as? [String])
+            #expect(reasons.contains(reason))
+        }
+    }
+
     /// SG-H3: the keyboard auto-inserts a host transcript only for a job this keyboard issued, once.
     @Test func keyboardDeliversOnlyTranscriptsForJobsItIssuedAndOnlyOnce() {
         let suite = "sussurro.tests.jobs.\(UUID().uuidString)"

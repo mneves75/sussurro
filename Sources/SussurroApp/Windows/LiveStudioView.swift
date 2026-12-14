@@ -179,7 +179,7 @@ struct LiveStudioView: View {
                                 onSelectHistoryEntry(entry)
                             } label: {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(entry.finalText)
+                                    Text(entry.preferredTranscript)
                                         .font(.callout)
                                         .foregroundStyle(.primary)
                                         .lineLimit(2)
