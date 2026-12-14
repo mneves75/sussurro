@@ -14,8 +14,8 @@ Sussurro runs **100% locally on your Mac**:
 - Sussurro for iPhone and iPad collects no data. It has no account, analytics, advertising or tracking, and the developer receives nothing from your device.
 - Dictation audio, transcripts, your dictionary and keyboard preferences are processed and stored on the device, in the container shared by the app and its keyboard. The app keeps up to 200 dictations.
 - The keyboard asks for Full Access so it can start a dictation in the app and read your recent dictations. It does not send what you type anywhere.
-- The iOS app does not sync to iCloud. If you pair your own Mac and choose it in Privacy & Sync, the app sends dictation audio to that Mac over your network (see the Companion limitations below).
-- Delete individual dictations in History, or delete the app to remove all of its data.
+- The iOS app does not sync to iCloud. Once you pair your own Mac, Sussurro can send dictation audio to that Mac over your network before trying the device, unless you choose Local On-Device Only in Privacy & Sync (see the Companion limitations below).
+- Delete individual dictations in History. Deleting the app removes its dictations, dictionary and preferences. The Mac pairing is kept in the iOS Keychain, which can outlast the app, so choose Unpair in Privacy & Sync before you delete the app.
 
 ## Keyboard suggestions and recent items
 - Optional Apple Foundation Models prediction is off by default. It uses up to six words on the device and only offers a word for manual insertion. The keyboard checks field eligibility, selection, memory and document context. It skips protected input and fields that disable predictions.
