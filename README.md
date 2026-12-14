@@ -23,7 +23,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 When paired with a Mac in Automatic mode, the iOS app uses local recognition for overlapping previews after the first useful Mac result. The full recording still follows your chosen final route. A controlled eight-second loopback replay sent and received 88% fewer HTTP bytes. Device energy use and recognition latency still need a hardware run.
 
-The host serializes recovery and dictation. Home and keyboard Stop finish the original recording once. When formatted text is missing, History, paste and export use the original transcript. [Read the measurements and limitations](docs/ios-benchmarks.md) or [replay the public page](docs/web-benchmarks.md).
+The host gives a fresh keyboard request priority over recovery. If the host is already busy, it asks you to try again. Home and keyboard Stop finish the original recording once. When formatted text is missing, History, paste and export use the original transcript. [Read the measurements and limitations](docs/ios-benchmarks.md) or [replay the public page](docs/web-benchmarks.md).
 
 ## Highlights
 

@@ -28,7 +28,7 @@ Six alternating optimized replay pairs compared the same inputs. SRT plus VTT ex
 | Warm local fast gate, three alternating pairs | 2.55 s | 3.16 s |
 | Full native Swift suite, three alternating pairs | 10.26 s | 8.33 s |
 
-The first row isolates timestamp restoration on the updated dependency graph. Touching every Swift source forced 106 compilations. Restoring only byte-identical inputs reduced that to zero. A changed test recompiled and failed, and the restored test passed. A damaged Everystate archive failed its checksum. GitHub Actions has separate runner and cache costs. The first cold jobs for PRs 14 and 15 took 144 and 128 seconds, versus 82 seconds on the earlier main job. Cache reuse cannot accelerate a cold build.
+The first row isolates timestamp restoration on the updated dependency graph. Touching every Swift source forced 106 compilations. Restoring only byte-identical inputs reduced that to zero. A changed test recompiled and failed, and the restored test passed. A damaged Everystate archive failed its checksum. GitHub Actions has separate runner and cache costs. The first cold jobs for PRs 14 and 15 took 144 and 128 seconds, versus 82 seconds on the earlier main job. A [cached repeat on 56630a6](https://github.com/mneves75/sussurro/actions/runs/49364988698) took 44 seconds on the runner, including 6 seconds for restore, 3.30 seconds of Swift build time and 4.556 seconds of tests. It waited nearly eight minutes for a runner. Cold and cached jobs have different inputs.
 
 For paired local runs, use the same exported FP16 weights, installed Core ML model, and no optional ZIP. Warm each checkout once, then alternate old/new, new/old, old/new. Run the following commands separately.
 
@@ -37,18 +37,18 @@ For paired local runs, use the same exported FP16 weights, installed Core ML mod
 swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --no-parallel
 ~~~
 
-The candidate added 12 tests. An earlier set run during simulator and build load measured 8.71 s fast and 11.58 s full versus 2.99 and 9.23 s before. Timing is sensitive to machine load. A separate normal Swift run enabled the verified 518,807,947-byte Core ML ZIP and passed all 197 tests in 33 suites. All 25 iPhone 18 Pro Simulator tests passed, including the WebKit bridge and every integral voice bar width from 280 to 1,366 points.
+The candidate added 12 tests. An earlier set run during simulator and build load measured 8.71 s fast and 11.58 s full versus 2.99 and 9.23 s before. Timing is sensitive to machine load. A separate normal Swift run enabled the verified 518,807,947-byte Core ML ZIP and passed all 197 tests in 33 suites. All 27 iPhone 18 Pro Simulator tests passed, including the WebKit bridge and every integral voice bar width from 280 to 1,366 points.
 
 ### Model and regression coverage
 
-Everystate 0.4.12 checked 2,184 distinct states across eleven independent specifications. Swift traces matched 1,047 observations. These are finite abstractions checked individually. They do not prove all possible app interleavings or all implementations.
+Everystate 0.4.12 checked 2,184 distinct states across eleven independent specifications. Swift traces matched 1,050 observations. These are finite abstractions checked individually. They do not prove all possible app interleavings or all implementations.
 
 | Model | States | Trace observations | Transition and invariant |
 | --- | ---: | ---: | --- |
 | DictationLifecycle | 190 | 19 | Start, stop, polish, cancel and load keep capture and mic tests exclusive |
 | PTTStateMachine | 1,007 | 13 | Press, chord and release preserve hold and hands-free intent |
 | IOSCaptureHandoff | 147 | 11 | Capture, termination, recovery and insertion preserve persistence order |
-| IOSHostWork | 16 | 195 | Claim, queue, stop and finish preserve ownership and pending work |
+| IOSHostWork | 16 | 198 | Claim, defer for keyboard, queue, stop and finish preserve ownership and pending work |
 | KeyboardInteraction | 46 | 14 | Hold, slide, audio and stop gate recording and insertion |
 | KeyboardPlane | 7 | 501 | Shift and plane switches restrict overrides to letters |
 | KeyboardAudioStream | 4 | 228 | Start, signal, drain and abort gate listening on current PCM |
@@ -58,6 +58,8 @@ Everystate 0.4.12 checked 2,184 distinct states across eleven independent specif
 | CompanionSession | 729 | 20 | Pair, receive, infer and send separate watchdog responsibilities |
 
 A negative control cleared the pending flag on Finish. Everystate rejected the trace idle → preparing → queued while preparing → idle with no pending request, reporting OnlyInboxConsumesPending. The fixed model retains the request until recovery starts. Swift also rejects stale job IDs across 256 generated sequences.
+
+The Simulator reproduced a scan racing a keyboard URL. Before the fix the scan failed to defer, and the busy host consumed the one-use handoff. The regression now checks the pending bit, language, busy notice and single-use claim without opening a microphone. Installer checks also cover an invalid mirror, a missing archive and exclusion during removal.
 
 The 21 non-merge fix subjects in history up to ce8cdc3 map to these checks. Some still depend on simulator or visual tests. A commit subject cannot establish that every historical defect has a generated property.
 

@@ -403,6 +403,58 @@ struct SussurroIOSTests {
         await AppModel().bootstrap()
     }
 
+    @MainActor @Test func failedModelSourcesReleaseTheirProgress() async throws {
+        let model = AppModel()
+        let valid = "https://example.org/model.zip"
+        #expect(AppModel.ModelSource.mirrorURL(" \(valid)\n")?.absoluteString == valid)
+        for input in ["", "http://example.org/model.zip", "https:///model.zip"] {
+            try #require(AppModel.ModelSource.mirrorURL(input) == nil)
+            await model.installCoreML(.mirror(input))
+            #expect(!model.isInstallingCoreML)
+            #expect(model.coreMLInstallMessage.contains("HTTPS"))
+        }
+
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).zip")
+        await model.installCoreML(.archive(missing))
+        let failure = model.coreMLInstallMessage
+        await Task.yield()
+        #expect(!model.isInstallingCoreML)
+        #expect(!failure.isEmpty && !failure.contains("HTTPS"))
+        #expect(model.coreMLInstallMessage == failure)
+        try #require(model.work.beginRemoval() == true)
+        #expect(model.isInstallingCoreML)
+        await model.installCoreML(.mirror(""))
+        #expect(model.coreMLInstallMessage == failure)
+        model.work.finish()
+        #expect(!model.isInstallingCoreML)
+    }
+
+    @MainActor @Test func keyboardHandoffTakesPriorityOverRecovery() async throws {
+        let model = AppModel()
+        let bridge = KeyboardBridgeStore()
+        let defaults = try #require(bridge.sharedDefaults)
+        let key = "sussurro.keyboard.recordingHandoff"
+        let saved = defaults.data(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+
+        let id = UUID().uuidString
+        bridge.issueRecordingHandoff(jobID: id)
+        await model.processSharedInbox()
+        #expect(model.work.phase == .idle)
+        #expect(model.work.inboxPending)
+
+        // If a scan was already in progress, the URL must not spend the one-use request.
+        try #require(model.work.requestInbox() == true)
+        model.selectedLanguage = .pt
+        let url = KeyboardLaunchRequest.startRecording(jobID: id, requestedAt: nil, language: .en).url()
+        model.handleIncomingURL(url)
+        #expect(model.work.phase == .recovering)
+        #expect(model.selectedLanguage == .pt)
+        #expect(model.handoffBanner != nil)
+        #expect(bridge.consumeRecordingHandoff(jobID: id))
+        #expect(!bridge.consumeRecordingHandoff(jobID: id))
+    }
+
     @Test func appGroupHandoffAndWALRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ios-wal-\(UUID().uuidString)", isDirectory: true)

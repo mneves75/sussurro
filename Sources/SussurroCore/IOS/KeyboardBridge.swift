@@ -437,11 +437,15 @@ public struct KeyboardBridgeStore: Sendable {
         defaults.set(data, forKey: Self.recordingHandoffKey)
     }
 
+    public func pendingRecordingHandoff(now: TimeInterval = Date().timeIntervalSince1970) -> String? {
+        guard let data = sharedDefaults?.data(forKey: Self.recordingHandoffKey),
+              let pending = try? JSONDecoder().decode(KeyboardRecordingHandoff.self, from: data),
+              Self.handoffMatches(pending, jobID: pending.jobID, now: now) else { return nil }
+        return pending.jobID
+    }
+
     public func consumeRecordingHandoff(jobID: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
-        guard let defaults = sharedDefaults else { return false }
-        let pending = defaults.data(forKey: Self.recordingHandoffKey)
-            .flatMap { try? JSONDecoder().decode(KeyboardRecordingHandoff.self, from: $0) }
-        guard Self.handoffMatches(pending, jobID: jobID, now: now) else { return false }
+        guard pendingRecordingHandoff(now: now) == jobID, let defaults = sharedDefaults else { return false }
         defaults.removeObject(forKey: Self.recordingHandoffKey)
         return true
     }

@@ -1825,7 +1825,13 @@ class KeyboardViewController: UIInputViewController {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled, let self, self.isWarmRemoteActive, self.activeJobID == jobID else { return }
-                if let snap = self.bridge.readSnapshot(), snap.jobID == jobID,
+                let snapshot = self.bridge.readSnapshot()
+                if let snap = snapshot, snap.jobID == jobID, snap.state == .failed {
+                    self.cancelDictation()
+                    self.showStatusMessage(snap.errorMessage ?? L10n.noSpeechCaptured(self.uiLanguage))
+                    return
+                }
+                if let snap = snapshot, snap.jobID == jobID,
                    snap.state == .recording, snap.updatedAt > lastUpdate, let level = snap.level {
                     lastUpdate = snap.updatedAt
                     lastProgress = .now
@@ -2030,7 +2036,7 @@ class KeyboardViewController: UIInputViewController {
                 if snapshot?.jobID == jobID, snapshot?.state == .failed {
                     self.abandonWarmWait()
                     self.refreshVoiceStatus()
-                    self.showStatusMessage(L10n.noSpeechCaptured(self.uiLanguage))
+                    self.showStatusMessage(snapshot?.errorMessage ?? L10n.noSpeechCaptured(self.uiLanguage))
                     return
                 }
                 if let snap = snapshot, snap.jobID == jobID,

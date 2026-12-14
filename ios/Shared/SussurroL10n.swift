@@ -79,6 +79,9 @@ public enum L10n {
     public static func recordingForKeyboardStatus(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Gravando para o teclado…" : "Recording for keyboard…"
     }
+    public static func hostBusy(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Sussurro ocupado. Tente novamente." : "Sussurro is busy. Try again."
+    }
     public static func swipeBackCue(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
             ? "Deslize na barra inferior para voltar ao app anterior"

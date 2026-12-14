@@ -22,7 +22,7 @@ In Automatic mode the iOS host asks the paired Mac for the first useful preview,
 ## Keyboard suggestions and recent items
 - Optional Apple Foundation Models prediction is off by default. It uses up to six words on the device and only offers a word for manual insertion. The keyboard checks field eligibility, selection, memory and document context. It skips protected input and fields that disable predictions.
 - The recent dictations menu reads up to five entries on demand with Full Access. It does not maintain a clipboard history. Recent emoji and dictionary preferences are stored separately from transcripts.
-- The host and keyboard coordinate history changes with a lock in the shared container. An import may remain in the inbox for recovery if processing fails.
+- The host and keyboard coordinate history changes with a lock in the shared container. An import may remain in the inbox for recovery if processing fails. Unfinished keyboard audio stays in the shared container after a recognition failure. The host retries failed recognition on the next launch.
 
 ## Media & File Input Hardening
 - `AudioFileDecoder` accepts local regular files only (`url.isFileURL`, symlink resolution, 512 MB file limit, 2-hour 16 kHz decoded sample cap).

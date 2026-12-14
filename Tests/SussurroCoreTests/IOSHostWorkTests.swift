@@ -57,6 +57,13 @@ struct IOSHostWorkTests {
         var work = IOSHostWork()
         var trace = [Step(state: Observation(work))]
         func record() { trace.append(Step(state: Observation(work))) }
+        try #require(work.requestInbox(deferForHandoff: true) == false)
+        #expect(work.phase == .idle && work.inboxPending)
+        record()
+        try #require(work.requestInbox() == true)
+        record()
+        work.finish()
+        record()
         var random = SplitMix64(seed: 147)
         for _ in 0..<512 {
             let before = work

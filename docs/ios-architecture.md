@@ -69,11 +69,18 @@ The meter shows recent levels from local samples or the warm host. Only levels c
 | Idle | Warm keyboard Start | Recording owns the original job, language and mode. The warm timer sets the maximum reactivation deadline. |
 | Recording | Home Stop or a matching warm Stop | Transcribing consumes the original owner exactly once. Another Stop has no effect. |
 | Idle | Import or remove model | Importing or removing holds the slot across every await. |
-| Idle | Scan | Recovering reads finished logs and visible shared files. |
+| Idle | Scan with a fresh keyboard handoff | Stay idle and mark the inbox pending. The host claims preparation before consuming the request or changing the language. |
+| Idle | Other scan | Recovering reads finished logs and visible shared files. |
 | Busy | Scan | Preserve the owner and set one pending bit. Finishing schedules a single new scan. |
 | Active | Completion, cancellation or failure | Release ownership. A failed recovery leaves its input for a later request. |
 
+When a handoff arrives during an existing operation, the host displays a retry notice and leaves the single-use request untouched. It never starts a microphone later on a timer. A warm start that finds the host busy gets a job-specific failure. The keyboard checks for that failure both while metering and after Stop.
+
+An unlocked keyboard recording that fails recognition remains on disk. The host remembers its job ID until the next launch to avoid transcribing silence again on every activation. A locked log remains eligible as soon as its writer finishes.
+
 A separate warm machine controls the microphone. Disabling it during transcription prevents a late completion from opening the input. A finished warm job can rearm only until the existing deadline. The model abstracts job identifiers to owner classes. Generated Swift cases check concrete IDs and stale Stop commands.
+
+Official downloads, custom HTTPS mirrors and local archives share one installer flow. Only the active installation can publish progress. The removal phase blocks a second install, and local file access ends after reading and compilation.
 
 The share extension copies to a hidden file and renames it on completion. The host uses the leading UUID as the history key so a retry after a successful commit cannot append a duplicate.
 

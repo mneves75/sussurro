@@ -35,7 +35,7 @@ Only valid PCM from the current recording may advance the local keyboard to list
 
 ## iOS ownership and previews
 
-- Claim `IOSHostWork` on the main actor before awaiting capture, imports, recovery or removal. Queue another scan when busy. Preserve the initiating job, language, mode and original warm deadline when Home stops a keyboard recording.
+- Claim `IOSHostWork` on the main actor before awaiting capture, imports, recovery or removal. Defer scans while a fresh keyboard handoff is pending. Queue another scan when busy. Claim preparation before consuming a recording handoff. Retry failed audio recognition at the next launch. Preserve the initiating job, language, mode and original warm deadline when Home stops a keyboard recording.
 - Keep the audio log locked through the history commit. Publish shared files by renaming a finished hidden copy. Never remove recovery input on recognition or save failure.
 - Keep Automatic preview routing per recording. Test the first nonempty Mac result, missing local engines, preference changes and full final audio. Compare transmitted and received HTTP bytes separately from inference time.
 

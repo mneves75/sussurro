@@ -17,13 +17,15 @@ Source build 21 for macOS and iOS.
 ### Fixed
 
 - Home and keyboard Stop finish one original job. The host coalesces overlapping inbox scans. Expiry cannot reactivate an old microphone session.
+- A fresh keyboard request takes precedence over a new recovery scan. If the host is already busy it reports the conflict and preserves the request. Failed recognition leaves the audio for the next launch.
+- The three Core ML installation sources share progress and error handling. Progress from a finished operation cannot replace a newer result.
 - A live audio log stays locked through commit. Sharing publishes a complete file and recovery reuses its UUID.
 - Empty formatted transcripts fall back to the original for paste, display and export. Timed subtitle cues keep their original words.
 - The vocabulary matcher retains boundary scores and ordered ties. A 4,000-word SRT plus VTT export fell from 9.40 to 1.74 ms. Subsecond hook deadlines take effect.
 
 ### Verification
 
-The [native report](docs/ios-benchmarks.md) covers 197 Swift tests, 25 Simulator tests, eleven state models and timing regressions. The [browser report](docs/web-benchmarks.md) records all four tablet shifts and the 16 clean replays. Physical iPhone measurements remain outstanding.
+The [native report](docs/ios-benchmarks.md) covers 197 Swift tests, 27 Simulator tests, eleven state models and timing regressions. The [browser report](docs/web-benchmarks.md) records all four tablet shifts and the 16 clean replays. Physical iPhone measurements remain outstanding.
 
 ## [0.7.0] - 2026-12-14
 

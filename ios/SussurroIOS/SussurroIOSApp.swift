@@ -88,7 +88,8 @@ final class AppModel {
     var showSwipeBackCue = false
     var showSetupSheet = false
     var showAcknowledgementsSheet = false
-    var isInstallingCoreML = false
+    private var activeInstallID: UUID?
+    var isInstallingCoreML: Bool { activeInstallID != nil || isRemovingCoreML }
     private var isRemovingCoreML: Bool { work.phase == .removing }
     var coreMLInstallMessage = ""
     var coreMLInstalled = CohereCoreMLModelStore.installed() != nil
@@ -100,6 +101,7 @@ final class AppModel {
     private let historyStore: HistoryStore
     private let bridge = KeyboardBridgeStore()
     private let wal = AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory())
+    private var failedRecoveryJobs = Set<String>()
     private let keychainStore = CompanionKeychainStore()
     private let companionClient: CompanionClient
     private let metalActor: CohereMetalActor
@@ -412,8 +414,14 @@ final class AppModel {
         switch command.kind {
         case .start:
             let age = Date().timeIntervalSince1970 - command.sentAt
-            guard (-1...5).contains(age), warmMachine.state == .warmIdle,
-                  work.startWarm(command) else { return }
+            guard (-1...5).contains(age), warmMachine.state == .warmIdle else { return }
+            guard work.startWarm(command) else {
+                bridge.writeSnapshot(KeyboardSnapshot(
+                    state: .failed, jobID: command.jobID, errorMessage: L10n.hostBusy(uiLanguage),
+                    warmUntil: warmSessionEndDate?.timeIntervalSince1970
+                ))
+                return
+            }
             warmMachine.apply(.keyboardStart)
             pendingWarmLevel = nil
             // The keyboard started recording at `sentAt`; this poll sees it up to ~150 ms later. Keep only the audio
@@ -452,13 +460,12 @@ final class AppModel {
     func toggleRecording() async {
         if isRecording {
             await stopAndTranscribe()
-        } else {
-            await startRecording(keyboardJobID: nil)
+        } else if work.prepare() {
+            await startPreparedRecording(keyboardJobID: nil)
         }
     }
 
-    func startRecording(keyboardJobID: String?) async {
-        guard work.prepare() else { return }
+    private func startPreparedRecording(keyboardJobID: String?) async {
         lastTranscript = ""
         if warmSessionTask != nil {
             stopWarmSession()
@@ -725,7 +732,8 @@ final class AppModel {
     }
 
     func processSharedInbox() async {
-        guard work.requestInbox() else { return }
+        // Scene activation can arrive before the URL for the same keyboard request.
+        guard work.requestInbox(deferForHandoff: bridge.pendingRecordingHandoff() != nil) else { return }
         defer { finishWork() }
         for jobID in wal.pendingJobIDs() {
             let id = UUID(uuidString: jobID) ?? UUID()
@@ -733,9 +741,13 @@ final class AppModel {
                 wal.discard(jobID: jobID)
                 continue
             }
-            guard let samples = try? await wal.recoverySamples(jobID: jobID), !samples.isEmpty else { continue }
+            guard !failedRecoveryJobs.contains(jobID),
+                  let samples = try? await wal.recoverySamples(jobID: jobID), !samples.isEmpty else { continue }
             if await transcribeAndSave(samples: samples, sourceName: "WAL Recovery", keyboardJobID: nil, entryID: id) {
                 wal.discard(jobID: jobID)
+            } else {
+                // Keep the audio for the next launch. Never re-run inference on each activation.
+                failedRecoveryJobs.insert(jobID)
             }
         }
         guard let container = FileManager.default.containerURL(
@@ -979,16 +991,19 @@ final class AppModel {
         case let .startRecording(jobID, _, language):
             // Only a fresh, single-use handoff written by our keyboard may start the mic; a bare URL from another app
             // (or a replayed one) is refused before applying any state mutation such as language selection.
-            if !bridge.consumeRecordingHandoff(jobID: jobID) {
+            guard work.prepare() else {
+                handoffBanner = L10n.hostBusy(uiLanguage)
+                return
+            }
+            guard bridge.consumeRecordingHandoff(jobID: jobID) else {
+                finishWork()
                 handoffBanner = uiLanguage.resolvedIsPortuguese
                     ? "Tempo de transição expirado (>10s)."
                     : "Handoff timed out (>10s)."
-            } else {
-                if let language {
-                    selectedLanguage = language
-                }
-                Task { await startRecording(keyboardJobID: jobID) }
+                return
             }
+            if let language { selectedLanguage = language }
+            Task { await startPreparedRecording(keyboardJobID: jobID) }
         }
     }
 
@@ -1069,8 +1084,14 @@ final class AppModel {
 
     // MARK: - Core ML Model Install & Lifecycle
 
-    private func stageMessage(_ stage: CohereCoreMLInstaller.InstallStage) -> String {
-        stage.localizedDescription(portuguese: uiLanguage.resolvedIsPortuguese)
+    enum ModelSource {
+        case official, mirror(String), archive(URL)
+
+        static func mirrorURL(_ input: String) -> URL? {
+            guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  url.scheme?.lowercased() == "https", url.host?.isEmpty == false else { return nil }
+            return url
+        }
     }
 
     private func localizedInstallError(_ error: Error) -> String {
@@ -1080,7 +1101,7 @@ final class AppModel {
         return error.localizedDescription
     }
 
-    func installDefaultCoreML() async {
+    func installCoreML(_ source: ModelSource) async {
         guard !isInstallingCoreML else { return }
         let isPT = uiLanguage.resolvedIsPortuguese
         guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
@@ -1089,90 +1110,37 @@ final class AppModel {
                 : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
             return
         }
-        isInstallingCoreML = true
-        defer { isInstallingCoreML = false }
-        coreMLInstallMessage = stageMessage(.downloading)
+        let id = UUID()
+        activeInstallID = id
+        defer { activeInstallID = nil }
+        let onStage: @Sendable (CohereCoreMLInstaller.InstallStage) -> Void = { [weak self] stage in
+            Task { @MainActor in
+                guard let self, self.activeInstallID == id else { return }
+                self.coreMLInstallMessage = stage.localizedDescription(portuguese: isPT)
+            }
+        }
         do {
-            _ = try await CohereCoreMLInstaller.downloadAndInstall(onStage: { [weak self] stage in
-                let message = stage.localizedDescription(portuguese: isPT)
-                Task { @MainActor in
-                    self?.coreMLInstallMessage = message
+            switch source {
+            case .official:
+                coreMLInstallMessage = CohereCoreMLInstaller.InstallStage.downloading.localizedDescription(portuguese: isPT)
+                try await CohereCoreMLInstaller.downloadAndInstall(onStage: onStage)
+            case .mirror(let input):
+                guard let url = ModelSource.mirrorURL(input) else {
+                    coreMLInstallMessage = isPT
+                        ? "Informe uma URL HTTPS válida (.zip)."
+                        : "Enter a valid HTTPS .zip URL."
+                    return
                 }
-            })
-            await coreMLActor.unload()
-            coreMLInstallMessage = isPT
-                ? "Instalado e compilado com sucesso."
-                : "Installed and compiled successfully."
-            refreshSetupStatus()
-        } catch {
-            coreMLInstallMessage = localizedInstallError(error)
-        }
-    }
-
-    func installLocalCoreMLArchive(at url: URL) async {
-        guard !isInstallingCoreML else { return }
-        let isPT = uiLanguage.resolvedIsPortuguese
-        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
-            coreMLInstallMessage = isPT
-                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
-                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
-            return
-        }
-        isInstallingCoreML = true
-        defer { isInstallingCoreML = false }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        coreMLInstallMessage = isPT
-            ? "Verificando e compilando pacotes Core ML…"
-            : "Verifying & compiling Core ML packages…"
-        do {
-            _ = try await CohereCoreMLInstaller.installLocalArchive(at: url, onStage: { [weak self] stage in
-                let message = stage.localizedDescription(portuguese: isPT)
-                Task { @MainActor in
-                    self?.coreMLInstallMessage = message
-                }
-            })
-            await coreMLActor.unload()
-            coreMLInstallMessage = isPT
-                ? "Instalado e compilado com sucesso."
-                : "Installed and compiled successfully."
-            refreshSetupStatus()
-        } catch {
-            coreMLInstallMessage = localizedInstallError(error)
-        }
-    }
-
-    func installCoreMLFromURL(_ rawURLString: String) async {
-        guard !isInstallingCoreML else { return }
-        let isPT = uiLanguage.resolvedIsPortuguese
-        let trimmed = rawURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let remoteURL = URL(string: trimmed),
-              remoteURL.scheme?.lowercased() == "https",
-              remoteURL.host != nil else {
-            coreMLInstallMessage = isPT
-                ? "Informe uma URL HTTPS válida (.zip)."
-                : "Enter a valid HTTPS .zip URL."
-            return
-        }
-        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
-            coreMLInstallMessage = isPT
-                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
-                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
-            return
-        }
-        isInstallingCoreML = true
-        defer { isInstallingCoreML = false }
-        coreMLInstallMessage = isPT
-            ? "Baixando \(remoteURL.lastPathComponent)…"
-            : "Downloading \(remoteURL.lastPathComponent)…"
-        do {
-            // Treat custom HTTPS URLs strictly as mirrors verified against the pinned release byte length and SHA-256.
-            _ = try await CohereCoreMLInstaller.downloadAndInstall(from: remoteURL, onStage: { [weak self] stage in
-                let message = stage.localizedDescription(portuguese: isPT)
-                Task { @MainActor in
-                    self?.coreMLInstallMessage = message
-                }
-            })
+                coreMLInstallMessage = isPT ? "Baixando \(url.lastPathComponent)…" : "Downloading \(url.lastPathComponent)…"
+                try await CohereCoreMLInstaller.downloadAndInstall(from: url, onStage: onStage)
+            case .archive(let url):
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                coreMLInstallMessage = isPT
+                    ? "Verificando e compilando pacotes Core ML…"
+                    : "Verifying & compiling Core ML packages…"
+                try await CohereCoreMLInstaller.installLocalArchive(at: url, onStage: onStage)
+            }
             await coreMLActor.unload()
             coreMLInstallMessage = isPT
                 ? "Instalado e compilado com sucesso."
@@ -1199,11 +1167,7 @@ final class AppModel {
             return
         }
         guard work.beginRemoval() else { return }
-        isInstallingCoreML = true
-        defer {
-            finishWork()
-            isInstallingCoreML = false
-        }
+        defer { finishWork() }
         await coreMLActor.unload()
         do {
             try await CohereCoreMLInstaller.removeInstalled()

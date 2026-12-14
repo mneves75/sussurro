@@ -46,8 +46,8 @@ public struct IOSHostWork: Equatable, Sendable {
     public mutating func beginImport() -> Bool { claim(.importing) }
     public mutating func beginRemoval() -> Bool { claim(.removing) }
 
-    public mutating func requestInbox() -> Bool {
-        let acquired = claim(.recovering)
+    public mutating func requestInbox(deferForHandoff: Bool = false) -> Bool {
+        let acquired = !deferForHandoff && claim(.recovering)
         inboxPending = !acquired
         return acquired
     }

@@ -12,7 +12,7 @@
       "realMetal": true
     },
     "ios": {
-      "passed": 25,
+      "passed": 27,
       "suites": 2,
       "simulator": "iPhone 18 Pro",
       "skipped": 0,
@@ -22,7 +22,7 @@
     "specs": {
       "passed": 11,
       "traces": 11,
-      "observations": 1047,
+      "observations": 1050,
       "distinctStates": 2184,
       "checker": "0.4.12"
     },
