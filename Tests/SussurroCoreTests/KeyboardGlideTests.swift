@@ -33,6 +33,20 @@ struct KeyboardGlideTests {
         #expect(decoder.suggestions(path: path, centers: centers, candidates: words) == ["too", "tô", "to"])
     }
 
+    @Test func equivalentGlidesFollowEveryPriorityOrder() {
+        let words = ["too", "tô", "to"]
+        for first in words {
+            for second in words where first != second {
+                let order = [first, second] + words.filter { $0 != first && $0 != second }
+                for repetitions in 1...6 {
+                    let path = ("tyu" + String(repeating: "i", count: repetitions) + "o").compactMap { centers[$0] }
+                    let actual = decoder.suggestions(path: path, centers: centers, candidates: order)
+                    #expect(actual == order)
+                }
+            }
+        }
+    }
+
     @Test func rejectsUnrelatedPathsEvenWithMatchingEndpoints() {
         for keys in ["hqzo", "hhh", "hho"] {
             let path = keys.compactMap { centers[$0] }

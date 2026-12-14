@@ -1,11 +1,11 @@
 import Foundation
 import SussurroCore
+import Synchronization
 import Testing
 
 private actor SharedCohereIntegrationFixture {
     static let shared = SharedCohereIntegrationFixture()
     private var actorInstance: CohereMetalActor?
-    private var cachedAudio: [String: (url: URL, samples: [Float])] = [:]
 
     func actor(for folderURL: URL) -> CohereMetalActor {
         if let existing = actorInstance {
@@ -16,21 +16,13 @@ private actor SharedCohereIntegrationFixture {
         return created
     }
 
-    func synthesizedPtBR(key: String, phrase: String) async throws -> (url: URL, samples: [Float]) {
-        if let hit = cachedAudio[key] {
-            return hit
-        }
-        let tmpAudio = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sussurro-test-\(key)-\(UUID().uuidString).aiff")
+    static func synthesize(_ phrase: String, to tmpAudio: URL) throws {
         let say = Process()
         say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
         say.arguments = ["-v", "Luciana", "-o", tmpAudio.path, phrase]
         try say.run()
         say.waitUntilExit()
-        #expect(say.terminationStatus == 0)
-        let samples = try await AudioFileDecoder.decode16kMonoFloat(url: tmpAudio)
-        cachedAudio[key] = (tmpAudio, samples)
-        return (tmpAudio, samples)
+        try #require(say.terminationStatus == 0)
     }
 }
 
@@ -40,10 +32,9 @@ struct CohereMetalIntegrationTests {
         let status = CohereMetalActor.inspectModelFolder()
         try #require(status.hasRequiredWeights, "Exported Cohere Nano model required at \(status.folderURL.path)")
 
-        let (tmpAudio, _) = try await SharedCohereIntegrationFixture.shared.synthesizedPtBR(
-            key: "ptbr-timestamps",
-            phrase: "Olá, testando a transcrição em português com acentuação e pontuação."
-        )
+        let tmpAudio = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).aiff")
+        defer { try? FileManager.default.removeItem(at: tmpAudio) }
+        try SharedCohereIntegrationFixture.synthesize("Olá, testando a transcrição em português com acentuação e pontuação.", to: tmpAudio)
         let actor = await SharedCohereIntegrationFixture.shared.actor(for: status.folderURL)
         // Cold warmUp first so subsequent transcribe measures warm Metal inference
         try await actor.warmUp(quantization: .int8, encoder: .gpu)
@@ -91,10 +82,10 @@ struct CohereMetalIntegrationTests {
         let status = CohereMetalActor.inspectModelFolder()
         try #require(status.hasRequiredWeights, "Exported Cohere Nano model required at \(status.folderURL.path)")
 
-        let (_, shortSamples) = try await SharedCohereIntegrationFixture.shared.synthesizedPtBR(
-            key: "ptbr-streaming",
-            phrase: "Olá, testando streaming com áudio longo em português."
-        )
+        let tmpAudio = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).aiff")
+        defer { try? FileManager.default.removeItem(at: tmpAudio) }
+        try SharedCohereIntegrationFixture.synthesize("Olá, testando streaming com áudio longo em português.", to: tmpAudio)
+        let shortSamples = try await AudioFileDecoder.decode16kMonoFloat(url: tmpAudio)
         // Build ~35s sample (repeated phrase + 27s pause + repeated phrase) so AudioChunker splits into 2 chunks
         var combined: [Float] = shortSamples
         combined.append(contentsOf: [Float](repeating: 0, count: 16_000 * 28))
@@ -103,12 +94,7 @@ struct CohereMetalIntegrationTests {
         let actor = await SharedCohereIntegrationFixture.shared.actor(for: status.folderURL)
         try await actor.warmUp(quantization: .int4, encoder: .gpu)
 
-        actor Recorder {
-            var updates: [TranscriptionProgress] = []
-            func append(_ p: TranscriptionProgress) { updates.append(p) }
-        }
-        let recorder = Recorder()
-
+        let recorder = Mutex<[TranscriptionProgress]>([])
         let result = try await actor.transcribeStreaming(
             samples: combined,
             sourceName: "long-ptbr.wav",
@@ -118,11 +104,10 @@ struct CohereMetalIntegrationTests {
             quantization: .int4,
             encoder: .gpu
         ) { progress in
-            Task { await recorder.append(progress) }
+            recorder.withLock { $0.append(progress) }
         }
 
-        try? await Task.sleep(for: .milliseconds(25))
-        let updates = await recorder.updates
+        let updates = recorder.withLock { $0 }
         #expect(updates.count >= 2)
         #expect(updates.contains(where: { $0.completedChunks == 2 && $0.totalChunks == 2 }))
 
@@ -141,10 +126,10 @@ struct CohereMetalIntegrationTests {
         let status = CohereMetalActor.inspectModelFolder()
         try #require(status.hasRequiredWeights, "Exported Cohere Nano model required at \(status.folderURL.path)")
 
-        let (_, samples) = try await SharedCohereIntegrationFixture.shared.synthesizedPtBR(
-            key: "ptbr-balanced",
-            phrase: "Olá, testando precisão balanceada e busca em feixe."
-        )
+        let tmpAudio = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).aiff")
+        defer { try? FileManager.default.removeItem(at: tmpAudio) }
+        try SharedCohereIntegrationFixture.synthesize("Olá, testando precisão balanceada e busca em feixe.", to: tmpAudio)
+        let samples = try await AudioFileDecoder.decode16kMonoFloat(url: tmpAudio)
         let actor = await SharedCohereIntegrationFixture.shared.actor(for: status.folderURL)
 
         // 1. Balanced precision + timestamps (head is 8-bit in .balanced, so beam search is disabled)
