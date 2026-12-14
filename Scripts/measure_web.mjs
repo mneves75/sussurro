@@ -124,6 +124,14 @@ async function measure({ width, height, mobile, lang, theme }) {
     await send("Page.addScriptToEvaluateOnNewDocument", { source: "(" + function (language) {
       localStorage.setItem("sussurro-lang", language);
       window.shifts = [];
+      window.timings = { lcp: 0, longestTask: 0, slowestEvent: 0 };
+      for (const [type, key] of [["largest-contentful-paint", "lcp"], ["longtask", "longestTask"], ["event", "slowestEvent"]]) {
+        new PerformanceObserver(list => {
+          for (const entry of list.getEntries()) {
+            timings[key] = Math.max(timings[key], key === "lcp" ? entry.startTime : entry.duration);
+          }
+        }).observe({ type, buffered: true, durationThreshold: 16 });
+      }
       window.actions = [{ name: "initial navigation", at: 0 }];
       new PerformanceObserver(list => shifts.push(...list.getEntries().map(entry => ({
         time: entry.startTime, value: entry.value, recent: entry.hadRecentInput,
@@ -136,6 +144,12 @@ async function measure({ width, height, mobile, lang, theme }) {
     await send("Page.navigate", { url: origin + "/" + name + "/" });
     await waitFor(() => evaluate('document.readyState === "complete" && document.querySelector(".watch:not([hidden])") !== null'));
     await sleep(900);
+    const load = await evaluate(`(() => {
+      const nav = performance.getEntriesByType("navigation")[0];
+      return { ttfb: nav.responseStart, fcp: performance.getEntriesByName("first-contentful-paint")[0]?.startTime,
+        load: nav.loadEventEnd, lcp: timings.lcp };
+    })()`);
+    assert.ok(load.fcp > 0 && load.lcp > 0);
     const localRequests = () => requests.filter(row => row.scenario === name);
     const initial = localRequests();
     const initialWire = wire.reduce((total, row) => total + row.encodedDataLength, 0);
@@ -283,14 +297,15 @@ async function measure({ width, height, mobile, lang, theme }) {
     const page = await evaluate('({ actions, shifts, clockChanges, duration: document.querySelector("video").duration,' +
       'resources: ["navigation", "resource"].flatMap(type => performance.getEntriesByType(type)' +
       '.map(({ name, transferSize, encodedBodySize }) => ({ name, transferSize, encodedBodySize }))) })');
-    const report = { scenario: name, gap, initial, initialWire, frames, errors, ...page,
+    const timings = { ...await evaluate("timings"), ...load };
+    const report = { scenario: name, timings, gap, initial, initialWire, frames, errors, ...page,
       afterInputRequests: localRequests().slice(initial.length) };
     await writeFile(resolve(out, name + ".json"), JSON.stringify(report, null, 2));
     assert.equal(new Set(Object.values(frames)).size, 1, JSON.stringify(frames));
     assert.deepEqual(errors, []);
     if (page.shifts.length) process.exitCode = 1;
     return {
-      scenario: name, gap, requests: initial.length, wireResponse: initialWire,
+      scenario: name, timings, gap, requests: initial.length, wireResponse: initialWire,
       encodedBody: initial.reduce((n, r) => n + r.bodyBytes, 0),
       httpBytes: initial.reduce((n, r) => n + r.bodyBytes + r.responseHeaderBytes + r.requestBytes, 0),
       shifts: page.shifts.length, recentShifts: page.shifts.filter(s => s.recent).length,
