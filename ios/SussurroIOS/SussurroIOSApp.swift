@@ -89,6 +89,13 @@ final class AppModel {
     var showSwipeBackCue = false
     var showSetupSheet = false
     var showAcknowledgementsSheet = false
+    var isInstallingCoreML = false
+    var isRemovingCoreML = false
+    var coreMLInstallMessage = ""
+    var coreMLInstalled = CohereCoreMLModelStore.installed() != nil
+    var isCoreMLBusyWithDictation: Bool {
+        isRecording || isStartingCapture || isTranscribing
+    }
 
     private let captureEngine = AudioCaptureEngine()
     private let historyStore: HistoryStore
@@ -272,6 +279,7 @@ final class AppModel {
 
         learnedWordsStore.reload()
         learnedWordsCount = learnedWordsStore.count
+        coreMLInstalled = CohereCoreMLModelStore.installed() != nil
 
         if !keyboardAdded {
             lastBecameActiveAt = Date().timeIntervalSince1970
@@ -413,7 +421,7 @@ final class AppModel {
         switch command.kind {
         case .start:
             let age = Date().timeIntervalSince1970 - command.sentAt
-            guard !isRecording, (-1...5).contains(age), warmMachine.state == .warmIdle else { return }
+            guard !isRecording, !isRemovingCoreML, (-1...5).contains(age), warmMachine.state == .warmIdle else { return }
             warmMachine.apply(.keyboardStart)
             pendingWarmLevel = nil
             // The keyboard started recording at `sentAt`; this poll sees it up to ~150 ms later. Keep only the audio
@@ -490,7 +498,7 @@ final class AppModel {
     }
 
     func startRecording(keyboardJobID: String?) async {
-        guard !isRecording, !isTranscribing, !isStartingCapture else { return }
+        guard !isRecording, !isTranscribing, !isStartingCapture, !isRemovingCoreML else { return }
         isStartingCapture = true
         lastTranscript = ""
         defer { isStartingCapture = false }
@@ -536,6 +544,7 @@ final class AppModel {
     }
 
     func importAndTranscribeFile(url: URL) async {
+        guard !isRecording, !isTranscribing, !isRemovingCoreML else { return }
         lastTranscript = ""
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -666,21 +675,32 @@ final class AppModel {
                 if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     return result
                 }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 // Fall through cleanly to Core ML ANE / Apple Speech if Metal 4 cannot run on this device.
             }
         }
         #endif
 
-        if CohereCoreMLModelStore.installed() != nil {
-            return try await coreMLActor.transcribe(
-                samples: samples,
-                language: language,
-                mode: mode,
-                timestamps: false,
-                quantization: .int8,
-                encoder: .neuralEngine
-            )
+        if !isRemovingCoreML, CohereCoreMLModelStore.installed() != nil {
+            do {
+                let result = try await coreMLActor.transcribe(
+                    samples: samples,
+                    language: language,
+                    mode: mode,
+                    timestamps: timestamps,
+                    quantization: .int8,
+                    encoder: .neuralEngine
+                )
+                if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return result
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Fall through cleanly to Apple Speech if Core ML cannot run on this device.
+            }
         }
 
         return try await appleSpeechActor.transcribe(
@@ -1011,7 +1031,7 @@ final class AppModel {
             samples: samples,
             language: selectedLanguage,
             mode: selectedMode,
-            timestamps: false,
+            timestamps: true,
             quantization: .int8,
             encoder: .neuralEngine
         )
@@ -1026,5 +1046,158 @@ final class AppModel {
             quantization: .int8,
             encoder: .neuralEngine
         )
+    }
+
+    // MARK: - Core ML Model Install & Lifecycle
+
+    private func stageMessage(_ stage: CohereCoreMLInstaller.InstallStage) -> String {
+        stage.localizedDescription(portuguese: uiLanguage.resolvedIsPortuguese)
+    }
+
+    private func localizedInstallError(_ error: Error) -> String {
+        if let installError = error as? CohereCoreMLInstaller.InstallError {
+            return installError.localizedDescription(portuguese: uiLanguage.resolvedIsPortuguese)
+        }
+        return error.localizedDescription
+    }
+
+    func installDefaultCoreML() async {
+        guard !isInstallingCoreML else { return }
+        let isPT = uiLanguage.resolvedIsPortuguese
+        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
+            coreMLInstallMessage = isPT
+                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingCoreML = true
+        defer { isInstallingCoreML = false }
+        coreMLInstallMessage = stageMessage(.downloading)
+        do {
+            _ = try await CohereCoreMLInstaller.downloadAndInstall(onStage: { [weak self] stage in
+                let message = stage.localizedDescription(portuguese: isPT)
+                Task { @MainActor in
+                    self?.coreMLInstallMessage = message
+                }
+            })
+            await coreMLActor.unload()
+            coreMLInstallMessage = isPT
+                ? "Instalado e compilado com sucesso."
+                : "Installed and compiled successfully."
+            refreshSetupStatus()
+        } catch {
+            coreMLInstallMessage = localizedInstallError(error)
+        }
+    }
+
+    func installLocalCoreMLArchive(at url: URL) async {
+        guard !isInstallingCoreML else { return }
+        let isPT = uiLanguage.resolvedIsPortuguese
+        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
+            coreMLInstallMessage = isPT
+                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingCoreML = true
+        defer { isInstallingCoreML = false }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        coreMLInstallMessage = isPT
+            ? "Verificando e compilando pacotes Core ML…"
+            : "Verifying & compiling Core ML packages…"
+        do {
+            _ = try await CohereCoreMLInstaller.installLocalArchive(at: url, onStage: { [weak self] stage in
+                let message = stage.localizedDescription(portuguese: isPT)
+                Task { @MainActor in
+                    self?.coreMLInstallMessage = message
+                }
+            })
+            await coreMLActor.unload()
+            coreMLInstallMessage = isPT
+                ? "Instalado e compilado com sucesso."
+                : "Installed and compiled successfully."
+            refreshSetupStatus()
+        } catch {
+            coreMLInstallMessage = localizedInstallError(error)
+        }
+    }
+
+    func installCoreMLFromURL(_ rawURLString: String) async {
+        guard !isInstallingCoreML else { return }
+        let isPT = uiLanguage.resolvedIsPortuguese
+        let trimmed = rawURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let remoteURL = URL(string: trimmed),
+              remoteURL.scheme?.lowercased() == "https",
+              remoteURL.host != nil else {
+            coreMLInstallMessage = isPT
+                ? "Informe uma URL HTTPS válida (.zip)."
+                : "Enter a valid HTTPS .zip URL."
+            return
+        }
+        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
+            coreMLInstallMessage = isPT
+                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingCoreML = true
+        defer { isInstallingCoreML = false }
+        coreMLInstallMessage = isPT
+            ? "Baixando \(remoteURL.lastPathComponent)…"
+            : "Downloading \(remoteURL.lastPathComponent)…"
+        do {
+            // Treat custom HTTPS URLs strictly as mirrors verified against the pinned release byte length and SHA-256.
+            _ = try await CohereCoreMLInstaller.downloadAndInstall(from: remoteURL, onStage: { [weak self] stage in
+                let message = stage.localizedDescription(portuguese: isPT)
+                Task { @MainActor in
+                    self?.coreMLInstallMessage = message
+                }
+            })
+            await coreMLActor.unload()
+            coreMLInstallMessage = isPT
+                ? "Instalado e compilado com sucesso."
+                : "Installed and compiled successfully."
+            refreshSetupStatus()
+        } catch {
+            coreMLInstallMessage = localizedInstallError(error)
+        }
+    }
+
+    func removeCoreMLModel() async {
+        guard !isInstallingCoreML else { return }
+        let isPT = uiLanguage.resolvedIsPortuguese
+        guard !isCoreMLBusyWithDictation else {
+            coreMLInstallMessage = isPT
+                ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
+                : "Finish the active recording or transcription before removing the Core ML model."
+            return
+        }
+        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
+            coreMLInstallMessage = isPT
+                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingCoreML = true
+        isRemovingCoreML = true
+        defer {
+            isRemovingCoreML = false
+            isInstallingCoreML = false
+        }
+        await coreMLActor.unload()
+        guard !isCoreMLBusyWithDictation else {
+            coreMLInstallMessage = isPT
+                ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
+                : "Finish the active recording or transcription before removing the Core ML model."
+            return
+        }
+        do {
+            try await CohereCoreMLInstaller.removeInstalled()
+            coreMLInstallMessage = ""
+            refreshSetupStatus()
+        } catch {
+            coreMLInstallMessage = localizedInstallError(error)
+        }
     }
 }

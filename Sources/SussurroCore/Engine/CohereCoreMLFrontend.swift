@@ -4,11 +4,13 @@ import Foundation
 public enum CohereCoreMLRuntimeError: Error, LocalizedError, Equatable, Sendable {
     case modelNotInstalled(String)
     case invalidResourceSize(String)
+    case invalidConfig(String)
     case invalidTokenizer
     case invalidModelShape
     case invalidAudio
     case nonFiniteLogits
     case missingOutput(String)
+    case alignmentFailed(String)
     case insufficientMemory
 
     public var errorDescription: String? {
@@ -17,6 +19,8 @@ public enum CohereCoreMLRuntimeError: Error, LocalizedError, Equatable, Sendable
             "Cohere Core ML model not installed at \(path)."
         case let .invalidResourceSize(name):
             "Cohere Core ML resource has unexpected size: \(name)."
+        case let .invalidConfig(reason):
+            "Cohere Core ML config is invalid: \(reason)."
         case .invalidTokenizer:
             "Cohere Core ML tokenizer.json could not be parsed."
         case .invalidModelShape:
@@ -27,8 +31,38 @@ public enum CohereCoreMLRuntimeError: Error, LocalizedError, Equatable, Sendable
             "Cohere Core ML produced non-finite decoder logits."
         case let .missingOutput(name):
             "Cohere Core ML output tensor missing: \(name)."
+        case let .alignmentFailed(reason):
+            "Cohere Core ML word alignment failed: \(reason)."
         case .insufficientMemory:
             "Insufficient memory available to load Cohere Core ML."
+        }
+    }
+}
+
+/// Enumerated mel-frame bucket for `CohereEncoder.mlpackage` (5 s / 15 s / 35 s).
+public struct CohereCoreMLWindow: Equatable, Sendable {
+    public static let supportedSlots = [501, 1_501, 3_501]
+    public static let minSamples = 320
+    public static let maxSamples = 560_000
+
+    public let frames: Int
+    public let slots: Int
+
+    public var validEncoder: Int { (frames + 7) / 8 }
+    public var encoderSlots: Int { (slots + 7) / 8 }
+
+    public init(sampleCount: Int) throws {
+        guard (Self.minSamples...Self.maxSamples).contains(sampleCount) else {
+            throw CohereCoreMLRuntimeError.invalidAudio
+        }
+        let n = sampleCount / CohereCoreMLFrontend.hopLength
+        self.frames = n
+        self.slots = if n <= 501 {
+            501
+        } else if n <= 1_501 {
+            1_501
+        } else {
+            3_501
         }
     }
 }
@@ -42,7 +76,7 @@ public enum CohereCoreMLFrontend {
     public static let hopLength = 160
     public static let nFreqs = 257
     public static let nMels = 128
-    public static let maxMelFrames = 3_504
+    public static let maxMelFrames = 3_501
     public static let preEmphasis: Float = 0.97
     public static let logGuard: Float = pow(2.0, -24.0)
     public static let normEps: Float = 1e-5
@@ -70,7 +104,26 @@ public enum CohereCoreMLFrontend {
             guard let base = buf.baseAddress else { return }
             vDSP_rmsqv(base, 1, &rms, vDSP_Length(buf.count))
         }
-        return !rms.isFinite || rms < rmsThreshold
+        return rms.isFinite && rms < rmsThreshold
+    }
+
+    /// Validates finiteness, filters silence, and zero-pads short audible chunks (`160..<320` samples) to `320` samples.
+    public static func prepareChunkSamples(_ slice: ArraySlice<Float>) throws -> [Float]? {
+        guard slice.allSatisfy(\.isFinite) else {
+            throw CohereCoreMLRuntimeError.invalidAudio
+        }
+        guard !isSilent(slice) else {
+            return nil
+        }
+        if slice.count < CohereCoreMLWindow.minSamples {
+            var padded = [Float](repeating: 0, count: CohereCoreMLWindow.minSamples)
+            padded.replaceSubrange(0..<slice.count, with: slice)
+            return padded
+        }
+        if slice.count > CohereCoreMLWindow.maxSamples {
+            throw CohereCoreMLRuntimeError.invalidAudio
+        }
+        return Array(slice)
     }
 
     public static func splitChunks(_ samples: [Float]) -> [ArraySlice<Float>] {
@@ -120,6 +173,9 @@ public enum CohereCoreMLFrontend {
         }
         var raw = [Float](repeating: 0, count: expectedCount)
         _ = raw.withUnsafeMutableBytes { data.copyBytes(to: $0, count: data.count) }
+        guard raw.allSatisfy({ $0.isFinite && $0 >= 0 }) else {
+            throw CohereCoreMLRuntimeError.invalidResourceSize(url.lastPathComponent)
+        }
         var transposed = [Float](repeating: 0, count: expectedCount)
         vDSP_mtrans(raw, 1, &transposed, 1, vDSP_Length(nFreqs), vDSP_Length(nMels))
         return transposed
@@ -227,6 +283,9 @@ public enum CohereCoreMLFrontend {
                 }
             }
         }
+        guard mel.allSatisfy(\.isFinite) else {
+            return ([], 0)
+        }
         return (mel, validFrames)
     }
 
@@ -266,6 +325,29 @@ public enum CohereCoreMLFrontend {
     }
 }
 
+/// Decoded transcript preserving BPE piece boundaries for CJK/per-piece word timing alignment.
+public struct CohereCoreMLTranscript: Equatable, Sendable {
+    public struct Piece: Equatable, Sendable {
+        public let text: String
+        public let fromBytes: Bool
+
+        public init(text: String, fromBytes: Bool) {
+            self.text = text
+            self.fromBytes = fromBytes
+        }
+    }
+
+    public let pieces: [Piece]
+
+    public init(pieces: [Piece]) {
+        self.pieces = pieces
+    }
+
+    public var text: String {
+        pieces.map(\.text).joined()
+    }
+}
+
 public struct CohereCoreMLTokenizer: Sendable {
     private let pieces: [String]
     private let byteFallback: [UInt8?]
@@ -273,6 +355,10 @@ public struct CohereCoreMLTokenizer: Sendable {
 
     public init(contentsOf url: URL, expectedVocabSize: Int = 16_384) throws {
         let data = try Data(contentsOf: url)
+        try self.init(data: data, expectedVocabSize: expectedVocabSize)
+    }
+
+    public init(data: Data, expectedVocabSize: Int = 16_384) throws {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let model = root["model"] as? [String: Any],
               let vocab = model["vocab"] as? [String: Int] else {
@@ -323,19 +409,46 @@ public struct CohereCoreMLTokenizer: Sendable {
         self.specialIDs = specialIDs
     }
 
-    public func decode(_ tokenIDs: [Int]) -> String {
+    public func decodeTranscript(_ tokenIDs: [Int]) -> CohereCoreMLTranscript {
+        var runs: [CohereCoreMLTranscript.Piece] = []
+        runs.reserveCapacity(tokenIDs.count)
         var bytes: [UInt8] = []
-        bytes.reserveCapacity(tokenIDs.count * 4)
+        var atStart = true
+
+        func appendPiece(_ raw: String, fromBytes: Bool) {
+            guard !raw.isEmpty else { return }
+            var text = raw
+            // Strip at most one leading ASCII space across the entire transcript.
+            if atStart, text.utf8.first == 32 {
+                text.unicodeScalars.removeFirst()
+            }
+            atStart = false
+            if !text.isEmpty {
+                runs.append(CohereCoreMLTranscript.Piece(text: text, fromBytes: fromBytes))
+            }
+        }
+
+        func flushBytes() {
+            guard !bytes.isEmpty else { return }
+            appendPiece(String(decoding: bytes, as: UTF8.self), fromBytes: true)
+            bytes.removeAll(keepingCapacity: true)
+        }
+
         for id in tokenIDs {
             guard id >= 0 && id < pieces.count, !specialIDs.contains(id) else { continue }
             if let rawByte = byteFallback[id] {
                 bytes.append(rawByte)
             } else {
-                bytes.append(contentsOf: pieces[id].utf8)
+                flushBytes()
+                appendPiece(pieces[id], fromBytes: false)
             }
         }
-        return String(decoding: bytes, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        flushBytes()
+        return CohereCoreMLTranscript(pieces: runs)
+    }
+
+    public func decode(_ tokenIDs: [Int]) -> String {
+        decodeTranscript(tokenIDs).text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func isControlToken(_ token: String) -> Bool {

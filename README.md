@@ -6,7 +6,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.6.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (Build 19; iOS ships as 1.0 (19)). [Watch the 45-second film with Portuguese or English captions](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#060---2026-12-14).
+> **Sussurro v0.7.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (Build 20; iOS ships as 1.0 (20)). [Watch the 45-second film with Portuguese or English captions](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#070---2026-12-14).
 
 ## Find your way around
 
@@ -53,7 +53,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 ## Requirements & Setup
 
 1. **macOS 26+** on Apple Silicon + **Xcode 27+ with Swift 6.4** (tested on macOS 27.3, Apple M5 Pro, Xcode 27.3 / Swift 6.4.4).
-2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `08e47d614444fde825a8ec1c75ed0578e4f61c36` automatically — no sibling checkout needed to build) and export the Cohere Transcribe 2.0 Nano weights once to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`.
+2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `08e47d614444fde825a8ec1c75ed0578e4f61c36` automatically — no sibling checkout needed to build) and either export the Cohere Transcribe 2.0 Nano weights to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py` or install the optional Apple Neural Engine Core ML v2 bundle from [`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml) (`519 MB`, 5/15/35 s windows + 10 ms word timestamps) via `./Scripts/fetch_cohere_coreml.sh` or Settings → Engine & AI → Model Variant → **Nano Core ML (ANE)**.
 3. Build, sign with Developer ID, and install into `/Applications/Sussurro.app`:
 
 ```sh
@@ -102,6 +102,7 @@ docs/                          # Bilingual (pt-BR / en-US) light/dark GitHub Pag
 ## Credits
 
 - **[`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal)** by Bradley Farquharson — native Apple Silicon Metal / ANE inference runtime powering Sussurro in-process with zero Python at runtime.
+- **[`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml)** by Whisper Notes (Apache 2.0) — Core ML INT8 conversion (`5/15/35 s` adaptive encoder, multifunction `prefill` + `main` decoder, sparse BF16 CTC + boundary word timestamps).
 - **[`Cohere Transcribe 2.0 Nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)** by Cohere Labs — open-weight multilingual speech recognition model (Apache 2.0).
 
 ## License
