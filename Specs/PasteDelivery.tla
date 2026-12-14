@@ -121,6 +121,13 @@ FocusLostDuringGrace ==
     /\ UNCHANGED <<phase, cmdVPosted, directAXSucceeded, readReceipt, autoSubmitFired,
                  clipboardRestored, clipboardDirty, changeCountMatches, secureInput>>
 
+SecureInputDuringGrace ==
+    /\ phase = "readGrace"
+    /\ autoSubmitFired = FALSE
+    /\ secureInput' = TRUE
+    /\ UNCHANGED <<phase, cmdVPosted, directAXSucceeded, readReceipt, autoSubmitFired,
+                 clipboardRestored, clipboardDirty, focusMatches, changeCountMatches>>
+
 AutoSubmitAfterGrace ==
     /\ phase = "readGrace"
     /\ autoSubmitFired = FALSE
@@ -173,6 +180,7 @@ Next ==
     \/ PostClipboardPasteFailed
     \/ ReceiveReadReceipt
     \/ FocusLostDuringGrace
+    \/ SecureInputDuringGrace
     \/ AutoSubmitAfterGrace
     \/ RestoreClipboard
     \/ AbortRestoreModified
@@ -185,10 +193,10 @@ NoDoublePaste ==
     ~(directAXSucceeded /\ cmdVPosted)
 
 SecureInputNeverPastesOrSubmits ==
-    secureInput => (~cmdVPosted /\ ~autoSubmitFired)
+    secureInput => ((~cmdVPosted \/ phase \in {"readGrace", "restored", "abortedModified"}) /\ ~autoSubmitFired)
 
 AutoSubmitRequiresDeliveryAndFocus ==
-    autoSubmitFired => ((directAXSucceeded \/ readReceipt) /\ focusMatches)
+    autoSubmitFired => ((directAXSucceeded \/ readReceipt) /\ focusMatches /\ ~secureInput)
 
 RestoreRequiresMatchingChangeCount ==
     clipboardRestored => changeCountMatches

@@ -30,6 +30,7 @@ public struct PasteDeliveryMachine: Sendable, Equatable {
         case postClipboardPasteFailed
         case receiveReadReceipt
         case focusLostDuringGrace
+        case secureInputDuringGrace
         case autoSubmitAfterGrace
         case restoreClipboard
         case abortRestoreModified
@@ -84,8 +85,9 @@ public struct PasteDeliveryMachine: Sendable, Equatable {
 
     public var holdsAllInvariants: Bool {
         let noDoublePaste = !(directAXSucceeded && cmdVPosted)
-        let secureGuard = !secureInput || (!cmdVPosted && !autoSubmitFired)
-        let submitGuard = !autoSubmitFired || ((directAXSucceeded || readReceipt) && focusMatches)
+        let graceOrPostClipboard = (phase == .readGrace || phase == .restored || phase == .abortedModified)
+        let secureGuard = !secureInput || ((!cmdVPosted || graceOrPostClipboard) && !autoSubmitFired)
+        let submitGuard = !autoSubmitFired || ((directAXSucceeded || readReceipt) && focusMatches && !secureInput)
         let restoreGuard = !clipboardRestored || changeCountMatches
         let terminalClean = (phase != .restored) || !clipboardDirty
         return noDoublePaste && secureGuard && submitGuard && restoreGuard && terminalClean
@@ -141,6 +143,10 @@ public struct PasteDeliveryMachine: Sendable, Equatable {
         case .focusLostDuringGrace:
             guard phase == .readGrace, !autoSubmitFired else { break }
             focusMatches = false
+
+        case .secureInputDuringGrace:
+            guard phase == .readGrace, !autoSubmitFired else { break }
+            secureInput = true
 
         case .autoSubmitAfterGrace:
             guard phase == .readGrace, !autoSubmitFired, !secureInput, focusMatches, readReceipt else { break }

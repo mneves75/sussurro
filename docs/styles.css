@@ -268,8 +268,13 @@
   }
 
   .frame-body { display: grid; }
-  .js .frame-body > .panel { grid-area: 1 / 1; border-bottom: 0; }
-  .js .panel.is-inactive { visibility: hidden; opacity: 0; }
+  @media (scripting: enabled) {
+    .frame-body > .panel { grid-area: 1 / 1; border-bottom: 0; }
+    .panel.is-inactive { visibility: hidden; opacity: 0; }
+  }
+  @media not (scripting: enabled) {
+    .frame-tabs, .js-only, img[data-src] { display: none; }
+  }
   .panel { display: flex; flex-direction: column; min-width: 0; &:not(:last-child) { border-bottom: 1px solid var(--line); } &:focus-visible { outline-offset: -3px; } }
   .stage { position: relative; flex: 1; min-height: 460px; padding: clamp(16px, 3vw, 32px); background: var(--stage); }
   .panel-note {
@@ -454,7 +459,9 @@
     position: relative; margin-top: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--brand-navy);
     & pre { margin: 0; padding: 18px 20px; overflow-x: auto; color: oklch(94% 0.012 255); font-size: 13px; line-height: 1.7; & code { padding: 0; background: none; font-size: inherit; overflow-wrap: normal; } }
   }
-  .js .code-block pre { padding-top: 50px; }
+  @media (scripting: enabled) {
+    .code-block pre { padding-top: 50px; }
+  }
   .copy-btn {
     position: absolute; top: 10px; right: 10px; min-width: 84px; padding: 6px 10px;
     border: 1px solid oklch(100% 0 0 / 0.16); border-radius: 8px; background: oklch(100% 0 0 / 0.08);
@@ -557,8 +564,10 @@
 
   @media (prefers-reduced-motion: no-preference) {
     html { scroll-behavior: smooth; }
-    .js .panel { transition: opacity 0.22s ease, visibility 0s linear 0s; }
-    .js .panel.is-inactive { transition: opacity 0.14s ease-out, visibility 0s linear 0.14s; }
+    @media (scripting: enabled) {
+      .panel { transition: opacity 0.22s ease, visibility 0s linear 0s; }
+      .panel.is-inactive { transition: opacity 0.14s ease-out, visibility 0s linear 0.14s; }
+    }
     .hud[data-state="listening"] .wave i, .hud[data-state="recording"] .wave i { animation: wave 0.9s ease-in-out var(--d) infinite alternate; }
     .wave i { transition: transform 0.25s ease; }
     .hud[data-state="recording"] .hud-rec { animation: pulse 1.2s ease-in-out infinite; }

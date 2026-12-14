@@ -70,7 +70,9 @@ public struct StreamingPCM16Resampler: Sendable {
 
         let step = inputSampleRate / targetSampleRate
         var output = [Float]()
-        output.reserveCapacity(Int(Double(input.count) / step) + 2)
+        let estimated = Double(input.count) / step
+        let capacity = estimated.isFinite && estimated > 0 ? min(Int.max - 2, Int(estimated)) + 2 : input.count + 2
+        output.reserveCapacity(capacity)
 
         while phase < Double(input.count) {
             if phase < 0 {

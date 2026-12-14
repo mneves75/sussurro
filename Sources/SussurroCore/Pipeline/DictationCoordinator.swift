@@ -293,6 +293,14 @@ public final class DictationCoordinator {
             stopMicTest()
         }
         guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDrainingStop else { return }
+        if captureEngine.hasPendingRetirements {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.captureEngine.prepareForNextCapture()
+                self.startRecording(handsFree: handsFree, forcePolish: forcePolish)
+            }
+            return
+        }
         hudDismissTask?.cancel()
         idleUnloadTask?.cancel()
         stopDrainTask?.cancel()
@@ -569,6 +577,14 @@ public final class DictationCoordinator {
     public func startMicTest() {
         guard !phase.isBusy, !isTestingMic else { return }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        if captureEngine.hasPendingRetirements {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.captureEngine.prepareForNextCapture()
+                self.startMicTest()
+            }
+            return
+        }
         let effects = lifecycle.send(.startMicTest)
         guard effects.contains(.startCapture) else { return }
         do {

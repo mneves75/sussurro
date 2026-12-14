@@ -92,7 +92,7 @@ public enum TextInjector {
         pasteboard: NSPasteboard = .general,
         onVerification: (@MainActor @Sendable (PasteVerificationVerdict) -> Void)? = nil,
         isAccessibilityTrusted: () -> Bool,
-        isSecureInputActive: () -> Bool,
+        isSecureInputActive: @escaping @MainActor () -> Bool,
         frontmostPIDProvider: @escaping @MainActor () -> pid_t?,
         assessTarget: (pid_t?) -> DeliveryTargetAssessment,
         directInserter: (String, pid_t?) -> DirectAXInsertionResult,
@@ -219,13 +219,18 @@ public enum TextInjector {
                 let postReadGraceMs = postReadGraceOverrideMs ?? max(120, min(restoreDelayMs, 500))
                 try? await Task.sleep(for: .milliseconds(postReadGraceMs))
                 guard !Task.isCancelled else { return }
-                // Revalidate focus after the wait: a Cmd-Tab in this window must not send Return to another app.
+                // Revalidate focus and Secure Input after the wait: a Cmd-Tab or password prompt must never receive Return.
                 let stillOnTarget = submitTargetPID != nil && frontmostPIDProvider() == submitTargetPID
+                let secureNow = isSecureInputActive()
+                if secureNow {
+                    slots[slotKey]?.deliveryMachine.apply(.secureInputDuringGrace)
+                }
                 if !stillOnTarget {
                     slots[slotKey]?.deliveryMachine.apply(.focusLostDuringGrace)
-                } else if autoSubmitKey != .off {
-                    slots[slotKey]?.deliveryMachine.apply(.autoSubmitAfterGrace)
-                    _ = postSubmitEvent(autoSubmitKey)
+                } else if !secureNow, autoSubmitKey != .off {
+                    if postSubmitEvent(autoSubmitKey) {
+                        slots[slotKey]?.deliveryMachine.apply(.autoSubmitAfterGrace)
+                    }
                 }
             }
             if pasteboard.changeCount == writtenChangeCount {

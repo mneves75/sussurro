@@ -2,7 +2,12 @@
 
 (() => {
   const root = document.documentElement;
-  root.classList.add("js");
+  try {
+    const s = localStorage.getItem("color-scheme");
+    if (s === "light" || s === "dark" || s === "light dark") {
+      document.querySelector('meta[name="color-scheme"]').content = s;
+    }
+  } catch {}
 
   const EN = {
     "meta.title": "Sussurro · Offline dictation and transcription for macOS and iOS",
@@ -498,6 +503,7 @@
       const time = `${String(Math.floor(position / 60)).padStart(2, "0")}:${String(Math.floor(position % 60)).padStart(2, "0")}`;
       if (timeNow.textContent !== time) timeNow.textContent = time;
       scrubber.value = String(Math.round(position * 10));
+      scrubber.setAttribute("aria-valuetext", time);
       let active = 0;
       starts.forEach((s, i) => { if (position >= s) active = i; });
       segments.forEach((seg, i) => seg.classList.toggle("is-active", i === active));

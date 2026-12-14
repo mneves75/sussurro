@@ -50,7 +50,7 @@ public struct CompanionSessionMachine: Sendable, Equatable {
         public let tlsPinValid: Bool
     }
 
-    public static let maxModelConnections = 2
+    public static let maxModelConnections = 8
 
     public private(set) var pairingTokenState: PairingTokenState = .none
     public private(set) var issuedForToken = 0
@@ -99,7 +99,7 @@ public struct CompanionSessionMachine: Sendable, Equatable {
     public mutating func apply(_ event: Event, recordTrace: Bool = false) -> ConnPhase {
         switch event {
         case let .toggleTLSPin(valid):
-            guard connPhase == .idle else { break }
+            guard connPhase == .idle, openConnections == 0 else { break }
             tlsPinValid = valid
 
         case .issuePairingToken:
@@ -153,7 +153,7 @@ public struct CompanionSessionMachine: Sendable, Equatable {
             openConnections += 1
 
         case .peerLeaveConcurrent:
-            guard openConnections > 1 else { break }
+            guard openConnections > 0, (connPhase == .idle || openConnections > 1) else { break }
             openConnections -= 1
         }
 

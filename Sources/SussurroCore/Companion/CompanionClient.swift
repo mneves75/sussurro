@@ -30,6 +30,8 @@ public enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
 /// Supports Bonjour `_sussurro._tcp` discovery, optional SHA-256 leaf cert pinning over TLS,
 /// and direct Tailscale/LAN host fallback using strict actor isolation.
 public actor CompanionClient: TranscriptionEngine {
+    private static let maxHTTPResponseBytes = CompanionBinaryCodec.maxHTTPCompressedPayloadBytes + 64 * 1024
+
     private var record: CompanionPairingRecord?
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionClient")
     private let timeoutSeconds: TimeInterval
@@ -407,7 +409,13 @@ public actor CompanionClient: TranscriptionEngine {
                 throw error
             }
             if chunk.isEmpty { break }
+            guard chunk.count <= Self.maxHTTPResponseBytes - responseData.count else {
+                throw CompanionClientError.httpError(413, "HTTP response exceeded maximum size")
+            }
             responseData.append(chunk)
+            if Self.responseBodyLength(in: responseData).declaredLength.map({ $0 > Self.maxHTTPResponseBytes }) == true {
+                throw CompanionClientError.httpError(413, "HTTP response exceeded maximum size")
+            }
             if Self.hasCompleteHTTPResponse(responseData) {
                 break
             }
@@ -439,8 +447,9 @@ public actor CompanionClient: TranscriptionEngine {
         return (statusCode, respBody)
     }
 
-    private static func hasCompleteHTTPResponse(_ data: Data) -> Bool {
-        guard let sep = data.range(of: Data("\r\n\r\n".utf8)) else { return false }
+    private static func responseBodyLength(in data: Data) -> (declaredLength: Int?, receivedLength: Int) {
+        guard let sep = data.range(of: Data("\r\n\r\n".utf8)) else { return (nil, 0) }
+        let received = data.distance(from: sep.upperBound, to: data.endIndex)
         let headerStr = String(decoding: data[..<sep.lowerBound], as: UTF8.self)
         for line in headerStr.components(separatedBy: "\r\n").dropFirst() {
             if let colon = line.firstIndex(of: ":") {
@@ -448,12 +457,17 @@ public actor CompanionClient: TranscriptionEngine {
                 if name == "content-length" {
                     let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                     if let expectedLen = Int(value), expectedLen >= 0 {
-                        let receivedBodyLen = data.distance(from: sep.upperBound, to: data.endIndex)
-                        return receivedBodyLen >= expectedLen
+                        return (expectedLen, received)
                     }
                 }
             }
         }
-        return false
+        return (nil, received)
+    }
+
+    private static func hasCompleteHTTPResponse(_ data: Data) -> Bool {
+        let info = responseBodyLength(in: data)
+        guard let expectedLen = info.declaredLength else { return false }
+        return info.receivedLength >= expectedLen
     }
 }

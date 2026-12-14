@@ -12,6 +12,7 @@ public enum AudioCaptureError: LocalizedError {
     case invalidInputFormat
     case converterInitFailed
     case pinnedDeviceUnavailable
+    case retirementInProgress
 
     public var errorDescription: String? {
         switch self {
@@ -20,6 +21,7 @@ public enum AudioCaptureError: LocalizedError {
         case .invalidInputFormat: "Selected microphone has an invalid audio format (0 Hz or 0 channels)."
         case .converterInitFailed: "Failed to initialize 16 kHz mono audio converter."
         case .pinnedDeviceUnavailable: "The pinned microphone is disconnected. Choose another microphone in Settings → Audio."
+        case .retirementInProgress: "Previous audio session is still shutting down. Please try again."
         }
     }
 }
@@ -113,6 +115,10 @@ public final class AudioCaptureEngine: Sendable {
         }
     }
 
+    public var hasPendingRetirements: Bool {
+        state.withLock { $0.lifecycle.pendingRetirements > 0 }
+    }
+
     /// Waits for any off-main `AVAudioEngine` retirement in flight before constructing a new engine.
     public func prepareForNextCapture() async {
         _ = await retirementDrain.waitForPendingRetirements()
@@ -135,12 +141,13 @@ public final class AudioCaptureEngine: Sendable {
                 startError = AudioCaptureError.alreadyRecording
                 return (nil, nil)
             }
+            guard s.lifecycle.phase == .idle, s.lifecycle.pendingRetirements == 0 else {
+                startError = AudioCaptureError.retirementInProgress
+                return (nil, nil)
+            }
 
             let newEngine = AVAudioEngine()
             s.engine = newEngine
-            while s.lifecycle.pendingRetirements > 0 {
-                s.lifecycle.apply(.completeOneRetirement)
-            }
             s.lifecycle.apply(.startCapture)
 
             do {

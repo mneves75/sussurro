@@ -134,7 +134,7 @@ public struct KeyboardGlideDecoder: Sendable {
             samples[0] = vertices[0]
             for index in 1..<intervals {
                 let target = total * (CGFloat(index) / CGFloat(intervals))
-                while distances[next] < target { next += 1 }
+                while next + 1 < distances.count, distances[next] < target { next += 1 }
                 let start = distances[next - 1]
                 let fraction = (target - start) / (distances[next] - start)
                 let a = vertices[next - 1]

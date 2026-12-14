@@ -200,7 +200,7 @@ public struct CompanionBinaryHeader: Codable, Sendable, Equatable {
 /// Compact wire codec converting Float32 PCM into Int16 little-endian + adaptive DPCM/delta/byte-plane + LZFSE.
 public enum CompanionBinaryCodec {
     private static let magicV1 = Data("SRB1".utf8)
-    private static let magicV2 = Data("SRB2".utf8)
+    static let magicV2 = Data("SRB2".utf8)
     private static let srb2HeaderBytes = 16
     public static let maxSampleCount = 16_000 * 600
     public static let maxHTTPCompressedPayloadBytes = 16 * 1024 * 1024
@@ -245,6 +245,13 @@ public enum CompanionBinaryCodec {
         guard !samples.isEmpty, samples.count <= maxSampleCount else {
             throw CompanionClientError.emptyAudio
         }
+        precondition(
+            SupportedLanguage.allCases.count <= 256
+                && TranscriptMode.allCases.count <= 4
+                && QuantizationMode.allCases.count <= 4
+                && EncoderPreference.allCases.count <= 2,
+            "Wire bit-field widths exceeded by enum additions"
+        )
         let int16Samples = quantizeToInt16(samples)
         let n = int16Samples.count
 
@@ -358,6 +365,9 @@ public enum CompanionBinaryCodec {
         quantization: QuantizationMode,
         encoder: EncoderPreference
     ) throws -> Data {
+        guard !samples.isEmpty, samples.count <= maxSampleCount else {
+            throw CompanionClientError.emptyAudio
+        }
         let int16Samples = quantizeToInt16(samples)
         var pcm = Data(count: int16Samples.count * MemoryLayout<Int16>.size)
         pcm.withUnsafeMutableBytes { rawBuf in
@@ -1351,17 +1361,18 @@ public enum CompanionBinaryCodec {
     }
 
     private static func decompressLZFSE(_ input: Data, expectedSize: Int) -> Data? {
-        guard !input.isEmpty, expectedSize > 0 else { return nil }
-        var dst = Data(count: expectedSize)
+        guard !input.isEmpty, expectedSize > 0, expectedSize < Int.max else { return nil }
+        // Allocate expectedSize + 1 bytes because compression_decode_buffer returns dstCapacity on truncation.
+        var dst = Data(count: expectedSize + 1)
         let written: Int = input.withUnsafeBytes { srcRaw in
             guard let srcPtr = srcRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
             return dst.withUnsafeMutableBytes { dstRaw in
                 guard let dstPtr = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
-                return compression_decode_buffer(dstPtr, expectedSize, srcPtr, input.count, nil, COMPRESSION_LZFSE)
+                return compression_decode_buffer(dstPtr, expectedSize + 1, srcPtr, input.count, nil, COMPRESSION_LZFSE)
             }
         }
         guard written == expectedSize else { return nil }
-        return dst
+        return Data(dst.prefix(expectedSize))
     }
 
     /// Streaming LZFSE decoder with a hard output cap to prevent HTTP response decompression bombs.
@@ -1390,7 +1401,7 @@ public enum CompanionBinaryCodec {
                     let st = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
                     let produced = chunkSize - stream.dst_size
                     if produced > 0 {
-                        if output.count + produced > maxOutputBytes {
+                        if produced > maxOutputBytes - output.count {
                             return COMPRESSION_STATUS_ERROR
                         }
                         output.append(dstBase, count: produced)
@@ -1427,7 +1438,8 @@ public enum CompanionAuth {
 
     public static func generateSecretToken() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        precondition(status == errSecSuccess, "SecRandomCopyBytes failed with OSStatus \(status)")
         return Data(bytes).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")

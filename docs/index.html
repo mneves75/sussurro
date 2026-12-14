@@ -3,15 +3,6 @@
 <head>
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
-  <script>
-    document.documentElement.classList.add("js");
-    try {
-      const s = localStorage.getItem("color-scheme");
-      if (s === "light" || s === "dark" || s === "light dark") {
-        document.querySelector('meta[name="color-scheme"]').content = s;
-      }
-    } catch {}
-  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sussurro · Ditado e transcrição offline para macOS e iOS</title>
   <meta name="description" content="Apps nativos de código aberto para macOS 26+ (Apple Silicon) e iOS/iPadOS 26+. Dite em qualquer app, use o Teclado Sussurro no iPhone/iPad e transcreva arquivos 100% offline com Cohere Transcribe 2.0 Nano via BradleyFarquharson/cohere-metal.">
@@ -146,13 +137,13 @@
                 </div>
                 <div class="panel-note">
                   <p data-i18n="live.note">Segure o <kbd>Right ⌥</kbd> (ou use <kbd>⌥ Space</kbd>) e fale. Ao soltar, o texto é salvo no histórico antes de ser colado no app em foco, então nada se perde se a colagem falhar.</p>
-                  <button type="button" class="hold-btn" id="hold-btn" hidden>
+                  <button type="button" class="hold-btn js-only" id="hold-btn">
                     <span data-i18n="live.hold">Segure para ditar</span>
                   </button>
                 </div>
               </div>
 
-              <div class="panel" role="tabpanel" id="panel-file" aria-labelledby="tab-file" tabindex="0">
+              <div class="panel is-inactive" role="tabpanel" id="panel-file" aria-labelledby="tab-file" tabindex="-1">
                 <div class="stage stage-studio">
                   <div class="studio-toolbar" aria-hidden="true">
                     <span class="seg"><b>PT-BR</b><span>EN</span><span>Auto</span></span>
@@ -175,7 +166,7 @@
                       <div><dt data-i18n="file.statEta">Restante</dt><dd class="num" id="stat-eta">~0:28</dd></div>
                     </dl>
                     <div class="stream-actions">
-                      <button type="button" class="btn-small" id="stream-btn" hidden data-i18n="file.cancel">Cancelar</button>
+                      <button type="button" class="btn-small js-only" id="stream-btn" data-i18n="file.cancel">Cancelar</button>
                     </div>
                   </div>
                   <div class="live-text">
@@ -197,7 +188,7 @@
                 </div>
               </div>
 
-              <div class="panel" role="tabpanel" id="panel-reader" aria-labelledby="tab-reader" tabindex="0">
+              <div class="panel is-inactive" role="tabpanel" id="panel-reader" aria-labelledby="tab-reader" tabindex="-1">
                 <div class="stage stage-reader">
                   <div class="reader-head">
                     <div class="file-chip">
@@ -238,16 +229,18 @@
                 </div>
               </div>
 
-              <div class="panel" role="tabpanel" id="panel-ios" aria-labelledby="tab-ios" tabindex="-1">
+              <div class="panel is-inactive" role="tabpanel" id="panel-ios" aria-labelledby="tab-ios" tabindex="-1">
                 <div class="stage stage-ios">
                   <figure>
                     <img data-src="./assets/keyboard-verb.avif" width="804" height="860" loading="lazy" decoding="async"
                          alt="Teclado claro com “Quero que você faça” e a opção de restaurar “faca”." data-i18n-attr="alt:ios.verbAlt">
+                    <noscript><img src="./assets/keyboard-verb.avif" width="804" height="860" alt="Teclado claro com “Quero que você faça” e a opção de restaurar “faca”."></noscript>
                     <figcaption data-i18n="ios.verb">Depois de “você”, o teclado corrige “faca” para “faça”.</figcaption>
                   </figure>
                   <figure>
                     <img data-src="./assets/keyboard-noun.avif" width="804" height="860" loading="lazy" decoding="async"
                          alt="Teclado escuro com “Preciso de uma faca” e sugestões para a próxima palavra." data-i18n-attr="alt:ios.nounAlt">
+                    <noscript><img src="./assets/keyboard-noun.avif" width="804" height="860" alt="Teclado escuro com “Preciso de uma faca” e sugestões para a próxima palavra."></noscript>
                     <figcaption data-i18n="ios.noun">Depois de “uma”, o teclado mantém “faca”.</figcaption>
                   </figure>
                 </div>
@@ -432,7 +425,7 @@
             <div class="code-block">
               <pre id="cmd-clone"><code>git clone https://github.com/mneves75/sussurro.git
 cd sussurro</code></pre>
-              <button type="button" class="copy-btn" data-copy="cmd-clone" hidden>Copiar</button>
+              <button type="button" class="copy-btn js-only" data-copy="cmd-clone">Copiar</button>
             </div>
           </li>
           <li class="step">
@@ -442,7 +435,7 @@ cd sussurro</code></pre>
               <pre id="cmd-export"><code>git clone https://github.com/BradleyFarquharson/cohere-metal.git /tmp/cohere-metal
 python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/pip install -r /tmp/cohere-metal/tools/requirements.txt
 /tmp/cohere-metal/.venv/bin/python /tmp/cohere-metal/tools/export.py</code></pre>
-              <button type="button" class="copy-btn" data-copy="cmd-export" hidden>Copiar</button>
+              <button type="button" class="copy-btn js-only" data-copy="cmd-export">Copiar</button>
             </div>
           </li>
           <li class="step">
@@ -450,7 +443,7 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
             <p data-i18n="inst.s3Text">Builds Release são assinados com Developer ID e Hardened Runtime. Antes, defina <code>APP_IDENTITY</code> em <code>version.env</code> com a sua identidade de assinatura. Para rodar os testes, use <code>swift test</code>.</p>
             <div class="code-block">
               <pre id="cmd-build"><code>INSTALL_APPS=1 ./Scripts/package_app.sh release</code></pre>
-              <button type="button" class="copy-btn" data-copy="cmd-build" hidden>Copiar</button>
+              <button type="button" class="copy-btn js-only" data-copy="cmd-build">Copiar</button>
             </div>
           </li>
           <li class="step">
@@ -460,7 +453,7 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
               <pre id="cmd-ios"><code>./Scripts/stage_ios_bundled_model.sh
 xcodegen generate --spec ios/project.yml
 open ios/SussurroIOS.xcodeproj</code></pre>
-              <button type="button" class="copy-btn" data-copy="cmd-ios" hidden>Copiar</button>
+              <button type="button" class="copy-btn js-only" data-copy="cmd-ios">Copiar</button>
             </div>
           </li>
         </ol>

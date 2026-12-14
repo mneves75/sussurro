@@ -8,7 +8,7 @@ EXTENDS Naturals
 VARIABLES
     pairingTokenState,    \* "none" | "issued" | "consumed"
     issuedForToken,       \* 0..1 (times current pairing token succeeded)
-    openConnections,      \* 0..2
+    openConnections,      \* 0..8
     connPhase,            \* "idle" | "readingHeaders" | "readingBody" | "inferencing" | "sending"
     authenticated,        \* BOOLEAN
     bodyExceedsUnauthCap, \* BOOLEAN
@@ -28,7 +28,7 @@ Codecs == {"srb2", "srb1", "json"}
 TypeOK ==
     /\ pairingTokenState \in TokenStates
     /\ issuedForToken \in 0..1
-    /\ openConnections \in 0..2
+    /\ openConnections \in 0..8
     /\ connPhase \in ConnPhases
     /\ authenticated \in BOOLEAN
     /\ bodyExceedsUnauthCap \in BOOLEAN
@@ -51,6 +51,7 @@ Init ==
 
 ToggleTLSPin ==
     /\ connPhase = "idle"
+    /\ openConnections = 0
     /\ tlsPinValid' \in BOOLEAN
     /\ UNCHANGED <<pairingTokenState, issuedForToken, openConnections, connPhase,
                  authenticated, bodyExceedsUnauthCap, receiveWatchdogArmed,
@@ -65,7 +66,7 @@ IssuePairingToken ==
 
 AcceptConnection ==
     /\ connPhase = "idle"
-    /\ openConnections < 2
+    /\ openConnections < 8
     /\ tlsPinValid = TRUE
     /\ openConnections' = openConnections + 1
     /\ connPhase' = "readingHeaders"
@@ -125,14 +126,15 @@ RejectOrCloseConnection ==
 
 PeerArriveConcurrent ==
     /\ connPhase # "idle"
-    /\ openConnections < 2
+    /\ openConnections < 8
     /\ openConnections' = openConnections + 1
     /\ UNCHANGED <<pairingTokenState, issuedForToken, connPhase, authenticated,
                  bodyExceedsUnauthCap, receiveWatchdogArmed, sendWatchdogArmed,
                  codec, tlsPinValid>>
 
 PeerLeaveConcurrent ==
-    /\ openConnections > 1
+    /\ openConnections > 0
+    /\ (connPhase = "idle" \/ openConnections > 1)
     /\ openConnections' = openConnections - 1
     /\ UNCHANGED <<pairingTokenState, issuedForToken, connPhase, authenticated,
                  bodyExceedsUnauthCap, receiveWatchdogArmed, sendWatchdogArmed,
@@ -163,7 +165,7 @@ ReceiveWatchdogDisarmedDuringInference ==
     (connPhase = "inferencing") => ~receiveWatchdogArmed
 
 BoundedConcurrency ==
-    openConnections <= 2
+    openConnections <= 8
 
 NoSendWatchdogBeforeSending ==
     sendWatchdogArmed => (connPhase = "sending")

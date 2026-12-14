@@ -290,7 +290,7 @@ struct BugRegressionPropertyTests {
             var machine = PasteDeliveryMachine()
             #expect(machine.holdsAllInvariants)
             for _ in 0..<80 {
-                switch rng.nextInt(14) {
+                switch rng.nextInt(15) {
                 case 0: machine.apply(.copyOnly)
                 case 1: machine.apply(.copySecureInput)
                 case 2: machine.apply(.copyFocusChanged)
@@ -301,9 +301,10 @@ struct BugRegressionPropertyTests {
                 case 7: machine.apply(.postClipboardPasteFailed)
                 case 8: machine.apply(.receiveReadReceipt)
                 case 9: machine.apply(.focusLostDuringGrace)
-                case 10: machine.apply(.autoSubmitAfterGrace)
-                case 11: machine.apply(.restoreClipboard)
-                case 12: machine.apply(.abortRestoreModified)
+                case 10: machine.apply(.secureInputDuringGrace)
+                case 11: machine.apply(.autoSubmitAfterGrace)
+                case 12: machine.apply(.restoreClipboard)
+                case 13: machine.apply(.abortRestoreModified)
                 default: machine.apply(.resetSlot)
                 }
                 #expect(machine.holdsAllInvariants)
@@ -324,6 +325,13 @@ struct BugRegressionPropertyTests {
         traced.apply(.receiveReadReceipt, recordTrace: true)
         traced.apply(.focusLostDuringGrace, recordTrace: true)
         traced.apply(.abortRestoreModified, recordTrace: true)
+        traced.apply(.resetSlot, recordTrace: true)
+        traced.apply(.postClipboardPaste, recordTrace: true)
+        traced.apply(.receiveReadReceipt, recordTrace: true)
+        traced.apply(.secureInputDuringGrace, recordTrace: true)
+        traced.apply(.autoSubmitAfterGrace, recordTrace: true)
+        #expect(!traced.autoSubmitFired)
+        traced.apply(.restoreClipboard, recordTrace: true)
         traced.apply(.resetSlot, recordTrace: true)
         try checkTraceConformance(traced.trace.map(TraceLine.init), specName: "PasteDelivery")
     }
@@ -400,6 +408,10 @@ struct BugRegressionPropertyTests {
         traced.apply(.finishBodyStartInference(codec: .srb2), recordTrace: true)
         traced.apply(.finishInferenceStartSend, recordTrace: true)
         traced.apply(.rejectOrCloseConnection, recordTrace: true)
+        traced.apply(.acceptConnection, recordTrace: true)
+        traced.apply(.peerArriveConcurrent, recordTrace: true)
+        traced.apply(.rejectOrCloseConnection, recordTrace: true)
+        traced.apply(.peerLeaveConcurrent, recordTrace: true)
         traced.apply(.toggleTLSPin(valid: false), recordTrace: true)
         traced.apply(.toggleTLSPin(valid: true), recordTrace: true)
         try checkTraceConformance(traced.trace.map(TraceLine.init), specName: "CompanionSession")
@@ -441,9 +453,26 @@ struct BugRegressionPropertyTests {
         let bombCompressed = try #require(CompanionBinaryCodec.compressLZFSE(bombPlain))
         #expect(CompanionBinaryCodec.decompressLZFSEStream(bombCompressed, maxOutputBytes: 65_536) == nil)
         #expect(CompanionBinaryCodec.decompressLZFSEStream(bombCompressed, maxOutputBytes: 131_072) == bombPlain)
+
+        // Truncated LZFSE stream whose uncompressed size exceeds declared SRB2 frame size must be rejected (nil).
+        let oversizePayload = try #require(CompanionBinaryCodec.compressLZFSE(Data(repeating: 0x11, count: 1001)))
+        var forgedFrame = Data("SRB2".utf8)
+        forgedFrame.append(contentsOf: [0, 0, 1, 0]) // rawInt16LZFSE
+        var beSamples = UInt32(500).bigEndian
+        var beUncompressed = UInt32(1000).bigEndian
+        withUnsafeBytes(of: &beSamples) { forgedFrame.append(contentsOf: $0) }
+        withUnsafeBytes(of: &beUncompressed) { forgedFrame.append(contentsOf: $0) }
+        forgedFrame.append(oversizePayload)
+        #expect(CompanionBinaryCodec.decode(forgedFrame) == nil)
     }
 
     @Test func fuzzyVocabularyMatcherMatchesBruteForceOracleAcrossRandomTypos() {
+        // Priority tie-breaking & boundary thresholds
+        #expect(FuzzyVocabularyMatcher.apply("cattle", vocabulary: ["battle", "castle"], threshold: 0.25) == "battle")
+        #expect(FuzzyVocabularyMatcher.apply("battle", vocabulary: ["Battle"], threshold: 0.0) == "battle")
+        #expect(FuzzyVocabularyMatcher.apply("battle", vocabulary: ["Battle"], threshold: .nan) == "battle")
+        #expect(FuzzyVocabularyMatcher.apply("battle", vocabulary: ["Battle"], threshold: .infinity) == "battle")
+        #expect(FuzzyVocabularyMatcher.apply("battle", vocabulary: ["Battle"], threshold: -0.1) == "battle")
         let baseWords = [
             "Antigravity", "Sussurro", "Kubernetes", "PostgreSQL", "CloudKit",
             "Accelerate", "Everystate", "AppleSilicon", "companion", "vocabulário",
