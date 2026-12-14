@@ -326,6 +326,10 @@ public struct AudioCaptureWAL: Sendable {
         return samples
     }
 
+    @concurrent public func recoverySamples(jobID: String) async throws -> [Float] {
+        try readSamples(jobID: jobID)
+    }
+
     public func pendingJobIDs() -> [String] {
         guard let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
             return []

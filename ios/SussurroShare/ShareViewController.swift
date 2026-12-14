@@ -50,7 +50,10 @@ final class ShareViewController: UIViewController {
         do {
             try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
             let dest = inbox.appendingPathComponent("\(UUID().uuidString)-\(url.lastPathComponent)")
-            try FileManager.default.copyItem(at: url, to: dest)
+            let staging = inbox.appendingPathComponent(".\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: staging) }
+            try FileManager.default.copyItem(at: url, to: staging)
+            try FileManager.default.moveItem(at: staging, to: dest)
             return true
         } catch {
             return false

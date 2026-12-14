@@ -69,7 +69,8 @@ struct SussurroIOSTests {
         func showSettings() {
             scroll.contentOffset.y = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
         }
-        model.isRecording = true
+        try #require(model.work.prepare() == true)
+        model.work.startMicrophone(jobID: nil)
         try await Task.sleep(for: .milliseconds(150))
         showSettings()
         let settingsOffset = scroll.contentOffset.y
@@ -79,7 +80,7 @@ struct SussurroIOSTests {
         #expect(!model.statusText.isEmpty)
         #expect(scroll.contentOffset.y < settingsOffset - 80, "Stopping without audio should reveal the status")
 
-        model.isTranscribing = true
+        try #require(model.work.beginImport() == true)
         try await Task.sleep(for: .milliseconds(150))
         showSettings()
         model.polishMode = .off
@@ -91,7 +92,7 @@ struct SussurroIOSTests {
         let text = await model.formattedTranscript("Uma frase de teste.", language: .pt)
         model.lastTranscript = try #require(text)
         #expect(model.lastTranscript == "Uma frase de teste.")
-        model.isTranscribing = false
+        model.work.finish()
         try await Task.sleep(for: .milliseconds(250))
         #expect(scroll.contentOffset.y < settingsOffset - 80, "A completed transcript should be visible above settings")
     }
