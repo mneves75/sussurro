@@ -104,23 +104,36 @@ extension KeyboardDocumentSnapshot {
 extension KeyboardSuggestion {
     @MainActor
     func commit(token: String, boundary: String, target: KeyboardDocumentSnapshot,
-                current: KeyboardDocumentSnapshot, input: any UIKeyInput) -> LastAutocorrection? {
+                current: KeyboardDocumentSnapshot, before: String?, input: any UIKeyInput) -> PendingKeyboardCorrection? {
         guard willAutoReplace, !token.isEmpty, token != replacement,
               target == current, current.selectedText.isEmpty, !current.cursorInsideWord,
-              current.beforeInputTail.hasSuffix(token) else { return nil }
+              current.beforeInputTail.hasSuffix(token), let before, before.hasSuffix(token) else { return nil }
         for _ in token { input.deleteBackward() }
         input.insertText(replacement + boundary)
-        return LastAutocorrection(originalWord: token, correctedWord: replacement, trailingText: boundary)
+        return PendingKeyboardCorrection(
+            edit: LastAutocorrection(originalWord: token, correctedWord: replacement, trailingText: boundary),
+            original: target,
+            expected: KeyboardDocumentSnapshot(documentID: target.documentID,
+                beforeInput: String(before.dropLast(token.count)) + replacement + boundary,
+                selectedText: nil, afterInput: target.afterInputHead)
+        )
     }
 }
 
-extension LastAutocorrection {
+struct PendingKeyboardCorrection {
+    let edit: LastAutocorrection
+    let original: KeyboardDocumentSnapshot
+    let expected: KeyboardDocumentSnapshot
+
+    func canRevert(at current: KeyboardDocumentSnapshot, before: String?) -> Bool {
+        expected.documentID != nil && current == expected && before?.hasSuffix(edit.correctedWord + edit.trailingText) == true
+    }
+
     @MainActor
-    func revert(before: String?, input: any UIKeyInput) -> Bool {
-        let inserted = correctedWord + trailingText
-        guard before?.hasSuffix(inserted) == true else { return false }
-        for _ in inserted { input.deleteBackward() }
-        input.insertText(originalWord)
+    func revert(at current: KeyboardDocumentSnapshot, before: String?, keepBoundary: Bool, input: any UIKeyInput) -> Bool {
+        guard canRevert(at: current, before: before) else { return false }
+        for _ in edit.correctedWord + edit.trailingText { input.deleteBackward() }
+        input.insertText(keepBoundary ? edit.originalWord + edit.trailingText : edit.originalWord)
         return true
     }
 }

@@ -11,6 +11,13 @@ public actor HistoryStore {
     private let canonicalClipsPath: String
     private let canonicalWordsPath: String
     private var knownEntryIDs: Set<UUID> = []
+    private let historyDecoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }()
+    private let plainEncoder = JSONEncoder()
+    private let plainDecoder = JSONDecoder()
 
     private static let fastImportExtensions: Set<String> = [
         "m4a", "mp3", "wav", "aiff", "aif", "aac", "flac", "caf"
@@ -58,10 +65,8 @@ public actor HistoryStore {
 
     private func readEntries() throws -> [HistoryEntry] {
         guard FileManager.default.fileExists(atPath: historyFileURL.path) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
         let data = try Data(contentsOf: historyFileURL)
-        guard let slots = try? decoder.decode([LossyHistorySlot].self, from: data) else {
+        guard let slots = try? historyDecoder.decode([LossyHistorySlot].self, from: data) else {
             // Unreadable or not a JSON array: move it aside so the next save cannot overwrite the user's history.
             quarantineHistoryFile()
             knownEntryIDs = []
@@ -147,10 +152,8 @@ public actor HistoryStore {
             try? FileManager.default.removeItem(at: url)
             return
         }
-        let encoder = JSONEncoder()
-        let data = try encoder.encode(words)
-        try data.write(to: url, options: .atomic)
-        _ = chmod(url.path, 0o600)
+        let data = try plainEncoder.encode(words)
+        try writeProtectedData(data, to: url)
     }
 
     public func loadWords(for entryID: UUID) -> [TimedWord] {
@@ -158,7 +161,7 @@ public actor HistoryStore {
               let data = try? Data(contentsOf: url) else {
             return []
         }
-        return (try? JSONDecoder().decode([TimedWord].self, from: data)) ?? []
+        return (try? plainDecoder.decode([TimedWord].self, from: data)) ?? []
     }
 
     public func clipURL(for fileName: String?) -> URL? {
@@ -218,7 +221,7 @@ public actor HistoryStore {
         try? FileManager.default.removeItem(at: destURL)
         do {
             try FileManager.default.moveItem(at: tempURL, to: destURL)
-            _ = chmod(destURL.path, 0o600)
+            applyFilePermissionsAndProtection(to: destURL)
             return true
         } catch {
             return false
@@ -260,7 +263,7 @@ public actor HistoryStore {
         try? FileManager.default.removeItem(at: safeDest)
         do {
             try FileManager.default.copyItem(at: resolvedSource, to: safeDest)
-            _ = chmod(safeDest.path, 0o600)
+            applyFilePermissionsAndProtection(to: safeDest)
             return dest.fileName
         } catch {
             return nil
@@ -285,8 +288,7 @@ public actor HistoryStore {
         let digest = SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
         let dest = baseDirectory.appendingPathComponent("history.corrupt-\(digest).json")
         if FileManager.default.fileExists(atPath: dest.path) { return true }
-        guard (try? data.write(to: dest, options: .withoutOverwriting)) != nil else { return false }
-        _ = chmod(dest.path, 0o600)
+        guard (try? writeProtectedData(data, to: dest, overwrite: false)) != nil else { return false }
         return true
     }
 
@@ -302,15 +304,33 @@ public actor HistoryStore {
         let stamp = Int(Date().timeIntervalSince1970 * 1000)
         let dest = baseDirectory.appendingPathComponent("history.corrupt-\(stamp).json")
         guard (try? FileManager.default.moveItem(at: historyFileURL, to: dest)) != nil else { return }
-        _ = chmod(dest.path, 0o600)
+        applyFilePermissionsAndProtection(to: dest)
     }
 
     private func writeCompactHistoryFile(_ entries: [HistoryEntry]) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(entries)
-        try data.write(to: historyFileURL, options: .atomic)
-        _ = chmod(historyFileURL.path, 0o600)
+        try writeProtectedData(data, to: historyFileURL)
+    }
+
+    private func writeProtectedData(_ data: Data, to url: URL, overwrite: Bool = true) throws {
+        var options: Data.WritingOptions = overwrite ? [.atomic] : [.withoutOverwriting]
+        #if os(iOS)
+        options.insert(.completeFileProtectionUntilFirstUserAuthentication)
+        #endif
+        try data.write(to: url, options: options)
+        applyFilePermissionsAndProtection(to: url)
+    }
+
+    private func applyFilePermissionsAndProtection(to url: URL) {
+        _ = chmod(url.path, 0o600)
+        #if os(iOS)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: url.path
+        )
+        #endif
     }
 
     private func containedClipURL(for fileName: String?) -> URL? {

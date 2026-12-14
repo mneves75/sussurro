@@ -12,6 +12,7 @@ public enum AudioCaptureError: LocalizedError {
     case invalidInputFormat
     case converterInitFailed
     case pinnedDeviceUnavailable
+    case retirementInProgress
 
     public var errorDescription: String? {
         switch self {
@@ -20,6 +21,7 @@ public enum AudioCaptureError: LocalizedError {
         case .invalidInputFormat: "Selected microphone has an invalid audio format (0 Hz or 0 channels)."
         case .converterInitFailed: "Failed to initialize 16 kHz mono audio converter."
         case .pinnedDeviceUnavailable: "The pinned microphone is disconnected. Choose another microphone in Settings → Audio."
+        case .retirementInProgress: "Previous audio session is still shutting down. Please try again."
         }
     }
 }
@@ -74,6 +76,7 @@ public final class AudioCaptureEngine: Sendable {
         var levelHandler: (@Sendable ([Float]) -> Void)?
         var firstPCMHandler: (@Sendable () -> Void)?
         var configObserver: NSObjectProtocol?
+        var lifecycle = AudioCaptureLifecycleMachine()
     }
 
     public struct SendableTapChunk: Sendable {
@@ -112,9 +115,18 @@ public final class AudioCaptureEngine: Sendable {
         }
     }
 
+    public var hasPendingRetirements: Bool {
+        state.withLock { $0.lifecycle.pendingRetirements > 0 }
+    }
+
     /// Waits for any off-main `AVAudioEngine` retirement in flight before constructing a new engine.
     public func prepareForNextCapture() async {
         _ = await retirementDrain.waitForPendingRetirements()
+        state.withLock { s in
+            while s.lifecycle.pendingRetirements > 0 {
+                s.lifecycle.apply(.completeOneRetirement)
+            }
+        }
     }
 
     public func start(
@@ -129,9 +141,14 @@ public final class AudioCaptureEngine: Sendable {
                 startError = AudioCaptureError.alreadyRecording
                 return (nil, nil)
             }
+            guard s.lifecycle.phase == .idle, s.lifecycle.pendingRetirements == 0 else {
+                startError = AudioCaptureError.retirementInProgress
+                return (nil, nil)
+            }
 
             let newEngine = AVAudioEngine()
             s.engine = newEngine
+            s.lifecycle.apply(.startCapture)
 
             do {
                 #if os(iOS)
@@ -196,12 +213,14 @@ public final class AudioCaptureEngine: Sendable {
 
                 try newEngine.start()
                 s.isCapturing = true
+                assert(s.lifecycle.holdsAllInvariants)
                 return (nil, nil)
             } catch {
                 startError = error
                 let detached = Self.detachSessionLocked(&s)
                 s.samples.removeAll(keepingCapacity: false)
                 s.peakLevel = 0
+                assert(s.lifecycle.holdsAllInvariants)
                 return detached
             }
         }
@@ -216,6 +235,11 @@ public final class AudioCaptureEngine: Sendable {
         state.withLock { s in
             s.samples.removeAll(keepingCapacity: true)
             s.peakLevel = 0
+            s.lifecycle.apply(.discardBufferedSamples)
+            if s.lifecycle.phase == .warmIdle {
+                s.lifecycle.apply(.promoteWarmToCapture)
+            }
+            assert(s.lifecycle.holdsAllInvariants)
         }
     }
 
@@ -223,7 +247,13 @@ public final class AudioCaptureEngine: Sendable {
     public func setIdleRetentionLimit(_ maxSamples: Int?) {
         state.withLock { s in
             s.idleRetentionLimit = maxSamples.map { max(0, $0) }
+            if maxSamples != nil {
+                s.lifecycle.apply(.enableWarmIdleLimit)
+            } else if s.lifecycle.phase == .warmIdle {
+                s.lifecycle.apply(.promoteWarmToCapture)
+            }
             Self.applyIdleLimit(&s)
+            assert(s.lifecycle.holdsAllInvariants)
         }
     }
 
@@ -245,6 +275,9 @@ public final class AudioCaptureEngine: Sendable {
             vDSP_maxmgv(base, 1, &blockPeak, vDSP_Length(slice.count))
         }
         if blockPeak > s.peakLevel { s.peakLevel = blockPeak }
+        if s.lifecycle.phase == .capturing || s.lifecycle.phase == .warmIdle {
+            s.lifecycle.apply(.appendSamples)
+        }
     }
 
     private static func applyIdleLimit(_ s: inout CaptureState) {
@@ -641,6 +674,9 @@ public final class AudioCaptureEngine: Sendable {
         s.levelHandler = nil
         s.firstPCMHandler = nil
         let engine = s.engine
+        if engine != nil {
+            s.lifecycle.apply(.stopOrCancelToDrain)
+        }
         let observer = s.configObserver
         s.configObserver = nil
         s.engine = nil
@@ -659,8 +695,12 @@ public final class AudioCaptureEngine: Sendable {
         guard let engine else { return }
         let drain = retirementDrain
         drain.markEnqueued()
-        Task(priority: .utility) {
+        Task(priority: .utility) { [weak self] in
             await drain.retire(engine)
+            self?.state.withLock { s in
+                s.lifecycle.apply(.completeOneRetirement)
+                assert(s.lifecycle.holdsAllInvariants)
+            }
         }
     }
 

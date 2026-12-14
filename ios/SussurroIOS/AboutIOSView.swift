@@ -44,6 +44,9 @@ struct AboutIOSView: View {
                     LabeledContent("Sussurro", value: "MIT")
                     LabeledContent("BradleyFarquharson/cohere-metal", value: "MIT")
                     LabeledContent("Cohere Transcribe 2.0 Nano", value: "Apache 2.0")
+                    Link(destination: URL(string: "https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml")!) {
+                        LabeledContent("WhisperNotes Core ML", value: "Apache 2.0")
+                    }
                     LabeledContent("anomalyco/hex", value: "MIT")
                     Link(destination: URL(string: "https://github.com/mneves75/sussurro/blob/main/THIRD_PARTY_NOTICES.md#glide-word-indexes")!) {
                         LabeledContent("Hermit Dave · FrequencyWords", value: "CC BY-SA 4.0")

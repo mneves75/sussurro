@@ -147,8 +147,8 @@ public enum L10n {
     }
     public static func privacySyncSubtitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Mac Companion e iCloud opcionais"
-            : "Optional Mac Companion and iCloud"
+            ? "Mac Companion opcional"
+            : "Optional Mac Companion"
     }
     public static func labsDiagnosticsTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Laboratório e diagnósticos" : "Labs & Diagnostics"

@@ -1,36 +1,37 @@
 {
-  "version": "0.5.1",
-  "build": 9,
-  "originBaseline": "7c47639",
-  "status": "local validation",
+  "version": "0.7.0",
+  "build": 20,
+  "originBaseline": "e9808da",
+  "status": "release verification",
   "checks": {
     "swift": {
-      "passed": 162,
-      "suites": 29
+      "passed": 180,
+      "suites": 30
+    },
+    "cohereCoreMLIntegration": {
+      "passed": 2,
+      "suites": 1,
+      "aneRatio": 1.0,
+      "ptBrMs": 145.6,
+      "enUsMs": 160.9,
+      "codeSwitchMs": 171.3,
+      "zipInstallSeconds": 2.697
     },
     "ios": {
-      "passed": 13,
+      "passed": 24,
+      "suites": 2,
       "simulator": "iPhone 18 Pro",
-      "keyPlanePNGs": 12,
       "hardware": false
     },
     "specs": {
-      "passed": 7,
-      "traces": 7,
-      "checker": "0.4.10"
+      "passed": 10,
+      "traces": 10,
+      "distinctStates": 2168,
+      "checker": "0.4.12"
     },
-    "browser": {
-      "engine": "Chrome",
-      "widths": [
-        375,
-        1440
-      ],
-      "locales": [
-        "pt-BR",
-        "en-US"
-      ],
-      "observedShifts": 0,
-      "coldBodyBytes": 56304
+    "reviews": {
+      "crossModel": "gpt-6.3-astra high (round 1 + round 2 fixes verified)",
+      "securityGate": "claude-opus-5-5 high (round 1 findings fixed + delta re-check)"
     },
     "signatures": [
       "macOS",
@@ -38,6 +39,45 @@
     ]
   },
   "previous": {
+    "version": "0.6.0",
+    "build": 19,
+    "originBaseline": "bdd5a00",
+    "status": "release verification",
+    "checks": {
+      "swift": {
+        "passed": 162,
+        "suites": 29
+      },
+      "ios": {
+        "passed": 13,
+        "simulator": "iPhone 18 Pro",
+        "keyPlanePNGs": 12,
+        "hardware": false
+      },
+      "specs": {
+        "passed": 7,
+        "traces": 7,
+        "checker": "0.4.10"
+      },
+      "browser": {
+        "engine": "Chrome",
+        "widths": [
+          375,
+          1440
+        ],
+        "locales": [
+          "pt-BR",
+          "en-US"
+        ],
+        "observedShifts": 0,
+        "coldBodyBytes": 56304
+      },
+      "signatures": [
+        "macOS",
+        "iOS"
+      ]
+    },
+    "prior": {
     "version": "0.5.0",
     "build": 8,
     "originBaseline": "841441f",
@@ -108,4 +148,5 @@
       }
     }
   }
+}
 }

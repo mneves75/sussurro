@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Reproducible Core ML exporter for Cohere Transcribe 2.0 Nano (iOS / iPadOS ANE runtime).
+"""Legacy v1 Core ML exporter for Cohere Transcribe 2.0 Nano (superseded).
+
+Sussurro now uses the Whisper Notes v2 Core ML conversion
+(`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`, Apache 2.0) via
+`Scripts/fetch_cohere_coreml.sh` and `CohereCoreMLInstaller.downloadAndInstall(...)`,
+adding 5/15/35 s adaptive encoder shapes, `prefill` + `main` decoder functions,
+and 10 ms word-level CTC + boundary alignment. This script is retained only for
+legacy v1 reference.
 
 Reads exported fp16/fp32 weights from `~/.cache/cohere-metal/nano` (produced by
 `../cohere-metal/tools/export.py`, or `--cohere-metal-dir`) and exports:

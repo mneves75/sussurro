@@ -79,6 +79,12 @@ public final class DictationCoordinator {
     public var pendingDictionarySuggestion: DictionaryCorrectionSuggestion?
     public var lastPasteVerificationVerdict: PasteVerificationVerdict?
     public var cloudSyncStatus: CloudSyncStatus = .disabled
+    public var isInstallingCoreML: Bool = false
+    public private(set) var isRemovingCoreML: Bool = false
+    public var coreMLInstallStatus: String = ""
+    public var isDictationActive: Bool {
+        phase.isBusy || lifecycle.state.phase.isBusy || isDrainingStop || isDirectTranscribing
+    }
     public private(set) var livePreviewTranscript: LivePreviewTranscript?
     public private(set) var isLiveAFMRefining: Bool = false
 #if os(macOS)
@@ -108,6 +114,7 @@ public final class DictationCoordinator {
     private var lastAFMOutput: String = ""
     private var activeTranscriptionTask: Task<Void, Never>?
     private var pendingMicRequest: UUID?
+    private var pendingCaptureWaitTask: Task<Void, Never>?
     private var stopDrainTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
     private var suggestionDismissTask: Task<Void, Never>?
@@ -131,14 +138,18 @@ public final class DictationCoordinator {
         historyStore: HistoryStore = HistoryStore(),
         settings: AppSettings = AppSettings.load()
     ) {
-        let initialFolder = CohereMetalActor.defaultModelFolder(for: settings.modelVariant)
-        let resolvedEngine = engine ?? CohereMetalActor(folderURL: initialFolder)
+        let resolvedEngine = engine ?? SussurroEngineRouter(
+            variant: settings.modelVariant,
+            metalFolderURL: CohereMetalActor.defaultModelFolder(
+                for: settings.modelVariant == .nanoCoreML ? .nano : settings.modelVariant
+            )
+        )
         self.engine = resolvedEngine
         self.captureEngine = captureEngine
         self.historyStore = historyStore
         self.settings = settings
         self.companionServer = CompanionServer(engine: resolvedEngine)
-        self.modelFolderStatus = CohereMetalActor.inspectModelFolder(initialFolder)
+        self.modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: settings.modelVariant)
         self.foundationModelsAvailability = FoundationModelsPolisher.availability()
     }
 
@@ -180,13 +191,14 @@ public final class DictationCoordinator {
     }
 
     public var activeModelFolderURL: URL {
-        CohereMetalActor.defaultModelFolder(for: settings.modelVariant)
+        SussurroEngineRouter.defaultModelFolder(for: settings.modelVariant)
     }
 
     public func warmUpEngine() async {
+        let variant = settings.modelVariant
         let folderURL = activeModelFolderURL
-        modelFolderStatus = CohereMetalActor.inspectModelFolder(folderURL)
-        await engine.setModelFolder(folderURL)
+        modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: variant)
+        await engine.configure(variant: variant, folderURL: folderURL)
         await engine.setBeamSearchEnabled(settings.beamSearchEnabled)
         guard modelFolderStatus.hasRequiredWeights else {
             loadedEngineInfo = nil
@@ -289,10 +301,22 @@ public final class DictationCoordinator {
     /// `forcePolish` is bound to this recording only once capture actually starts, so a rejected start
     /// (busy, permission denied, lifecycle refusal) can never leak forced polishing into the next dictation.
     public func startRecording(handsFree: Bool, forcePolish: Bool = false) {
+        pendingCaptureWaitTask?.cancel()
+        pendingCaptureWaitTask = nil
         if isTestingMic {
             stopMicTest()
         }
-        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDrainingStop else { return }
+        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDrainingStop, !isRemovingCoreML else { return }
+        if captureEngine.hasPendingRetirements {
+            pendingCaptureWaitTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.captureEngine.prepareForNextCapture()
+                guard !Task.isCancelled else { return }
+                self.pendingCaptureWaitTask = nil
+                self.startRecording(handsFree: handsFree, forcePolish: forcePolish)
+            }
+            return
+        }
         hudDismissTask?.cancel()
         idleUnloadTask?.cancel()
         stopDrainTask?.cancel()
@@ -394,6 +418,8 @@ public final class DictationCoordinator {
 
     public func stopRecording() {
         pendingMicRequest = nil
+        pendingCaptureWaitTask?.cancel()
+        pendingCaptureWaitTask = nil
         guard case .recording = phase, !isDrainingStop else { return }
         stopRecordingLoops()
         let gen = lifecycle.state.generation
@@ -528,6 +554,8 @@ public final class DictationCoordinator {
 
     private func cancelRecording(preserveTap: Bool) {
         pendingMicRequest = nil
+        pendingCaptureWaitTask?.cancel()
+        pendingCaptureWaitTask = nil
         guard phase.isRecording else { return }
         systemAudioMuter.restoreIfNeeded()
         forcePolishCurrentRecording = false
@@ -567,8 +595,20 @@ public final class DictationCoordinator {
     }
 
     public func startMicTest() {
+        pendingCaptureWaitTask?.cancel()
+        pendingCaptureWaitTask = nil
         guard !phase.isBusy, !isTestingMic else { return }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        if captureEngine.hasPendingRetirements {
+            pendingCaptureWaitTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.captureEngine.prepareForNextCapture()
+                guard !Task.isCancelled else { return }
+                self.pendingCaptureWaitTask = nil
+                self.startMicTest()
+            }
+            return
+        }
         let effects = lifecycle.send(.startMicTest)
         guard effects.contains(.startCapture) else { return }
         do {
@@ -585,6 +625,8 @@ public final class DictationCoordinator {
     }
 
     public func stopMicTest() {
+        pendingCaptureWaitTask?.cancel()
+        pendingCaptureWaitTask = nil
         guard isTestingMic else { return }
         _ = lifecycle.send(.stopMicTest)
         captureEngine.cancel()
@@ -651,6 +693,7 @@ public final class DictationCoordinator {
     }
 
     public func transcribeFile(url: URL) {
+        guard !isRemovingCoreML else { return }
         if isTestingMic { stopMicTest() }
         let effects = lifecycle.send(.startFileTranscribe)
         guard effects.contains(.runTranscription(generation: lifecycle.state.generation)) else { return }
@@ -718,7 +761,7 @@ public final class DictationCoordinator {
     }
 
     public func transcribeFileDirect(url: URL, language: SupportedLanguage) async throws -> String {
-        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDirectTranscribing else {
+        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDirectTranscribing, !isRemovingCoreML else {
             throw AudioCaptureError.alreadyRecording
         }
         isDirectTranscribing = true
@@ -1332,7 +1375,7 @@ public final class DictationCoordinator {
             }
         }
         if old.modelVariant != new.modelVariant || old.quantization != new.quantization || old.encoderPreference != new.encoderPreference {
-            modelFolderStatus = CohereMetalActor.inspectModelFolder(CohereMetalActor.defaultModelFolder(for: new.modelVariant))
+            modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: new.modelVariant)
             reloadEngine()
         }
         if old.companionServerEnabled != new.companionServerEnabled ||
@@ -1414,6 +1457,91 @@ public final class DictationCoordinator {
             settings.ruleTombstones = merged.ruleTombstones
             settings.replacementRules = merged.rules
             try? await historyStore.saveEntries(merged.entries, maxEntries: settings.maxHistoryEntries)
+        }
+    }
+
+    private var preferPortugueseUI: Bool {
+        Locale.preferredLanguages.first?.lowercased().hasPrefix("pt") == true
+    }
+
+    public func downloadCoreMLModel() async {
+        guard !isInstallingCoreML else { return }
+        let isPT = preferPortugueseUI
+        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
+            coreMLInstallStatus = isPT
+                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingCoreML = true
+        coreMLInstallStatus = isPT ? "Preparando download Core ML…" : "Preparing Core ML download…"
+        defer { isInstallingCoreML = false }
+        do {
+            _ = try await CohereCoreMLInstaller.downloadAndInstall(onStage: { [weak self] stage in
+                let message = stage.localizedDescription(portuguese: isPT)
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.coreMLInstallStatus = message
+                }
+            })
+            coreMLInstallStatus = isPT
+                ? "Modelo Core ML instalado e compilado."
+                : "Core ML model installed and compiled."
+            modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: settings.modelVariant)
+            reloadEngine()
+        } catch {
+            if let installError = error as? CohereCoreMLInstaller.InstallError {
+                coreMLInstallStatus = installError.localizedDescription(portuguese: isPT)
+            } else {
+                coreMLInstallStatus = error.localizedDescription
+            }
+        }
+    }
+
+    public func removeCoreMLModel() async {
+        guard !isInstallingCoreML else { return }
+        let isPT = preferPortugueseUI
+        guard !isDictationActive else {
+            coreMLInstallStatus = isPT
+                ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
+                : "Finish the active recording or transcription before removing the Core ML model."
+            return
+        }
+        guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
+            coreMLInstallStatus = isPT
+                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingCoreML = true
+        isRemovingCoreML = true
+        defer {
+            isRemovingCoreML = false
+            isInstallingCoreML = false
+        }
+        if settings.modelVariant == .nanoCoreML {
+            await engine.unload()
+            guard !isDictationActive else {
+                coreMLInstallStatus = isPT
+                    ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
+                    : "Finish the active recording or transcription before removing the Core ML model."
+                reloadEngine()
+                return
+            }
+        }
+        do {
+            try await CohereCoreMLInstaller.removeInstalled()
+            coreMLInstallStatus = ""
+            modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: settings.modelVariant)
+            if settings.modelVariant == .nanoCoreML {
+                reloadEngine()
+            }
+        } catch {
+            if let installError = error as? CohereCoreMLInstaller.InstallError {
+                coreMLInstallStatus = installError.localizedDescription(portuguese: isPT)
+            } else {
+                coreMLInstallStatus = error.localizedDescription
+            }
         }
     }
 }

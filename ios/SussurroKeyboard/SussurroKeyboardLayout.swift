@@ -62,7 +62,7 @@ struct KeyboardMetrics: Equatable, Sendable {
         let isLarge = env.screenMaxDimension >= 900
         return KeyboardMetrics(
             side: 6.5, gap: 6, rowGap: 11, keyHeight: isLarge ? 45 : 43,
-            stripHeight: 44, stripTop: 0, stripBottom: 8, keysBottom: isLarge ? 7 : 5,
+            stripHeight: 44, stripTop: 0, stripBottom: 8, keysBottom: isLarge ? 2 : 0,
             topClearance: 0, isPhoneLandscape: false, isPad: false
         )
     }
