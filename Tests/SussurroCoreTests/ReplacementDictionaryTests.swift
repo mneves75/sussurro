@@ -68,6 +68,9 @@ struct ReplacementDictionaryTests {
             }
         }
 
+        #expect(FuzzyVocabularyMatcher.apply("a", vocabulary: ["b"], threshold: 1.01) == "b")
+        #expect(FuzzyVocabularyMatcher.apply("a", vocabulary: ["b"], threshold: 1) == "a")
+
         let long = String(repeating: "a", count: 51)
         #expect(FuzzyVocabularyMatcher.apply(long, vocabulary: [long.uppercased()], threshold: 1) == long)
         #expect(FuzzyVocabularyMatcher.apply("testanddeploy", vocabulary: ["Test & Deploy", "test-and-deploy"])

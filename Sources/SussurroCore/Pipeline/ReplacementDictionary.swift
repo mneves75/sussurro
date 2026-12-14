@@ -448,7 +448,7 @@ public enum FuzzyVocabularyMatcher {
                 soundexBuckets[sx, default: []].append(idx)
             }
             let maxValidCandLen = max(len + 2, Int(ceil(Double(len) / 0.75)))
-            let maxD = maxEditDistance(cutoff: threshold, maxLen: Double(maxValidCandLen), inclusive: false)
+            let maxD = maxEditDistance(cutoff: threshold, maxLen: Double(maxValidCandLen))
             let pieces = maxD + 1
             if threshold <= 0.34 && len >= 2 * pieces && (len - maxD) >= 2 {
                 for p in 0..<pieces {
@@ -679,18 +679,10 @@ public enum FuzzyVocabularyMatcher {
         return mask
     }
 
-    @inline(__always)
-    private static func maxEditDistance(cutoff: Double, maxLen: Double, inclusive: Bool) -> Int {
-        guard cutoff.isFinite, cutoff > 0, maxLen > 0 else { return 0 }
-        let maxInt = Int(maxLen)
-        if cutoff >= 1.0 { return inclusive ? maxInt : max(0, maxInt - 1) }
-        var d = min(maxInt, Int((cutoff + (inclusive ? 1e-12 : 0.0)) * maxLen))
-        if inclusive {
-            while d > 0 && (Double(d) / maxLen) > cutoff + 1e-12 { d -= 1 }
-        } else {
-            while d > 0 && (Double(d) / maxLen) >= cutoff { d -= 1 }
-        }
-        return max(0, d)
+    // Round outwards when undoing score normalization. The final score comparison
+    // decides strict thresholds and ties, even one ULP apart.
+    private static func maxEditDistance(cutoff: Double, maxLen: Double) -> Int {
+        Int(min(1, cutoff.nextUp) * maxLen)
     }
 
     private static func bestMatchFast(
@@ -725,10 +717,9 @@ public enum FuzzyVocabularyMatcher {
             let lenDiff = abs(candLen - entryLen)
             guard Double(lenDiff) <= max(2.0, maxLen * 0.25) else { return }
 
-            let allowEqual = (bestCanonical != nil) && (idx < bestOrigIdx)
             let rawCutoff = min(threshold, bestScore)
-            let cutoff = phoneticBoost ? (rawCutoff / 0.3) : rawCutoff
-            let maxDist = maxEditDistance(cutoff: cutoff, maxLen: maxLen, inclusive: allowEqual)
+            let cutoff = phoneticBoost ? (rawCutoff.nextUp / 0.3) : rawCutoff
+            let maxDist = maxEditDistance(cutoff: cutoff, maxLen: maxLen)
             if lenDiff > maxDist { return }
 
             let mask = flatMasks[idx]
