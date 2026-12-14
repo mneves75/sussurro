@@ -79,6 +79,7 @@
 		EF9C667972BEFED33FED5C32 /* SussurroCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1BD8FAA6B5842EB4A30369B6 /* SussurroCore */; };
 		F1DA87E7A9F61365D8DDF314 /* OnboardingIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3E831854A589C876E98639A /* OnboardingIOSView.swift */; };
 		F405E378588F5C6CD1530662 /* SussurroL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA42F07CD85EC450CF2405A /* SussurroL10n.swift */; };
+		F409D8EB071320F46ACD287C /* KeyboardDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3981748D4DA687C47A6345DA /* KeyboardDiagnostics.swift */; };
 		F9E04399C1C874271A532C40 /* Glide-en.txt in Resources */ = {isa = PBXBuildFile; fileRef = 74E9628013CC868592E58FCC /* Glide-en.txt */; };
 		FF78F3D4F6F072A7D3380C88 /* SussurroKeyPlaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDEAD8D91EC95F9E620E924F /* SussurroKeyPlaneView.swift */; };
 		FFAF0C4F713BB2F78F7BA7F3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */; };
@@ -606,6 +607,7 @@
 				E8CDF7DB8C9806E52F4591C2 /* GlideVocabulary.swift in Sources */,
 				23434F053458C54F8C1289E9 /* KeyboardControllerTests.swift in Sources */,
 				D4E86D20F1146FF4C975B3ED /* KeyboardCorrection.swift in Sources */,
+				F409D8EB071320F46ACD287C /* KeyboardDiagnostics.swift in Sources */,
 				5CEF71A482FC092100EFBE55 /* KeyboardInputView.swift in Sources */,
 				CB410878FF352DF4C2214A00 /* KeyboardLayoutEngine.swift in Sources */,
 				CF13FADF90C48EE469F3826C /* KeyboardViewController.swift in Sources */,
