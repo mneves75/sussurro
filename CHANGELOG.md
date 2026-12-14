@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Typing, swipe and correction behave as in build 17. Some swipes on the device still insert nothing. [Plan 004](plans/004-keyboard-decoding-v2.md) tracks the fix.
 - Developer builds made with `SUSSURRO_DIAGNOSTICS` record why a swipe or correction was dropped. Release builds contain none of this code.
+- The privacy manifest now declares the keyboard's elapsed-time check (35F9.1) and the host app's active-keyboard check (3EC4.1).
 
 ## iOS 1.0 (17) - 2026-12-13
 
