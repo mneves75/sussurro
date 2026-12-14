@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 
 const revision = process.argv[2] || "working";
-const out = resolve(process.argv[3] || ".scratch/attempts/" + revision);
+const out = resolve(process.argv[3] || ".scratch/attempts/" + revision.replace(/[^a-z0-9.-]/gi, "_"));
 const chrome = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const mime = {
   ".html": "text/html", ".css": "text/css", ".js": "text/javascript",
@@ -71,7 +71,7 @@ async function waitFor(check, timeout = 12000) {
 
 async function measure({ width, height, mobile, lang, theme }) {
   const name = [width, lang, theme].join("-");
-  const profile = resolve(out, name);
+  const profile = await mkdtemp(resolve(out, "chrome-"));
   const child = spawn(chrome, [
     "--headless", "--disable-gpu", "--disable-background-networking", "--disable-component-update",
     "--no-first-run", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank",
@@ -80,7 +80,8 @@ async function measure({ width, height, mobile, lang, theme }) {
   let ws;
   try {
     const port = await waitFor(() => readFile(profile + "/DevToolsActivePort", "utf8").then(v => v.split("\n")[0], () => false));
-    const [tab] = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();
+    const tabs = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();
+    const tab = tabs.find(t => t.type === "page");
     ws = new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((ok, fail) => { ws.addEventListener("open", ok); ws.addEventListener("error", fail); });
     let id = 0;
@@ -107,6 +108,7 @@ async function measure({ width, height, mobile, lang, theme }) {
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
       return result.value;
     };
+    ws.onclose = () => pending.forEach(({ reject }) => reject(new Error("Chrome disconnected")));
     await send("Page.enable");
     await send("Runtime.enable");
     await send("Network.enable");
@@ -146,6 +148,15 @@ async function measure({ width, height, mobile, lang, theme }) {
       await writeFile(resolve(out, name + "-" + label + ".png"), Buffer.from(data, "base64"));
     };
     await screenshot("hero");
+    assert.ok(await evaluate('PerformanceObserver.supportedEntryTypes.includes("layout-shift")'));
+    const gap = await evaluate('document.querySelector("#hud").getBoundingClientRect().top - document.querySelector(matchMedia("(max-width: 1020px)").matches ? "#safe-badge" : ".doc-window").getBoundingClientRect().bottom');
+    const controls = async () => {
+      const { nodes } = await send("Accessibility.getFullAXTree");
+      const visible = nodes.filter(n => ["tab", "button", "slider", "link"].includes(n.role.value));
+      assert.deepEqual(visible.filter(n => !n.name?.value), []);
+      assert.equal(visible.filter(n => n.role.value === "tab").length, 4);
+    };
+    await controls();
 
     async function click(selector, label) {
       await mark(label);
@@ -219,14 +230,18 @@ async function measure({ width, height, mobile, lang, theme }) {
     assert.equal(await evaluate("document.documentElement.lang"), alternate);
     await click('[data-lang="' + lang + '"]', "restore language");
     await evaluate('document.querySelector("#hold-btn").focus()');
+    await screenshot("live");
     await key(" ", "Space", 400);
     assert.notEqual(await evaluate('document.querySelector("#hud").dataset.state'), "listening");
     await click("#tab-file", "open File");
     await click("#stream-btn", "cancel File");
+    assert.equal(await evaluate('document.querySelector("#stream-status").dataset.state'), "cancelled");
     await click("#stream-btn", "restart File");
+    assert.equal(await evaluate('document.querySelector("#stream-status").dataset.state'), "running");
     await click("#tab-reader", "open Reader");
     const frame = () => evaluate('document.querySelector(".frame-body").offsetHeight');
     const frames = { segments: await frame() };
+    await controls();
     await click('.mode-switch [data-mode="words"]', "Reader Words");
     frames.words = await frame();
     await evaluate('window.clockChanges = 0; new MutationObserver(list => clockChanges += list.length)' +
@@ -242,10 +257,14 @@ async function measure({ width, height, mobile, lang, theme }) {
     assert.equal(await evaluate('document.querySelector("#time-now").textContent'), "00:00");
     await click('.mode-switch [data-mode="text"]', "Reader Text");
     frames.text = await frame();
-    assert.equal(new Set(Object.values(frames)).size, 1);
     await screenshot("reader");
     await click("#tab-ios", "open Keyboard");
+    assert.equal(await evaluate('document.querySelector("#tab-ios").ariaSelected'), "true");
+    await waitFor(() => evaluate('Array.from(document.querySelectorAll("#panel-ios img")).every(img => img.complete && img.naturalWidth > 0)'));
+    await sleep(125);
+    await screenshot("keyboard");
     await key("ArrowLeft");
+    assert.equal(await evaluate("document.activeElement.id"), "tab-reader");
     await key("ArrowRight");
     await key("End");
     await key("Home");
@@ -264,12 +283,14 @@ async function measure({ width, height, mobile, lang, theme }) {
     const page = await evaluate('({ actions, shifts, clockChanges, duration: document.querySelector("video").duration,' +
       'resources: ["navigation", "resource"].flatMap(type => performance.getEntriesByType(type)' +
       '.map(({ name, transferSize, encodedBodySize }) => ({ name, transferSize, encodedBodySize }))) })');
-    const report = { scenario: name, initial, initialWire, frames, errors, ...page,
+    const report = { scenario: name, gap, initial, initialWire, frames, errors, ...page,
       afterInputRequests: localRequests().slice(initial.length) };
     await writeFile(resolve(out, name + ".json"), JSON.stringify(report, null, 2));
+    assert.equal(new Set(Object.values(frames)).size, 1, JSON.stringify(frames));
     assert.deepEqual(errors, []);
+    if (page.shifts.length) process.exitCode = 1;
     return {
-      scenario: name, requests: initial.length, wireResponse: initialWire,
+      scenario: name, gap, requests: initial.length, wireResponse: initialWire,
       encodedBody: initial.reduce((n, r) => n + r.bodyBytes, 0),
       httpBytes: initial.reduce((n, r) => n + r.bodyBytes + r.responseHeaderBytes + r.requestBytes, 0),
       shifts: page.shifts.length, recentShifts: page.shifts.filter(s => s.recent).length,
@@ -280,14 +301,15 @@ async function measure({ width, height, mobile, lang, theme }) {
     ws?.close();
     child.kill();
     await exit;
+    await rm(profile, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
 try {
-  const viewports = process.env.QUICK ? [[1440, 900, false]] : [[375, 812, true], [1440, 900, false]];
-  const scenarios = viewports.flatMap(([width, height, mobile]) =>
+  const viewports = (process.env.WIDTHS || "375,1440").split(",").map(Number);
+  const scenarios = viewports.flatMap(width =>
     ["pt-BR", "en-US"].flatMap(lang =>
-      ["light", "dark"].map(theme => ({ width, height, mobile, lang, theme }))));
+      ["light", "dark"].map(theme => ({ width, height: width <= 768 ? 812 : 900, mobile: width <= 768, lang, theme }))));
   const results = await Promise.allSettled(scenarios.map(measure));
   for (const result of results) {
     if (result.status === "fulfilled") console.log(JSON.stringify(result.value));
