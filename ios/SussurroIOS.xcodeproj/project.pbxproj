@@ -25,6 +25,7 @@
 		377F9A42CC1A78BB7BBCC956 /* Glide-pt_br.txt in Resources */ = {isa = PBXBuildFile; fileRef = DC8649F3768F5A7419F72C0A /* Glide-pt_br.txt */; };
 		38D044F7B244D11D23076932 /* SussurroIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CD97B60264414AB996AB27B /* SussurroIOSApp.swift */; };
 		41B1F5E9F4D1DCCB4167640E /* VoiceSignal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 527A88145B4FF35AE10AA705 /* VoiceSignal.swift */; };
+		4767A9FBB3BCCDC8D38DF0A4 /* KeyboardDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3981748D4DA687C47A6345DA /* KeyboardDiagnostics.swift */; };
 		58ECA88673D155D20DEDEB2D /* ContainingAppOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BFCFB9881F793A568A1133E /* ContainingAppOpener.swift */; };
 		59E35ECF71E0135EAB2FAE7A /* HistoryIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8330511EBDBE5A15CAAA66E0 /* HistoryIOSView.swift */; };
 		5CEF71A482FC092100EFBE55 /* KeyboardInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC3D3800F19496019E5BEE5F /* KeyboardInputView.swift */; };
@@ -143,6 +144,7 @@
 		2F5063FC3535ED8374D6447D /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		374B5FCF0D7118A6111480E5 /* pt_br_sample.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = pt_br_sample.wav; sourceTree = "<group>"; };
 		393C4EAF5BCF9B2C8AF17D87 /* TranscriptDetailIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptDetailIOSView.swift; sourceTree = "<group>"; };
+		3981748D4DA687C47A6345DA /* KeyboardDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardDiagnostics.swift; sourceTree = "<group>"; };
 		3A9F0BD79F638F5715B4DB83 /* SettingsSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSummary.swift; sourceTree = "<group>"; };
 		3B6D29337B93C47E2AE38F28 /* HexHomeIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HexHomeIOSView.swift; sourceTree = "<group>"; };
 		3C30C6B1580A4F69B0658073 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
@@ -294,6 +296,7 @@
 				7780F7F6B6F02ADF65CF2564 /* GlideVocabulary.swift */,
 				799E2EC83FFFF22FE5BFCD5F /* Info.plist */,
 				5CC233506D13F32C027AB2E0 /* KeyboardCorrection.swift */,
+				3981748D4DA687C47A6345DA /* KeyboardDiagnostics.swift */,
 				DC3D3800F19496019E5BEE5F /* KeyboardInputView.swift */,
 				42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */,
 				3C30C6B1580A4F69B0658073 /* KeyboardViewController.swift */,
@@ -624,6 +627,7 @@
 				66D2C569E635AA38FE55397F /* ContainingAppOpener.swift in Sources */,
 				85180165A75CBD1C3D63B300 /* GlideVocabulary.swift in Sources */,
 				DC5F4117839B0CE55A6A7C02 /* KeyboardCorrection.swift in Sources */,
+				4767A9FBB3BCCDC8D38DF0A4 /* KeyboardDiagnostics.swift in Sources */,
 				3731C9E3EBFABA2435538966 /* KeyboardInputView.swift in Sources */,
 				1A678482BB33B5D0BB031259 /* KeyboardLayoutEngine.swift in Sources */,
 				629D924C7422C267D262C5FC /* KeyboardViewController.swift in Sources */,

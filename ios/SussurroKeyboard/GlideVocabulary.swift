@@ -21,6 +21,18 @@ struct GlideVocabulary: Sendable {
     }
 
     func suggestions(path: [CGPoint], centers: [Character: CGPoint], language: SupportedLanguage) -> [String] {
+        KeyboardGlideDecoder().suggestions(path: path, centers: centers,
+                                           candidates: candidates(path: path, centers: centers, language: language))
+    }
+
+    /// Diagnostics only: candidate count plus each candidate's first failing decoder guard.
+    func diagnose(path: [CGPoint], centers: [Character: CGPoint], language: SupportedLanguage) -> String {
+        let words = candidates(path: path, centers: centers, language: language)
+        let counts = KeyboardGlideDecoder().rejections(path: path, centers: centers, candidates: words)
+        return "candidates=\(words.count) " + counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+    }
+
+    private func candidates(path: [CGPoint], centers: [Character: CGPoint], language: SupportedLanguage) -> [String] {
         guard let start = path.first, let end = path.last,
               let q = centers["q"], let w = centers["w"] else { return [] }
         // Near a key edge the rest of the trace can disambiguate adjacent letters.
@@ -47,6 +59,6 @@ struct GlideVocabulary: Sendable {
                 }
             }
         }
-        return KeyboardGlideDecoder().suggestions(path: path, centers: centers, candidates: words)
+        return words
     }
 }
