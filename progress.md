@@ -1,3 +1,13 @@
+# Sussurro 0.7.0 (Build 20) — Core ML v2 ANE Runtime & Hardening (2026-12-14)
+
+Release `0.7.0 (20)` (iOS TestFlight / App Store `1.0 (20)`) integrates the Whisper Notes Core ML v2 runtime (`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`, Apache 2.0) alongside `CohereMetal` via `SussurroEngineRouter`, adds lazy `NanoCTC.bf16` + `NanoBoundary` 10 ms word timestamps, hardens installer/runtime security across two `gpt-6.3-astra` review rounds and two `claude-opus-5-5` security-gate rounds, and updates documentation/benchmarks.
+
+Verified gates for `0.7.0 (20)`:
+- **`./init.sh check`:** `0` `@unchecked Sendable` (`Sources/`, `ios/`), `0` `SUSDIAG` leakage, **10/10** `Specs/*.tla` (`2,168` distinct states) pass `everystate` in parallel, and **180/180** tests in 30 suites pass (including real-weight `CohereCoreMLIntegrationTests` with `ANE ratio=1.000`, `pt_br` `145.6 ms` / 13 words, `en_us` `160.9 ms` / 12 words, `code_switch` `171.3 ms` / 16 words).
+- **HF Core ML ZIP & Atomic Upgrade:** `./Scripts/fetch_cohere_coreml.sh` verified fresh `518,807,947 B` download (`SHA-256 978146f4...`), 4-package `.mlmodelc` compilation, `renamex_np(RENAME_SWAP)` in-place upgrade, `chmod 000` / non-bundle rejection, and `CohereCoreMLInstaller` real ZIP install (`2.697s`).
+- **`SussurroIOS` Simulator (`iPhone 18 Pro`):** **24/24** tests in 2 suites passed.
+- **Security Gate & Cross-Model Reviews:** `gpt-6.3-astra` (`high`, 2 rounds) and `claude-opus-5-5` (`high`, security gate) findings resolved (pinned HTTPS mirror enforcement, pre-staging archive size caps, read-only override directory, atomic `replaceItemAt` / `renamex_np`, per-op `OperationLock` + `isRemovingCoreML` entry guards, and graceful timing degradation).
+
 # Sussurro 0.6.0 (Build 19) — Potato 2 Overhaul & Hardening (2026-12-14)
 
 Release candidate `0.6.0 (19)` (iOS TestFlight `1.0 (19)`) completes dependency upgrades, wire-byte reduction, CI/test acceleration, three additional TLA+ state machines, web CLS elimination, and resolves all four open security-gate items from Build 18 below.

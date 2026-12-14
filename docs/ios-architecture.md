@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.5.3 (build 12) · host, keyboard, Live Activities and sharing
+**Status:** v0.7.0 (build 20) · host, keyboard, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -67,7 +67,7 @@ The meter shows recent levels from local samples or the warm host. Only levels c
 
 ### `TranscriptionEngine` Routing Matrix
 1. **Mac Companion (`MacCompanionEngine`, Phase 5):** Preferred when paired, reachable via Bonjour `_sussurro._tcp` or Tailscale, and user selects Auto/Companion. Zero keyboard RAM, ~15–30 ms Mac GPU inference + word timestamps.
-2. **In-Keyboard Local ANE (`CohereCoreMLActor`, `.cpuAndNeuralEngine`):** Pre-quantized `int8` Core ML encoder/decoder + `mmap`'d embeddings. Compiled `.mlmodelc` bundles written **only** by `SussurroIOS` into `group.dev.mneves.sussurro` behind an atomic `.complete` SHA-256 marker. Guarded by `os_proc_available_memory()` + 2-strike `LoadGuard` Jetsam circuit breaker.
+2. **In-Keyboard Local ANE (`CohereCoreMLActor`, `.cpuAndNeuralEngine`):** Whisper Notes v2 Core ML `int8` conversion (`CohereEncoder` 5/15/35 s, `NanoCrossKV`, multifunction `NanoDecoderStep` `prefill` + `main`), plus lazy `NanoCTC.bf16` + `NanoBoundary` (`.cpuOnly`) loaded only when word timestamps or `align` are requested. Compiled `.mlmodelc` bundles are written **only** by `SussurroIOS` into App Group `group.dev.mneves.sussurro` (while macOS writes into `Application Support/Sussurro/Models`) behind an atomic `.complete` SHA-256 marker. Guarded by `os_proc_available_memory()` + 2-strike `LoadGuard` Jetsam circuit breaker.
 3. **Foreground Metal 4 (`CohereMetalActor`, pending Phase 0 device verdict):** `CohereMetal` (`MetalPerformancePrimitives`) in `SussurroIOS` foreground only — never in extensions or backgrounded state — providing full 10 ms word timestamps.
 4. **Zero-RAM Instant Fallback (`AppleSpeechActor`):** iOS 26 `SpeechAnalyzer` (`SpeechTranscriber` / `DictationTranscriber`) whenever Cohere isn't downloaded, memory is tight, or `LoadGuard` trips.
 
@@ -102,7 +102,7 @@ The meter shows recent levels from local samples or the warm host. Only levels c
 ## 6. 5-Phase Roadmap & Falsifiers
 
 - **Phase 0 (Current Milestone):** Hardware falsification bench on `iMarcus` (`iPhone 18 Pro Max`, iOS 27.3) settling Mach VM ceiling, ANE vs Metal 4 speed/thermals/`pt-BR` WER, `WKWebView` first-PCM latency, and `FoundationModels` co-residency.
-- **Phase 1:** Cross-platform `SussurroCore` + `Specs/IOSCaptureHandoff.tla` (`everystate` verified) + Core ML export pipeline (`Scripts/export_cohere_coreml.py`).
+- **Phase 1:** Cross-platform `SussurroCore` + `Specs/IOSCaptureHandoff.tla` (`everystate` verified) + Whisper Notes Core ML v2 integration (`Scripts/fetch_cohere_coreml.sh` / `CohereCoreMLInstaller`, superseding legacy `Scripts/export_cohere_coreml.py`).
 - **Phase 2:** Multi-engine iOS runtime (`CohereCoreMLActor`, `AppleSpeechActor`, foreground `CohereMetalActor` if Phase 0 wins).
 - **Phase 3:** Full Liquid Glass `SussurroIOS` + `SussurroShare` + `SussurroWidgets` (Live Activity / Action Button).
 - **Phase 4:** Full Hex-inspired daily-driver `SussurroKeyboard` (iPhone + docked/undocked iPadOS) + WAL recovery + `LoadGuard`.

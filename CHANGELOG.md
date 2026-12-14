@@ -4,6 +4,22 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-14
+
+Build 20 (iOS TestFlight / App Store submitted as `1.0 (20)`).
+
+### Added
+- **Whisper Notes Core ML v2 Neural Engine runtime (`CohereCoreMLActor`):** Upgraded to [`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml) (pinned Hugging Face revision `212777c`, Apache 2.0) using 4 compiled packages (`CohereEncoder` 5/15/35 s adaptive windows, `NanoCrossKV`, multifunction `NanoDecoderStep` `prefill` + `main` with 351-slot KV cache, and `.cpuOnly` `NanoBoundary` + `NanoCTC.bf16` word timestamps loaded lazily only when timestamps or forced alignment are requested).
+- **`SussurroEngineRouter`:** Unified macOS engine routing between `CohereMetalActor` and `CohereCoreMLActor`, unloading the inactive backend on switch and guarding concurrent backend switches with `switchGeneration` + `configure(variant:folderURL:)`.
+- **1-click Core ML download & fetch tooling:** Added `@concurrent` streaming ZIP verifier & Core ML compiler (`CohereCoreMLInstaller`, with pinned byte-length + SHA-256 verification on both default and custom HTTPS mirror URLs, pre-staging size caps, per-operation lock & cleanup, and atomic `replaceItemAt`) across macOS Settings, iOS `ModelManagerIOSView`, and [`Scripts/fetch_cohere_coreml.sh`](Scripts/fetch_cohere_coreml.sh) (kernel-atomic `renamex_np(RENAME_SWAP)`).
+
+### Security, Reliability & UI
+- Rejects non-finite audio before silence classification in `CohereCoreMLActor` / `CohereCoreMLFrontend`, degrades gracefully to text + `alignmentError` if timing assets or outputs are missing while keeping `align()` strict, treats `SUSSURRO_COHERE_COREML_DIR` overrides as strictly read-only, prevents concurrent dictation starts during active Core ML model removal (`isRemovingCoreML`), and updates Settings/About attribution and pt-BR/en-US installer localization.
+
+### Verified
+- **`./init.sh check`:** **180/180** tests in 30 suites passed (`0` `@unchecked Sendable`, `0` `SUSSURRO_DIAGNOSTICS`, `10/10` TLA+ specs), including live Core ML `CohereCoreMLIntegrationTests` (`ANE ratio=1.000`; `145.6 ms` `pt-BR`, `160.9 ms` `en-US`, `171.3 ms` code-switch) and real HF ZIP install (`2.697s`) + `renamex_np` in-place upgrade.
+- **`SussurroIOS` Simulator (`iPhone 18 Pro`):** **24/24** tests in 2 suites passed.
+
 ## [0.6.0] - 2026-12-14
 
 Build 19 (iOS TestFlight shipped as `1.0 (19)`).

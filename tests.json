@@ -1,77 +1,48 @@
 {
-  "version": "0.6.0",
-  "build": 19,
-  "originBaseline": "bdd5a00",
+  "version": "0.7.0",
+  "build": 20,
+  "originBaseline": "e9808da",
   "status": "release verification",
   "checks": {
     "swift": {
-      "passed": 168,
-      "suites": 28,
-      "durationSeconds": 1.492,
-      "fuzzy10xMs": 373.9,
-      "glide25xMs": 2.65,
-      "srb2Bytes10s": 44165,
-      "respLzfseBytes": 6215
+      "passed": 180,
+      "suites": 30
     },
-    "cohereIntegration": {
-      "passed": 5,
+    "cohereCoreMLIntegration": {
+      "passed": 2,
       "suites": 1,
-      "durationSeconds": 3.54,
-      "model": "nano-fp16"
+      "aneRatio": 1.0,
+      "ptBrMs": 145.6,
+      "enUsMs": 160.9,
+      "codeSwitchMs": 171.3,
+      "zipInstallSeconds": 2.697
     },
     "ios": {
       "passed": 24,
       "suites": 2,
-      "durationSeconds": 6.597,
       "simulator": "iPhone 18 Pro",
-      "keyPlanePNGs": 12,
-      "sameInputPNGs": 3,
       "hardware": false
     },
     "specs": {
       "passed": 10,
       "traces": 10,
       "distinctStates": 2168,
-      "checker": "0.4.11"
-    },
-    "browser": {
-      "engine": "Chrome",
-      "widths": [
-        320,
-        375,
-        390,
-        768,
-        1024,
-        1440
-      ],
-      "locales": [
-        "pt-BR",
-        "en-US"
-      ],
-      "themes": [
-        "light",
-        "dark"
-      ],
-      "observedShifts": 0,
-      "recentShifts": 0,
-      "wireResponseBytes": 36232,
-      "encodedBodyBytes": 35464,
-      "requests": 4
+      "checker": "0.4.12"
     },
     "reviews": {
-      "standards": "clean after round 1+2 fixes",
-      "spec": "7/7 requirements passed",
-      "crossModel": "gpt-6.3-astra round 1 + round 2 fixes applied and verified"
+      "crossModel": "gpt-6.3-astra high (round 1 + round 2 fixes verified)",
+      "securityGate": "claude-opus-5-5 high (round 1 findings fixed + delta re-check)"
     },
     "signatures": [
-      "macOS"
+      "macOS",
+      "iOS"
     ]
   },
   "previous": {
-    "version": "0.5.1",
-    "build": 9,
-    "originBaseline": "7c47639",
-    "status": "local validation",
+    "version": "0.6.0",
+    "build": 19,
+    "originBaseline": "bdd5a00",
+    "status": "release verification",
     "checks": {
       "swift": {
         "passed": 162,

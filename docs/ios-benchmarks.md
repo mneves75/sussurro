@@ -1,5 +1,15 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.7.0 (Build 20) Core ML v2 ANE verification (2026-12-14)
+
+- **Real-weight Core ML v2 (`CohereCoreMLIntegrationTests`, M5 Pro ANE):**
+  - `CohereEncoder.mlmodelc` (`5/15/35 s` adaptive buckets): **`ANE ratio=1.000`**.
+  - `pt_br_sample.wav` (`4.70 s`, clean + 10 ms alignment): **`145.6 ms`** (`enc=16.9 ms`, `dec=81.5 ms`, `align=16.6 ms`, `13` words) in full `./init.sh check`; **`187.4 ms`** in cold `/Volumes/MARCUS_S7` integration run.
+  - `en_us_sample.wav` (`5.19 s`): **`160.9 ms`** (`12` words).
+  - `code_switch_sample.wav` (`6.82 s`): **`171.3 ms`** (`16` words).
+  - `CohereCoreMLInstaller` real 519 MB ZIP install: **`2.697 s`** (`Scripts/fetch_cohere_coreml.sh` `renamex_np` in-place swap verified).
+- **Core & iOS Simulator suites:** **180/180** SwiftPM tests (`30` suites, `./init.sh check`), **10/10** TLA+ models (`everystate`), and **24/24** `SussurroIOS` Simulator tests (`iPhone 18 Pro`) passed.
+
 ## 0.6.0 (Build 19) verification & core speedups (2026-12-14)
 
 - **`iPhone 18 Pro` Simulator (`xcodebuild test`):** **24/24 tests in 2 suites passed** (`6.597s` run on `8565616`), including WebKit audio capture (`keyboardWebKitDeliversOnlyCurrentAudiblePCM`), contextual correction & single-Backspace undo (`contextualCorrectionCommitsAndRevertsInUIKit`), light → dark → light `same-input` PNG invariance, and 12 multi-geometry `key-plane` PNG renders (visually inspected).
