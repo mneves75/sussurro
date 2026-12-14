@@ -280,9 +280,6 @@ public enum FuzzyVocabularyMatcher {
     }
 
     public static func levenshteinDistance(_ a: String, _ b: String) -> Int {
-        if a.utf8.allSatisfy({ $0 < 0x80 }) && b.utf8.allSatisfy({ $0 < 0x80 }) {
-            return asciiEditDistance(Array(a.utf8), Array(b.utf8))
-        }
         let lhs = Array(a.unicodeScalars)
         let rhs = Array(b.unicodeScalars)
         if lhs.isEmpty { return rhs.count }
@@ -306,53 +303,43 @@ public enum FuzzyVocabularyMatcher {
         return prev[rhs.count]
     }
 
-    private static func asciiEditDistance(_ lhs: [UInt8], _ rhs: [UInt8], maxDist: Int? = nil) -> Int {
-        let m = lhs.count
-        let n = rhs.count
-        if m == 0 { return n }
-        if n == 0 { return m }
-        var prev = ContiguousArray<Int>(0...n)
-        var curr = ContiguousArray<Int>(repeating: 0, count: n + 1)
-        return asciiEditDistance(lhs, rhs, maxDist: maxDist, prev: &prev, curr: &curr)
-    }
+    /// Myers' bit-vector Levenshtein distance. The candidate has at most 50
+    /// ASCII bytes, so one word stores an entire column of the edit matrix.
+    private struct ASCIIPattern {
+        let length: Int
+        let lastBit: UInt64
+        let equalityMasks: [UInt64]
 
-    private static func asciiEditDistance(
-        _ lhs: [UInt8],
-        _ rhs: [UInt8],
-        maxDist: Int? = nil,
-        prev: inout ContiguousArray<Int>,
-        curr: inout ContiguousArray<Int>
-    ) -> Int {
-        let m = lhs.count
-        let n = rhs.count
-        if m == 0 { return n }
-        if n == 0 { return m }
-        if let maxDist, abs(m - n) > maxDist { return maxDist + 1 }
-
-        if prev.count < n + 1 {
-            prev = ContiguousArray<Int>(0...n)
-            curr = ContiguousArray<Int>(repeating: 0, count: n + 1)
-        } else {
-            for j in 0...n { prev[j] = j }
-        }
-        let bound = maxDist ?? Int.max
-
-        for i in 0..<m {
-            let lb = lhs[i]
-            curr[0] = i + 1
-            var rowMin = curr[0]
-            for j in 0..<n {
-                let cost = lb == rhs[j] ? 0 : 1
-                let val = min(prev[j + 1] + 1, curr[j] + 1, prev[j] + cost)
-                curr[j + 1] = val
-                if val < rowMin { rowMin = val }
+        init(_ candidate: [UInt8]) {
+            length = candidate.count
+            lastBit = 1 << (length - 1)
+            var masks = [UInt64](repeating: 0, count: 128)
+            for (index, byte) in candidate.enumerated() {
+                masks[Int(byte)] |= 1 << index
             }
-            if rowMin > bound {
-                return bound + 1
-            }
-            swap(&prev, &curr)
+            equalityMasks = masks
         }
-        return prev[n]
+
+        func distance(to bytes: [UInt8]) -> Int {
+            var positive = UInt64.max
+            var negative: UInt64 = 0
+            var distance = length
+            for byte in bytes {
+                let equal = equalityMasks[Int(byte)]
+                let vertical = equal | negative
+                let horizontal = (((equal & positive) &+ positive) ^ positive) | equal
+                let increase = negative | ~(horizontal | positive)
+                let decrease = positive & horizontal
+                if increase & lastBit != 0 { distance += 1 }
+                if decrease & lastBit != 0 { distance -= 1 }
+
+                let shiftedIncrease = (increase << 1) | 1
+                let shiftedDecrease = decrease << 1
+                positive = shiftedDecrease | ~(vertical | shiftedIncrease)
+                negative = shiftedIncrease & vertical
+            }
+            return distance
+        }
     }
 
     public static func apply(_ text: String, vocabulary: [String], threshold: Double = 0.28) -> String {
@@ -465,8 +452,6 @@ public enum FuzzyVocabularyMatcher {
         var edits: [ReplacementEdit] = []
         var matchCache: [String: (canonical: String, score: Double)?] = [:]
         matchCache.reserveCapacity(min(tokens.count * 2, 1024))
-        var dpPrev = ContiguousArray<Int>(0...64)
-        var dpCurr = ContiguousArray<Int>(repeating: 0, count: 65)
         var candBytesBuf: [UInt8] = []
         candBytesBuf.reserveCapacity(64)
         var visitedStamp = ContiguousArray<Int>(repeating: 0, count: keyCount)
@@ -545,9 +530,7 @@ public enum FuzzyVocabularyMatcher {
                         soundexBuckets: soundexBuckets,
                         visitedStamp: &visitedStamp,
                         stampGen: stampGen,
-                        threshold: threshold,
-                        dpPrev: &dpPrev,
-                        dpCurr: &dpCurr
+                        threshold: threshold
                     )
                     matchCache[candidateKey] = computed
                     match = computed
@@ -698,13 +681,12 @@ public enum FuzzyVocabularyMatcher {
         soundexBuckets: [UInt32: [Int]],
         visitedStamp: inout ContiguousArray<Int>,
         stampGen: Int,
-        threshold: Double,
-        dpPrev: inout ContiguousArray<Int>,
-        dpCurr: inout ContiguousArray<Int>
+        threshold: Double
     ) -> (canonical: String, score: Double)? {
         let candLen = candBytes.count
         guard candLen > 0, candLen <= 50 else { return nil }
         let candidateSoundex = soundexCodePacked(candBytes)
+        let pattern = ASCIIPattern(candBytes)
 
         var bestCanonical: String?
         var bestScore = Double.greatestFiniteMagnitude
@@ -731,7 +713,7 @@ public enum FuzzyVocabularyMatcher {
             if (candBigramMask & ~bMask).nonzeroBitCount > maxBigramDiff { return }
             if (bMask & ~candBigramMask).nonzeroBitCount > maxBigramDiff { return }
 
-            let dist = asciiEditDistance(candBytes, keys[idx].bytes, maxDist: maxDist, prev: &dpPrev, curr: &dpCurr)
+            let dist = pattern.distance(to: keys[idx].bytes)
             guard dist <= maxDist else { return }
             let baseScore = maxLen > 0 ? Double(dist) / maxLen : 1.0
             let score = phoneticBoost ? baseScore * 0.3 : baseScore
