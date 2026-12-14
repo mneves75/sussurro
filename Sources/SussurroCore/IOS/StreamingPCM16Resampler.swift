@@ -27,15 +27,17 @@ public struct StreamingPCM16Resampler: Sendable {
     public static func decodePCM16(_ data: Data) -> [Float] {
         let count = data.count / 2
         guard count > 0 else { return [] }
-        var output = [Float]()
-        output.reserveCapacity(count)
+        var output = [Float](repeating: 0, count: count)
+        let negScale: Float = 1.0 / 32_768.0
+        let posScale: Float = 1.0 / 32_767.0
         data.withUnsafeBytes { raw in
-            guard let bytes = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            for i in 0..<count {
-                let lo = UInt16(bytes[i * 2])
-                let hi = UInt16(bytes[i * 2 + 1]) << 8
-                let sample = Int16(bitPattern: lo | hi)
-                output.append(sample < 0 ? Float(sample) / 32_768.0 : Float(sample) / 32_767.0)
+            guard raw.baseAddress != nil else { return }
+            output.withUnsafeMutableBufferPointer { dst in
+                guard let dstBase = dst.baseAddress else { return }
+                for i in 0..<count {
+                    let sample = Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))
+                    dstBase[i] = sample < 0 ? Float(sample) * negScale : Float(sample) * posScale
+                }
             }
         }
         return output

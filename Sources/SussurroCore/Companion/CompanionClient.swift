@@ -150,6 +150,24 @@ public actor CompanionClient: TranscriptionEngine {
                 contentType: "application/octet-stream",
                 body: binBody
             )
+            if code == 400 || code == 415 {
+                let v1Body = try CompanionBinaryCodec.encodeLegacyV1(
+                    samples: samples,
+                    language: language,
+                    mode: mode,
+                    timestamps: timestamps,
+                    quantization: quantization,
+                    encoder: encoder
+                )
+                (code, data) = try await sendWithTailscaleFallback(
+                    record: record,
+                    method: "POST",
+                    path: "/transcribe-bin",
+                    bearerToken: record.bearerToken,
+                    contentType: "application/octet-stream",
+                    body: v1Body
+                )
+            }
         }
         if code == 404 {
             let req = CompanionTranscribeRequest(
@@ -351,7 +369,7 @@ public actor CompanionClient: TranscriptionEngine {
             }
         }
 
-        var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+        var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nAccept-Encoding: lzfse\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
         if let bearerToken {
             header += "Authorization: Bearer \(bearerToken)\r\n"
         }
@@ -399,10 +417,25 @@ public actor CompanionClient: TranscriptionEngine {
             throw CompanionClientError.httpError(0, "Malformed HTTP response")
         }
         let headerStr = String(decoding: responseData[..<sep.lowerBound], as: UTF8.self)
-        let statusLine = headerStr.components(separatedBy: "\r\n").first ?? ""
+        let lines = headerStr.components(separatedBy: "\r\n")
+        let statusLine = lines.first ?? ""
         let parts = statusLine.split(separator: " ")
         let statusCode = parts.count >= 2 ? (Int(parts[1]) ?? 0) : 0
-        let respBody = Data(responseData[sep.upperBound...])
+        var contentEncoding: String?
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            if line[..<colon].trimmingCharacters(in: .whitespaces).lowercased() == "content-encoding" {
+                contentEncoding = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces).lowercased()
+                break
+            }
+        }
+        var respBody = Data(responseData[sep.upperBound...])
+        if contentEncoding == "lzfse" {
+            guard let decoded = CompanionBinaryCodec.decompressLZFSEStream(respBody) else {
+                throw CompanionClientError.httpError(statusCode, "Invalid LZFSE response payload")
+            }
+            respBody = decoded
+        }
         return (statusCode, respBody)
     }
 

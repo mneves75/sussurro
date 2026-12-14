@@ -1,5 +1,8 @@
 import CloudKit
 import Foundation
+#if os(macOS)
+import Security
+#endif
 
 public struct SyncTombstone: Codable, Hashable, Sendable {
     public let id: UUID
@@ -242,9 +245,30 @@ public actor SussurroCloudSyncActor {
         lastStatus
     }
 
+    public static func hasICloudContainerEntitlement() -> Bool {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil),
+              let raw = SecTaskCopyValueForEntitlement(
+                  task,
+                  "com.apple.developer.icloud-container-identifiers" as CFString,
+                  nil
+              ),
+              let containers = raw as? [String] else {
+            return false
+        }
+        return !containers.isEmpty
+        #else
+        return FileManager.default.ubiquityIdentityToken != nil
+        #endif
+    }
+
     public func sync(local: SyncSnapshot, enabled: Bool) async -> SyncSnapshot {
         guard enabled else {
             lastStatus = .disabled
+            return local
+        }
+        guard Self.hasICloudContainerEntitlement() else {
+            lastStatus = .unavailable("iCloud capability not configured")
             return local
         }
 

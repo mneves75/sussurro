@@ -938,16 +938,16 @@ final class AppModel {
             // Any app can open this URL: it only brings Sussurro forward. Warm mode (an open mic) is enabled in-app.
             showSwipeBackCue = false
         case let .startRecording(jobID, _, language):
-            if let language {
-                selectedLanguage = language
-            }
             // Only a fresh, single-use handoff written by our keyboard may start the mic; a bare URL from another app
-            // (or a replayed one) is refused.
+            // (or a replayed one) is refused before applying any state mutation such as language selection.
             if !bridge.consumeRecordingHandoff(jobID: jobID) {
                 handoffBanner = uiLanguage.resolvedIsPortuguese
                     ? "Tempo de transição expirado (>10s)."
                     : "Handoff timed out (>10s)."
             } else {
+                if let language {
+                    selectedLanguage = language
+                }
                 Task { await startRecording(keyboardJobID: jobID) }
             }
         }

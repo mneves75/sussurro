@@ -37,6 +37,7 @@ public actor CompanionServer {
     private var localOpenAIAPIEnabled = false
     private var pendingPairingTokens: Set<String> = []
     private var issuedBearerTokens: Set<String> = []
+    private var sessionMachine = CompanionSessionMachine()
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionServer")
     private let requestReceiveTimeout: Duration
 
@@ -65,6 +66,8 @@ public actor CompanionServer {
     ) -> CompanionPairingPayload {
         let secret = CompanionAuth.generateSecretToken()
         pendingPairingTokens.insert(secret)
+        sessionMachine.apply(.issuePairingToken)
+        assert(sessionMachine.holdsAllInvariants)
         return CompanionPairingPayload(
             host: host,
             port: activePort,
@@ -232,7 +235,7 @@ public actor CompanionServer {
                     connection.cancel()
                 }
                 defer { sendWatchdog.cancel() }
-                try await Self.sendHTTPResponse(response, on: connection)
+                try await Self.sendHTTPResponse(response, acceptEncoding: request.headers["accept-encoding"], on: connection)
             } catch CompanionServerError.unauthorized {
                 try? await Self.sendHTTPResponse((401, "Unauthorized", "application/json", Self.jsonError("unauthorized")), on: connection)
             } catch CompanionServerError.payloadTooLarge {
@@ -289,6 +292,15 @@ public actor CompanionServer {
             }
             // One-time secret: consume immediately so replay fails.
             pendingPairingTokens.remove(matched)
+            if sessionMachine.connPhase == .idle {
+                sessionMachine.apply(.acceptConnection)
+                sessionMachine.apply(.validateHeaders(authenticated: false, bodyExceedsUnauthCap: false))
+            }
+            sessionMachine.apply(.consumePairingToken)
+            assert(sessionMachine.holdsAllInvariants)
+            if sessionMachine.connPhase != .idle {
+                sessionMachine.apply(.rejectOrCloseConnection)
+            }
             let bearer = CompanionAuth.generateSecretToken()
             issuedBearerTokens.insert(bearer)
             let resp = CompanionPairResponse(bearerToken: bearer, serverName: serverName)
@@ -613,9 +625,22 @@ public actor CompanionServer {
         return HTTPRequest(method: method, path: path, headers: headers, body: Data(body))
     }
 
-    private static func sendHTTPResponse(_ response: (Int, String, String, Data), on connection: NWConnection) async throws {
-        let (code, reason, contentType, body) = response
-        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+    private static func sendHTTPResponse(
+        _ response: (Int, String, String, Data),
+        acceptEncoding: String? = nil,
+        on connection: NWConnection
+    ) async throws {
+        let (code, reason, contentType, rawBody) = response
+        var body = rawBody
+        var encodingHeader = ""
+        if rawBody.count >= 256,
+           let acceptEncoding,
+           acceptEncoding.split(separator: ",").contains(where: { $0.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("lzfse") }),
+           let compressed = CompanionBinaryCodec.compressLZFSE(rawBody) {
+            body = compressed
+            encodingHeader = "Content-Encoding: lzfse\r\nVary: Accept-Encoding\r\n"
+        }
+        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(contentType)\r\n\(encodingHeader)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         var packet = Data(header.utf8)
         packet.append(body)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

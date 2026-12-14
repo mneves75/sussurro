@@ -14,6 +14,7 @@ public enum TextInjector {
         var verify: Task<Void, Never>?
         var snapshot: ClipboardSnapshot?
         var transientChangeCount: Int?
+        var deliveryMachine = PasteDeliveryMachine()
     }
 
     @MainActor private static var slots: [String: PasteboardSlot] = [:]
@@ -96,43 +97,44 @@ public enum TextInjector {
         assessTarget: (pid_t?) -> DeliveryTargetAssessment,
         directInserter: (String, pid_t?) -> DirectAXInsertionResult,
         postPasteEvent: (CGKeyCode) -> Bool,
-        postSubmitEvent: @escaping @MainActor (AutoSubmitKey) -> Bool = { postAutoSubmit($0) }
+        postSubmitEvent: @escaping @MainActor (AutoSubmitKey) -> Bool = { postAutoSubmit($0) },
+        postReadGraceOverrideMs: Int? = nil,
+        onRestoreCompleted: (@MainActor @Sendable () -> Void)? = nil
     ) -> PasteOutcome {
         guard !text.isEmpty else { return .copiedOnly }
         let payload = preparePayloadText(text, singleLineForTerminal: terminalSingleLinePaste)
         let slotKey = pasteboard.name.rawValue
 
-        if !autoPaste {
+        @MainActor func finishCopyFallback(_ event: PasteDeliveryMachine.Event, outcome: PasteOutcome) -> PasteOutcome {
             clearPendingTasksAndSnapshot(slotKey)
+            var machine = PasteDeliveryMachine()
+            machine.apply(event)
+            assert(machine.holdsAllInvariants)
             ClipboardManager.writeText(payload, transient: false, to: pasteboard)
-            return .copiedOnly
+            return outcome
+        }
+
+        if !autoPaste {
+            return finishCopyFallback(.copyOnly, outcome: .copiedOnly)
         }
 
         if isSecureInputActive() {
-            clearPendingTasksAndSnapshot(slotKey)
-            ClipboardManager.writeText(payload, transient: false, to: pasteboard)
-            return .copiedSecureInput
+            return finishCopyFallback(.copySecureInput, outcome: .copiedSecureInput)
         }
 
         if let expectedAppPID,
            let frontmostPID = frontmostPIDProvider(),
            frontmostPID != expectedAppPID {
-            clearPendingTasksAndSnapshot(slotKey)
-            ClipboardManager.writeText(payload, transient: false, to: pasteboard)
-            return .copiedFocusChanged
+            return finishCopyFallback(.copyFocusChanged, outcome: .copiedFocusChanged)
         }
 
         guard isAccessibilityTrusted() else {
-            clearPendingTasksAndSnapshot(slotKey)
-            ClipboardManager.writeText(payload, transient: false, to: pasteboard)
-            return .copiedNoAccessibility
+            return finishCopyFallback(.copyNoAccessibility, outcome: .copiedNoAccessibility)
         }
 
         let targetAssessment = assessTarget(expectedAppPID)
         if targetAssessment.isCertainlyNotEditable {
-            clearPendingTasksAndSnapshot(slotKey)
-            ClipboardManager.writeText(payload, transient: false, to: pasteboard)
-            return .copiedNotEditableTarget
+            return finishCopyFallback(.copyNotEditable, outcome: .copiedNotEditableTarget)
         }
 
         if directAXInsertion && !terminalSingleLinePaste {
@@ -140,7 +142,11 @@ public enum TextInjector {
             case .inserted(let method):
                 slots[slotKey]?.verify?.cancel()
                 slots[slotKey]?.verify = nil
-                if autoSubmitKey != .off, expectedAppPID == nil || frontmostPIDProvider() == expectedAppPID {
+                let canSubmit = autoSubmitKey != .off && (expectedAppPID == nil || frontmostPIDProvider() == expectedAppPID)
+                var machine = PasteDeliveryMachine()
+                machine.apply(.directAXInsert(autoSubmit: canSubmit))
+                assert(machine.holdsAllInvariants)
+                if canSubmit {
                     _ = postSubmitEvent(autoSubmitKey)
                 }
                 onVerification?(.confirmed(method: method))
@@ -148,6 +154,9 @@ public enum TextInjector {
             case .unverifiableAfterWrite(let reason):
                 slots[slotKey]?.verify?.cancel()
                 slots[slotKey]?.verify = nil
+                var machine = PasteDeliveryMachine()
+                machine.apply(.directAXInsert(autoSubmit: false))
+                assert(machine.holdsAllInvariants)
                 onVerification?(.unknown(reason: reason))
                 return .insertedDirectly
             case .ineligible, .failed, .silentDrop:
@@ -179,6 +188,7 @@ public enum TextInjector {
             requirePostInjection: true,
             to: pasteboard
         )
+        var machine = PasteDeliveryMachine()
         slots[slotKey, default: PasteboardSlot()].snapshot = snapshot
         slots[slotKey, default: PasteboardSlot()].transientChangeCount = writtenChangeCount
 
@@ -187,35 +197,51 @@ public enum TextInjector {
         let submitTargetPID = expectedAppPID ?? frontmostPIDProvider()
         receipt.markInjectionStarted()
         guard postPasteEvent(pasteKeyCode) else {
+            machine.apply(.postClipboardPasteFailed)
+            assert(machine.holdsAllInvariants)
             clearPendingTasksAndSnapshot(slotKey)
             ClipboardManager.writeText(payload, transient: false, to: pasteboard)
             return .failed("CGEvent synthesis failed")
         }
+        machine.apply(.postClipboardPaste)
+        assert(machine.holdsAllInvariants)
+        slots[slotKey]?.deliveryMachine = machine
 
         let minRestoreWindowMs = max(120, min(restoreDelayMs, 2_000))
-        let maxWaitMs = max(minRestoreWindowMs, 650)
+        let maxWaitMs = postReadGraceOverrideMs ?? max(minRestoreWindowMs, 650)
         slots[slotKey]?.restore?.cancel()
         slots[slotKey]?.restore = Task { @MainActor in
             let wasRead = await receipt.waitForFirstRead(timeout: .milliseconds(maxWaitMs))
             guard !Task.isCancelled else { return }
             if wasRead {
+                slots[slotKey]?.deliveryMachine.apply(.receiveReadReceipt)
                 // Honor the user's configured delay floor even if a background clipboard manager eagerly read `.string`.
-                let postReadGraceMs = max(120, min(restoreDelayMs, 500))
+                let postReadGraceMs = postReadGraceOverrideMs ?? max(120, min(restoreDelayMs, 500))
                 try? await Task.sleep(for: .milliseconds(postReadGraceMs))
                 guard !Task.isCancelled else { return }
                 // Revalidate focus after the wait: a Cmd-Tab in this window must not send Return to another app.
                 let stillOnTarget = submitTargetPID != nil && frontmostPIDProvider() == submitTargetPID
-                if autoSubmitKey != .off, stillOnTarget {
+                if !stillOnTarget {
+                    slots[slotKey]?.deliveryMachine.apply(.focusLostDuringGrace)
+                } else if autoSubmitKey != .off {
+                    slots[slotKey]?.deliveryMachine.apply(.autoSubmitAfterGrace)
                     _ = postSubmitEvent(autoSubmitKey)
                 }
             }
-            ClipboardManager.restore(snapshot, ifChangeCountMatches: writtenChangeCount, to: pasteboard)
+            if pasteboard.changeCount == writtenChangeCount {
+                slots[slotKey]?.deliveryMachine.apply(.restoreClipboard)
+                ClipboardManager.restore(snapshot, ifChangeCountMatches: writtenChangeCount, to: pasteboard)
+            } else {
+                slots[slotKey]?.deliveryMachine.apply(.abortRestoreModified)
+            }
+            assert(slots[slotKey]?.deliveryMachine.holdsAllInvariants ?? true)
             if slots[slotKey]?.transientChangeCount == writtenChangeCount {
                 slots[slotKey]?.snapshot = nil
                 slots[slotKey]?.transientChangeCount = nil
                 slots[slotKey]?.restore = nil
                 releaseSlotIfIdle(slotKey)
             }
+            onRestoreCompleted?()
         }
 
         if let onVerification, let beforeSnapshot {

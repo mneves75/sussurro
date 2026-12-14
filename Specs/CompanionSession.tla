@@ -1,0 +1,174 @@
+---- MODULE CompanionSession ----
+\* Formal specification for CompanionServer / CompanionClient zero-trust admission,
+\* one-time pairing tokens, header-level body-cap enforcement, watchdog lifecycles,
+\* TLS cert pin gating, and SRB2/SRB1/JSON wire codec negotiation.
+
+EXTENDS Naturals
+
+VARIABLES
+    pairingTokenState,    \* "none" | "issued" | "consumed"
+    issuedForToken,       \* 0..1 (times current pairing token succeeded)
+    openConnections,      \* 0..2
+    connPhase,            \* "idle" | "readingHeaders" | "readingBody" | "inferencing" | "sending"
+    authenticated,        \* BOOLEAN
+    bodyExceedsUnauthCap, \* BOOLEAN
+    receiveWatchdogArmed, \* BOOLEAN
+    sendWatchdogArmed,    \* BOOLEAN
+    codec,                \* "srb2" | "srb1" | "json"
+    tlsPinValid           \* BOOLEAN
+
+vars == <<pairingTokenState, issuedForToken, openConnections, connPhase,
+          authenticated, bodyExceedsUnauthCap, receiveWatchdogArmed,
+          sendWatchdogArmed, codec, tlsPinValid>>
+
+TokenStates == {"none", "issued", "consumed"}
+ConnPhases == {"idle", "readingHeaders", "readingBody", "inferencing", "sending"}
+Codecs == {"srb2", "srb1", "json"}
+
+TypeOK ==
+    /\ pairingTokenState \in TokenStates
+    /\ issuedForToken \in 0..1
+    /\ openConnections \in 0..2
+    /\ connPhase \in ConnPhases
+    /\ authenticated \in BOOLEAN
+    /\ bodyExceedsUnauthCap \in BOOLEAN
+    /\ receiveWatchdogArmed \in BOOLEAN
+    /\ sendWatchdogArmed \in BOOLEAN
+    /\ codec \in Codecs
+    /\ tlsPinValid \in BOOLEAN
+
+Init ==
+    /\ pairingTokenState = "none"
+    /\ issuedForToken = 0
+    /\ openConnections = 0
+    /\ connPhase = "idle"
+    /\ authenticated = FALSE
+    /\ bodyExceedsUnauthCap = FALSE
+    /\ receiveWatchdogArmed = FALSE
+    /\ sendWatchdogArmed = FALSE
+    /\ codec = "srb2"
+    /\ tlsPinValid = TRUE
+
+ToggleTLSPin ==
+    /\ connPhase = "idle"
+    /\ tlsPinValid' \in BOOLEAN
+    /\ UNCHANGED <<pairingTokenState, issuedForToken, openConnections, connPhase,
+                 authenticated, bodyExceedsUnauthCap, receiveWatchdogArmed,
+                 sendWatchdogArmed, codec>>
+
+IssuePairingToken ==
+    /\ pairingTokenState \in {"none", "consumed"}
+    /\ pairingTokenState' = "issued"
+    /\ issuedForToken' = 0
+    /\ UNCHANGED <<openConnections, connPhase, authenticated, bodyExceedsUnauthCap,
+                 receiveWatchdogArmed, sendWatchdogArmed, codec, tlsPinValid>>
+
+AcceptConnection ==
+    /\ connPhase = "idle"
+    /\ openConnections < 2
+    /\ tlsPinValid = TRUE
+    /\ openConnections' = openConnections + 1
+    /\ connPhase' = "readingHeaders"
+    /\ receiveWatchdogArmed' = TRUE
+    /\ sendWatchdogArmed' = FALSE
+    /\ authenticated' = FALSE
+    /\ bodyExceedsUnauthCap' = FALSE
+    /\ UNCHANGED <<pairingTokenState, issuedForToken, codec, tlsPinValid>>
+
+ValidateHeaders ==
+    /\ connPhase = "readingHeaders"
+    /\ \E auth \in BOOLEAN, large \in BOOLEAN :
+         /\ large => auth
+         /\ connPhase' = "readingBody"
+         /\ authenticated' = auth
+         /\ bodyExceedsUnauthCap' = large
+    /\ UNCHANGED <<pairingTokenState, issuedForToken, openConnections,
+                 receiveWatchdogArmed, sendWatchdogArmed, codec, tlsPinValid>>
+
+ConsumePairingToken ==
+    /\ connPhase = "readingBody"
+    /\ pairingTokenState = "issued"
+    /\ issuedForToken = 0
+    /\ pairingTokenState' = "consumed"
+    /\ issuedForToken' = 1
+    /\ authenticated' = TRUE
+    /\ UNCHANGED <<openConnections, connPhase, bodyExceedsUnauthCap,
+                 receiveWatchdogArmed, sendWatchdogArmed, codec, tlsPinValid>>
+
+FinishBodyStartInference ==
+    /\ connPhase = "readingBody"
+    /\ authenticated = TRUE
+    /\ connPhase' = "inferencing"
+    /\ receiveWatchdogArmed' = FALSE
+    /\ codec' \in Codecs
+    /\ UNCHANGED <<pairingTokenState, issuedForToken, openConnections,
+                 authenticated, bodyExceedsUnauthCap, sendWatchdogArmed, tlsPinValid>>
+
+FinishInferenceStartSend ==
+    /\ connPhase = "inferencing"
+    /\ connPhase' = "sending"
+    /\ sendWatchdogArmed' = TRUE
+    /\ UNCHANGED <<pairingTokenState, issuedForToken, openConnections,
+                 authenticated, bodyExceedsUnauthCap, receiveWatchdogArmed,
+                 codec, tlsPinValid>>
+
+RejectOrCloseConnection ==
+    /\ connPhase # "idle"
+    /\ openConnections > 0
+    /\ openConnections' = openConnections - 1
+    /\ connPhase' = "idle"
+    /\ authenticated' = FALSE
+    /\ bodyExceedsUnauthCap' = FALSE
+    /\ receiveWatchdogArmed' = FALSE
+    /\ sendWatchdogArmed' = FALSE
+    /\ UNCHANGED <<pairingTokenState, issuedForToken, codec, tlsPinValid>>
+
+PeerArriveConcurrent ==
+    /\ connPhase # "idle"
+    /\ openConnections < 2
+    /\ openConnections' = openConnections + 1
+    /\ UNCHANGED <<pairingTokenState, issuedForToken, connPhase, authenticated,
+                 bodyExceedsUnauthCap, receiveWatchdogArmed, sendWatchdogArmed,
+                 codec, tlsPinValid>>
+
+PeerLeaveConcurrent ==
+    /\ openConnections > 1
+    /\ openConnections' = openConnections - 1
+    /\ UNCHANGED <<pairingTokenState, issuedForToken, connPhase, authenticated,
+                 bodyExceedsUnauthCap, receiveWatchdogArmed, sendWatchdogArmed,
+                 codec, tlsPinValid>>
+
+Next ==
+    \/ ToggleTLSPin
+    \/ IssuePairingToken
+    \/ AcceptConnection
+    \/ ValidateHeaders
+    \/ ConsumePairingToken
+    \/ FinishBodyStartInference
+    \/ FinishInferenceStartSend
+    \/ RejectOrCloseConnection
+    \/ PeerArriveConcurrent
+    \/ PeerLeaveConcurrent
+
+Spec == Init /\ [][Next]_vars
+
+\* Safety Invariants
+OneTimeTokenNeverReplayed ==
+    issuedForToken <= 1
+
+LargeBodyRequiresAuth ==
+    bodyExceedsUnauthCap => authenticated
+
+ReceiveWatchdogDisarmedDuringInference ==
+    (connPhase = "inferencing") => ~receiveWatchdogArmed
+
+BoundedConcurrency ==
+    openConnections <= 2
+
+NoSendWatchdogBeforeSending ==
+    sendWatchdogArmed => (connPhase = "sending")
+
+NoRequestWithoutValidTLSPin ==
+    (connPhase # "idle") => tlsPinValid
+
+====
