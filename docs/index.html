@@ -3,14 +3,6 @@
 <head>
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
-  <script>
-    try {
-      const scheme = localStorage.getItem("color-scheme") ?? "light dark";
-      if (scheme === "light" || scheme === "dark" || scheme === "light dark") {
-        document.querySelector('meta[name="color-scheme"]').content = scheme;
-      }
-    } catch {}
-  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sussurro · Ditado e transcrição offline para macOS e iOS</title>
   <meta name="description" content="Apps nativos de código aberto para macOS 26+ (Apple Silicon) e iOS/iPadOS 26+. Dite em qualquer app, use o Teclado Sussurro no iPhone/iPad e transcreva arquivos 100% offline com Cohere Transcribe 2.0 Nano via BradleyFarquharson/cohere-metal.">
@@ -22,8 +14,8 @@
   <meta property="og:url" content="https://mneves75.github.io/sussurro/">
   <meta property="og:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
   <meta property="og:description" content="100% offline macOS 26+ &amp; iOS/iPadOS 26+ dictation, custom iOS keyboard, and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal (zero Python at runtime, MIT).">
-  <meta property="og:image" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=14">
-  <meta property="og:image:secure_url" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=14">
+  <meta property="og:image" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=19">
+  <meta property="og:image:secure_url" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=19">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -34,11 +26,11 @@
   <meta name="twitter:creator" content="@mneves75">
   <meta name="twitter:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
   <meta name="twitter:description" content="100% offline macOS 26+ &amp; iOS/iPadOS 26+ dictation, custom iOS keyboard, and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal (zero Python at runtime, MIT).">
-  <meta name="twitter:image" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=14">
+  <meta name="twitter:image" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=19">
   <meta name="twitter:image:alt" content="Sussurro no Mac, iPhone e iPad. O teclado mostra “Quero que você faça” e oferece desfazer a correção.">
-  <link rel="icon" type="image/webp" href="./assets/icon-64.webp">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316213e'/%3E%3Cpath d='M9 16h2.5M14 10v12M18 7v18M22 12v8' stroke='%23e85a50' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="apple-touch-icon" href="./assets/icon-180.png">
-  <link rel="stylesheet" href="./styles.css?v=0.5.3-14">
+  <link rel="stylesheet" href="./styles.css?v=0.6.0-19">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="ui.skip">Pular para o conteúdo</a>
@@ -46,7 +38,7 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="#top" aria-label="Sussurro">
-        <img src="./assets/icon-64.webp" alt="" width="40" height="40">
+        <svg viewBox="0 0 32 32" width="40" height="40" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#16213e"/><path d="M9 16h2.5M14 10v12M18 7v18M22 12v8" stroke="#e85a50" stroke-width="2.6" stroke-linecap="round"/></svg>
         <span>Sussurro</span>
       </a>
       <nav class="site-nav" aria-label="Principal" data-i18n-attr="aria-label:ui.navLabel">
@@ -85,7 +77,7 @@
           </div>
         </div>
         <div class="film">
-          <video controls playsinline preload="none" poster="./assets/keyboard.avif?v=14" width="1280" height="720"
+          <video controls playsinline preload="none" poster="./assets/keyboard.avif?v=19" width="1280" height="720"
                  aria-label="Sussurro em 45 segundos, em português" data-i18n-attr="aria-label:hero.video" src="./assets/sussurro.mp4?v=0.5.1">
             <track kind="captions" label="Português" srclang="pt-BR" src="./assets/pt.vtt?v=0.4.0">
             <track kind="subtitles" label="English" srclang="en" src="./assets/en.vtt?v=0.4.0">
@@ -119,7 +111,6 @@
             </div>
 
             <div class="frame-body">
-              <!-- Live dictation -->
               <div class="panel" role="tabpanel" id="panel-live" aria-labelledby="tab-live" tabindex="0">
                 <div class="stage stage-desktop">
                   <div class="doc-window">
@@ -146,14 +137,13 @@
                 </div>
                 <div class="panel-note">
                   <p data-i18n="live.note">Segure o <kbd>Right ⌥</kbd> (ou use <kbd>⌥ Space</kbd>) e fale. Ao soltar, o texto é salvo no histórico antes de ser colado no app em foco, então nada se perde se a colagem falhar.</p>
-                  <button type="button" class="hold-btn" id="hold-btn" hidden>
+                  <button type="button" class="hold-btn js-only" id="hold-btn">
                     <span data-i18n="live.hold">Segure para ditar</span>
                   </button>
                 </div>
               </div>
 
-              <!-- File streaming -->
-              <div class="panel" role="tabpanel" id="panel-file" aria-labelledby="tab-file" tabindex="0">
+              <div class="panel is-inactive" role="tabpanel" id="panel-file" aria-labelledby="tab-file" tabindex="-1">
                 <div class="stage stage-studio">
                   <div class="studio-toolbar" aria-hidden="true">
                     <span class="seg"><b>PT-BR</b><span>EN</span><span>Auto</span></span>
@@ -176,7 +166,7 @@
                       <div><dt data-i18n="file.statEta">Restante</dt><dd class="num" id="stat-eta">~0:28</dd></div>
                     </dl>
                     <div class="stream-actions">
-                      <button type="button" class="btn-small" id="stream-btn" hidden data-i18n="file.cancel">Cancelar</button>
+                      <button type="button" class="btn-small js-only" id="stream-btn" data-i18n="file.cancel">Cancelar</button>
                     </div>
                   </div>
                   <div class="live-text">
@@ -198,8 +188,7 @@
                 </div>
               </div>
 
-              <!-- Word-synced reader -->
-              <div class="panel" role="tabpanel" id="panel-reader" aria-labelledby="tab-reader" tabindex="0">
+              <div class="panel is-inactive" role="tabpanel" id="panel-reader" aria-labelledby="tab-reader" tabindex="-1">
                 <div class="stage stage-reader">
                   <div class="reader-head">
                     <div class="file-chip">
@@ -240,17 +229,18 @@
                 </div>
               </div>
 
-              <!-- iOS & iPadOS Keyboard -->
-              <div class="panel" role="tabpanel" id="panel-ios" aria-labelledby="tab-ios" tabindex="-1">
+              <div class="panel is-inactive" role="tabpanel" id="panel-ios" aria-labelledby="tab-ios" tabindex="-1">
                 <div class="stage stage-ios">
                   <figure>
-                    <img src="./assets/keyboard-verb.webp" width="804" height="860" loading="lazy" decoding="async"
+                    <img data-src="./assets/keyboard-verb.avif" width="804" height="860" loading="lazy" decoding="async"
                          alt="Teclado claro com “Quero que você faça” e a opção de restaurar “faca”." data-i18n-attr="alt:ios.verbAlt">
+                    <noscript><img src="./assets/keyboard-verb.avif" width="804" height="860" alt="Teclado claro com “Quero que você faça” e a opção de restaurar “faca”."></noscript>
                     <figcaption data-i18n="ios.verb">Depois de “você”, o teclado corrige “faca” para “faça”.</figcaption>
                   </figure>
                   <figure>
-                    <img src="./assets/keyboard-noun.webp" width="804" height="860" loading="lazy" decoding="async"
+                    <img data-src="./assets/keyboard-noun.avif" width="804" height="860" loading="lazy" decoding="async"
                          alt="Teclado escuro com “Preciso de uma faca” e sugestões para a próxima palavra." data-i18n-attr="alt:ios.nounAlt">
+                    <noscript><img src="./assets/keyboard-noun.avif" width="804" height="860" alt="Teclado escuro com “Preciso de uma faca” e sugestões para a próxima palavra."></noscript>
                     <figcaption data-i18n="ios.noun">Depois de “uma”, o teclado mantém “faca”.</figcaption>
                   </figure>
                 </div>
@@ -260,7 +250,7 @@
               </div>
             </div>
           </div>
-          <figcaption data-i18n="demo.caption">Capturas do Teclado Sussurro 0.5.3 (14) no simulador de iPhone. Os números do painel de arquivos são simulados.</figcaption>
+          <figcaption data-i18n="demo.caption">Capturas do Teclado Sussurro 0.6.0 (19) no simulador de iPhone. Os números do painel de arquivos são simulados.</figcaption>
         </figure>
       </div>
     </section>
@@ -276,18 +266,22 @@
           </article>
           <article class="release-item">
             <h3 data-i18n="rel.srbTitle">Use o Mac para transcrever</h3>
-            <p data-i18n="rel.srbText">Se preferir, o Mac Companion recebe o áudio do iPhone pela rede local e devolve o texto. O Sussurro comprime o áudio antes do envio quando o Mac aceita o formato SRB1.</p>
+            <p data-i18n="rel.srbText">Se preferir, o Mac Companion recebe o áudio do iPhone pela rede local e devolve a resposta em LZFSE. O novo codec SRB2 (Burg LPC + Rice + pitch de 3 taps) comprime o envio antes de sair do iPhone.</p>
             <dl class="bytes">
               <div class="bytes-row">
                 <dt data-i18n="rel.barJson">JSON com Float32</dt>
                 <dd><span class="num" data-i18n="rel.barJsonVal">856.851 bytes</span><span class="bytes-bar" style="--v: 1" aria-hidden="true"></span></dd>
               </div>
+              <div class="bytes-row is-legacy">
+                <dt data-i18n="rel.barSrb1">SRB1 (Int16 + LZFSE)</dt>
+                <dd><span class="num" data-i18n="rel.barSrb1Val">98.967 bytes</span><span class="bytes-bar" style="--v: 0.1155" aria-hidden="true"></span></dd>
+              </div>
               <div class="bytes-row is-new">
-                <dt data-i18n="rel.barSrb">SRB1 (Int16 + LZFSE)</dt>
-                <dd><span class="num" data-i18n="rel.barSrbVal">98.965 bytes</span><span class="bytes-bar" style="--v: 0.1155" aria-hidden="true"></span></dd>
+                <dt data-i18n="rel.barSrb">SRB2 (LPC + Rice + Pitch LTP)</dt>
+                <dd><span class="num" data-i18n="rel.barSrbVal">44.165 bytes</span><span class="bytes-bar" style="--v: 0.0515" aria-hidden="true"></span></dd>
               </div>
             </dl>
-            <p class="detail" data-i18n="rel.srbDetail">Medido num sinal de teste sintético de 10 s a 16 kHz, parecido com fala: <strong class="num">88,45%</strong> menos bytes na rede. Fala real varia.</p>
+            <p class="detail" data-i18n="rel.srbDetail">Medido em 10 s a 16 kHz sem perdas em Int16: <strong class="num">94,85%</strong> menor que JSON (<strong class="num">55,4%</strong> menor que SRB1). Fala real varia.</p>
           </article>
         </div>
       </div>
@@ -313,13 +307,13 @@
           <article class="pillar">
             <div class="pillar-metric">
               <div class="metric-pair">
-                <p><span class="metric num" data-i18n="arch.p2MetricA">6 specs</span><span class="metric-label" data-i18n="arch.p2LabelA">máquinas de estado TLA+ formais</span></p>
-                <p><span class="metric num" data-i18n="arch.p2MetricB">1.399</span><span class="metric-label" data-i18n="arch.p2LabelB">estados distintos verificados com Everystate</span></p>
+                <p><span class="metric num" data-i18n="arch.p2MetricA">10 specs</span><span class="metric-label" data-i18n="arch.p2LabelA">máquinas de estado TLA+ formais</span></p>
+                <p><span class="metric num" data-i18n="arch.p2MetricB">2.168</span><span class="metric-label" data-i18n="arch.p2LabelB">estados distintos verificados com Everystate</span></p>
               </div>
             </div>
             <div class="pillar-body">
               <h3 data-i18n="arch.p2Title">Máquinas de estado verificadas formalmente</h3>
-              <p data-i18n="arch.p2Text">O Everystate verifica seis modelos TLA+ em <code>Specs/</code>. Eles cobrem o ditado (190 estados), o atalho de voz (1.007), a transferência no iOS (147), os gestos (46), o áudio do teclado (4) e a sessão aquecida (5). O <code>everystate conform</code> valida rastros reais em Swift dentro do <code>swift test</code>.</p>
+              <p data-i18n="arch.p2Text">O Everystate 0.4.11 verifica dez modelos TLA+ em <code>Specs/</code>: ditado (190), atalho de voz (1.007), handoff iOS (147), gestos (46), planos (7), áudio do teclado (4), sessão aquecida (5), colagem segura (27), captura de áudio (6) e Companion (729). O <code>everystate conform</code> valida rastros reais em Swift no <code>swift test</code>.</p>
               <p class="detail" data-i18n="arch.p2Detail">Swift 6.4 com concorrência estrita e zero <code>@unchecked Sendable</code> em <code>Sources/</code> e <code>ios/</code>.</p>
             </div>
           </article>
@@ -327,11 +321,11 @@
           <article class="pillar">
             <div class="pillar-metric">
               <p class="metric num">0o600</p>
-              <p class="metric-label" data-i18n="arch.p3Label">permissão dos arquivos do histórico</p>
+              <p class="metric-label" data-i18n="arch.p3Label">permissão e proteção em repouso no histórico</p>
             </div>
             <div class="pillar-body">
               <h3 data-i18n="arch.p3Title">Privacidade e segurança</h3>
-              <p data-i18n="arch.p3Text">O reconhecimento de voz é 100% offline. O histórico fica em um <code>actor</code>, com pastas <code>0o700</code>, arquivos <code>0o600</code> (incluindo <code>words/</code> e <code>clips/</code>) e rejeição de symlinks. A colagem resolve <code>⌘V</code> por layout (<code>UCKeyTranslate</code>) e verifica a entrega, a API OpenAI local (<code>127.0.0.1</code>) bloqueia CSRF/DNS rebinding, e o Companion envia áudio binário <code>SRB1</code> LZFSE (<code>−88,45%</code> menos bytes) com pareamento único.</p>
+              <p data-i18n="arch.p3Text">O reconhecimento de voz é 100% offline. O histórico fica em um <code>actor</code>, com pastas <code>0o700</code>, arquivos <code>0o600</code> (protegidos no iOS após o primeiro desbloqueio) e rejeição de symlinks. A colagem resolve <code>⌘V</code> por layout e verifica a entrega, a API local bloqueia CSRF/DNS rebinding, e o Companion usa pareamento único, <code>SRB2</code> e LZFSE limitado contra descompressão abusiva.</p>
               <p class="detail" data-i18n="arch.p3Detail">O polimento com Apple Intelligence é opcional, por app, no dispositivo e isola o texto em <code>&lt;transcript&gt;</code> e <code>&lt;context&gt;</code>.</p>
             </div>
           </article>
@@ -427,11 +421,11 @@
         <ol class="steps">
           <li class="step">
             <h3 data-i18n="inst.s1Title">Clone o Sussurro</h3>
-            <p data-i18n="inst.s1Text">O SwiftPM baixa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> (fixado no commit <code>e7611be</code>) automaticamente durante o build.</p>
+            <p data-i18n="inst.s1Text">O SwiftPM baixa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> (fixado no commit <code>08e47d6</code>) automaticamente durante o build.</p>
             <div class="code-block">
               <pre id="cmd-clone"><code>git clone https://github.com/mneves75/sussurro.git
 cd sussurro</code></pre>
-              <button type="button" class="copy-btn" data-copy="cmd-clone" hidden>Copiar</button>
+              <button type="button" class="copy-btn js-only" data-copy="cmd-clone">Copiar</button>
             </div>
           </li>
           <li class="step">
@@ -441,7 +435,7 @@ cd sussurro</code></pre>
               <pre id="cmd-export"><code>git clone https://github.com/BradleyFarquharson/cohere-metal.git /tmp/cohere-metal
 python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/pip install -r /tmp/cohere-metal/tools/requirements.txt
 /tmp/cohere-metal/.venv/bin/python /tmp/cohere-metal/tools/export.py</code></pre>
-              <button type="button" class="copy-btn" data-copy="cmd-export" hidden>Copiar</button>
+              <button type="button" class="copy-btn js-only" data-copy="cmd-export">Copiar</button>
             </div>
           </li>
           <li class="step">
@@ -449,7 +443,7 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
             <p data-i18n="inst.s3Text">Builds Release são assinados com Developer ID e Hardened Runtime. Antes, defina <code>APP_IDENTITY</code> em <code>version.env</code> com a sua identidade de assinatura. Para rodar os testes, use <code>swift test</code>.</p>
             <div class="code-block">
               <pre id="cmd-build"><code>INSTALL_APPS=1 ./Scripts/package_app.sh release</code></pre>
-              <button type="button" class="copy-btn" data-copy="cmd-build" hidden>Copiar</button>
+              <button type="button" class="copy-btn js-only" data-copy="cmd-build">Copiar</button>
             </div>
           </li>
           <li class="step">
@@ -459,7 +453,7 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
               <pre id="cmd-ios"><code>./Scripts/stage_ios_bundled_model.sh
 xcodegen generate --spec ios/project.yml
 open ios/SussurroIOS.xcodeproj</code></pre>
-              <button type="button" class="copy-btn" data-copy="cmd-ios" hidden>Copiar</button>
+              <button type="button" class="copy-btn js-only" data-copy="cmd-ios">Copiar</button>
             </div>
           </li>
         </ol>
@@ -469,7 +463,7 @@ open ios/SussurroIOS.xcodeproj</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p class="footer-brand"><img src="./assets/icon-64.webp" alt="" width="20" height="20" loading="lazy" decoding="async"> <span data-i18n="footer.license">Sussurro · Licença MIT</span></p>
+      <p class="footer-brand"><svg viewBox="0 0 32 32" width="20" height="20" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#16213e"/><path d="M9 16h2.5M14 10v12M18 7v18M22 12v8" stroke="#e85a50" stroke-width="2.6" stroke-linecap="round"/></svg> <span data-i18n="footer.license">Sussurro · Licença MIT</span></p>
       <ul class="footer-links">
         <li><a href="https://github.com/mneves75/sussurro" target="_blank" rel="noopener noreferrer">GitHub</a></li>
         <li><a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer" data-i18n="footer.cohereMetal">Motor Metal: BradleyFarquharson/cohere-metal</a></li>
@@ -479,6 +473,6 @@ open ios/SussurroIOS.xcodeproj</code></pre>
   </footer>
 
   <p class="sr-only" id="live-region" aria-live="polite"></p>
-  <script defer src="./app.js?v=0.5.3-14"></script>
+  <script defer src="./app.js?v=0.6.0-19"></script>
 </body>
 </html>

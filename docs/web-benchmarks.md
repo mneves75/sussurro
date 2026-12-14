@@ -1,5 +1,25 @@
 # Landing page measurements
 
+## 0.6.0 (2026-12-14) — Potato 2 Wire & CLS Pass
+
+On 2026-12-14 across all 8 throttled Chrome slow-3G cache-disabled scenarios (`{375, 1440} × {pt-BR, en-US} × {light, dark}`, `240 ms` RTT, `80,000 B/s` down, `40,000 B/s` up) plus viewport sweep `320..1440 px`:
+
+| Measurement | Baseline (`bdd5a00` Desktop / Mobile) | After `0.6.0` | Delta |
+| --- | ---: | ---: | ---: |
+| Cold-load HTTP wire response bytes (`requests`) | `126,307 B` (`9`) / `73,713 B` (`7`) | **`36,232 B` (`4`)** | **`-71.3%` / `-50.8%`** |
+| Encoded response body bytes (gzip + AVIF) | `124,784 B` / `72,621 B` | **`35,464 B`** | **`-71.6%` / `-51.2%`** |
+| Layout shifts (`shifts`, `recentShifts`, `shiftSum`) | Desktop `0` / Mobile Reader up to `974→905→764` height jumps | **`0` / `0` / `0.000000`** | **`0` CLS across all 8** |
+| Reader `.frame-body` locked height (Segments / Words / Text) | Unstable on mobile | **`663 px` desktop, `1,238 px` mobile pt-BR, `1,157 px` mobile en-US** | **0 px variance** |
+| CSS + Total Web LOC (`index.html`, `styles.css`, `app.js`) | `2,051` CSS / `3,304` total | **`586` CSS / `1,692` total** | **`-71.4%` CSS / `-48.8%` total** |
+
+Key changes verified in the 8-run Playwright/CDP harness:
+- Replaced PNG/WebP/JPEG/external SVG chrome with inline wave SVG mark + favicon, single `6,540 B` cold hero `keyboard.avif`, and deferred `#panel-ios` previews (`keyboard-verb.avif` + `keyboard-noun.avif` loaded on tab activation with `<noscript>` fallbacks).
+- Eliminated the inline `<head>` script via `@media (scripting: enabled)` + `@media not (scripting: enabled)` in `@layer motion`, removing CSP script risk while stacking `.panel.is-inactive` in a single CSS grid cell (`visibility: hidden`, pre-marked in HTML).
+- Modernized `docs/styles.css` into `@layer reset, tokens, base, components, layout, motion;` using `light-dark()`, logical properties, `content-visibility: auto`, tabular numbers, and mobile Reader height reservation (`min-block-size: 590px` / `560px`).
+- Preserved pointer/keyboard input ownership FSM (`Escape`, `blur`, `pointercancel`, `lostpointercapture`), `inert` inactive panels, and live `aria-valuetext` on `#scrubber`.
+
+## Historical 0.5.1 (2026-12-12)
+
 On 2026-12-12 the single public HTML page transferred **55.7% fewer response body bytes** on a cold load than revision `7c47639`. Chrome recorded zero layout shifts in the four final runs, including shifts immediately after input.
 
 | Measurement | Before | After |

@@ -163,9 +163,9 @@ struct HandyLessonsTests {
 
         // Hung hook is killed at timeout and fails open
         let slowHook = dir.appendingPathComponent("slow-hook")
-        try "#!/bin/sh\nsleep 5\necho late\n".write(to: slowHook, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\nsleep 2\necho late\n".write(to: slowHook, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: slowHook.path)
-        #expect(await TranscriptionHookRunner.apply("keep on timeout", enabled: true, hookURL: slowHook, timeoutSeconds: 1.0) == "keep on timeout")
+        #expect(await TranscriptionHookRunner.apply("keep on timeout", enabled: true, hookURL: slowHook, timeoutSeconds: 0.08) == "keep on timeout")
     }
 
     @Test @MainActor func textInjectorAutoSubmitIsGatedOnConfirmedDeliveryOrReadReceipt() async {
@@ -230,7 +230,7 @@ struct HandyLessonsTests {
         let fallbackOutcome = TextInjector.inject(
             "Clipboard submit",
             autoPaste: true,
-            restoreDelayMs: 120,
+            restoreDelayMs: 40,
             expectedAppPID: 55,
             terminalSingleLinePaste: false,
             directAXInsertion: true,
@@ -246,12 +246,13 @@ struct HandyLessonsTests {
             postSubmitEvent: { key in
                 submitted.append(key)
                 return true
-            }
+            },
+            postReadGraceOverrideMs: 20
         )
         #expect(fallbackOutcome == .pasted)
         // Simulate target reading the promised clipboard string right after ⌘V
         #expect(pb.string(forType: .string) == "Clipboard submit")
-        let submittedAfterReceipt = await Self.waitUntil(timeout: .seconds(3)) {
+        let submittedAfterReceipt = await Self.waitUntil(timeout: .seconds(2)) {
             submitted == [.shiftReturn]
         }
         #expect(submittedAfterReceipt, "auto-submit never fired after read receipt: \(submitted)")
@@ -260,10 +261,11 @@ struct HandyLessonsTests {
         submitted.removeAll()
         pb.clearContents()
         pb.setString("old2", forType: .string)
+        var unreadRestored = false
         _ = TextInjector.inject(
             "Unread paste",
             autoPaste: true,
-            restoreDelayMs: 120,
+            restoreDelayMs: 40,
             expectedAppPID: 55,
             terminalSingleLinePaste: false,
             directAXInsertion: true,
@@ -279,12 +281,13 @@ struct HandyLessonsTests {
             postSubmitEvent: { key in
                 submitted.append(key)
                 return true
-            }
+            },
+            postReadGraceOverrideMs: 20,
+            onRestoreCompleted: { unreadRestored = true }
         )
-        let submittedWithoutReceipt = await Self.waitUntil(timeout: .milliseconds(750)) {
-            !submitted.isEmpty
-        }
-        #expect(!submittedWithoutReceipt, "auto-submit fired without a read receipt: \(submitted)")
+        let restoredWithoutRead = await Self.waitUntil(timeout: .seconds(2)) { unreadRestored }
+        #expect(restoredWithoutRead)
+        #expect(submitted.isEmpty, "auto-submit fired without a read receipt: \(submitted)")
     }
 
     @Test @MainActor func textInjectorDelayedAutoSubmitIsSkippedWhenFocusMovesToAnotherApp() async {
@@ -296,10 +299,11 @@ struct HandyLessonsTests {
         final class Frontmost { var pid: pid_t = 55 }
         let frontmost = Frontmost()
         var submitted: [AutoSubmitKey] = []
+        var restored = false
         let outcome = TextInjector.inject(
             "Send to the chat",
             autoPaste: true,
-            restoreDelayMs: 120,
+            restoreDelayMs: 40,
             expectedAppPID: 55,
             autoSubmitKey: .returnKey,
             pasteboard: pb,
@@ -312,14 +316,17 @@ struct HandyLessonsTests {
             postSubmitEvent: { key in
                 submitted.append(key)
                 return true
-            }
+            },
+            postReadGraceOverrideMs: 20,
+            onRestoreCompleted: { restored = true }
         )
         #expect(outcome == .pasted)
         // The user Cmd-Tabs away, then the original target reads the clipboard (read receipt fires).
         frontmost.pid = 99
         #expect(pb.string(forType: .string) == "Send to the chat")
-        let fired = await Self.waitUntil(timeout: .milliseconds(1_200)) { !submitted.isEmpty }
-        #expect(!fired, "Return was posted into a different frontmost app: \(submitted)")
+        let didFinishGrace = await Self.waitUntil(timeout: .seconds(2)) { restored }
+        #expect(didFinishGrace)
+        #expect(submitted.isEmpty, "Return was posted into a different frontmost app: \(submitted)")
     }
 
     /// "Paste Last" has no expected PID: the app that was frontmost when ⌘V was posted is the submit target.
@@ -332,10 +339,11 @@ struct HandyLessonsTests {
         final class Frontmost { var pid: pid_t = 55 }
         let frontmost = Frontmost()
         var submitted: [AutoSubmitKey] = []
+        var restored = false
         let outcome = TextInjector.inject(
             "Paste last",
             autoPaste: true,
-            restoreDelayMs: 120,
+            restoreDelayMs: 40,
             expectedAppPID: nil,
             autoSubmitKey: .returnKey,
             pasteboard: pb,
@@ -348,13 +356,16 @@ struct HandyLessonsTests {
             postSubmitEvent: { key in
                 submitted.append(key)
                 return true
-            }
+            },
+            postReadGraceOverrideMs: 20,
+            onRestoreCompleted: { restored = true }
         )
         #expect(outcome == .pasted)
         frontmost.pid = 99
         #expect(pb.string(forType: .string) == "Paste last")
-        let fired = await Self.waitUntil(timeout: .milliseconds(1_200)) { !submitted.isEmpty }
-        #expect(!fired, "Return was posted into a different frontmost app: \(submitted)")
+        let didFinishGrace = await Self.waitUntil(timeout: .seconds(2)) { restored }
+        #expect(didFinishGrace)
+        #expect(submitted.isEmpty, "Return was posted into a different frontmost app: \(submitted)")
     }
 
     /// Bounded poll instead of one fixed sleep: under the full parallel suite the injected
@@ -362,7 +373,7 @@ struct HandyLessonsTests {
     @MainActor
     private static func waitUntil(
         timeout: Duration,
-        poll: Duration = .milliseconds(20),
+        poll: Duration = .milliseconds(5),
         _ condition: @MainActor () -> Bool
     ) async -> Bool {
         let deadline = ContinuousClock.now + timeout

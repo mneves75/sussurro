@@ -210,16 +210,11 @@ private struct AudioSettingsTab: View {
     var body: some View {
         Form {
             Section("Microphone Input") {
-                Picker("Input Device", selection: Binding(
-                    get: { coordinator.settings.pinnedInputDeviceUID ?? "" },
-                    set: { coordinator.settings.pinnedInputDeviceUID = $0.isEmpty ? nil : $0 }
-                )) {
-                    Text("System Default Microphone").tag("")
-                    ForEach(coordinator.inputDevices) { dev in
-                        Text(dev.isBluetooth ? "\(dev.name) (Bluetooth HFP)" : dev.name)
-                            .tag(dev.uid)
-                    }
-                }
+                inputDevicePicker(
+                    "Input Device",
+                    defaultLabel: "System Default Microphone",
+                    selection: $coordinator.settings.pinnedInputDeviceUID
+                )
 
                 if let uid = coordinator.settings.pinnedInputDeviceUID,
                    let selected = coordinator.inputDevices.first(where: { $0.uid == uid }),
@@ -229,16 +224,11 @@ private struct AudioSettingsTab: View {
                         .foregroundStyle(.orange)
                 }
 
-                Picker("Clamshell Microphone (Lid Closed)", selection: Binding(
-                    get: { coordinator.settings.clamshellInputDeviceUID ?? "" },
-                    set: { coordinator.settings.clamshellInputDeviceUID = $0.isEmpty ? nil : $0 }
-                )) {
-                    Text("Same as Input Device").tag("")
-                    ForEach(coordinator.inputDevices) { dev in
-                        Text(dev.isBluetooth ? "\(dev.name) (Bluetooth HFP)" : dev.name)
-                            .tag(dev.uid)
-                    }
-                }
+                inputDevicePicker(
+                    "Clamshell Microphone (Lid Closed)",
+                    defaultLabel: "Same as Input Device",
+                    selection: $coordinator.settings.clamshellInputDeviceUID
+                )
 
                 Toggle("Mute System Output Audio While Recording", isOn: $coordinator.settings.muteOutputWhileRecording)
 
@@ -273,6 +263,19 @@ private struct AudioSettingsTab: View {
         .formStyle(.grouped)
         .onAppear { coordinator.refreshDevices() }
         .onDisappear { coordinator.stopMicTest() }
+    }
+
+    private func inputDevicePicker(_ title: String, defaultLabel: String, selection: Binding<String?>) -> some View {
+        Picker(title, selection: Binding(
+            get: { selection.wrappedValue ?? "" },
+            set: { selection.wrappedValue = $0.isEmpty ? nil : $0 }
+        )) {
+            Text(defaultLabel).tag("")
+            ForEach(coordinator.inputDevices) { dev in
+                Text(dev.isBluetooth ? "\(dev.name) (Bluetooth HFP)" : dev.name)
+                    .tag(dev.uid)
+            }
+        }
     }
 }
 

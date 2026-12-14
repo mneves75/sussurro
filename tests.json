@@ -1,43 +1,112 @@
 {
-  "version": "0.5.1",
-  "build": 9,
-  "originBaseline": "7c47639",
-  "status": "local validation",
+  "version": "0.6.0",
+  "build": 19,
+  "originBaseline": "bdd5a00",
+  "status": "release verification",
   "checks": {
     "swift": {
-      "passed": 162,
-      "suites": 29
+      "passed": 168,
+      "suites": 28,
+      "durationSeconds": 1.492,
+      "fuzzy10xMs": 373.9,
+      "glide25xMs": 2.65,
+      "srb2Bytes10s": 44165,
+      "respLzfseBytes": 6215
+    },
+    "cohereIntegration": {
+      "passed": 5,
+      "suites": 1,
+      "durationSeconds": 3.54,
+      "model": "nano-fp16"
     },
     "ios": {
-      "passed": 13,
+      "passed": 24,
+      "suites": 2,
+      "durationSeconds": 6.597,
       "simulator": "iPhone 18 Pro",
       "keyPlanePNGs": 12,
+      "sameInputPNGs": 3,
       "hardware": false
     },
     "specs": {
-      "passed": 7,
-      "traces": 7,
-      "checker": "0.4.10"
+      "passed": 10,
+      "traces": 10,
+      "distinctStates": 2168,
+      "checker": "0.4.11"
     },
     "browser": {
       "engine": "Chrome",
       "widths": [
+        320,
         375,
+        390,
+        768,
+        1024,
         1440
       ],
       "locales": [
         "pt-BR",
         "en-US"
       ],
+      "themes": [
+        "light",
+        "dark"
+      ],
       "observedShifts": 0,
-      "coldBodyBytes": 56304
+      "recentShifts": 0,
+      "wireResponseBytes": 36232,
+      "encodedBodyBytes": 35464,
+      "requests": 4
+    },
+    "reviews": {
+      "standards": "clean after round 1+2 fixes",
+      "spec": "7/7 requirements passed",
+      "crossModel": "gpt-6.3-astra round 1 + round 2 fixes applied and verified"
     },
     "signatures": [
-      "macOS",
-      "iOS"
+      "macOS"
     ]
   },
   "previous": {
+    "version": "0.5.1",
+    "build": 9,
+    "originBaseline": "7c47639",
+    "status": "local validation",
+    "checks": {
+      "swift": {
+        "passed": 162,
+        "suites": 29
+      },
+      "ios": {
+        "passed": 13,
+        "simulator": "iPhone 18 Pro",
+        "keyPlanePNGs": 12,
+        "hardware": false
+      },
+      "specs": {
+        "passed": 7,
+        "traces": 7,
+        "checker": "0.4.10"
+      },
+      "browser": {
+        "engine": "Chrome",
+        "widths": [
+          375,
+          1440
+        ],
+        "locales": [
+          "pt-BR",
+          "en-US"
+        ],
+        "observedShifts": 0,
+        "coldBodyBytes": 56304
+      },
+      "signatures": [
+        "macOS",
+        "iOS"
+      ]
+    },
+    "prior": {
     "version": "0.5.0",
     "build": 8,
     "originBaseline": "841441f",
@@ -108,4 +177,5 @@
       }
     }
   }
+}
 }

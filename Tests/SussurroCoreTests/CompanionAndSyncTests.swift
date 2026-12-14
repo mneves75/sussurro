@@ -112,8 +112,8 @@ struct CompanionAndSyncTests {
     /// The connection watchdog bounds only request *receipt*; a transcription slower than that window must
     /// still be answered instead of the connection being cancelled mid-inference.
     @Test func companionWatchdogDoesNotKillSlowTranscription() async throws {
-        let engine = StubCompanionEngine(delay: .milliseconds(900))
-        let server = CompanionServer(engine: engine, serverName: "TestMac", requestReceiveTimeout: .milliseconds(300))
+        let engine = StubCompanionEngine(delay: .milliseconds(120))
+        let server = CompanionServer(engine: engine, serverName: "TestMac", requestReceiveTimeout: .milliseconds(40))
         _ = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
         defer { Task { await server.stop() } }
         let payload = await server.issuePairingPayload(host: "127.0.0.1")
@@ -452,25 +452,28 @@ struct CompanionAndSyncTests {
         #expect(await Self.rawStatusLine(port: port, request: pair).hasPrefix("HTTP/1.1 400"))
         // A paired peer may still announce a large body: the server keeps waiting for it instead of refusing.
         let paired = "POST /transcribe-bin HTTP/1.1\r\nAuthorization: Bearer paired-token\r\nContent-Length: 10485760\r\n\r\n"
-        #expect(await Self.rawStatusLine(port: port, request: paired, receiveTimeoutSeconds: 1) == "no response")
+        #expect(await Self.rawStatusLine(port: port, request: paired, receiveTimeoutMs: 150) == "no response")
     }
 
-    private static func rawStatusLine(port: UInt16, request: String, receiveTimeoutSeconds: Int = 5) async -> String {
+    private static func rawStatusLine(port: UInt16, request: String, receiveTimeoutMs: Int = 5_000) async -> String {
         // The server also uses Swift concurrency. Never occupy its executor waiting for a reply.
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(returning: blockingStatusLine(
-                    port: port, request: request, receiveTimeoutSeconds: receiveTimeoutSeconds
+                    port: port, request: request, receiveTimeoutMs: receiveTimeoutMs
                 ))
             }
         }
     }
 
-    private static func blockingStatusLine(port: UInt16, request: String, receiveTimeoutSeconds: Int) -> String {
+    private static func blockingStatusLine(port: UInt16, request: String, receiveTimeoutMs: Int) -> String {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return "socket failed" }
         defer { close(fd) }
-        var timeout = timeval(tv_sec: receiveTimeoutSeconds, tv_usec: 0)
+        var timeout = timeval(
+            tv_sec: receiveTimeoutMs / 1_000,
+            tv_usec: __darwin_suseconds_t((receiveTimeoutMs % 1_000) * 1_000)
+        )
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)

@@ -108,6 +108,7 @@ public final class DictationCoordinator {
     private var lastAFMOutput: String = ""
     private var activeTranscriptionTask: Task<Void, Never>?
     private var pendingMicRequest: UUID?
+    private var pendingCaptureWaitTask: Task<Void, Never>?
     private var stopDrainTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
     private var suggestionDismissTask: Task<Void, Never>?
@@ -289,10 +290,22 @@ public final class DictationCoordinator {
     /// `forcePolish` is bound to this recording only once capture actually starts, so a rejected start
     /// (busy, permission denied, lifecycle refusal) can never leak forced polishing into the next dictation.
     public func startRecording(handsFree: Bool, forcePolish: Bool = false) {
+        pendingCaptureWaitTask?.cancel()
+        pendingCaptureWaitTask = nil
         if isTestingMic {
             stopMicTest()
         }
         guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDrainingStop else { return }
+        if captureEngine.hasPendingRetirements {
+            pendingCaptureWaitTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.captureEngine.prepareForNextCapture()
+                guard !Task.isCancelled else { return }
+                self.pendingCaptureWaitTask = nil
+                self.startRecording(handsFree: handsFree, forcePolish: forcePolish)
+            }
+            return
+        }
         hudDismissTask?.cancel()
         idleUnloadTask?.cancel()
         stopDrainTask?.cancel()
@@ -394,6 +407,8 @@ public final class DictationCoordinator {
 
     public func stopRecording() {
         pendingMicRequest = nil
+        pendingCaptureWaitTask?.cancel()
+        pendingCaptureWaitTask = nil
         guard case .recording = phase, !isDrainingStop else { return }
         stopRecordingLoops()
         let gen = lifecycle.state.generation
@@ -528,6 +543,8 @@ public final class DictationCoordinator {
 
     private func cancelRecording(preserveTap: Bool) {
         pendingMicRequest = nil
+        pendingCaptureWaitTask?.cancel()
+        pendingCaptureWaitTask = nil
         guard phase.isRecording else { return }
         systemAudioMuter.restoreIfNeeded()
         forcePolishCurrentRecording = false
@@ -567,8 +584,20 @@ public final class DictationCoordinator {
     }
 
     public func startMicTest() {
+        pendingCaptureWaitTask?.cancel()
+        pendingCaptureWaitTask = nil
         guard !phase.isBusy, !isTestingMic else { return }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        if captureEngine.hasPendingRetirements {
+            pendingCaptureWaitTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.captureEngine.prepareForNextCapture()
+                guard !Task.isCancelled else { return }
+                self.pendingCaptureWaitTask = nil
+                self.startMicTest()
+            }
+            return
+        }
         let effects = lifecycle.send(.startMicTest)
         guard effects.contains(.startCapture) else { return }
         do {
@@ -585,6 +614,8 @@ public final class DictationCoordinator {
     }
 
     public func stopMicTest() {
+        pendingCaptureWaitTask?.cancel()
+        pendingCaptureWaitTask = nil
         guard isTestingMic else { return }
         _ = lifecycle.send(.stopMicTest)
         captureEngine.cancel()
