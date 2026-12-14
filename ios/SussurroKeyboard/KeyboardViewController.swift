@@ -255,6 +255,10 @@ class KeyboardViewController: UIInputViewController {
 
     private func retireAsSuperseded() {
         guard isShown else { return }
+        tearDownVisibleSession(touchResetReason: "superseded")
+    }
+
+    private func tearDownVisibleSession(touchResetReason: String) {
         isShown = false
         lastAutocorrection = nil
         expectedAfterSpace = nil
@@ -270,7 +274,7 @@ class KeyboardViewController: UIInputViewController {
         aiPromptTask?.cancel()
         aiPromptTask = nil
         stopPresenceTimer()
-        keyPlane.resetTouches(reason: "superseded")
+        keyPlane.resetTouches(reason: touchResetReason)
         stripView.cancelPendingWork()
         closeStyleMenu()
         tearDownEmojiPanel()
@@ -332,32 +336,8 @@ class KeyboardViewController: UIInputViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        isShown = false
-        lastAutocorrection = nil
-        expectedAfterSpace = nil
-        suppressedAutocorrectWord = nil
-        lastGlide = nil
-        stripTarget = nil
-        undoInsertion = nil
-        pendingRedirectText = nil
-        stripView.hideChip(.fieldChanged)
-        stripView.hideChip(.undoDictation)
-        cancelLaunchWork()
-        abandonWarmWait()
-        aiPromptTask?.cancel()
-        aiPromptTask = nil
-        keyPlane.resetTouches(reason: "disappear")
         KeyboardDiagnostics.summary()
-        stripView.cancelPendingWork()
-        closeStyleMenu()
-        tearDownEmojiPanel()
-        if isDictating || isStoppingLocalCapture {
-            cancelDictation()
-        } else {
-            activeCapture = nil
-            KeyboardWebCapturePool.shared.park(ownerID: keyboardID)
-        }
-        stopPresenceTimer()
+        tearDownVisibleSession(touchResetReason: "disappear")
         reportPresence(isVisible: false, force: true)
     }
 

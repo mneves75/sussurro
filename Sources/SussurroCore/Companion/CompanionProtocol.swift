@@ -852,41 +852,13 @@ public enum CompanionBinaryCodec {
                     var le = c.littleEndian
                     withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
                 }
-                var bitAcc: UInt64 = 0
-                var bitCount = 0
-                @inline(__always) func writeBits(_ bits: UInt64, count: Int) {
-                    bitAcc = (bitAcc << count) | bits
-                    bitCount += count
-                    while bitCount >= 8 {
-                        bitCount -= 8
-                        out.append(UInt8(truncatingIfNeeded: bitAcc >> bitCount))
-                    }
-                }
-                for p in 0..<partCount {
-                    let lo = (p * m) / partCount
-                    let hi = ((p + 1) * m) / partCount
-                    let k = bestPartK[p]
-                    let lowMask: UInt64 = (1 << k) - 1
-                    for i in lo..<hi {
-                        let u = bestResiduals[i]
-                        let q = Int(u >> k)
-                        if q > 0 {
-                            var rem = q
-                            while rem >= 32 {
-                                writeBits(0, count: 32)
-                                rem -= 32
-                            }
-                            if rem > 0 { writeBits(0, count: rem) }
-                        }
-                        writeBits(1, count: 1)
-                        if k > 0 {
-                            writeBits(UInt64(u) & lowMask, count: k)
-                        }
-                    }
-                }
-                if bitCount > 0 {
-                    out.append(UInt8(truncatingIfNeeded: bitAcc << (8 - bitCount)))
-                }
+                appendPartitionedRiceBits(
+                    to: &out,
+                    residuals: bestResiduals,
+                    count: m,
+                    partCount: partCount,
+                    partK: bestPartK
+                )
                 start += m
                 continue
             }
@@ -922,41 +894,13 @@ public enum CompanionBinaryCodec {
                     }
                 }
 
-                var bitAcc: UInt64 = 0
-                var bitCount = 0
-                @inline(__always) func writeBits(_ bits: UInt64, count: Int) {
-                    bitAcc = (bitAcc << count) | bits
-                    bitCount += count
-                    while bitCount >= 8 {
-                        bitCount -= 8
-                        out.append(UInt8(truncatingIfNeeded: bitAcc >> bitCount))
-                    }
-                }
-                for p in 0..<partCount {
-                    let lo = (p * resCount) / partCount
-                    let hi = ((p + 1) * resCount) / partCount
-                    let k = bestPartK[p]
-                    let lowMask: UInt64 = (1 << k) - 1
-                    for i in lo..<hi {
-                        let u = bestResiduals[i]
-                        let q = Int(u >> k)
-                        if q > 0 {
-                            var rem = q
-                            while rem >= 32 {
-                                writeBits(0, count: 32)
-                                rem -= 32
-                            }
-                            if rem > 0 { writeBits(0, count: rem) }
-                        }
-                        writeBits(1, count: 1)
-                        if k > 0 {
-                            writeBits(UInt64(u) & lowMask, count: k)
-                        }
-                    }
-                }
-                if bitCount > 0 {
-                    out.append(UInt8(truncatingIfNeeded: bitAcc << (8 - bitCount)))
-                }
+                appendPartitionedRiceBits(
+                    to: &out,
+                    residuals: bestResiduals,
+                    count: resCount,
+                    partCount: partCount,
+                    partK: bestPartK
+                )
                 start += m
                 continue
             }
@@ -972,7 +916,89 @@ public enum CompanionBinaryCodec {
         return out
     }
 
-    @inline(__always)
+    private static func appendPartitionedRiceBits(
+        to out: inout Data,
+        residuals: [UInt32],
+        count: Int,
+        partCount: Int,
+        partK: [Int]
+    ) {
+        var bitAcc: UInt64 = 0
+        var bitCount = 0
+        @inline(__always) func writeBits(_ bits: UInt64, bitWidth: Int) {
+            bitAcc = (bitAcc << bitWidth) | bits
+            bitCount += bitWidth
+            while bitCount >= 8 {
+                bitCount -= 8
+                out.append(UInt8(truncatingIfNeeded: bitAcc >> bitCount))
+            }
+        }
+        for p in 0..<partCount {
+            let lo = (p * count) / partCount
+            let hi = ((p + 1) * count) / partCount
+            let k = partK[p]
+            let lowMask: UInt64 = (1 << k) - 1
+            for i in lo..<hi {
+                let u = residuals[i]
+                let q = Int(u >> k)
+                if q > 0 {
+                    var rem = q
+                    while rem >= 32 {
+                        writeBits(0, bitWidth: 32)
+                        rem -= 32
+                    }
+                    if rem > 0 { writeBits(0, bitWidth: rem) }
+                }
+                writeBits(1, bitWidth: 1)
+                if k > 0 {
+                    writeBits(UInt64(u) & lowMask, bitWidth: k)
+                }
+            }
+        }
+        if bitCount > 0 {
+            out.append(UInt8(truncatingIfNeeded: bitAcc << (8 - bitCount)))
+        }
+    }
+
+    private struct RiceBitReader {
+        var cursor: Int
+        let len: Int
+        var bitAcc: UInt64 = 0
+        var bitCount = 0
+
+        @inline(__always)
+        mutating func nextRiceSample(bytes: UnsafeBufferPointer<UInt8>, k: Int) -> Int64? {
+            var q: UInt32 = 0
+            while true {
+                if bitCount == 0 {
+                    guard cursor < len else { return nil }
+                    bitAcc = UInt64(bytes[cursor])
+                    cursor += 1
+                    bitCount = 8
+                }
+                bitCount -= 1
+                if ((bitAcc >> bitCount) & 1) == 1 { break }
+                q += 1
+                guard q <= 1024 else { return nil }
+            }
+            let rem: UInt32
+            if k == 0 {
+                rem = 0
+            } else {
+                while bitCount < k {
+                    guard cursor < len else { return nil }
+                    bitAcc = (bitAcc << 8) | UInt64(bytes[cursor])
+                    cursor += 1
+                    bitCount += 8
+                }
+                bitCount -= k
+                rem = UInt32((bitAcc >> bitCount) & ((UInt64(1) << k) - 1))
+            }
+            let u = (q << k) | rem
+            return Int64(u >> 1) ^ -Int64(u & 1)
+        }
+    }
+
     private static func optimalRiceK(for residuals: UnsafeBufferPointer<UInt32>, lo: Int, hi: Int) -> (k: Int, bits: Int) {
         let count = hi - lo
         guard count > 0 else { return (0, 0) }
@@ -1069,30 +1095,7 @@ public enum CompanionBinaryCodec {
                             cursor += 2
                         }
                     }
-                    var bitAcc: UInt64 = 0
-                    var bitCount = 0
-                    @inline(__always) func nextBit() -> UInt32? {
-                        if bitCount == 0 {
-                            guard cursor < len else { return nil }
-                            bitAcc = UInt64(bytes[cursor])
-                            cursor += 1
-                            bitCount = 8
-                        }
-                        bitCount -= 1
-                        return UInt32((bitAcc >> bitCount) & 1)
-                    }
-                    @inline(__always) func readBits(_ count: Int) -> UInt32? {
-                        guard count > 0 else { return 0 }
-                        while bitCount < count {
-                            guard cursor < len else { return nil }
-                            bitAcc = (bitAcc << 8) | UInt64(bytes[cursor])
-                            cursor += 1
-                            bitCount += 8
-                        }
-                        bitCount -= count
-                        let mask: UInt64 = (1 << count) - 1
-                        return UInt32((bitAcc >> bitCount) & mask)
-                    }
+                    var reader = RiceBitReader(cursor: cursor, len: len)
                     let resCount = m - order
                     let roundBias: Int64 = shift > 0 ? (Int64(1) << (shift - 1)) : 0
                     for p in 0..<partCount {
@@ -1100,16 +1103,7 @@ public enum CompanionBinaryCodec {
                         let hi = ((p + 1) * resCount) / partCount
                         let k = partK[p]
                         for resIdx in lo..<hi {
-                            var q: UInt32 = 0
-                            while true {
-                                guard let bit = nextBit() else { return false }
-                                if bit == 1 { break }
-                                q += 1
-                                guard q <= 1024 else { return false }
-                            }
-                            guard let rem = readBits(k) else { return false }
-                            let u = (q << k) | rem
-                            let signedRes = Int64(u >> 1) ^ -Int64(u & 1)
+                            guard let signedRes = reader.nextRiceSample(bytes: bytes, k: k) else { return false }
                             var acc: Int64 = 0
                             let sampleIdx = outIdx + order + resIdx
                             for j in 0..<order {
@@ -1122,6 +1116,7 @@ public enum CompanionBinaryCodec {
                             output[sampleIdx] = Int16(sample)
                         }
                     }
+                    cursor = reader.cursor
                 case 0x04:
                     guard cursor + 2 <= len else { return false }
                     let lag = Int(bytes[cursor])
@@ -1146,46 +1141,14 @@ public enum CompanionBinaryCodec {
                     let c1 = Int64(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: cursor + 2, as: Int16.self)))
                     let c2 = Int64(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: cursor + 4, as: Int16.self)))
                     cursor += 6
-                    var bitAcc: UInt64 = 0
-                    var bitCount = 0
-                    @inline(__always) func nextBit() -> UInt32? {
-                        if bitCount == 0 {
-                            guard cursor < len else { return nil }
-                            bitAcc = UInt64(bytes[cursor])
-                            cursor += 1
-                            bitCount = 8
-                        }
-                        bitCount -= 1
-                        return UInt32((bitAcc >> bitCount) & 1)
-                    }
-                    @inline(__always) func readBits(_ count: Int) -> UInt32? {
-                        guard count > 0 else { return 0 }
-                        while bitCount < count {
-                            guard cursor < len else { return nil }
-                            bitAcc = (bitAcc << 8) | UInt64(bytes[cursor])
-                            cursor += 1
-                            bitCount += 8
-                        }
-                        bitCount -= count
-                        let mask: UInt64 = (1 << count) - 1
-                        return UInt32((bitAcc >> bitCount) & mask)
-                    }
+                    var reader = RiceBitReader(cursor: cursor, len: len)
                     let roundBias: Int64 = shift > 0 ? (Int64(1) << (shift - 1)) : 0
                     for p in 0..<partCount {
                         let lo = (p * m) / partCount
                         let hi = ((p + 1) * m) / partCount
                         let k = partK[p]
                         for resIdx in lo..<hi {
-                            var q: UInt32 = 0
-                            while true {
-                                guard let bit = nextBit() else { return false }
-                                if bit == 1 { break }
-                                q += 1
-                                guard q <= 1024 else { return false }
-                            }
-                            guard let rem = readBits(k) else { return false }
-                            let u = (q << k) | rem
-                            let signedRes = Int64(u >> 1) ^ -Int64(u & 1)
+                            guard let signedRes = reader.nextRiceSample(bytes: bytes, k: k) else { return false }
                             let sampleIdx = outIdx + resIdx
                             let acc = c0 &* Int64(output[sampleIdx - lag + 1])
                                 &+ c1 &* Int64(output[sampleIdx - lag])
@@ -1197,6 +1160,7 @@ public enum CompanionBinaryCodec {
                             output[sampleIdx] = Int16(sample)
                         }
                     }
+                    cursor = reader.cursor
                 default:
                     return false
                 }
