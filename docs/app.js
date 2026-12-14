@@ -20,12 +20,15 @@
     "nav.architecture": "Architecture",
     "nav.triggers": "Shortcuts",
     "nav.install": "Install",
+    "hero.release": "Now with Neural Engine support",
     "hero.title": "Your voice.<br><span>Your text.</span>",
-    "hero.lead": "Dictate in any app or transcribe audio files. Sussurro works offline on Mac, iPhone and iPad in 14 languages.",
+    "hero.lead": "Dictate or transcribe offline in 14 languages on Mac, iPhone, and iPad. Click a word to hear the original audio.",
     "hero.ctaInstall": "How to install",
     "hero.ctaGithub": "View on GitHub",
     "hero.watch": "Watch the film",
-    "hero.video": "Sussurro in 45 seconds, in Portuguese",
+    "hero.films": "Choose a video",
+    "hero.festa": "Surprise party",
+    "hero.voo": "Flight change",
     "hero.fallback": "Playback unavailable. Open the MP4 video.",
     "product.title": "Try Sussurro",
     "product.intro": "Explore the demo and see the iPhone keyboard without installing anything or turning on your microphone.",
@@ -199,7 +202,10 @@
   const ui = (k) => UI[lang][k];
   const announce = (msg) => { liveRegion.textContent = ""; requestAnimationFrame(() => (liveRegion.textContent = msg)); };
 
+  const params = new URLSearchParams(location.search);
   function detectLang() {
+    const requested = params.get("lang");
+    if (Object.hasOwn(DICT, requested)) return requested;
     try {
       const saved = localStorage.getItem(LANG_KEY);
       if (saved && Object.hasOwn(DICT, saved)) return saved;
@@ -221,6 +227,7 @@
     });
     document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
     if (persist) { try { localStorage.setItem(LANG_KEY, lang); } catch {} }
+    if (film.lang !== lang) selectFilm(selectedFilm);
     reader.rebuildWords();
     refreshDynamic();
   }
@@ -605,23 +612,54 @@
   }
   document.addEventListener("visibilitychange", syncDemos);
 
-  const film = document.querySelector(".film video");
+  const film = document.getElementById("film");
   const watch = document.querySelector(".watch");
-  function playbackError() { watch.hidden = true; film.controls = true; document.querySelector(".film-error").hidden = false; }
-  if (film.canPlayType("video/mp4") && !film.error) {
+  const picker = document.querySelector(".film-picker");
+  const choices = [...picker.querySelectorAll("[data-film]")];
+  const failure = document.querySelector(".film-error");
+  let selectedFilm = choices.find(b => b.dataset.film === params.get("film")) ?? choices[0];
+
+  function playbackError() {
+    watch.hidden = true;
+    film.controls = true;
+    failure.hidden = false;
+  }
+
+  function selectFilm(button) {
+    selectedFilm = button;
+    film.lang = lang;
+    const id = button.dataset.film;
+    const base = "./assets/filmes/sussurro-" + id + "-" + lang;
+    for (const choice of choices) choice.setAttribute("aria-pressed", String(choice === button));
+    film.setAttribute("aria-label", button.textContent.trim());
+    const track = film.querySelector("track");
+    if (film.getAttribute("src") !== base + ".mp4") {
+      film.pause();
+      film.poster = "./assets/filmes/" + (id === "festa" ? "festa" : "voo-" + lang) + ".avif";
+      track.srclang = lang;
+      track.label = lang === "pt-BR" ? "Português" : "English";
+      track.src = base + ".vtt";
+      film.src = base + ".mp4";
+    }
+    failure.querySelector("a").href = base + ".mp4";
+    watch.querySelector(".num").textContent = button.querySelector(".num").textContent;
+    if (!film.canPlayType("video/mp4") || film.error) return playbackError();
+    failure.hidden = true;
     film.controls = false;
     watch.hidden = false;
-    watch.addEventListener("click", () => {
-      watch.hidden = true;
-      film.controls = true;
-      film.focus({ preventScroll: true });
-      if (lang === "en-US" && film.textTracks[1]) film.textTracks[1].mode = "showing";
-      film.play().catch((err) => { if (err.name !== "AbortError") playbackError(); });
-    });
-    film.addEventListener("error", playbackError);
-  } else {
-    playbackError();
   }
+
+  picker.hidden = false;
+  for (const choice of choices) choice.addEventListener("click", () => {
+    if (choice !== selectedFilm) selectFilm(choice);
+  });
+  film.addEventListener("error", playbackError);
+  watch.addEventListener("click", () => {
+    watch.hidden = true;
+    film.controls = true;
+    film.focus({ preventScroll: true });
+    film.play().catch(err => { if (err.name !== "AbortError") playbackError(); });
+  });
 
   activateTab(0, false);
   applyLang(detectLang(), false);
