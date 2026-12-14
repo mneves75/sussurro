@@ -4,6 +4,24 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## iOS 1.0 (18) - 2026-12-13
+
+- Typing, swipe and correction behave as in build 17. Some swipes on the device still insert nothing. [Plan 004](plans/004-keyboard-decoding-v2.md) tracks the fix.
+- Developer builds made with `SUSSURRO_DIAGNOSTICS` record why a swipe or correction was dropped. Release builds contain none of this code.
+- The privacy manifest now declares the keyboard's elapsed-time check (35F9.1) and the host app's active-keyboard check (3EC4.1).
+- **iCloud sync is no longer offered on iPhone and iPad.** The iOS app has no iCloud entitlement, so turning the option on made the app close at every launch. Build 18 ignores the setting if an earlier build saved it. The Mac keeps its own option.
+- The privacy policy now covers the iPhone and iPad app: it collects no data, and audio leaves the device only for a Mac you pair.
+
+## iOS 1.0 (17) - 2026-12-13
+
+- Swipe typing now works in ordinary text fields even with spell checking disabled. The decoder considers neighboring start and end keys, and can reload its indexes after memory pressure.
+- Brazilian Portuguese and US English corrections prioritize swapped letters and restore common accents in either language order. The space bar shows that order. Long presses put Brazilian accents first and offer ordinal forms on digits.
+
+## iOS 1.0 (16) - 2026-12-13
+
+- Dictation brings the recording status and finished text into view even when started from the bottom of Home. Empty final Nano results get a local fallback. Blank transcripts no longer appear as successful dictations.
+- Settings rows respond across their full width. Home no longer polls setup every second or repeatedly inspects bundled model metadata.
+
 ## [0.5.3] - 2026-12-12
 
 Build 14 (internal TestFlight, 2026-12-13)

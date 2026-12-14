@@ -264,13 +264,13 @@ public struct KeyboardAutocorrectEngine: Sendable {
             return slots
         }
 
-        // English spelling accepts “voce”. In Portuguese prose preserve the musical
-        // expressions that use it, otherwise prefer the pronoun.
-        if primaryLanguage == .pt, lower == "voce", !hasInnerCapitalizationOrAcronym(token) {
+        // Both dictionaries may accept the unaccented spelling. Keep musical expressions literal.
+        if (lower == "voce" || lower == "amanha"), !hasInnerCapitalizationOrAcronym(token),
+           let replacement = deterministicCorrection(for: token) {
             let previous = context.dropLast(token.count).suffix(24).split(whereSeparator: \.isWhitespace).last?.lowercased()
-            let pronoun = previous != "sotto" && previous != "mezza"
-            return correctionSlots(token, replacement: applyCaseShape("você", matching: token),
-                                   automatic: pronoun, alternative: customPrefixMatches.first)
+            let musical = lower == "voce" && (previous == "sotto" || previous == "mezza")
+            return correctionSlots(token, replacement: replacement,
+                                   automatic: !musical, alternative: customPrefixMatches.first)
         }
 
         // A strong local cue can disambiguate two valid spellings. Skip the two
@@ -608,7 +608,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
                     dp[i - 1][j - 1] + subCost
                 )
                 if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
-                    best = min(best, dp[i - 2][j - 2] + 0.65)
+                    // A transposition preserves both letters, unlike a neighboring key substitution.
+                    best = min(best, dp[i - 2][j - 2] + 0.5)
                 }
                 dp[i][j] = best
             }

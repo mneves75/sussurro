@@ -1,6 +1,7 @@
 import Foundation
 import Metal
 import SussurroCore
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
@@ -44,6 +45,57 @@ private struct LexiconOnlyChecker: KeyboardSpellChecking {
 }
 
 struct SussurroIOSTests {
+    @MainActor @Test func dictationFeedbackFollowsTheFixedButton() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let model = AppModel()
+        let host = UIHostingController(rootView: HexHomeIOSView(model: model)
+            .environment(\.horizontalSizeClass, .compact)
+            .frame(width: 375, height: 600))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(250))
+        func scrollingView(in view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height {
+                return scroll
+            }
+            for child in view.subviews {
+                if let found = scrollingView(in: child) { return found }
+            }
+            return nil
+        }
+        let scroll = try #require(scrollingView(in: host.view))
+        func showSettings() {
+            scroll.contentOffset.y = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+        }
+        model.isRecording = true
+        try await Task.sleep(for: .milliseconds(150))
+        showSettings()
+        let settingsOffset = scroll.contentOffset.y
+        try #require(settingsOffset > 100)
+        await model.stopAndTranscribe()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(!model.statusText.isEmpty)
+        #expect(scroll.contentOffset.y < settingsOffset - 80, "Stopping without audio should reveal the status")
+
+        model.isTranscribing = true
+        try await Task.sleep(for: .milliseconds(150))
+        showSettings()
+        model.polishMode = .off
+        model.formatting = DictationFormattingOptions(style: .polished)
+        model.replacementRules = []
+        model.personalVocabulary = []
+        let empty = await model.formattedTranscript("  \n", language: .pt)
+        #expect(empty == nil)
+        let text = await model.formattedTranscript("Uma frase de teste.", language: .pt)
+        model.lastTranscript = try #require(text)
+        #expect(model.lastTranscript == "Uma frase de teste.")
+        model.isTranscribing = false
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(scroll.contentOffset.y < settingsOffset - 80, "A completed transcript should be visible above settings")
+    }
+
     @MainActor @Test func overlappingTapsFollowTheNewLayerAndOffKeyboardReleasesCancel() throws {
         let recorder = KeyRecorder()
         let plane = SussurroKeyPlaneView(frame: .zero)
@@ -315,6 +367,19 @@ struct SussurroIOSTests {
         }
     }
 
+    // The iOS targets have no iCloud entitlement, and CKContainer.default() raises CKException without one.
+    // A sync setting saved by an earlier build must not crash every launch.
+    @MainActor @Test func launchWithSavedICloudSettingNeverStartsCloudKit() async throws {
+        let defaults = try #require(KeyboardBridgeStore().sharedDefaults)
+        let saved = AppSettings.load(from: defaults)
+        defer { saved.save(to: defaults) }
+        var settings = saved
+        settings.iCloudSyncEnabled = true
+        settings.save(to: defaults)
+
+        await AppModel().bootstrap()
+    }
+
     @Test func appGroupHandoffAndWALRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ios-wal-\(UUID().uuidString)", isDirectory: true)
@@ -413,7 +478,9 @@ struct SussurroIOSTests {
         engine.toggleShift(at: 100.5)
         #expect(engine.plane == .lettersLower)
 
-        #expect(KeyboardLayoutEngine.accentVariants["a"]?.contains("ã") == true)
+        #expect(KeyboardLayoutEngine.accentVariants["a"]?.prefix(2) == ["á", "ã"])
+        #expect(KeyboardLayoutEngine.accentVariants["O"]?.prefix(2) == ["Ó", "Õ"])
+        #expect(KeyboardLayoutEngine.accentVariants["1"] == ["1º", "1ª"])
         #expect(KeyboardLayoutEngine.accentVariants["c"] == ["ç"])
         #expect(KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: "Olá. "))
         #expect(!KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: "olá "))

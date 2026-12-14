@@ -173,22 +173,20 @@ public struct KeyboardLayoutEngine {
         return CGSize(width: floor(width / columns), height: minimum)
     }
 
-    public static let accentVariants: [String: [String]] = [
-        "a": ["á", "à", "â", "ã", "ä", "å"],
-        "e": ["é", "è", "ê", "ë"],
-        "i": ["í", "ì", "î", "ï"],
-        "o": ["ó", "ò", "ô", "õ", "ö"],
-        "u": ["ú", "ù", "û", "ü"],
-        "c": ["ç"],
-        "n": ["ñ"],
-        "A": ["Á", "À", "Â", "Ã", "Ä", "Å"],
-        "E": ["É", "È", "Ê", "Ë"],
-        "I": ["Í", "Ì", "Î", "Ï"],
-        "O": ["Ó", "Ò", "Ô", "Õ", "Ö"],
-        "U": ["Ú", "Ù", "Û", "Ü"],
-        "C": ["Ç"],
-        "N": ["Ñ"],
-    ]
+    public static let accentVariants: [String: [String]] = {
+        // Put common Brazilian accents closest to the held key in both Shift states.
+        let letters = ["a": "áãàâªäåæ", "e": "éêèęėēë", "i": "íîìïįī", "o": "óõôòºöœøō",
+                       "u": "úüùûū", "c": "ç", "n": "ñ"]
+        var variants: [String: [String]] = [:]
+        for (letter, accents) in letters {
+            variants[letter] = accents.map(String.init)
+            variants[letter.uppercased()] = accents.uppercased().map(String.init)
+        }
+        for digit in 1...9 {
+            variants[String(digit)] = ["\(digit)º", "\(digit)ª"]
+        }
+        return variants
+    }()
 
     public init(plane: Plane = .lettersLower) {
         self.plane = plane

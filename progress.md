@@ -1,3 +1,23 @@
+# iOS 1.0 (18)
+
+Build 18 is the first App Store candidate since build 16 was withdrawn. Typing, swipe and correction are unchanged from build 17, including the swipe loss below. It adds diagnostics that only developer builds compile. The device session in plan 004 Phase 0 is still pending.
+
+The release security gate found that iCloud sync crashed the iOS app. The app has no iCloud entitlement, and `CKContainer.default()` raises `CKException` without one. A saved setting crashed every later launch. Build 18 removes the option from iOS and ignores a saved value. `launchWithSavedICloudSettingNeverStartsCloudKit` failed with that crash before the fix. Sync on iOS needs the iCloud capability and a CloudKit container first.
+
+Open items from that gate:
+- `handleIncomingURL` applies the `lang` of a keyboard URL before the handoff check refuses the URL. Apply it only after the check passes.
+- No entitlements file in the repository declares iCloud, yet the Mac coordinator calls the same `CKContainer.default()` path. Check the Mac app before relying on its sync.
+- Mac discovery on iOS has no `NSLocalNetworkUsageDescription` or `NSBonjourServices`.
+- History and WAL files use the default file protection.
+- `ContainingAppOpener` reaches `openURL` through the Objective-C runtime.
+- CI does not yet check release binaries for `SUSDIAG` strings.
+
+# Keyboard status after build 17
+
+On 2026-12-13, Marcus tested build 17 on an iPhone 18 Pro Max in Notes, Messages, Instagram and Slack. The swipe trail appeared but no word was inserted. Autocorrect also missed accents and neighbouring-key typos, changed words it should leave alone, and mishandled contractions.
+
+A replay of real English gestures puts silent swipe loss at 16–24%. The device cause is still unconfirmed. [Plan 004](plans/004-keyboard-decoding-v2.md) starts with a counter-instrumented session on the device. Build 16 was withdrawn from App Store review. Build 17 was only in internal TestFlight.
+
 # Sussurro 0.5.3
 
 Build 12 packages contextual keyboard corrections for both language priorities. The local preview used build 11. See [the regression cases and timing limits](docs/ios-benchmarks.md#053-contextual-autocorrection). Typing in the original third-party field remains unverified.
