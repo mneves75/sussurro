@@ -282,7 +282,7 @@
   }
 
   /* Live stage */
-  .stage-desktop { display: grid; place-items: start center; align-content: start; padding-bottom: 120px; }
+  .stage-desktop { display: grid; place-items: start center; align-content: center; padding-bottom: 120px; }
   .doc-window { width: min(100%, 620px); overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); box-shadow: 0 18px 40px -24px var(--shadow); }
   .doc-bar { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 12px; font-weight: 600; }
   .doc-body { display: grid; gap: 10px; padding: 20px 24px 28px; font-size: 15px; & p:first-child { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; } }
@@ -478,6 +478,10 @@
 
 @layer layout {
   @media (max-width: 1020px) {
+    @media (scripting: enabled) {
+      /* Keep the demo anchored to Dictation while longer panels scroll inside it. */
+      .panel:not(#panel-live) { contain: size; overflow: auto; display: block; }
+    }
     .frame-titlebar { grid-template-columns: auto 1fr; }
     .frame-tabs { grid-column: 1 / -1; width: 100%; & [role="tab"] { flex: 1 0 auto; min-width: 110px; } }
     .stage-studio { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; }
