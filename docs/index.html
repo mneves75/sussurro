@@ -137,9 +137,7 @@
                 </div>
                 <div class="panel-note">
                   <p data-i18n="live.note">Segure o <kbd>Right ⌥</kbd> (ou use <kbd>⌥ Space</kbd>) e fale. Ao soltar, o texto é salvo no histórico antes de ser colado no app em foco, então nada se perde se a colagem falhar.</p>
-                  <button type="button" class="hold-btn js-only" id="hold-btn">
-                    <span data-i18n="live.hold">Segure para ditar</span>
-                  </button>
+                  <button type="button" class="hold-btn js-only" id="hold-btn" data-i18n="live.hold">Segure para ditar</button>
                 </div>
               </div>
 
@@ -156,7 +154,7 @@
                         <span data-i18n="file.name">reuniao-semanal.m4a</span>
                         <span class="muted num">1:35:12</span>
                       </div>
-                      <span class="stream-status" id="stream-status" data-i18n="file.statusRunning">Transcrevendo…</span>
+                      <span class="stream-status" id="stream-status">Transcrevendo…</span>
                     </div>
                     <div class="progress" aria-hidden="true"><span class="progress-fill" id="progress-fill"></span></div>
                     <dl class="stream-stats">
@@ -166,7 +164,7 @@
                       <div><dt data-i18n="file.statEta">Restante</dt><dd class="num" id="stat-eta">~0:28</dd></div>
                     </dl>
                     <div class="stream-actions">
-                      <button type="button" class="btn-small js-only" id="stream-btn" data-i18n="file.cancel">Cancelar</button>
+                      <button type="button" class="btn-small js-only" id="stream-btn">Cancelar</button>
                     </div>
                   </div>
                   <div class="live-text">
@@ -202,7 +200,7 @@
                     </div>
                   </div>
                   <div class="player">
-                    <button type="button" class="play-btn" id="play-btn" aria-label="Reproduzir" data-i18n-attr="aria-label:reader.play">
+                    <button type="button" class="play-btn" id="play-btn" aria-label="Reproduzir">
                       <svg class="i-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z" fill="currentColor"/></svg>
                       <svg class="i-pause" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" fill="currentColor"/></svg>
                     </button>
