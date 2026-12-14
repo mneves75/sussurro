@@ -1,5 +1,36 @@
 # Landing page measurements
 
+## Replay against 0.7.0 (2026-12-14)
+
+Chrome 159.0.8154.59 loaded the only public page, `docs/index.html`, from a local HTTP server. Each run used a fresh profile, disabled caching, 240 ms latency, 80,000 B/s down and 40,000 B/s up. Both languages and both color schemes ran at each width. The cold load ended before any interaction.
+
+| Measurement | 0.7.0 (`ce8cdc3`) | Updated page |
+| --- | ---: | ---: |
+| Median initial response bytes including HTTP headers | 36,236 B | 35,883 B |
+| Median encoded bodies, gzip level 6 and AVIF | 35,468 B | 35,115 B |
+| Initial requests | 4 | 4 |
+| Lines in HTML, CSS and JavaScript | 1,692 | 1,669 |
+| Gap between the save notice and dictation indicator at 390 px, pt-BR | 597 px | 32 px |
+| Shifts during the 768 px language switch, four runs | 4 | 0 |
+| Full MP4, downloaded on demand | 11,386,088 B | 5,472,579 B |
+
+Cold responses shrank by 1.0%. The full video shrank by 51.9%. The player requests it only after Play. The replay checks that playback advances and both caption tracks exist. The MP4 row counts file bytes separately from the browser's partial requests.
+
+At 768 px, switching languages moved the tab buttons horizontally by up to 12 px. Each event scored 0.000511 with recent input, so ordinary CLS excluded all four. Equal grid columns keep the tab positions stable. At narrow widths, Dictation now sets the frame height and longer panels scroll inside it. Simply hiding inactive panels moved the next section twice during a simulated tab switch, so that approach was discarded.
+
+The final 16 runs at 375, 390, 768 and 1440 px recorded **zero layout shifts**, including those immediately after interaction. They covered the theme and language controls, ten input ownership cases per run, cancellation and restart, all Reader modes, playback and seeking, keyboard navigation, denied clipboard access and video startup. The script checks accessible control names in Chrome's accessibility tree. A separate 320 px run in both languages and themes with invalid stored preferences and motion enabled also passed.
+
+Run from the repository root with Node 26 and Chrome. Set `CHROME` to override the macOS executable path.
+
+```sh
+PROBE=1 node Scripts/measure_web.mjs ce8cdc3
+PROBE=1 node Scripts/measure_web.mjs working
+WIDTHS=390,768 PROBE=1 node Scripts/measure_web.mjs ce8cdc3 .scratch/attempts/tablet-before
+WIDTHS=390,768 PROBE=1 node Scripts/measure_web.mjs working .scratch/attempts/tablet-after
+```
+
+The third command intentionally exits nonzero on the old tablet shifts. Each run saves screenshots and JSON under its output directory, by default `.scratch/attempts/<revision>`. Match each shift's timestamp with the preceding action. Entries include the score, recent-input flag, source nodes and before/after rectangles. The script removes its own temporary Chrome profiles.
+
 ## 0.6.0 (2026-12-14) — Potato 2 Wire & CLS Pass
 
 On 2026-12-14 across all 8 throttled Chrome slow-3G cache-disabled scenarios (`{375, 1440} × {pt-BR, en-US} × {light, dark}`, `240 ms` RTT, `80,000 B/s` down, `40,000 B/s` up) plus viewport sweep `320..1440 px`:
