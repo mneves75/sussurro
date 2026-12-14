@@ -40,6 +40,12 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_sussurro._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Sussurro discovers your paired Mac on the local network for optional private transcription.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Sussurro captures your voice strictly on demand for private on-device transcription.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

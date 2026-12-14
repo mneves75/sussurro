@@ -4,6 +4,27 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-14
+
+Build 19 (iOS TestFlight shipped as `1.0 (19)`).
+
+### Performance, Wire Efficiency & Dependencies
+- **Updated `cohere-metal` dependency:** Pinned [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) to `08e47d6` across `Package.swift`, `Package.resolved`, and `Scripts/package_app.sh`.
+- **Adaptive `SRB2` wire codec + HTTP LZFSE compression:** Added blockwise Burg LPC + partitioned Rice + 3-tap Long-Term Pitch (`SRB2`) and HTTP `Content-Encoding: lzfse` with automatic fallback (`SRB2` -> `SRB1` -> JSON). In `HillclimbBaselineTests`, a 10 s 16 kHz sample dropped from `856,851 B` JSON / `98,967 B` `SRB1` to **`44,165 B`** (`-55.4%` vs `SRB1`, `-94.8%` vs JSON); compressed Portuguese audio fell from `134,258 B` to `86,214 B` (`-35.8%`), and HTTP JSON responses shrank from `19,829 B` to `6,215 B` (`-68.7%`).
+- **`FuzzyVocabularyMatcher` 2-gram pigeonhole index:** Replaced linear vocabulary scans with unboxed parallel arrays, char/bigram bitmask pruning, and pigeonhole 2-gram bucketing (`fuzzy_10x_ms` improved from `45,944 ms` to **`373.90 ms`**, `~123x` faster) while preserving exact vocabulary priority tie-breaking against a brute-force oracle.
+
+### Formal Verification & Test Speedup
+- **Ten TLA+ models (`2,168` distinct states):** Added `Specs/PasteDelivery.tla` (`27` states), `Specs/AudioCaptureLifecycle.tla` (`6` states), and `Specs/CompanionSession.tla` (`729` states) wired directly to `PasteDeliveryMachine`, `AudioCaptureLifecycleMachine`, and `CompanionSessionMachine`. All ten specs pass parallel `everystate 0.4.11` model checking and `everystate conform` trace verification.
+- **Fast suite & property regressions:** Expanded `BugRegressionPropertyTests.swift`, cut poll/hook/shared-model overhead across test suites (`168` unit tests in `28` suites run in `1.492s` locally), and added `./init.sh check`.
+- **Faster CI:** Updated `.github/workflows/ci.yml` with cached SHA-256 verified `everystate v0.4.11`, parallel TLA+ model checking, `--build-system native` + SwiftPM caching, and a `SUSSURRO_DIAGNOSTICS` leakage guard.
+
+### Security & Hardening
+- **Closed four security-gate findings:** Ordered `consumeRecordingHandoff` ahead of applying URL `lang` in `SussurroIOSApp`; guarded `CKContainer.default()` with `hasICloudContainerEntitlement()` in `CloudKitSyncEngine`; enabled iOS `.completeFileProtectionUntilFirstUserAuthentication` in `HistoryStore`; and declared `NSLocalNetworkUsageDescription` + `_sussurro._tcp` in `ios/project.yml`.
+- **Codec & HTTP bounds:** Hardened `decompressLZFSE` against silent `compression_decode_buffer` truncation (`expectedSize + 1` check), enforced `16 MiB` decompression-bomb and `CompanionClient` receive size caps, checked `SecRandomCopyBytes` return status, and revalidated macOS Secure Input + `postSubmitEvent` results after the clipboard-restore grace period.
+
+### Website (`docs/`)
+- **Over 50% fewer bytes & zero CLS:** Cut throttled cold-load Chrome 3G response wire bytes to **`36,232 B`** (`4` requests; `-71.3%` vs desktop baseline `126,307 B`, `-50.8%` vs mobile `73,713 B`), converted `docs/` styles to `@layer` + `light-dark()` + logical properties (`2,051 -> 586` CSS LOC; `3,304 -> 1,692` total web LOC, `-48.8%`), eliminated inline `<script>` via `@media (scripting: enabled)` with `<noscript>` iOS preview fallbacks, locked Reader heights across modes, and verified **`0` layout shifts** across all 8 scenarios and `320..1440px` in [landing page measurements](docs/web-benchmarks.md).
+
 ## iOS 1.0 (18) - 2026-12-13
 
 - Typing, swipe and correction behave as in build 17. Some swipes on the device still insert nothing. [Plan 004](plans/004-keyboard-decoding-v2.md) tracks the fix.

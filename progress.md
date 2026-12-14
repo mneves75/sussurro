@@ -1,4 +1,21 @@
-# iOS 1.0 (18)
+# Sussurro 0.6.0 (Build 19) — Potato 2 Overhaul & Hardening (2026-12-14)
+
+Release candidate `0.6.0 (19)` (iOS TestFlight `1.0 (19)`) completes dependency upgrades, wire-byte reduction, CI/test acceleration, three additional TLA+ state machines, web CLS elimination, and resolves all four open security-gate items from Build 18 below.
+
+Resolved Build 18 security & hardening items:
+- `handleIncomingURL` (`ios/SussurroIOS/SussurroIOSApp.swift:940-952`): `selectedLanguage` now updates only after `consumeRecordingHandoff(jobID:)` verifies the job.
+- `CloudKitSyncEngine.swift:248-273`: `hasICloudContainerEntitlement()` verifies iCloud container entitlement (`SecTaskCopyValueForEntitlement` on macOS, `ubiquityIdentityToken` on iOS) before touching `CKContainer.default()`.
+- `ios/project.yml:60-62` & `ios/SussurroIOS/Info.plist:43-48`: declares `NSLocalNetworkUsageDescription` and `NSBonjourServices: [_sussurro._tcp]`.
+- `Sources/SussurroCore/Storage/HistoryStore.swift:317-334`: applies `.completeFileProtectionUntilFirstUserAuthentication` on iOS history/sidecar writes alongside `0o600`.
+- `.github/workflows/ci.yml:52-55` & `init.sh:16`: enforce CI & release rejection if `SUSSURRO_DIAGNOSTICS` / `SUSDIAG` appears in build configs or release binaries. (Remaining informational item: `ContainingAppOpener` still uses Objective-C runtime `openURL` responder traversal when no App Group extension shortcut exists.)
+
+Verified gates for `0.6.0 (19)`:
+- `./init.sh check`: `0` `@unchecked Sendable` (`Sources/`, `ios/`), `0` `SUSDIAG` leakage, **10/10** `Specs/*.tla` (`2,168` distinct states) pass `everystate 0.4.11` in parallel, and **168/168** tests in 28 suites pass in **`1.492s`** (including `everystate conform` on all 10 machines, `SRB2` LZFSE truncation/bomb-cap tests, and `FuzzyVocabularyMatcher` brute-force oracle checks at **`373.90 ms`**, `~123x` vs `45,944 ms` baseline).
+- `CohereMetalIntegrationTests`: **5/5** tests passed in `3.540s` offline against exported `cohere-transcribe-2.0-nano` FP16 (`08e47d6`).
+- `SussurroIOS` Simulator (`iPhone 18 Pro`): **24/24** tests in 2 suites passed in `6.597s`; `same-input` (light/dark/restored) and 12 `key-plane` PNGs visually verified.
+- Web (`docs/`): **0** CLS shifts and **`36,232 B`** cold wire bytes (`4` requests; `-71.3%` desktop / `-50.8%` mobile) across all 8 slow-3G cache-disabled Chrome runs + `320..1440px` (`styles.css` `2,051 -> 586` LOC, inline `<script>` removed via `@media (scripting: enabled)`).
+
+## Historical iOS 1.0 (18) notes
 
 Build 18 is the first App Store candidate since build 16 was withdrawn. Typing, swipe and correction are unchanged from build 17, including the swipe loss below. It adds diagnostics that only developer builds compile. The device session in plan 004 Phase 0 is still pending.
 

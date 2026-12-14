@@ -1,5 +1,17 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.6.0 (Build 19) verification & core speedups (2026-12-14)
+
+- **`iPhone 18 Pro` Simulator (`xcodebuild test`):** **24/24 tests in 2 suites passed** (`6.597s` run on `8565616`), including WebKit audio capture (`keyboardWebKitDeliversOnlyCurrentAudiblePCM`), contextual correction & single-Backspace undo (`contextualCorrectionCommitsAndRevertsInUIKit`), light → dark → light `same-input` PNG invariance, and 12 multi-geometry `key-plane` PNG renders (visually inspected).
+- **Offline `CohereMetalIntegrationTests` (macOS debug against exported `nano` FP16):** **5/5 tests in 1 suite passed in `3.540s`** (`pt-BR` 8-bit, `zh`/`ja`, Int4 multi-chunk streaming, `BAL` alignment + beam search, multilingual fixtures).
+- **`CompanionProtocol` `SRB2` & HTTP LZFSE (`HillclimbBaselineTests`):**
+  - 10 s 16 kHz sample: `856,851 B` JSON → `98,967 B` `SRB1` → **`44,165 B` `SRB2`** (**`-55.4%` vs `SRB1`**, `-94.8%` vs JSON).
+  - Real `pt-BR` sample: `134,258 B` `SRB1` → **`86,214 B` `SRB2`** (`-35.8%`).
+  - HTTP JSON response compression: `19,829 B` raw → **`6,215 B` `Content-Encoding: lzfse`** (`-68.7%`).
+- **`FuzzyVocabularyMatcher` 2-gram index (`HillclimbBaselineTests`):** `fuzzy_10x_ms` improved from **`45,944 ms`** to **`373.90 ms`** (`~123x` faster) while matching brute-force priority tie-breaking in `BugRegressionPropertyTests`.
+- **Formal state machines (`Specs/*.tla`):** **10/10** models verified with `everystate 0.4.11` (`2,168` total distinct states, `0` errors) and `everystate conform` trace validation across `swift test` (**`168/168`** core tests in `1.492s`).
+- **Limits:** Simulator tests and synthetic audio/text benchmarks do not verify physical keyboard extension microphone routing, App Store distribution binaries on-device, or `plan 004` real-gesture hardware capture on iPhone; TestFlight `1.0 (19)` upload covers device distribution verification next.
+
 ## Build 17 swipe baseline on real gestures
 
 This replay used 17,838 English strokes from 1,338 people in the [How We Swipe](https://osf.io/sj67f/) dataset (MIT). The strokes were mapped key-for-key onto the iPhone 18 Pro Max portrait layout and run through the build 17 glide pipeline.
