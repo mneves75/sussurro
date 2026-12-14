@@ -196,6 +196,12 @@ The noisy-channel model shares the swipe decoder's lexicon and language model.
 
 Approved: direct Xcode install on iMarcus, no TestFlight.
 
+**Status after build 18 (2026-12-13).**
+- The counters, spell-checker probe and practice-field capture are in the source. They compile only with `SUSSURRO_DIAGNOSTICS`, so build 18 ships without them.
+- The diagnostic build reached iMarcus. Its log goes to the app group because `idevicesyslog` cannot see the phone over Wi-Fi.
+- An XCUITest smoke run stopped after four attempts without reaching the Sussurro keys.
+- The guided session and the loss table are still pending. Installing build 18 replaces the diagnostic build, so reinstall it from Xcode before the session.
+
 - **Counters.** Add reason-coded `os_log` counters for every exit after touch-down, with no text or coordinates:
   - not promoted
   - lift outside the plane
@@ -213,7 +219,7 @@ Approved: direct Xcode install on iMarcus, no TestFlight.
 - **Guided session (20 minutes).** 100 prompted swipes and 60 prompted typos in Portuguese, English and mixed text.
 - **Exit criterion.** A ranked table of loss reasons on the device, and the `pt_BR` availability fact.
 
-### Phase 1: swipe quick wins (Stage 1, TestFlight 18)
+### Phase 1: swipe quick wins (Stage 1, first TestFlight after build 18)
 
 Start only after Phase 0 has produced its loss table on the device.
 
@@ -258,7 +264,7 @@ Start only after Phase 0 has produced its loss table on the device.
 - **Strict concurrency.** No `@unchecked Sendable`. The binary loads off the main actor, like `GlideVocabulary.readIndexes`.
 - **TLA+ models.** None of the seven models mentions glide promotion today. If Phase 1 changes when a touch commits, check `KeyboardInteraction` and `KeyboardPlane` against their Swift traces with `everystate conform`.
 - **Attribution.** New CC BY-SA and MIT material goes in About and THIRD_PARTY_NOTICES.md.
-- **Release gates.** The `mneves-security` waiver ended with build 17. TestFlight 18 needs a new owner decision.
+- **Release gates.** The `mneves-security` waiver ended with build 17. Every later build runs the full gate.
 
 ## 8. In hindsight
 

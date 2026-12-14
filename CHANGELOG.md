@@ -4,6 +4,11 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## iOS 1.0 (18) - 2026-12-13
+
+- Typing, swipe and correction behave as in build 17. Some swipes on the device still insert nothing. [Plan 004](plans/004-keyboard-decoding-v2.md) tracks the fix.
+- Developer builds made with `SUSSURRO_DIAGNOSTICS` record why a swipe or correction was dropped. Release builds contain none of this code.
+
 ## iOS 1.0 (17) - 2026-12-13
 
 - Swipe typing now works in ordinary text fields even with spell checking disabled. The decoder considers neighboring start and end keys, and can reload its indexes after memory pressure.

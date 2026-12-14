@@ -1,8 +1,12 @@
+# iOS 1.0 (18)
+
+Build 18 is the first App Store candidate since build 16 was withdrawn. Its behavior is unchanged from build 17, including the swipe loss below. It adds diagnostics that only developer builds compile. The device session in plan 004 Phase 0 is still pending.
+
 # Keyboard status after build 17
 
 On 2026-12-13, Marcus tested build 17 on an iPhone 18 Pro Max in Notes, Messages, Instagram and Slack. The swipe trail appeared but no word was inserted. Autocorrect also missed accents and neighbouring-key typos, changed words it should leave alone, and mishandled contractions.
 
-A replay of real English gestures puts silent swipe loss at 16–24%. The device cause is still unconfirmed. [Plan 004](plans/004-keyboard-decoding-v2.md) starts with a counter-instrumented session on the device. Build 16 was withdrawn from App Store review. Build 17 is only in internal TestFlight.
+A replay of real English gestures puts silent swipe loss at 16–24%. The device cause is still unconfirmed. [Plan 004](plans/004-keyboard-decoding-v2.md) starts with a counter-instrumented session on the device. Build 16 was withdrawn from App Store review. Build 17 was only in internal TestFlight.
 
 # Sussurro 0.5.3
 
