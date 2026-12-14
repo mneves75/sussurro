@@ -163,7 +163,7 @@ struct HandyLessonsTests {
 
         // Hung hook is killed at timeout and fails open
         let slowHook = dir.appendingPathComponent("slow-hook")
-        try "#!/bin/sh\nsleep 2\necho late\n".write(to: slowHook, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\necho late\nexec sleep 0.6\n".write(to: slowHook, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: slowHook.path)
         #expect(await TranscriptionHookRunner.apply("keep on timeout", enabled: true, hookURL: slowHook, timeoutSeconds: 0.08) == "keep on timeout")
     }

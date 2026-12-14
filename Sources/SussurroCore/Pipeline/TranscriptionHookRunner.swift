@@ -63,7 +63,7 @@ public enum TranscriptionHookRunner {
         guard enabled, !text.isEmpty else { return text }
         guard validateHookExecutable(at: hookURL) == .valid else { return text }
 
-        let boundedTimeout = max(1.0, min(timeoutSeconds, 30.0))
+        let boundedTimeout = max(0.05, min(timeoutSeconds, 30.0))
         let control = HookExecutionControl()
 
         return await withTaskCancellationHandler {
