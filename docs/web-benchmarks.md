@@ -1,6 +1,64 @@
 # Landing page measurements
 
-## 0.8.0 replay against 0.7.0 (2026-12-14)
+## 0.8.0 with the two localized demos
+
+The site changed during the release. This final comparison uses the superseding 0.7.0 page at `3e1cdfa` as the baseline for the same four videos. The older single-film comparison below remains separate. Chrome ran the one public HTML page at 375, 390, 768 and 1440 px with both languages and themes. Each profile used a fresh cache-disabled browser, 240 ms of latency, 80,000 B/s down and 40,000 B/s up.
+
+| Median per scenario unless stated | 3e1cdfa | 0.8.0 |
+| --- | ---: | ---: |
+| Initial requests | 4 | 4 |
+| Encoded response bodies | 45,484 B | 45,196 B |
+| Initial HTTP responses | 46,253 B | 45,965 B |
+| Initial requests and responses | 49,063 B | 48,761 B |
+| Largest contentful paint | 1,364 ms | 1,256 ms |
+| First contentful paint | 1,296 ms | 1,234 ms |
+| Empty gap in Portuguese dictation at 390 px | 597 px | 32 px |
+| Layout shift events across 16 runs | 30 | 0 |
+| Events flagged as recent input | 26 | 0 |
+
+Cold response traffic fell 0.62%. The largest contentful paint changed by 108 ms in this pass. Encoding work overlapped part of the baseline, so use these timings as observations. The controlled measurements below also show slower cases. Both demos advanced past 0.2 seconds with the correct 59 or 36 second duration and loaded nonempty captions in the selected language. No MP4 loaded before interaction. The player is paused early during the replay. If every requested response were transferred in full, the median HTTP budget including both films in one language would fall from 63,043,181 to 28,193,380 bytes (55.28%).
+
+A second 16-run pass again recorded zero shifts. Median LCP was 1,052 ms. The median from initiating a click to observing at least 0.2 seconds of playback was 6.48 s for Surprise party and 5.36 s for Flight change. This includes scrolling, polling and buffering. The largest single observed event reached 1,976 ms during concurrent testing. These are lab measurements under throttling, with no field responsiveness guarantee.
+
+### All observed movement
+
+Each cell lists the time in milliseconds from navigation for each event, rounded to the nearest millisecond. R indicates Chrome reported recent input. Several early events have this flag even though they preceded the scripted interactions. The final column covers both themes. The replay writes timestamps, input flags, scores and source rectangles to its per-scenario JSON.
+
+| Width | Language | Baseline light | Baseline dark | Final events |
+| ---: | --- | --- | --- | ---: |
+| 375 | pt-BR | 1518 R | 1221 R | 0 |
+| 375 | en-US | 1314 R | 1309 R | 0 |
+| 390 | pt-BR | 1286 R, 9766 R, 10501 R | 1295 R, 9972 R, 10124 R | 0 |
+| 390 | en-US | 1009 R, 9674 R, 9827 R | 1283 R, 10052 R, 10218 R | 0 |
+| 768 | pt-BR | 9955 R | 9670 R | 0 |
+| 768 | en-US | 1006 R, 9545 R | 1312 R, 9984 R | 0 |
+| 1440 | pt-BR | 1009, 9671 R | 1402, 10154 R | 0 |
+| 1440 | en-US | 1292, 10032 R | 1750, 10452 R | 0 |
+
+- The late film picker changed the centered desktop video's position by 23.5 px and pushed content out of view on phones. Both choices now participate in layout before the script enables them. Without scripting the fallback links remain available.
+- The release link changed width as the English copy arrived. The link and arrow now share stable grid columns. At 768 px, equal tab widths keep the controls still across language changes.
+- The demo cursor moved up to 35 px when the example changed language. The insertion mark now follows the text as an inline border. It no longer occupies a separate layout box. Long inactive panels no longer determine the height of the dictation demo.
+- The images already reserve their dimensions and the timers use tabular numerals. The test exercises theme and language changes, touch and keyboard ownership, the file flow, the reader, clipboard denial, seeking, film selection and caption loading.
+
+### Video transfer
+
+| Demo | Language | Original bytes | New bytes | Mean sampled VMAF |
+| --- | --- | ---: | ---: | ---: |
+| Surprise party | en-US | 42,570,903 | 19,071,689 | 95.40 |
+| Surprise party | pt-BR | 42,849,620 | 19,069,003 | 95.40 |
+| Flight change | en-US | 20,152,195 | 9,021,898 | 95.12 |
+| Flight change | pt-BR | 20,287,741 | 9,032,076 | 95.02 |
+
+The four localized files total 56,194,666 bytes, down from 125,860,459 (55.35%). Two-pass H.264 at 2,350 and 1,740 kbit/s respectively preserves 1920 × 1080, 60 fps, all frames and fast start. FFmpeg compared every fifth frame. The AAC and embedded subtitle packet hashes matched, as did extracted timed cues. The external VTT files are unchanged. Video re-encoding is lossy.
+
+Run with Node 26 and Chrome. The baseline command intentionally fails on recorded shifts.
+
+~~~sh
+PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs 3e1cdfa
+PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working
+~~~
+
+## Earlier single-film comparison against ce8cdc3 (2026-12-14)
 
 Chrome 159.0.8154.59 loaded the only public page, `docs/index.html`, from a local HTTP server. Each run used a fresh profile, disabled caching, 240 ms latency, 80,000 B/s down and 40,000 B/s up. Both languages and both color schemes ran at each width. The cold load ended before any interaction.
 
@@ -32,15 +90,15 @@ At 768 px, switching languages moved the tab buttons horizontally by up to 12 px
 
 Times above are milliseconds from navigation when the shift occurred. The script records rectangles and recent input for every event. The film and keyboard images already reserve intrinsic dimensions. The reader uses tabular numerals. No skeleton or remote font was needed.
 
-The final 16 runs at 375, 390, 768 and 1440 px recorded **zero layout shifts**, including those immediately after interaction. They covered the theme and language controls, ten input ownership cases per run, cancellation and restart, all Reader modes, playback and seeking, keyboard navigation, denied clipboard access and video startup. The script checks accessible control names in Chrome's accessibility tree. A separate 320 px run in both languages and themes with invalid stored preferences and motion enabled also passed.
+The 16 single-film runs at 375, 390, 768 and 1440 px recorded **zero layout shifts**, including those immediately after interaction. They covered the theme and language controls, ten input ownership cases per run, cancellation and restart, all Reader modes, playback and seeking, keyboard navigation, denied clipboard access and video startup. The script checks accessible control names in Chrome's accessibility tree. A separate 320 px run in both languages and themes with invalid stored preferences and motion enabled also passed.
 
 Run from the repository root with Node 26 and Chrome. Set `CHROME` to override the macOS executable path.
 
 ```sh
 PROBE=1 node Scripts/measure_web.mjs ce8cdc3
-PROBE=1 node Scripts/measure_web.mjs working
+PROBE=1 node Scripts/measure_web.mjs ae6d108
 WIDTHS=390,768 PROBE=1 node Scripts/measure_web.mjs ce8cdc3 .scratch/attempts/tablet-before
-WIDTHS=390,768 PROBE=1 node Scripts/measure_web.mjs working .scratch/attempts/tablet-after
+WIDTHS=390,768 PROBE=1 node Scripts/measure_web.mjs ae6d108 .scratch/attempts/tablet-after
 ```
 
 The third command intentionally exits nonzero on the old tablet shifts. Each run saves screenshots and JSON under its output directory, by default `.scratch/attempts/<revision>`. Match each shift's timestamp with the preceding action. Entries include the score, recent-input flag, source nodes and before/after rectangles. The script removes its own temporary Chrome profiles.

@@ -20,13 +20,13 @@ const server = createServer(async (req, res) => {
   const [, scenario, ...parts] = new URL(req.url, "http://localhost").pathname.split("/");
   const path = parts.join("/") || "index.html";
   const type = mime[extname(path)];
-  if (!type || !/^(?:assets\/)?[\w.-]+$/.test(path)) {
+  if (!type || !/^(?:assets\/(?:filmes\/)?)?[\w.-]+$/.test(path)) {
     res.writeHead(404).end();
     return;
   }
   try {
     if (!files.has(path)) files.set(path, revision === "working" ? await readFile("docs/" + path) :
-      execFileSync("git", ["show", revision + ":docs/" + path], { maxBuffer: 32 * 1024 * 1024 }));
+      execFileSync("git", ["show", revision + ":docs/" + path], { maxBuffer: 64 * 1024 * 1024 }));
     const file = files.get(path);
     const gzip = /^(text\/|image\/svg)/.test(type) && req.headers["accept-encoding"]?.includes("gzip");
     const range = req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
@@ -287,18 +287,49 @@ async function measure({ width, height, mobile, lang, theme }) {
     await evaluate('Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) } })');
     await click('.copy-btn[data-copy="cmd-clone"]', "copy with denied clipboard");
     assert.match(await evaluate("getSelection().toString()"), /^git clone/);
-    await click(".watch", "start film");
-    await waitFor(() => evaluate('document.querySelector("video").currentTime > 0.2'), 40000);
-    await mark("pause film");
-    await evaluate('document.querySelector("video").pause()');
-    assert.equal(await evaluate('document.querySelector("video").textTracks.length'), 2);
+    const localized = await evaluate('document.querySelectorAll("[data-film]").length');
+    if (revision === "working") assert.equal(localized, 2);
+    const films = {};
+    async function playFilm(id, seconds) {
+      if (localized) {
+        const selected = await evaluate('document.querySelector("[data-film][aria-pressed=true]").dataset.film');
+        assert.equal(selected, id);
+        const stem = "./assets/filmes/sussurro-" + id + "-" + lang;
+        assert.equal(await evaluate('document.querySelector("video").getAttribute("src")'), stem + ".mp4");
+        assert.equal(await evaluate('document.querySelector("track").getAttribute("src")'), stem + ".vtt");
+        assert.equal(await evaluate('document.querySelector("track").srclang'), lang);
+      }
+      const start = await evaluate("performance.now()");
+      await click(".watch", "start " + id);
+      await waitFor(() => evaluate('document.querySelector("video").currentTime > 0.2'), 40000);
+      const reached200ms = await evaluate("performance.now()") - start;
+      await mark("pause " + id);
+      await evaluate('document.querySelector("video").pause()');
+      const duration = await evaluate('document.querySelector("video").duration');
+      assert.equal(duration, seconds);
+      films[id] = { duration, reached200ms };
+      if (localized) {
+        await evaluate('document.querySelector("track").track.mode = "hidden"');
+        await waitFor(() => evaluate('document.querySelector("track").track.cues?.length > 0'));
+      } else {
+        assert.equal(await evaluate('document.querySelector("video").textTracks.length'), 2);
+      }
+    }
+    if (localized) {
+      await playFilm("festa", 59);
+      await click('[data-film="voo"]', "switch to flight");
+      await playFilm("voo", 36);
+      await click('[data-film="festa"]', "return to party");
+    } else {
+      await playFilm("film", 45);
+    }
     assert.equal(await evaluate("document.documentElement.scrollWidth"), width);
     await sleep(400);
-    const page = await evaluate('({ actions, shifts, clockChanges, duration: document.querySelector("video").duration,' +
+    const page = await evaluate('({ actions, shifts, clockChanges,' +
       'resources: ["navigation", "resource"].flatMap(type => performance.getEntriesByType(type)' +
       '.map(({ name, transferSize, encodedBodySize }) => ({ name, transferSize, encodedBodySize }))) })');
     const timings = { ...await evaluate("timings"), ...load };
-    const report = { scenario: name, timings, gap, initial, initialWire, frames, errors, ...page,
+    const report = { scenario: name, timings, gap, initial, initialWire, frames, films, errors, ...page,
       afterInputRequests: localRequests().slice(initial.length) };
     await writeFile(resolve(out, name + ".json"), JSON.stringify(report, null, 2));
     assert.equal(new Set(Object.values(frames)).size, 1, JSON.stringify(frames));

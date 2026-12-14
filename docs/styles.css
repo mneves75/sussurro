@@ -220,6 +220,29 @@
     @media (hover: hover) and (pointer: fine) { &:hover { background: var(--surface-2); } }
   }
 
+  .release-link {
+    display: inline-grid; grid-template-columns: auto 1fr auto; inline-size: min(100%, 18em);
+    gap: 8px; align-items: center; margin-bottom: 18px;
+    color: var(--text-2); font-size: 14px; text-decoration: none; text-align: start;
+    & strong { color: var(--accent); font: 650 14px var(--font-mono); }
+    &:hover { text-decoration: underline; }
+  }
+  .film-picker {
+    /* Reserve both choices while the deferred script wires up playback. */
+    &[hidden] { visibility: hidden; }
+    display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px;
+    & button {
+      min-height: 48px; display: flex; gap: 8px; justify-content: space-between; align-items: center;
+      background: none; border: 0; border-bottom: 2px solid var(--line); padding: 8px 4px;
+      text-align: start; font: 600 15px/1.35 var(--font-sans); color: var(--text-2); cursor: pointer;
+    }
+    & button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); }
+    & button:hover { color: var(--text); }
+    & .num { font-size: 13px; font-weight: 450; }
+    @media (max-width: 480px) {
+      & button { flex-direction: column; align-items: flex-start; gap: 3px; font-size: 14px; }
+    }
+  }
   .film {
     position: relative; border-radius: var(--radius-lg); background: #101929; box-shadow: 0 18px 40px -18px var(--shadow);
     & video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: inherit; }
@@ -285,9 +308,8 @@
   .doc-window { width: min(100%, 620px); overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); box-shadow: 0 18px 40px -24px var(--shadow); }
   .doc-bar { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 12px; font-weight: 600; }
   .doc-body { display: grid; gap: 10px; padding: 20px 24px 28px; font-size: 15px; & p:first-child { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; } }
-  .dictated { border-radius: 4px; &.is-fresh { background: var(--accent-soft); } }
-  .dictated.is-pending, .dictated.is-pending + .caret, .chunks span.is-pending { visibility: hidden; }
-  .caret { display: inline-block; width: 2px; height: 1.1em; margin-left: 2px; background: var(--accent); vertical-align: text-bottom; }
+  .dictated { border-inline-end: 2px solid var(--accent); padding-inline-end: 2px; border-radius: 4px; &.is-fresh { background: var(--accent-soft); } }
+  .dictated.is-pending, .chunks span.is-pending { visibility: hidden; }
 
   .safe-badge {
     position: absolute; right: 32px; bottom: 36px; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
@@ -546,7 +568,7 @@
 
 @layer motion {
   @media not (scripting: enabled) {
-    .frame-tabs, .js-only, img[data-src] { display: none; }
+    .film-picker, .frame-tabs, .js-only, img[data-src] { display: none; }
   }
 
   @media (pointer: coarse) {
@@ -573,7 +595,7 @@
     .hud[data-state="listening"] .wave i, .hud[data-state="recording"] .wave i { animation: wave 0.9s ease-in-out var(--d) infinite alternate; }
     .wave i { transition: transform 0.25s ease; }
     .hud[data-state="recording"] .hud-rec { animation: pulse 1.2s ease-in-out infinite; }
-    .caret { animation: blink 1.1s steps(1) infinite; }
+    .dictated { animation: blink 1.1s steps(1) infinite; }
     .progress-fill { transition: transform 0.2s linear; }
     @supports ((animation-timeline: view()) and (animation-range: entry)) {
       .bytes-bar::after { animation: bar-draw linear both; animation-timeline: view(); animation-range: entry 0% entry 100%; }
@@ -583,5 +605,5 @@
 
 @keyframes wave { from { transform: scaleY(calc(var(--h) * 0.3)); } to { transform: scaleY(var(--h)); } }
 @keyframes pulse { 50% { opacity: 0.35; } }
-@keyframes blink { 50% { opacity: 0; } }
+@keyframes blink { 50% { border-inline-end-color: transparent; } }
 @keyframes bar-draw { from { scale: 0 1; } }

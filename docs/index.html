@@ -13,7 +13,7 @@
   <meta property="og:site_name" content="Sussurro">
   <meta property="og:url" content="https://mneves75.github.io/sussurro/">
   <meta property="og:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
-  <meta property="og:description" content="100% offline macOS 26+ &amp; iOS/iPadOS 26+ dictation, custom iOS keyboard, and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal (zero Python at runtime, MIT).">
+  <meta property="og:description" content="Dictate and transcribe in 14 languages offline. Click a word to hear it again. Sussurro 0.8.0 supports the Apple Neural Engine.">
   <meta property="og:image" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=20">
   <meta property="og:image:secure_url" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=20">
   <meta property="og:image:type" content="image/png">
@@ -25,7 +25,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:creator" content="@mneves75">
   <meta name="twitter:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
-  <meta name="twitter:description" content="100% offline macOS 26+ &amp; iOS/iPadOS 26+ dictation, custom iOS keyboard, and transcription powered by Cohere Transcribe 2.0 Nano via cohere-metal (zero Python at runtime, MIT).">
+  <meta name="twitter:description" content="Dictate and transcribe in 14 languages offline. Click a word to hear it again. Sussurro 0.8.0 supports the Apple Neural Engine.">
   <meta name="twitter:image" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=20">
   <meta name="twitter:image:alt" content="Sussurro no Mac, iPhone e iPad. O teclado mostra “Quero que você faça” e oferece desfazer a correção.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316213e'/%3E%3Cpath d='M9 16h2.5M14 10v12M18 7v18M22 12v8' stroke='%23e85a50' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -69,27 +69,34 @@
     <section class="hero" id="top">
       <div class="container hero-inner">
         <div class="pitch">
+          <a class="release-link" href="https://github.com/mneves75/sussurro/blob/main/CHANGELOG.md#080---2026-12-14"><strong>0.8.0</strong> <span data-i18n="hero.release">Ditado com menos dados</span> <span aria-hidden="true">↗</span></a>
           <h1 data-i18n="hero.title">Sua voz.<br><span>Seu texto.</span></h1>
-          <p class="lead" data-i18n="hero.lead">Dite em qualquer app ou transcreva áudios em 14 idiomas. Tudo offline no Mac, iPhone e iPad.</p>
+          <p class="lead" data-i18n="hero.lead">Dite ou transcreva em 14 idiomas no Mac, iPhone e iPad, mesmo offline. Clique em uma palavra para ouvir o trecho original.</p>
           <div class="cta-row">
             <a class="btn btn-primary" href="#install"><span data-i18n="hero.ctaInstall">Como instalar</span><span aria-hidden="true">↓</span></a>
             <a class="btn btn-secondary" href="https://github.com/mneves75/sussurro"><span data-i18n="hero.ctaGithub">Ver no GitHub</span><span aria-hidden="true">↗</span></a>
           </div>
         </div>
-        <div class="film">
-          <video controls playsinline preload="none" poster="./assets/keyboard.avif?v=19" width="1280" height="720"
-                 aria-label="Sussurro em 45 segundos, em português" data-i18n-attr="aria-label:hero.video" src="./assets/sussurro.mp4?v=0.8.0">
-            <track kind="captions" label="Português" srclang="pt-BR" src="./assets/pt.vtt?v=0.4.0">
-            <track kind="subtitles" label="English" srclang="en" src="./assets/en.vtt?v=0.4.0">
-          </video>
-          <button class="watch" type="button" hidden>
-            <svg viewBox="0 0 48 48" aria-hidden="true" width="48" height="48"><circle cx="24" cy="24" r="24" fill="white"/><path d="M19 14 35 24 19 34Z" fill="#14223a"/></svg>
-            <span data-i18n="hero.watch">Assistir ao vídeo</span>
-            <span class="num">0:45</span>
-          </button>
+        <div class="showcase">
+          <div class="film">
+            <video id="film" controls playsinline preload="none" poster="./assets/filmes/festa.avif" width="1920" height="1080"
+                   aria-label="Festa surpresa" src="./assets/filmes/sussurro-festa-pt-BR.mp4">
+              <track kind="captions" label="Português" srclang="pt-BR" src="./assets/filmes/sussurro-festa-pt-BR.vtt">
+            </video>
+            <button class="watch" type="button" aria-controls="film" hidden>
+              <svg viewBox="0 0 48 48" aria-hidden="true" width="48" height="48"><circle cx="24" cy="24" r="24" fill="white"/><path d="M19 14 35 24 19 34Z" fill="#14223a"/></svg>
+              <span data-i18n="hero.watch">Assistir ao vídeo</span>
+              <span class="num">0:59</span>
+            </button>
+          </div>
+          <div class="film-picker" role="group" aria-label="Escolha o vídeo" data-i18n-attr="aria-label:hero.films" hidden>
+            <button type="button" data-film="festa" aria-controls="film" aria-pressed="true"><span data-i18n="hero.festa">Festa surpresa</span> <span class="num">0:59</span></button>
+            <button type="button" data-film="voo" aria-controls="film" aria-pressed="false"><span data-i18n="hero.voo">Mudança de voo</span> <span class="num">0:36</span></button>
+          </div>
+          <p class="film-error" role="status" hidden><a href="./assets/filmes/sussurro-festa-pt-BR.mp4" data-i18n="hero.fallback">Não foi possível reproduzir. Abrir o vídeo em MP4.</a></p>
+          <noscript><a href="./assets/filmes/sussurro-voo-pt-BR.mp4">Mudança de voo</a> · <a lang="en-US" href="./assets/filmes/sussurro-festa-en-US.mp4">Surprise party</a> · <a lang="en-US" href="./assets/filmes/sussurro-voo-en-US.mp4">Flight change</a></noscript>
         </div>
       </div>
-      <p class="film-error container" hidden><a href="./assets/sussurro.mp4?v=0.8.0" data-i18n="hero.fallback">Não foi possível reproduzir. Abrir o vídeo em MP4.</a></p>
     </section>
 
     <section class="product" id="product" aria-labelledby="product-title">
@@ -118,7 +125,7 @@
                     <div class="doc-body">
                       <p data-i18n="live.docP1">Pauta da reunião de quinta</p>
                       <p data-i18n="live.docP2">Revisar o protótipo com o time de design e fechar o escopo da próxima versão.</p>
-                      <p><span class="dictated" id="dictated" data-i18n="live.dictated">Lembrar de enviar o resumo para todo mundo até sexta à tarde.</span><span class="caret" aria-hidden="true"></span></p>
+                      <p><span class="dictated" id="dictated" data-i18n="live.dictated">Lembrar de enviar o resumo para todo mundo até sexta à tarde.</span></p>
                     </div>
                   </div>
 

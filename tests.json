@@ -44,9 +44,14 @@
       ],
       "scenarios": 16,
       "observedShifts": 0,
-      "coldBodyBytes": 35136,
-      "coldResponseBytes": 35904,
-      "filmBytes": 5472579
+      "baseline": "3e1cdfa",
+      "baselineShifts": 30,
+      "baselineRecentInputShifts": 26,
+      "coldBodyBytes": 45196,
+      "coldResponseBytes": 45965,
+      "coldBidirectionalBytes": 48761,
+      "localizedFilmBytes": 56194666,
+      "legacyFilmBytes": 5472579
     },
     "companionReplay": {
       "transport": "HTTP loopback",

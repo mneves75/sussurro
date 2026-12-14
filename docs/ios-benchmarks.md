@@ -37,6 +37,8 @@ For paired local runs, use the same exported FP16 weights, installed Core ML mod
 swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --no-parallel
 ~~~
 
+The [partial cache hit on ae6d108](https://github.com/mneves75/sussurro/actions/runs/49367588981) took 56 seconds including a 15.77 second Swift build. A repeat of the full local suite with the archive enabled passed in 177.73 seconds wall time under concurrent load, including 151.84 seconds installing the archive. The fast check with the archive enabled took 156.45 seconds. These deliberately include a prerequisite omitted in the paired timings.
+
 The candidate added 12 tests. An earlier set run during simulator and build load measured 8.71 s fast and 11.58 s full versus 2.99 and 9.23 s before. Timing is sensitive to machine load. A separate normal Swift run enabled the verified 518,807,947-byte Core ML ZIP and passed all 197 tests in 33 suites. All 27 iPhone 18 Pro Simulator tests passed, including the WebKit bridge and every integral voice bar width from 280 to 1,366 points.
 
 ### Model and regression coverage

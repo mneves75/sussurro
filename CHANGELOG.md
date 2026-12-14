@@ -11,7 +11,7 @@ Source build 21 for macOS and iOS.
 ### Changed
 
 - Automatic iOS previews use a bounded local window after a useful Mac response. A paired eight-second loopback replay transferred 146,326 HTTP bytes, down from 1,220,164 with stub recognition. The full final request still uses the selected route.
-- The 45-second film weighs 5,472,579 bytes, down 51.9%. Switching languages keeps the tablet tabs in place. Inactive panels no longer leave a large gap under mobile dictation.
+- The two demos in both languages now total 56,194,666 bytes, down 55.35% at the same 1080p60 resolution and frame rate. The video selector reserves space before scripts run. Switching languages keeps the release link and tablet tabs in place. Inactive panels no longer leave a large gap under mobile dictation.
 - SwiftPM and the package builder pin Cohere Metal at 0a2e85f. CI verifies Everystate 0.4.12 and restores timestamps for byte-identical sources before running the same checks as local development.
 
 ### Fixed
@@ -25,7 +25,7 @@ Source build 21 for macOS and iOS.
 
 ### Verification
 
-The [native report](docs/ios-benchmarks.md) covers 197 Swift tests, 27 Simulator tests, eleven state models and timing regressions. The [browser report](docs/web-benchmarks.md) records all four tablet shifts and the 16 clean replays. Physical iPhone measurements remain outstanding.
+The [native report](docs/ios-benchmarks.md) covers 197 Swift tests, 27 Simulator tests, eleven state models and timing regressions. The [browser report](docs/web-benchmarks.md) lists all 30 baseline shifts and the 16 clean replays. Physical iPhone measurements remain outstanding.
 
 ## [0.7.0] - 2026-12-14
 
