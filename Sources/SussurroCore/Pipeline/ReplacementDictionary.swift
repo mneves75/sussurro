@@ -224,16 +224,11 @@ public enum FuzzyVocabularyMatcher {
     }
 
     private struct Token {
-        let raw: String
         let range: NSRange
         let leadingPunct: String
         let core: String
         let trailingPunct: String
         let key: String
-        let keyBytes: [UInt8]
-        let mask: UInt64
-        let bigramMask: UInt64
-        let protected: Bool
         let hasNewlineBefore: Bool
     }
 
@@ -351,7 +346,7 @@ public enum FuzzyVocabularyMatcher {
         guard !matches.isEmpty else { return text }
 
         let protectedSpans = ProtectedSpanScanner.protectedRanges(in: text)
-        var tokenNormCache: [String: (leading: String, core: String, trailing: String, key: String, bytes: [UInt8], mask: UInt64, bigramMask: UInt64)] = [:]
+        var tokenNormCache: [String: (leading: String, core: String, trailing: String, key: String)] = [:]
         tokenNormCache.reserveCapacity(min(matches.count, 512))
         var tokens: [Token] = []
         tokens.reserveCapacity(matches.count)
@@ -372,29 +367,23 @@ public enum FuzzyVocabularyMatcher {
             prevEnd = NSMaxRange(match.range)
 
             let raw = nsText.substring(with: match.range)
-            let norm: (leading: String, core: String, trailing: String, key: String, bytes: [UInt8], mask: UInt64, bigramMask: UInt64)
+            let norm: (leading: String, core: String, trailing: String, key: String)
             if let cached = tokenNormCache[raw] {
                 norm = cached
             } else {
                 let (leading, core, trailing) = splitOuterPunctuation(raw)
                 let key = normalizeASCIIKey(core)
-                let keyBytes = Array(key.utf8)
-                let computed = (leading, core, trailing, key, keyBytes, asciiAlnumBitmask(keyBytes), asciiBigramMask(keyBytes))
+                let computed = (leading, core, trailing, key)
                 tokenNormCache[raw] = computed
                 norm = computed
             }
             let isProtected = !protectedSpans.isEmpty && ProtectedSpanScanner.intersects(match.range, protectedSpans: protectedSpans)
             tokens.append(Token(
-                raw: raw,
                 range: match.range,
                 leadingPunct: norm.leading,
                 core: norm.core,
                 trailingPunct: norm.trailing,
-                key: norm.key,
-                keyBytes: norm.bytes,
-                mask: norm.mask,
-                bigramMask: norm.bigramMask,
-                protected: isProtected,
+                key: isProtected ? "" : norm.key,
                 hasNewlineBefore: hasNewlineBefore
             ))
         }
@@ -409,53 +398,21 @@ public enum FuzzyVocabularyMatcher {
         var edits: [ReplacementEdit] = []
         var matchCache: [String: (canonical: String, score: Double)?] = [:]
         matchCache.reserveCapacity(min(tokens.count * 2, 1024))
-        var candBytesBuf: [UInt8] = []
-        candBytesBuf.reserveCapacity(64)
         var visitedStamp = ContiguousArray<Int>(repeating: 0, count: index.keys.count)
         var stampGen = 1
 
         var i = 0
         while i < tokens.count {
-            if tokens[i].protected {
-                i += 1
-                continue
-            }
-
             var best: (n: Int, canonical: String, score: Double)?
-            for n in stride(from: 3, through: 1, by: -1) {
-                guard i + n <= tokens.count else { continue }
-                var hasProtectedOrEmpty = false
-                var combinedLen = 0
-                for k in i..<(i + n) {
-                    if tokens[k].protected || tokens[k].keyBytes.isEmpty {
-                        hasProtectedOrEmpty = true
-                        break
-                    }
-                    combinedLen += tokens[k].keyBytes.count
+            var candidateKey = ""
+            for end in i..<min(i + 3, tokens.count) {
+                let token = tokens[end]
+                guard !token.key.isEmpty else { break }
+                if end > i && (token.hasNewlineBefore || !token.leadingPunct.isEmpty || !tokens[end - 1].trailingPunct.isEmpty) {
+                    break
                 }
-                if hasProtectedOrEmpty || combinedLen > maxCandidateLen { continue }
-
-                if n > 1 {
-                    var crossesBoundary = false
-                    for k in i..<(i + n - 1) {
-                        if !tokens[k].trailingPunct.isEmpty || !tokens[k + 1].leadingPunct.isEmpty || tokens[k + 1].hasNewlineBefore {
-                            crossesBoundary = true
-                            break
-                        }
-                    }
-                    if crossesBoundary { continue }
-                }
-
-                let candidateKey: String
-                if n == 1 {
-                    candidateKey = tokens[i].key
-                } else {
-                    candBytesBuf.removeAll(keepingCapacity: true)
-                    for k in i..<(i + n) {
-                        candBytesBuf.append(contentsOf: tokens[k].keyBytes)
-                    }
-                    candidateKey = String(decoding: candBytesBuf, as: UTF8.self)
-                }
+                guard candidateKey.utf8.count + token.key.utf8.count <= maxCandidateLen else { break }
+                candidateKey += token.key
 
                 let match: (canonical: String, score: Double)?
                 if let exact = index.exactByKey[candidateKey] {
@@ -463,21 +420,16 @@ public enum FuzzyVocabularyMatcher {
                 } else if let cached = matchCache[candidateKey] {
                     match = cached
                 } else {
-                    if n == 1 {
-                        candBytesBuf.removeAll(keepingCapacity: true)
-                        candBytesBuf.append(contentsOf: tokens[i].keyBytes)
-                    }
-                    let candMask = n == 1 ? tokens[i].mask : asciiAlnumBitmask(candBytesBuf)
-                    let candBigramMask = n == 1 ? tokens[i].bigramMask : asciiBigramMask(candBytesBuf)
+                    let bytes = Array(candidateKey.utf8)
                     stampGen &+= 1
                     if stampGen == 0 {
                         for z in 0..<visitedStamp.count { visitedStamp[z] = 0 }
                         stampGen = 1
                     }
                     let computed = bestMatchFast(
-                        candBytes: candBytesBuf,
-                        candMask: candMask,
-                        candBigramMask: candBigramMask,
+                        candBytes: bytes,
+                        candMask: asciiAlnumBitmask(bytes),
+                        candBigramMask: asciiBigramMask(bytes),
                         index: index,
                         visitedStamp: &visitedStamp,
                         stampGen: stampGen,
@@ -487,8 +439,9 @@ public enum FuzzyVocabularyMatcher {
                     match = computed
                 }
                 guard let match else { continue }
-                if best == nil || match.score < best!.score {
-                    best = (n, match.canonical, match.score)
+                // On equal scores, the longest phrase wins.
+                if best == nil || match.score <= best!.score {
+                    best = (end - i + 1, match.canonical, match.score)
                 }
             }
 

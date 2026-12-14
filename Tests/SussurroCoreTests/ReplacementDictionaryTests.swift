@@ -77,6 +77,22 @@ struct ReplacementDictionaryTests {
             == "Test & Deploy")
     }
 
+    @Test func vocabularyTrimsUnicodeWhitespaceAndKeepsFirstSpelling() {
+        let vocabulary = ["", "  ", "\u{2003}Swift-UI\u{A0}", "SwiftUI", "\tTest & Deploy\r\n"]
+        #expect(FuzzyVocabularyMatcher.apply("swift ui, test and deploy.", vocabulary: vocabulary)
+            == "Swift-UI, Test & Deploy.")
+    }
+
+    @Test func longestEqualScorePhraseRespectsBoundaries() {
+        let vocabulary = ["Swift", "SwiftUI", "SwiftUIPro"]
+        let input = "swift ui pro, swift ui! swift\r\nui swift\u{2028}ui swift \u{00A0}ui."
+        let expected = "SwiftUIPro, SwiftUI! Swift\r\nui Swift\u{2028}ui SwiftUI."
+        #expect(FuzzyVocabularyMatcher.apply(input, vocabulary: vocabulary, threshold: 0.01) == expected)
+        // With the default tolerance, "ui swift ui" also matches "SwiftUI".
+        #expect(FuzzyVocabularyMatcher.apply(input, vocabulary: vocabulary)
+            == "SwiftUIPro, SwiftUI! Swift\r\nui Swift\u{2028}SwiftUI.")
+    }
+
     @Test func preserveCaseAndDollarLiteralSafety() {
         let rules = [
             ReplacementRule(find: "marcos", replace: "Marcus", wholeWord: true, caseSensitive: false, preserveCase: true),
