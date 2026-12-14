@@ -911,11 +911,9 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled, let self, self.isRecording else { break }
-                let snap = self.captureEngine.snapshotSamples()
-                guard snap.count >= 8_000 else { continue }
-                let boundedPreviewSamples = snap.count > 240_000 ? Array(snap.suffix(240_000)) : snap
+                guard let samples = preview.nextSamples(from: self.captureEngine) else { continue }
                 guard let res = try? await self.transcribeBestAvailable(
-                    samples: boundedPreviewSamples,
+                    samples: samples,
                     language: language,
                     mode: mode,
                     timestamps: false,

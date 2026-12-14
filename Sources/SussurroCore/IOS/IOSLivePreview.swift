@@ -4,8 +4,15 @@ import Foundation
 @MainActor
 public final class IOSLivePreview {
     private var hasCompanionText = false
+    private var lastSampleCount = 0
 
     public init() {}
+
+    public func nextSamples(from engine: AudioCaptureEngine) -> [Float]? {
+        guard let window = engine.previewSamples(after: lastSampleCount) else { return nil }
+        lastSampleCount = window.count
+        return window.samples
+    }
 
     public func receivedCompanionText(_ text: String) {
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
