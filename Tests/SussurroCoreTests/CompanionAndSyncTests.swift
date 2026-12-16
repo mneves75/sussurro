@@ -675,4 +675,100 @@ struct CompanionAndSyncTests {
         await controller4.waitForSync()
         #expect(await client4.configuredRecord == nil)
     }
+
+    private actor GatedCompanionEngine: TranscriptionEngine {
+        var callCount = 0
+        private let onStart: @Sendable () -> Void
+        private let waitRelease: @Sendable () async -> Void
+
+        init(
+            onStart: @escaping @Sendable () -> Void,
+            waitRelease: @escaping @Sendable () async -> Void
+        ) {
+            self.onStart = onStart
+            self.waitRelease = waitRelease
+        }
+
+        func status() async -> EngineStatus { .ready(quantization: .int4, encoder: .gpu) }
+        func warmUp(quantization: QuantizationMode, encoder: EncoderPreference) async throws {}
+        func keepWarm() async {}
+        func unload() async {}
+
+        func transcribe(
+            samples: [Float],
+            language: SupportedLanguage,
+            mode: TranscriptMode,
+            timestamps: Bool,
+            quantization: QuantizationMode,
+            encoder: EncoderPreference
+        ) async throws -> TranscriptionResult {
+            callCount += 1
+            onStart()
+            await waitRelease()
+            return TranscriptionResult(
+                text: "Done",
+                words: [],
+                timing: TimingMetrics(audioSeconds: 0.1, melMs: 1, encoderMs: 1, decoderMs: 1, alignMs: 1, totalMs: 4, tokenCount: 1)
+            )
+        }
+
+        func transcribeFile(
+            url: URL,
+            language: SupportedLanguage,
+            mode: TranscriptMode,
+            timestamps: Bool,
+            quantization: QuantizationMode,
+            encoder: EncoderPreference
+        ) async throws -> TranscriptionResult {
+            try await transcribe(samples: [0.1], language: language, mode: mode, timestamps: timestamps, quantization: quantization, encoder: encoder)
+        }
+    }
+
+    @Test func companionClientAbortsInFlightTranscribeAndSkipsTailscaleFallbackOnReconfigure() async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let gatedEngine = GatedCompanionEngine(
+            onStart: { started.continuation.yield() },
+            waitRelease: {
+                for await _ in release.stream { break }
+            }
+        )
+        let server = CompanionServer(engine: gatedEngine, serverName: "SlowMac")
+        let port = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        defer { Task { await server.stop() } }
+        #expect(port > 0)
+
+        let payload = await server.issuePairingPayload(host: "127.0.0.1")
+        let client = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        let paired = try await client.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        let recordWithFallback = CompanionPairingRecord(
+            host: paired.host,
+            port: paired.port,
+            tailscaleHost: "127.0.0.1",
+            certSHA256: paired.certSHA256,
+            bearerToken: paired.bearerToken,
+            serverName: paired.serverName,
+            useTLS: false
+        )
+        await client.configure(with: recordWithFallback)
+
+        let transcribeTask = Task {
+            try await client.transcribe(
+                samples: [0.1, 0.2],
+                language: .en,
+                mode: .clean,
+                timestamps: false,
+                quantization: .int4,
+                encoder: .gpu
+            )
+        }
+        for await _ in started.stream { break }
+        await client.configure(with: nil)
+
+        await #expect(throws: CompanionClientError.notConfigured) {
+            _ = try await transcribeTask.value
+        }
+        release.continuation.finish()
+        #expect(await gatedEngine.callCount == 1)
+    }
 }

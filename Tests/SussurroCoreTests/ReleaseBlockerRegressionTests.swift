@@ -250,9 +250,14 @@ struct ReleaseBlockerRegressionTests {
         defaults.set(try JSONEncoder().encode(onlyExpired), forKey: LearnedWordsStore.pendingKey)
         store.reload(prunePersisted: false)
         #expect(store.pendingCount == 0)
-        #expect(store.hasStoredData == false)
+        #expect(store.hasStoredData == true)
         #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) != nil)
 
+        store.clearAll()
+        #expect(store.hasStoredData == false)
+        #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) == nil)
+
+        defaults.set(try JSONEncoder().encode(onlyExpired), forKey: LearnedWordsStore.pendingKey)
         store.reload(prunePersisted: true)
         #expect(store.pendingCount == 0)
         #expect(store.hasStoredData == false)

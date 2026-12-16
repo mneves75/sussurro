@@ -63,7 +63,7 @@ final class AppModel {
     var personalVocabulary: [String] = []
     var learnedWordsCount: Int = 0
     var pendingLearnedWordsCount: Int = 0
-    var hasStoredLearnedWords: Bool { learnedWordsCount > 0 || pendingLearnedWordsCount > 0 }
+    var hasStoredLearnedWords: Bool = false
     var pairedCompanion: CompanionPairingRecord?
     var needsCompanionConsentConfirmation: Bool {
         pairedCompanion != nil && !keyboardPrefs.hasConfirmedCompanionConsent
@@ -190,6 +190,7 @@ final class AppModel {
         self.personalVocabulary = savedSettings.personalVocabulary
         self.learnedWordsCount = learnedWordsStore.count
         self.pendingLearnedWordsCount = learnedWordsStore.pendingCount
+        self.hasStoredLearnedWords = learnedWordsStore.hasStoredData
 
         refreshSetupStatus()
     }
@@ -299,6 +300,7 @@ final class AppModel {
         learnedWordsStore.reload()
         learnedWordsCount = learnedWordsStore.count
         pendingLearnedWordsCount = learnedWordsStore.pendingCount
+        hasStoredLearnedWords = learnedWordsStore.hasStoredData
         coreMLInstalled = CohereCoreMLModelStore.installed() != nil
 
         if !keyboardAdded {
@@ -960,6 +962,7 @@ final class AppModel {
         learnedWordsStore.clearAll()
         learnedWordsCount = 0
         pendingLearnedWordsCount = 0
+        hasStoredLearnedWords = false
         bridge.postDarwinNotification(KeyboardBridgeStore.presenceChangedNotification)
     }
 

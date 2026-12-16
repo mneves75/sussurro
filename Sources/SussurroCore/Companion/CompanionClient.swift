@@ -33,6 +33,8 @@ public actor CompanionClient: TranscriptionEngine {
     private static let maxHTTPResponseBytes = CompanionBinaryCodec.maxHTTPCompressedPayloadBytes + 64 * 1024
 
     private var record: CompanionPairingRecord?
+    private var configEpoch: UInt64 = 0
+    private var activeConnections: [UUID: NWConnection] = [:]
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionClient")
     private let timeoutSeconds: TimeInterval
 
@@ -49,7 +51,19 @@ public actor CompanionClient: TranscriptionEngine {
     }
 
     public func configure(with record: CompanionPairingRecord?) {
+        configEpoch &+= 1
         self.record = record
+        let toCancel = Array(activeConnections.values)
+        activeConnections.removeAll()
+        for connection in toCancel {
+            connection.cancel()
+        }
+    }
+
+    private func ensureEpoch(_ expectedEpoch: UInt64, matches expectedRecord: CompanionPairingRecord) throws {
+        guard configEpoch == expectedEpoch, record == expectedRecord else {
+            throw CompanionClientError.notConfigured
+        }
     }
 
     public func status() async -> EngineStatus {
@@ -109,20 +123,23 @@ public actor CompanionClient: TranscriptionEngine {
             useTLS: useTLS
         )
         if configureOnSuccess {
-            self.record = paired
+            configure(with: paired)
         }
         return paired
     }
 
     public func healthCheck() async throws -> CompanionHealthResponse {
         guard let record else { throw CompanionClientError.notConfigured }
+        let expectedEpoch = configEpoch
         let (code, data) = try await sendWithTailscaleFallback(
             record: record,
+            expectedEpoch: expectedEpoch,
             method: "GET",
             path: "/health",
             bearerToken: nil,
             body: Data()
         )
+        try ensureEpoch(expectedEpoch, matches: record)
         guard code == 200 else {
             throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
         }
@@ -139,6 +156,7 @@ public actor CompanionClient: TranscriptionEngine {
     ) async throws -> TranscriptionResult {
         guard !samples.isEmpty else { throw CompanionClientError.emptyAudio }
         guard let record else { throw CompanionClientError.notConfigured }
+        let expectedEpoch = configEpoch
 
         var code = 404
         var data = Data()
@@ -153,12 +171,14 @@ public actor CompanionClient: TranscriptionEngine {
             )
             (code, data) = try await sendWithTailscaleFallback(
                 record: record,
+                expectedEpoch: expectedEpoch,
                 method: "POST",
                 path: "/transcribe-bin",
                 bearerToken: record.bearerToken,
                 contentType: "application/octet-stream",
                 body: binBody
             )
+            try ensureEpoch(expectedEpoch, matches: record)
             if code == 400 || code == 415 {
                 let v1Body = try CompanionBinaryCodec.encodeLegacyV1(
                     samples: samples,
@@ -170,15 +190,18 @@ public actor CompanionClient: TranscriptionEngine {
                 )
                 (code, data) = try await sendWithTailscaleFallback(
                     record: record,
+                    expectedEpoch: expectedEpoch,
                     method: "POST",
                     path: "/transcribe-bin",
                     bearerToken: record.bearerToken,
                     contentType: "application/octet-stream",
                     body: v1Body
                 )
+                try ensureEpoch(expectedEpoch, matches: record)
             }
         }
         if code == 404 {
+            try ensureEpoch(expectedEpoch, matches: record)
             let req = CompanionTranscribeRequest(
                 samples: samples,
                 language: language,
@@ -190,18 +213,21 @@ public actor CompanionClient: TranscriptionEngine {
             let jsonBody = try JSONEncoder().encode(req)
             (code, data) = try await sendWithTailscaleFallback(
                 record: record,
+                expectedEpoch: expectedEpoch,
                 method: "POST",
                 path: "/transcribe",
                 bearerToken: record.bearerToken,
                 contentType: "application/json",
                 body: jsonBody
             )
+            try ensureEpoch(expectedEpoch, matches: record)
         }
         if code == 401 { throw CompanionClientError.unauthorized }
         guard code == 200 else {
             throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
         }
         let resp = try JSONDecoder().decode(CompanionTranscribeResponse.self, from: data)
+        try ensureEpoch(expectedEpoch, matches: record)
         return resp.result
     }
 
@@ -249,12 +275,14 @@ public actor CompanionClient: TranscriptionEngine {
 
     private func sendWithTailscaleFallback(
         record: CompanionPairingRecord,
+        expectedEpoch: UInt64,
         method: String,
         path: String,
         bearerToken: String?,
         contentType: String = "application/json",
         body: Data
     ) async throws -> (Int, Data) {
+        try ensureEpoch(expectedEpoch, matches: record)
         do {
             return try await sendHTTP(
                 host: record.host,
@@ -265,9 +293,11 @@ public actor CompanionClient: TranscriptionEngine {
                 pinnedCertSHA256: record.certSHA256,
                 useTLS: record.useTLS,
                 contentType: contentType,
-                body: body
+                body: body,
+                expectedEpoch: expectedEpoch
             )
         } catch let firstError {
+            try ensureEpoch(expectedEpoch, matches: record)
             if let tsHost = record.tailscaleHost, !tsHost.isEmpty, tsHost != record.host {
                 return try await sendHTTP(
                     host: tsHost,
@@ -278,7 +308,8 @@ public actor CompanionClient: TranscriptionEngine {
                     pinnedCertSHA256: record.certSHA256,
                     useTLS: record.useTLS,
                     contentType: contentType,
-                    body: body
+                    body: body,
+                    expectedEpoch: expectedEpoch
                 )
             }
             throw firstError
@@ -294,8 +325,12 @@ public actor CompanionClient: TranscriptionEngine {
         pinnedCertSHA256: String?,
         useTLS: Bool,
         contentType: String = "application/json",
-        body: Data
+        body: Data,
+        expectedEpoch: UInt64? = nil
     ) async throws -> (Int, Data) {
+        if let expectedEpoch, expectedEpoch != configEpoch {
+            throw CompanionClientError.notConfigured
+        }
         guard !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw CompanionClientError.invalidEndpoint
         }
@@ -327,55 +362,71 @@ public actor CompanionClient: TranscriptionEngine {
         }
 
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
-        defer { connection.cancel() }
+        let connID: UUID? = expectedEpoch != nil ? UUID() : nil
+        if let connID { activeConnections[connID] = connection }
+        defer {
+            if let connID { activeConnections.removeValue(forKey: connID) }
+            connection.cancel()
+        }
 
         let connected = Mutex(false)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    let win = connected.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if win { continuation.resume() }
-                case let .failed(error):
-                    let win = connected.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if win {
-                        if pinMismatch.withLock({ $0 }) {
-                            continuation.resume(throwing: CompanionClientError.certificatePinMismatch)
-                        } else {
-                            continuation.resume(throwing: error)
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        let win = connected.withLock { flag -> Bool in
+                            guard !flag else { return false }
+                            flag = true
+                            return true
                         }
+                        if win { continuation.resume() }
+                    case let .failed(error):
+                        let win = connected.withLock { flag -> Bool in
+                            guard !flag else { return false }
+                            flag = true
+                            return true
+                        }
+                        if win {
+                            if pinMismatch.withLock({ $0 }) {
+                                continuation.resume(throwing: CompanionClientError.certificatePinMismatch)
+                            } else {
+                                continuation.resume(throwing: error)
+                            }
+                        }
+                    case .cancelled:
+                        let win = connected.withLock { flag -> Bool in
+                            guard !flag else { return false }
+                            flag = true
+                            return true
+                        }
+                        if win { continuation.resume(throwing: CompanionClientError.timeout) }
+                    default:
+                        break
                     }
-                case .cancelled:
-                    let win = connected.withLock { flag -> Bool in
+                }
+                connection.start(queue: queue)
+                queue.asyncAfter(deadline: .now() + timeoutSeconds) {
+                    let timedOut = connected.withLock { flag -> Bool in
                         guard !flag else { return false }
                         flag = true
                         return true
                     }
-                    if win { continuation.resume(throwing: CompanionClientError.timeout) }
-                default:
-                    break
+                    if timedOut {
+                        connection.cancel()
+                        continuation.resume(throwing: CompanionClientError.timeout)
+                    }
                 }
             }
-            connection.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + timeoutSeconds) {
-                let timedOut = connected.withLock { flag -> Bool in
-                    guard !flag else { return false }
-                    flag = true
-                    return true
-                }
-                if timedOut {
-                    connection.cancel()
-                    continuation.resume(throwing: CompanionClientError.timeout)
-                }
+        } catch {
+            if let expectedEpoch, expectedEpoch != configEpoch {
+                throw CompanionClientError.notConfigured
             }
+            throw error
+        }
+
+        if let expectedEpoch, expectedEpoch != configEpoch {
+            throw CompanionClientError.notConfigured
         }
 
         var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nAccept-Encoding: lzfse\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
@@ -386,10 +437,21 @@ public actor CompanionClient: TranscriptionEngine {
         var packet = Data(header.utf8)
         packet.append(body)
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: packet, completion: .contentProcessed { error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-            })
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                connection.send(content: packet, completion: .contentProcessed { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                })
+            }
+        } catch {
+            if let expectedEpoch, expectedEpoch != configEpoch {
+                throw CompanionClientError.notConfigured
+            }
+            throw error
+        }
+
+        if let expectedEpoch, expectedEpoch != configEpoch {
+            throw CompanionClientError.notConfigured
         }
 
         var responseData = Data()
@@ -410,10 +472,16 @@ public actor CompanionClient: TranscriptionEngine {
                     }
                 }
             } catch {
+                if let expectedEpoch, expectedEpoch != configEpoch {
+                    throw CompanionClientError.notConfigured
+                }
                 if Self.hasCompleteHTTPResponse(responseData) {
                     break
                 }
                 throw error
+            }
+            if let expectedEpoch, expectedEpoch != configEpoch {
+                throw CompanionClientError.notConfigured
             }
             if chunk.isEmpty { break }
             guard chunk.count <= Self.maxHTTPResponseBytes - responseData.count else {
@@ -426,6 +494,10 @@ public actor CompanionClient: TranscriptionEngine {
             if Self.hasCompleteHTTPResponse(responseData) {
                 break
             }
+        }
+
+        if let expectedEpoch, expectedEpoch != configEpoch {
+            throw CompanionClientError.notConfigured
         }
 
         guard let sep = responseData.range(of: Data("\r\n\r\n".utf8)) else {

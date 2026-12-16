@@ -392,7 +392,12 @@ public enum L10n {
         l.resolvedIsPortuguese ? "Limpar palavras aprendidas?" : "Clear learned words?"
     }
     public static func clearLearnedWordsConfirmMessage(_ l: AppUILanguage, count: Int, pending: Int = 0) -> String {
-        l.resolvedIsPortuguese
+        if count == 0 && pending == 0 {
+            return l.resolvedIsPortuguese
+                ? "Os registros locais expirados do teclado serão removidos. Esta ação não pode ser desfeita."
+                : "Expired local keyboard word records will be removed. This can't be undone."
+        }
+        return l.resolvedIsPortuguese
             ? "O teclado vai esquecer \(learnedWordsCountA11y(l, count: count, pending: pending)). Esta ação não pode ser desfeita."
             : "The keyboard will forget \(learnedWordsCountA11y(l, count: count, pending: pending)). This can't be undone."
     }

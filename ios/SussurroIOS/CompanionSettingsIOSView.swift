@@ -33,6 +33,7 @@ struct CompanionSettingsIOSView: View {
     @State private var pairingJSONInput = ""
     @State private var discoveredHosts: [DiscoveredCompanionHost] = []
     @State private var companionStatusText = ""
+    @State private var statusRequestID = 0
     @State private var isScanning = false
     @State private var pendingConsent: PendingCompanionConsent?
     @State private var showPairConfirmation = false
@@ -126,10 +127,17 @@ struct CompanionSettingsIOSView: View {
                     }
                     HStack {
                         Button(l.resolvedIsPortuguese ? "Testar Mac" : "Ping Mac") {
-                            Task { companionStatusText = await model.pingCompanion() }
+                            statusRequestID &+= 1
+                            let requestID = statusRequestID
+                            Task {
+                                let status = await model.pingCompanion()
+                                guard requestID == statusRequestID else { return }
+                                companionStatusText = status
+                            }
                         }
                         Spacer()
                         Button(l.resolvedIsPortuguese ? "Desparear" : "Unpair", role: .destructive) {
+                            statusRequestID &+= 1
                             if model.unpairCompanion() {
                                 companionStatusText = l.resolvedIsPortuguese ? "Despareado" : "Unpaired"
                             } else {
@@ -206,14 +214,18 @@ struct CompanionSettingsIOSView: View {
             Button(L10n.companionPairConfirmAction(l)) {
                 let action = pendingConsent
                 pendingConsent = nil
+                statusRequestID &+= 1
+                let requestID = statusRequestID
                 Task {
                     switch action {
                     case let .newPairing(json, _):
-                        if let status = await model.pairCompanion(jsonPayload: json) {
+                        if let status = await model.pairCompanion(jsonPayload: json),
+                           requestID == statusRequestID {
                             companionStatusText = status
                         }
                     case .existingPairing:
-                        if await model.confirmExistingCompanionPairing() {
+                        if await model.confirmExistingCompanionPairing(),
+                           requestID == statusRequestID {
                             companionStatusText = model.pairedCompanion?.serverName ?? ""
                         }
                     case nil:
