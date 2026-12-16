@@ -35,7 +35,7 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
 }
 
 @MainActor
-private final class TypingController: KeyboardViewController {
+private class TypingController: KeyboardViewController {
     let field = TypingProxy()
     let suite = "keyboard-tests-" + UUID().uuidString
     override var keyboardDefaults: UserDefaults? { UserDefaults(suiteName: suite) }
@@ -79,12 +79,46 @@ struct KeyboardControllerTests {
         }
     }
 
-    @Test func bundledCorrectionWithoutSystemDictionaries() async throws {
-        struct Unavailable: KeyboardSpellChecking {
-            func isWordValid(_ word: String, language: String) -> Bool { true }
-            func guesses(forWord word: String, language: String) -> [String] { [] }
-            func completions(forPartialWord partial: String, language: String) -> [String] { [] }
+    private struct Unavailable: KeyboardSpellChecking {
+        func isWordValid(_ word: String, language: String) -> Bool { true }
+        func guesses(forWord word: String, language: String) -> [String] { [] }
+        func completions(forPartialWord partial: String, language: String) -> [String] { [] }
+    }
+
+    @Test func refreshesTypedWordAfterVocabularyRecovery() async throws {
+        let plugins = try #require(Bundle.main.builtInPlugInsURL)
+        let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
+        final class RecoveryController: TypingController {
+            override var spellChecker: any KeyboardSpellChecking { Unavailable() }
+            // The simulator reports zero. Model a device that has regained sufficient headroom.
+            override func availableMemoryBytes() -> UInt64 { KeyboardLaunchWork.optionalHeadroomNeeded }
         }
+        let keyboard = RecoveryController(nibName: nil, bundle: bundle)
+        let defaults = try #require(keyboard.keyboardDefaults)
+        defer { defaults.removePersistentDomain(forName: keyboard.suite) }
+        var prefs = IOSKeyboardPreferences()
+        prefs.typing.swipeTyping = false
+        prefs.save(to: defaults)
+        keyboard.loadViewIfNeeded()
+        keyboard.beginAppearanceTransition(true, animated: false)
+        keyboard.endAppearanceTransition()
+        defer {
+            keyboard.beginAppearanceTransition(false, animated: false)
+            keyboard.endAppearanceTransition()
+        }
+        keyboard.didReceiveMemoryWarning()
+        let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+        keyboard.field.text = "porutgues"
+        keyboard.textDidChange(nil)
+        #expect(strip.primarySuggestion == nil)
+        try await waitUntil { strip.primarySuggestion?.replacement == "português" }
+        #expect(keyboard.glideTarget == nil)
+        let plane = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroKeyPlaneView }.first)
+        keyboard.keyPlane(plane, didPerform: .space)
+        #expect(keyboard.field.text == "português ")
+    }
+
+    @Test func bundledCorrectionWithoutSystemDictionaries() async throws {
         let plugins = try #require(Bundle.main.builtInPlugInsURL)
         let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
         let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
@@ -105,9 +139,11 @@ struct KeyboardControllerTests {
                 #expect(replacement(typed) == expected, "Offline \(typed)")
             }
             for literal in ["casa", "porque", "saúde", "sauce", "teclado", "writing", "ill", "uma faca",
-                            "tEclado", "https://example.org/freind", "recieve2", "que ele saude"] {
+                            "tEclado", "https://example.org/freind", "recieve2", "que ele saude", "Espero que a saude", "Ele quer que a saude"] {
                 #expect(replacement(literal) == nil, "Literal \(literal)")
             }
+            #expect(replacement("Minha saude") == "saúde")
+            #expect(replacement("Cuide da saude") == "saúde")
             #expect(replacement("freind", learned: ["freind"]) == nil)
             engine.isAutocorrectEnabled = false
             #expect(replacement("informacoes") == nil)
@@ -115,11 +151,12 @@ struct KeyboardControllerTests {
         }
     }
 
-    @Test func emojiPanelFitsWholeRowsAndInsertsRepeatedly() throws {
+    @Test(arguments: [CGSize(width: 440, height: 329), CGSize(width: 320, height: 260), CGSize(width: 852, height: 205)])
+    func emojiPanelFitsWholeRowsAndInsertsRepeatedly(_ size: CGSize) throws {
         let keyboard = TypingController(nibName: nil, bundle: nil)
         defer { keyboard.keyboardDefaults?.removePersistentDomain(forName: keyboard.suite) }
         keyboard.loadViewIfNeeded()
-        keyboard.view.frame = CGRect(x: 0, y: 0, width: 440, height: 329)
+        keyboard.view.frame = CGRect(origin: .zero, size: size)
         keyboard.beginAppearanceTransition(true, animated: false)
         keyboard.endAppearanceTransition()
         defer {
@@ -137,7 +174,16 @@ struct KeyboardControllerTests {
         window.layoutIfNeeded()
         keyboard.view.layoutIfNeeded()
         let plane = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroKeyPlaneView }.first)
+        let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+        strip.flashConfirmation("OK")
+        keyboard.beginAppearanceTransition(false, animated: false)
+        keyboard.endAppearanceTransition()
+        keyboard.beginAppearanceTransition(true, animated: false)
+        keyboard.endAppearanceTransition()
+        #expect(strip.activeChip == nil)
+        strip.showChip(.paste, message: nil, actionTitle: "Paste", dismissible: true)
         keyboard.keyPlane(plane, didPerform: .emoji)
+        #expect(strip.activeChip == nil)
         keyboard.view.layoutIfNeeded()
         let children = keyboard.view.subviews.flatMap(\.subviews)
         let grid = try #require(children.compactMap { $0 as? UICollectionView }.first)
@@ -157,7 +203,7 @@ struct KeyboardControllerTests {
                 context.fill(keyboard.view.bounds)
                 keyboard.view.layer.render(in: context.cgContext)
             }
-            Attachment.record(try #require(image.pngData()), named: "emoji-\(button.accessibilityLabel ?? "group").png")
+            Attachment.record(try #require(image.pngData()), named: "emoji-\(Int(size.width))-\(button.accessibilityLabel ?? "group").png")
             let frames = grid.visibleCells.map(\.frame)
             #expect(!frames.isEmpty && frames.allSatisfy { grid.bounds.insetBy(dx: -0.5, dy: -0.5).contains($0) })
             #expect(button.isSelected && buttons.filter(\.isSelected).count == 1)
@@ -166,6 +212,10 @@ struct KeyboardControllerTests {
                 keyboard.scrollViewWillEndDragging(grid, withVelocity: .zero, targetContentOffset: &target)
                 let row = try #require(frames.first?.height)
                 #expect(target.y > 0 && target.y.truncatingRemainder(dividingBy: row) == 0)
+                grid.setContentOffset(CGPoint(x: 0, y: grid.contentSize.height - grid.bounds.height), animated: false)
+                grid.layoutIfNeeded()
+                #expect(!grid.visibleCells.isEmpty)
+                #expect(grid.visibleCells.allSatisfy { grid.bounds.insetBy(dx: -0.5, dy: -0.5).contains($0.frame) })
             }
         }
         let first = IndexPath(item: 0, section: 0)

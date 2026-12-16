@@ -282,21 +282,22 @@ public struct KeyboardAutocorrectEngine: Sendable {
             return slots
         }
 
-        // Preserve the verb in phrases such as “que ele saude”.
-        if lower == "saude", !hasInnerCapitalizationOrAcronym(token) {
-            let previous = context.dropLast(token.count).suffix(24).split(whereSeparator: \.isWhitespace).last?.lowercased()
-            let noun = previous == nil || ["a", "de", "da", "à", "minha", "sua", "nossa", "boa", "mais"].contains(previous ?? "")
-            return correctionSlots(token, replacement: applyCaseShape("saúde", matching: token),
-                                   automatic: noun, alternative: customPrefixMatches.first)
-        }
-
-        // Both dictionaries may accept the unaccented spelling. Keep musical expressions literal.
-        if (lower == "voce" || lower == "amanha"), !hasInnerCapitalizationOrAcronym(token),
-           let replacement = deterministicCorrection(for: token) {
-            let previous = context.dropLast(token.count).suffix(24).split(whereSeparator: \.isWhitespace).last?.lowercased()
-            let musical = lower == "voce" && (previous == "sotto" || previous == "mezza")
-            return correctionSlots(token, replacement: replacement,
-                                   automatic: !musical, alternative: customPrefixMatches.first)
+        // These common accents can be valid words in either dictionary.
+        if (lower == "saude" || lower == "voce" || lower == "amanha"), !hasInnerCapitalizationOrAcronym(token),
+           let replacement = lower == "saude" ? "saúde" : Self.portugueseDiacritics[lower] {
+            let words = context.dropLast(token.count).suffix(32).lowercased().split(whereSeparator: \.isWhitespace)
+            let previous = words.last
+            let automatic: Bool
+            if lower == "saude" {
+                // “a” can be a pronoun in “Espero que a saude”.
+                let pronoun = previous == "a" && words.dropLast().last == "que"
+                let noun = previous == nil || ["a", "de", "da", "à", "minha", "sua", "nossa", "boa", "mais"].contains(previous ?? "")
+                automatic = noun && !pronoun
+            } else {
+                automatic = lower != "voce" || (previous != "sotto" && previous != "mezza")
+            }
+            return correctionSlots(token, replacement: applyCaseShape(replacement, matching: token),
+                                   automatic: automatic, alternative: customPrefixMatches.first)
         }
 
         // A strong local cue can disambiguate two valid spellings. Skip the two
@@ -458,7 +459,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
     // allowed after an introductory phrase, never between subject and verb.
     private func contextualLocale(for word: String, token: String, in context: String) -> String? {
         switch word {
-        case "faca", "voce", "esta", "estao", "sao", "sera", "serao", "cant", "wont": break
+        case "faca", "esta", "estao", "sao", "sera", "serao", "cant", "wont": break
         default: return nil
         }
         guard token.dropFirst().allSatisfy(\.isLowercase) else { return nil }
@@ -496,9 +497,6 @@ public struct KeyboardAutocorrectEngine: Sendable {
             // Keep “Você quer que faca?” literal when there is no subject after “que”.
             if previous == "que", consumeSpaces(), let verb = precedingWord(),
                ["quero", "espero", "preciso", "peço", "peco"].contains(verb) { return Self.ptBRLocale }
-        case "voce":
-            // The English dictionary accepts “voce”, even in “quero que voce”.
-            if previous == "que" { return Self.ptBRLocale }
         case "esta", "sera":
             if previous == "como" {
                 // “Como está?” but “quero uma como esta”.

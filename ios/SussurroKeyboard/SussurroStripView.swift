@@ -105,8 +105,7 @@ final class SussurroStripView: UIView {
     }
 
     func cancelPendingWork() {
-        chipHideTask?.cancel()
-        chipHideTask = nil
+        if chipHideTask != nil { hideChip() }
         voiceKey.cancelPendingTouch()
         voiceStatus.stopTimer()
     }

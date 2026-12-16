@@ -1,5 +1,13 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.8.2 (build 23) keyboard regression checks
+
+Xcode 27.3 ran 31 tests in two suites on the iPhone 18 Pro Simulator. The [full scheme command](../README.md#requirements--setup) includes the synthetic WebKit audio case. The 39 screenshots cover 12 emoji views, 24 key planes and three appearance changes in one input. The emoji controller checks the first and last visible rows at 320 × 260, 440 × 329 and 852 × 205 pt. It exercises drag targets, repeated insertion, deletion and return to letters.
+
+- In `emojiPanelFitsWholeRowsAndInsertsRepeatedly`, reopening during a timed confirmation and switching to emoji with a simulated Paste control produced six failed assertions on build 22. All six passed on build 23.
+- In `bundledCorrectionWithoutSystemDictionaries`, two “que a saude” phrases in both language priorities produced four unwanted replacements. All four now stay literal. “Minha saude” and “Cuide da saude” still get an accent. The 24 offline cases and 30 UIKit cases below passed again.
+- In `refreshesTypedWordAfterVocabularyRecovery`, type “porutgues” before the lists are ready. With swipe off and no system guesses, the strip offers “português” after recovery. Space commits it. The simulator reports zero headroom, so this test supplies 32 MiB without changing the device threshold. It verifies the reload callback, not memory behavior on hardware.
+
 ## 0.8.1 (build 22) keyboard regression checks
 
 On December 16, 2026, Xcode 27.3 ran 30 tests on the iPhone 18 Pro Simulator. The 31 images cover four emoji categories, four key planes at six sizes and three changes of appearance in the same input. The emoji test opens the actual controller at 440 × 329 pt. It verifies full rows, a single selected category, the drag destination, repeated insertion, deletion and return to ABC. On the old controller the row checks failed in three groups. At 320 pt the two-choice strip gave the replacement 65.3 pt. It now gets 109.8 pt with History present. The installed simulator extension also reproduced a clipped undo label for “informacoes”. The single undo slot now uses the available width.
@@ -10,7 +18,7 @@ On December 16, 2026, Xcode 27.3 ran 30 tests on the iPhone 18 Pro Simulator. Th
 | 15 typos × two priorities using UIKit and a synthetic document proxy | 26/30 on first run, 28/30 on repeat | 30/30 |
 | 12 accent and six swap cases × two priorities, no system suggestions or word lists | 34 misses after the initial irmãos fix | 0 misses |
 
-Run `swift test --filter KeyboardAutocorrectAndDictionaryTests` and the iOS scheme described in the [architecture notes](ios-architecture.md). The first two rows exercise `KeyboardControllerTests`. The last row isolates the built-in rules. The negative cases include “uma faca”, learned words, a URL and autocorrection off. Results are regression examples, not an accuracy estimate for conversations. Dictionary availability, real finger input and behavior in third-party apps still need a device check.
+Run `swift test --filter KeyboardAutocorrectAndDictionaryTests` and the iOS scheme described in the [setup instructions](../README.md#requirements--setup). The first two rows exercise `KeyboardControllerTests`. The last row isolates the built-in rules. The negative cases include “uma faca”, learned words, a URL and autocorrection off. Results are regression examples, not an accuracy estimate for conversations. Dictionary availability, real finger input and behavior in third-party apps still need a device check.
 
 ## 0.8.0 (build 21) compared with 0.7.0 (ce8cdc3)
 

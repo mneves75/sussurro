@@ -1,4 +1,8 @@
-# Sussurro 0.8.1 (build 22) · 2026-12-16
+# Sussurro 0.8.2 (build 23) · 2026-12-16
+
+[Keyboard follow-up](plans/005-keyboard-reopen.md) covers stale controls, delayed vocabulary and ambiguous Portuguese words. The [iOS replay](docs/ios-benchmarks.md) passed 31 tests with 39 images. SwiftPM discovered 198 tests in 33 suites. 197 passed, including real Metal and Core ML inference. The optional archive-install test skipped because the archive was absent. Everystate checked 11 models and 2,184 states. All 1,050 trace observations matched. The [site replay](docs/web-benchmarks.md) had zero shifts in 16 scenarios. Real typing, audio routing and memory pressure on hardware remain separate checks.
+
+## Sussurro 0.8.1 (build 22) · 2026-12-16
 
 Keyboard layout and typed corrections now share the [documented bilingual lookup](docs/ios-architecture.md#bilingual-typing). The [iOS results](docs/ios-benchmarks.md) cover whole emoji rows, category selection, both dictionary priorities and a simulated loss of system spelling. The [web replay](docs/web-benchmarks.md) covers both languages. Physical typing and microphone behavior remain unmeasured.
 

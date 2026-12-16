@@ -95,7 +95,7 @@ class KeyboardViewController: UIInputViewController {
     private let companionClient = CompanionClient()
     private let learnedWordsStore = LearnedWordsStore()
     private var autocorrectEngine = KeyboardAutocorrectEngine()
-    private let spellChecker = UITextCheckerBridge()
+    var spellChecker: any KeyboardSpellChecking { UITextCheckerBridge() }
 
     private let processStartTime = Date().timeIntervalSince1970
     private var prefs = IOSKeyboardPreferences()
@@ -474,6 +474,10 @@ class KeyboardViewController: UIInputViewController {
             let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
             guard !Task.isCancelled, let self, self.isShown else { return }
             self.glideVocabulary = vocabulary
+            // A word can already be on the strip when a delayed load completes.
+            if !self.suggestionsToken.isEmpty, self.suggestionTask == nil, self.stripTarget != nil {
+                self.refreshSuggestions()
+            }
         })
     }
 
@@ -490,7 +494,7 @@ class KeyboardViewController: UIInputViewController {
         }
     }
 
-    private func availableMemoryBytes() -> UInt64 {
+    func availableMemoryBytes() -> UInt64 {
         #if os(iOS)
         return UInt64(os_proc_available_memory())
         #else
@@ -963,6 +967,7 @@ class KeyboardViewController: UIInputViewController {
         cancelPrediction()
         guard !keyPlane.isTrackpadActive else { return }
         if showEmojiPanel {
+            stripView.hideChip(.paste)
             stripView.setSuggestions([])
             return
         }
@@ -1049,9 +1054,13 @@ class KeyboardViewController: UIInputViewController {
         }
     }
 
+    private func canOfferPaste(at target: KeyboardDocumentSnapshot) -> Bool {
+        hasFullAccess && !isAIPromptMode && !showEmojiPanel
+            && target.beforeInputTail.isEmpty && target.afterInputHead.isEmpty && target.selectedText.isEmpty
+    }
+
     private func updatePasteChip(target: KeyboardDocumentSnapshot, forceCheck: Bool) {
-        let isFieldEmpty = target.beforeInputTail.isEmpty && target.afterInputHead.isEmpty && target.selectedText.isEmpty
-        guard isFieldEmpty, hasFullAccess, !isAIPromptMode else {
+        guard canOfferPaste(at: target) else {
             stripView.hideChip(.paste)
             return
         }
@@ -1370,8 +1379,9 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func handlePasteTap() {
-        guard hasFullAccess, let text = UIPasteboard.general.string, !text.isEmpty else { return }
         stripView.hideChip(.paste)
+        guard canOfferPaste(at: currentDocumentSnapshot()),
+              let text = UIPasteboard.general.string, !text.isEmpty else { return }
         textDocumentProxy.insertText(text)
         refreshAfterEdit()
     }

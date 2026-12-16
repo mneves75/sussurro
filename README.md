@@ -6,7 +6,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.8.1** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 22). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#081---2026-12-16).
+> **Sussurro v0.8.2** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 22). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#081---2026-12-16).
 
 ## Find your way around
 
@@ -18,6 +18,12 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 - **Bilingual typing.** In **Keyboard → Typing and suggestions**, **Both** checks the iOS Brazilian Portuguese and US English dictionaries by default. Dictation language breaks ties. Choosing one language gives it priority while protecting valid words from the other. Tap a suggested contraction if you meant “I’ll” instead of “ill”.
 - **Swipe to type.** In a normal text field, slide through the letters of a word and lift. Try “hello” and “coração”. The keyboard adds a space between words. Tap an alternative on the strip or press Backspace immediately to remove the last swipe. Short slides still correct a tap. Use taps for adjacent keys, names or words outside the [offline indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes). You can turn swiping off separately from autocorrect. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.
 - **Optional next word.** Enable autocorrect and **Suggest with Apple Intelligence** on a supported device. After two or more words and a space, pause briefly. Tap the suggestion to insert it. Standard dictionary suggestions remain available when the model is unavailable.
+
+## What changed in 0.8.2
+
+The first word can pick up a correction as soon as the offline lists finish loading, including after a memory warning with swipe typing off. Try “minha saude” and “Espero que a saude”. The keyboard accents the noun and leaves the verb alone. At the start of a field it favors “saúde”. Press Backspace once to keep the verb.
+
+Opening emojis hides Paste. Reopening the keyboard during a confirmation restores suggestions. [See the layout and typing checks](docs/ios-benchmarks.md).
 
 ## What changed in 0.8.1
 
@@ -85,7 +91,9 @@ xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destinat
 
 ---
 
-Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `./init.sh check` or `swift test`. All eleven trace checks require it. CI caches the SHA-256 verified 0.4.12 binary. The full local suite requires the exported weights. Hosted CI excludes only `CohereMetalIntegrationTests`, which runs real inference on the Mac. Language mapping and locale tests still run in CI.
+Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `./init.sh check` or `swift test`. All eleven trace checks require it. CI caches the SHA-256 verified 0.4.12 binary. The full local suite requires the exported weights. The SwiftPM CI command excludes `CohereMetalIntegrationTests`, which runs real inference on the Mac. Language mapping and locale tests still run in CI.
+
+The UIKit CI step uses the checked-in Xcode project and a simulator-only resource directory without speech weights. It runs `KeyboardControllerTests` on an available iPhone with iOS 26 or later and rejects a run with zero passing tests. A runner without that simulator compiles the tests and emits a warning. Always stage real weights and run the full iOS scheme locally before installation.
 
 ## Architecture
 

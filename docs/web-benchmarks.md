@@ -1,5 +1,9 @@
 # Landing page measurements
 
+## 0.8.2 release link
+
+The December 16 replay of the build 23 page repeated all 16 Chrome scenarios below. Both the overall and recent-input shift counts remained zero. Median encoded bodies, responses and total HTTP bytes were 45,240 B, 46,009 B and 48,805 B respectively.
+
 ## 0.8.1 keyboard copy
 
 On December 16, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` exercised both locales and both themes in Chrome. All 16 scenarios completed with zero layout shifts, including zero with recent input. Median initial transfer was 45,240 B of encoded bodies, 46,009 B for responses and 48,805 B including request headers. This checks the documentation site. The [keyboard tests](ios-benchmarks.md) use UIKit.

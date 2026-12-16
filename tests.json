@@ -1,6 +1,6 @@
 {
-  "version": "0.8.1",
-  "build": 22,
+  "version": "0.8.2",
+  "build": 23,
   "originBaseline": "eac78ea",
   "status": "local keyboard verification",
   "checks": {
@@ -13,10 +13,12 @@
       "realMetal": true
     },
     "ios": {
-      "passed": 30,
+      "passed": 31,
       "suites": 2,
       "simulator": "iPhone 18 Pro",
-      "keyboardPNGs": 31,
+      "keyboardPNGs": 39,
+      "emojiWidths": [320, 440, 852],
+      "recoveryHeadroomMiB": 32,
       "hardwareTyping": false
     },
     "bilingual": {
