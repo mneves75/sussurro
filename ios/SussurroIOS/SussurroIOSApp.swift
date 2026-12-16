@@ -164,18 +164,23 @@ final class AppModel {
         self.formatting = prefs.formatting
         self.warmDuration = prefs.warmDuration
         self.uiLanguage = AppUILanguage(rawValue: prefs.uiLanguageCode) ?? .system
-        self.companionPreference = CompanionEnginePreference(rawValue: prefs.companionPreferenceRaw) ?? .auto
+        let initialCompanionPref = CompanionEnginePreference(rawValue: prefs.companionPreferenceRaw) ?? .auto
+        self.companionPreference = initialCompanionPref
         self.onboardingCompleted = prefs.onboardingCompleted
             || UserDefaults.standard.bool(forKey: "sussurro.ios.onboardingCompleted")
 
         let loadedCompanion = keychainStore.load()
         self.pairedCompanion = loadedCompanion
-        let client = CompanionClient(record: prefs.hasConfirmedCompanionConsent ? loadedCompanion : nil)
+        let initialClientRecord = (prefs.hasConfirmedCompanionConsent && initialCompanionPref != .localOnly)
+            ? loadedCompanion
+            : nil
+        let client = CompanionClient(record: initialClientRecord)
         self.companionClient = client
         self.companionSession = CompanionSessionController(
             client: client,
             initialRecord: loadedCompanion,
             hasConfirmedConsent: prefs.hasConfirmedCompanionConsent,
+            initialPreference: initialCompanionPref,
             saveRecord: { [keychainStore] in try keychainStore.save($0) },
             deleteRecord: { [keychainStore] in try keychainStore.delete() }
         )
@@ -191,6 +196,10 @@ final class AppModel {
         self.learnedWordsCount = learnedWordsStore.count
         self.pendingLearnedWordsCount = learnedWordsStore.pendingCount
         self.hasStoredLearnedWords = learnedWordsStore.hasStoredData
+
+        self.companionSession.onStateChange = { [weak self] in
+            self?.syncCompanionObservableState()
+        }
 
         refreshSetupStatus()
     }
@@ -829,6 +838,13 @@ final class AppModel {
     private func syncCompanionObservableState() {
         pairedCompanion = companionSession.pairedRecord
         companionSyncRevision &+= 1
+    }
+
+    func setCompanionPreference(_ preference: CompanionEnginePreference) {
+        companionPreference = preference
+        persistSettings()
+        companionSession.setPreference(preference)
+        syncCompanionObservableState()
     }
 
     func pairCompanion(jsonPayload: String) async -> String? {

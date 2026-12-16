@@ -674,6 +674,49 @@ struct CompanionAndSyncTests {
         #expect(!controller4.canRoute(preference: .auto))
         await controller4.waitForSync()
         #expect(await client4.configuredRecord == nil)
+
+        // Case 5: Re-pairing A -> B suspends Mac A during /pair handshake and restores A on failure.
+        let started5 = AsyncStream<Void>.makeStream()
+        let gate5 = AsyncStream<Void>.makeStream()
+        let client5 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
+        let controller5 = CompanionSessionController(
+            client: client5,
+            initialRecord: recordA,
+            hasConfirmedConsent: true,
+            initialPreference: .auto,
+            saveRecord: { _ in },
+            deleteRecord: {},
+            pairAction: { _, _, _ in
+                started5.continuation.yield()
+                for await _ in gate5.stream { break }
+                throw TestError.keychainFailed
+            }
+        )
+        let pairTask5 = Task {
+            await controller5.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        }
+        for await _ in started5.stream { break }
+        #expect(!controller5.canRoute())
+        #expect(await client5.configuredRecord == nil)
+        gate5.continuation.finish()
+        let res5 = await pairTask5.value
+        guard case .failure = res5 else {
+            Issue.record("Expected failure in Case 5")
+            return
+        }
+        #expect(controller5.canRoute())
+        #expect(controller5.syncedRecord == recordA)
+        #expect(await client5.configuredRecord == recordA)
+
+        // Case 6: Switching to .localOnly immediately disables routing & clears client; switching back restores it.
+        _ = controller5.setPreference(.localOnly)
+        #expect(!controller5.canRoute())
+        await controller5.waitForSync()
+        #expect(await client5.configuredRecord == nil)
+        _ = controller5.setPreference(.auto)
+        await controller5.waitForSync()
+        #expect(controller5.canRoute())
+        #expect(await client5.configuredRecord == recordA)
     }
 
     private actor GatedCompanionEngine: TranscriptionEngine {
@@ -724,6 +767,59 @@ struct CompanionAndSyncTests {
         }
     }
 
+    private struct TimedOutError: Error {}
+
+    @discardableResult
+    private static func withTimeout<T: Sendable>(
+        seconds: TimeInterval,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask {
+                try await operation()
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(seconds))
+                throw TimedOutError()
+            }
+            let first = try await group.next()!
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private static func bindSilentIPv4Listener() -> (fd: Int32, port: UInt16)? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0, listen(fd, 4) == 0 else {
+            close(fd)
+            return nil
+        }
+        var boundAddr = sockaddr_in()
+        var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let gotName = withUnsafeMutablePointer(to: &boundAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &addrLen)
+            }
+        }
+        guard gotName == 0 else {
+            close(fd)
+            return nil
+        }
+        return (fd, UInt16(bigEndian: boundAddr.sin_port))
+    }
+
     @Test func companionClientAbortsInFlightTranscribeAndSkipsTailscaleFallbackOnReconfigure() async throws {
         let started = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
@@ -739,12 +835,13 @@ struct CompanionAndSyncTests {
         #expect(port > 0)
 
         let payload = await server.issuePairingPayload(host: "127.0.0.1")
-        let client = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        let client = CompanionClient(record: nil, timeoutSeconds: 10.0)
         let paired = try await client.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        // Use distinct host vs tailscaleHost so Tailscale fallback is reachable if not blocked by configEpoch.
         let recordWithFallback = CompanionPairingRecord(
             host: paired.host,
             port: paired.port,
-            tailscaleHost: "127.0.0.1",
+            tailscaleHost: "localhost",
             certSHA256: paired.certSHA256,
             bearerToken: paired.bearerToken,
             serverName: paired.serverName,
@@ -762,13 +859,67 @@ struct CompanionAndSyncTests {
                 encoder: .gpu
             )
         }
-        for await _ in started.stream { break }
+        let sawStart = try await Self.withTimeout(seconds: 2.0) {
+            for await _ in started.stream { return true }
+            return false
+        }
+        #expect(sawStart)
         await client.configure(with: nil)
 
-        await #expect(throws: CompanionClientError.notConfigured) {
-            _ = try await transcribeTask.value
+        try await Self.withTimeout(seconds: 2.0) {
+            await #expect(throws: CompanionClientError.notConfigured) {
+                _ = try await transcribeTask.value
+            }
         }
         release.continuation.finish()
         #expect(await gatedEngine.callCount == 1)
+    }
+
+    @Test func companionClientForceCancelsSilentSocketBeforeResponseAndSkipsTailscaleFallback() async throws {
+        let listener = try #require(Self.bindSilentIPv4Listener())
+        defer { close(listener.fd) }
+
+        let acceptedFD = AsyncStream<Int32>.makeStream()
+        let acceptTask = Task.detached { () -> Int32 in
+            let connFD = accept(listener.fd, nil, nil)
+            acceptedFD.continuation.yield(connFD)
+            return connFD
+        }
+
+        let record = CompanionPairingRecord(
+            host: "127.0.0.1",
+            port: listener.port,
+            tailscaleHost: "localhost",
+            bearerToken: "tok",
+            serverName: "SilentMac",
+            useTLS: false
+        )
+        let client = CompanionClient(record: record, timeoutSeconds: 15.0)
+        let transcribeTask = Task {
+            try await client.transcribe(
+                samples: [0.1, 0.2],
+                language: .en,
+                mode: .clean,
+                timestamps: false,
+                quantization: .int4,
+                encoder: .gpu
+            )
+        }
+
+        let clientConn = try await Self.withTimeout(seconds: 2.0) {
+            for await fd in acceptedFD.stream { return fd }
+            return Int32(-1)
+        }
+        #expect(clientConn >= 0)
+        defer { if clientConn >= 0 { close(clientConn) } }
+
+        // forceCancel() must abort within well under the 15s timeout without falling back to tailscaleHost.
+        await client.configure(with: nil)
+        try await Self.withTimeout(seconds: 2.0) {
+            await #expect(throws: CompanionClientError.notConfigured) {
+                _ = try await transcribeTask.value
+            }
+        }
+        _ = await acceptTask.value
     }
 }

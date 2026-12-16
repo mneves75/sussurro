@@ -33,7 +33,9 @@ struct CompanionSettingsIOSView: View {
     @State private var pairingJSONInput = ""
     @State private var discoveredHosts: [DiscoveredCompanionHost] = []
     @State private var companionStatusText = ""
-    @State private var statusRequestID = 0
+    @State private var pairingMutationID = 0
+    @State private var pingRequestID = 0
+    @State private var isPairing = false
     @State private var isScanning = false
     @State private var pendingConsent: PendingCompanionConsent?
     @State private var showPairConfirmation = false
@@ -94,8 +96,10 @@ struct CompanionSettingsIOSView: View {
                 Picker(l.resolvedIsPortuguese ? "Preferência" : "Engine Preference", selection: Binding(
                     get: { model.companionPreference },
                     set: {
-                        model.companionPreference = $0
-                        model.persistSettings()
+                        if $0 == .localOnly {
+                            pingRequestID &+= 1
+                        }
+                        model.setCompanionPreference($0)
                     }
                 )) {
                     ForEach(CompanionEnginePreference.allCases) { pref in
@@ -127,17 +131,20 @@ struct CompanionSettingsIOSView: View {
                     }
                     HStack {
                         Button(l.resolvedIsPortuguese ? "Testar Mac" : "Ping Mac") {
-                            statusRequestID &+= 1
-                            let requestID = statusRequestID
+                            pingRequestID &+= 1
+                            let reqPingID = pingRequestID
+                            let reqMutationID = pairingMutationID
                             Task {
                                 let status = await model.pingCompanion()
-                                guard requestID == statusRequestID else { return }
+                                guard reqPingID == pingRequestID, reqMutationID == pairingMutationID, !isPairing else { return }
                                 companionStatusText = status
                             }
                         }
+                        .disabled(isPairing)
                         Spacer()
                         Button(l.resolvedIsPortuguese ? "Desparear" : "Unpair", role: .destructive) {
-                            statusRequestID &+= 1
+                            pairingMutationID &+= 1
+                            pingRequestID &+= 1
                             if model.unpairCompanion() {
                                 companionStatusText = l.resolvedIsPortuguese ? "Despareado" : "Unpaired"
                             } else {
@@ -214,18 +221,26 @@ struct CompanionSettingsIOSView: View {
             Button(L10n.companionPairConfirmAction(l)) {
                 let action = pendingConsent
                 pendingConsent = nil
-                statusRequestID &+= 1
-                let requestID = statusRequestID
+                pairingMutationID &+= 1
+                let reqMutationID = pairingMutationID
+                isPairing = true
                 Task {
+                    defer {
+                        if reqMutationID == pairingMutationID {
+                            isPairing = false
+                        }
+                    }
                     switch action {
                     case let .newPairing(json, _):
                         if let status = await model.pairCompanion(jsonPayload: json),
-                           requestID == statusRequestID {
+                           reqMutationID == pairingMutationID {
+                            pingRequestID &+= 1
                             companionStatusText = status
                         }
                     case .existingPairing:
                         if await model.confirmExistingCompanionPairing(),
-                           requestID == statusRequestID {
+                           reqMutationID == pairingMutationID {
+                            pingRequestID &+= 1
                             companionStatusText = model.pairedCompanion?.serverName ?? ""
                         }
                     case nil:

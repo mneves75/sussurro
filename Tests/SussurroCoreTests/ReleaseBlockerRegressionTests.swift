@@ -145,6 +145,7 @@ struct ReleaseBlockerRegressionTests {
         #expect(hasDialog, "CompanionSettingsIOSView must require confirmation before pairing with a Mac")
         #expect(companionSettings.contains("model.pairCompanion"))
         #expect(companionSettings.contains("model.confirmExistingCompanionPairing"))
+        #expect(companionSettings.contains("model.setCompanionPreference"))
 
         let iosApp = try String(
             contentsOf: root.appendingPathComponent("ios/SussurroIOS/SussurroIOSApp.swift"),
