@@ -1,5 +1,6 @@
 import Foundation
 @testable import SussurroCore
+import Synchronization
 import Testing
 
 struct CompanionAndSyncTests {
@@ -717,6 +718,64 @@ struct CompanionAndSyncTests {
         await controller5.waitForSync()
         #expect(controller5.canRoute())
         #expect(await client5.configuredRecord == recordA)
+
+        // Case 7: Overlapping pair(B) -> pair(C) where C finishes first leaves C active & routable; stale B exit cannot disturb C.
+        let startedB7 = AsyncStream<Void>.makeStream()
+        let gateB7 = AsyncStream<Void>.makeStream()
+        let attemptedCount = Mutex(0)
+        let client7 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
+        let controller7 = CompanionSessionController(
+            client: client7,
+            initialRecord: recordA,
+            hasConfirmedConsent: true,
+            initialPreference: .auto,
+            saveRecord: { _ in },
+            deleteRecord: {},
+            pairAction: { _, _, _ in
+                let idx = attemptedCount.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if idx == 1 {
+                    startedB7.continuation.yield()
+                    for await _ in gateB7.stream { break }
+                    return recordB
+                }
+                return recordC
+            }
+        )
+        let taskB7 = Task {
+            await controller7.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        }
+        for await _ in startedB7.stream { break }
+        let resC7 = await controller7.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        guard case let .success(pairedC7) = resC7 else {
+            Issue.record("Expected C to pair cleanly while stale B awaited")
+            return
+        }
+        #expect(pairedC7 == recordC)
+        #expect(controller7.pairedRecord == recordC)
+        #expect(controller7.syncedRecord == recordC)
+        #expect(controller7.canRoute())
+        #expect(await client7.configuredRecord == recordC)
+        gateB7.continuation.finish()
+        let resB7 = await taskB7.value
+        #expect(resB7 == nil)
+        #expect(controller7.pairedRecord == recordC)
+        #expect(controller7.syncedRecord == recordC)
+        #expect(controller7.canRoute())
+        await controller7.waitForSync()
+        #expect(await client7.configuredRecord == recordC)
+
+        // Case 8: Rapid synchronous .localOnly -> .auto -> .localOnly settles with client == nil & routing disabled.
+        _ = controller7.setPreference(.localOnly)
+        _ = controller7.setPreference(.auto)
+        _ = controller7.setPreference(.localOnly)
+        #expect(!controller7.canRoute())
+        await controller7.waitForSync()
+        #expect(controller7.syncedRecord == nil)
+        #expect(!controller7.canRoute())
+        #expect(await client7.configuredRecord == nil)
     }
 
     private actor GatedCompanionEngine: TranscriptionEngine {
@@ -774,17 +833,31 @@ struct CompanionAndSyncTests {
         seconds: TimeInterval,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await operation()
+        let settled = Mutex(false)
+        let sleepTaskBox = Mutex<Task<Void, Never>?>(nil)
+        return try await withCheckedThrowingContinuation { continuation in
+            let workTask = Task {
+                do {
+                    let value = try await operation()
+                    if settled.withLock({ guard !$0 else { return false }; $0 = true; return true }) {
+                        sleepTaskBox.withLock { $0?.cancel() }
+                        continuation.resume(returning: value)
+                    }
+                } catch {
+                    if settled.withLock({ guard !$0 else { return false }; $0 = true; return true }) {
+                        sleepTaskBox.withLock { $0?.cancel() }
+                        continuation.resume(throwing: error)
+                    }
+                }
             }
-            group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
-                throw TimedOutError()
+            let sleepTask = Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                if settled.withLock({ guard !$0 else { return false }; $0 = true; return true }) {
+                    workTask.cancel()
+                    continuation.resume(throwing: TimedOutError())
+                }
             }
-            let first = try await group.next()!
-            group.cancelAll()
-            return first
+            sleepTaskBox.withLock { $0 = sleepTask }
         }
     }
 

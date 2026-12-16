@@ -145,6 +145,7 @@ struct CompanionSettingsIOSView: View {
                         Button(l.resolvedIsPortuguese ? "Desparear" : "Unpair", role: .destructive) {
                             pairingMutationID &+= 1
                             pingRequestID &+= 1
+                            isPairing = false
                             if model.unpairCompanion() {
                                 companionStatusText = l.resolvedIsPortuguese ? "Despareado" : "Unpaired"
                             } else {

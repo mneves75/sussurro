@@ -570,12 +570,13 @@ public final class CompanionSessionController {
     public private(set) var preference: CompanionEnginePreference
     public var onStateChange: (@MainActor () -> Void)?
     private var generation = 0
-    private var activePairingCount = 0
+    private var activePairingGeneration: Int?
+    private var pendingTargetRecord: CompanionPairingRecord?
     private var syncEpoch = 0
     private var syncTask: Task<Void, Never>?
 
     private var activeClientRecord: CompanionPairingRecord? {
-        guard hasConfirmedConsent, preference != .localOnly, activePairingCount == 0 else {
+        guard hasConfirmedConsent, preference != .localOnly, activePairingGeneration == nil else {
             return nil
         }
         return pairedRecord
@@ -593,7 +594,9 @@ public final class CompanionSessionController {
         self.client = client
         self.pairedRecord = initialRecord
         self.preference = initialPreference
-        self.syncedRecord = (hasConfirmedConsent && initialPreference != .localOnly) ? initialRecord : nil
+        let initialActive = (hasConfirmedConsent && initialPreference != .localOnly) ? initialRecord : nil
+        self.syncedRecord = initialActive
+        self.pendingTargetRecord = initialActive
         self.hasConfirmedConsent = hasConfirmedConsent
         self.saveRecord = saveRecord
         self.deleteRecord = deleteRecord
@@ -621,6 +624,7 @@ public final class CompanionSessionController {
     @discardableResult
     private func enqueueClientSync(targetRecord: CompanionPairingRecord?) -> Task<Void, Never> {
         syncEpoch &+= 1
+        pendingTargetRecord = targetRecord
         let mySyncEpoch = syncEpoch
         let previousTask = syncTask
         let task = Task { @MainActor [weak self, client] in
@@ -639,11 +643,10 @@ public final class CompanionSessionController {
         guard preference != newPreference else { return nil }
         preference = newPreference
         let target = activeClientRecord
-        if syncedRecord == target {
+        if pendingTargetRecord == target && syncedRecord == target {
             onStateChange?()
             return nil
         }
-        generation &+= 1
         syncedRecord = nil
         onStateChange?()
         return enqueueClientSync(targetRecord: target)
@@ -657,15 +660,13 @@ public final class CompanionSessionController {
     ) async -> Result<CompanionPairingRecord, Error>? {
         generation &+= 1
         let myGeneration = generation
-        activePairingCount += 1
-        var decremented = false
-        func endPairingAttempt() {
-            if !decremented {
-                decremented = true
-                activePairingCount -= 1
+        activePairingGeneration = myGeneration
+        func clearPairingOwnership() {
+            if activePairingGeneration == myGeneration {
+                activePairingGeneration = nil
             }
         }
-        defer { endPairingAttempt() }
+        defer { clearPairingOwnership() }
 
         syncedRecord = nil
         onStateChange?()
@@ -677,7 +678,7 @@ public final class CompanionSessionController {
             let record = try await pairAction(payload, clientDeviceName, useTLS)
             guard myGeneration == generation else { return nil }
             try saveRecord(record)
-            endPairingAttempt()
+            clearPairingOwnership()
             syncedRecord = nil
             pairedRecord = record
             hasConfirmedConsent = true
@@ -688,7 +689,7 @@ public final class CompanionSessionController {
             guard myGeneration == generation else { return nil }
             return .success(record)
         } catch {
-            endPairingAttempt()
+            clearPairingOwnership()
             guard myGeneration == generation else { return nil }
             if let restoreTarget = activeClientRecord {
                 let restoreTask = enqueueClientSync(targetRecord: restoreTarget)
@@ -704,6 +705,7 @@ public final class CompanionSessionController {
     ) async -> Bool {
         guard pairedRecord != nil else { return false }
         generation &+= 1
+        activePairingGeneration = nil
         let myGeneration = generation
         syncedRecord = nil
         hasConfirmedConsent = true
@@ -717,6 +719,7 @@ public final class CompanionSessionController {
     @discardableResult
     public func unpair() -> Bool {
         generation &+= 1
+        activePairingGeneration = nil
         syncedRecord = nil
         hasConfirmedConsent = false
         preference = .localOnly
