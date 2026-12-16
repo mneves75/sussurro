@@ -47,7 +47,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Sussurro discovers your paired Mac on the local network for optional private transcription.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Sussurro captures your voice strictly on demand for private on-device transcription.</string>
+	<string>Sussurro records your voice when you dictate or during an optional warm keyboard session (up to 500 ms idle in-memory pre-roll) for on-device transcription or your paired Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Sussurro uses on-device Apple Speech recognition when selected or when memory is constrained.</string>
 	<key>NSSupportsLiveActivities</key>

@@ -32,15 +32,20 @@ struct AboutIOSView: View {
                 .listRowBackground(Color.clear)
 
                 Section {
+                    Link(destination: L10n.privacyPolicyURL) {
+                        Label(L10n.privacyPolicyTitle(uiLanguage), systemImage: "hand.raised.fill")
+                    }
                     Link(destination: URL(string: "https://mneves75.github.io/sussurro/")!) {
                         Label(pt ? "Site do Sussurro" : "Sussurro website", systemImage: "globe")
                     }
                     Link(destination: URL(string: "https://github.com/mneves75/sussurro")!) {
                         Label(pt ? "Código no GitHub" : "Source on GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
                     }
+                } footer: {
+                    Text(L10n.onDeviceNoThirdPartyAISummary(uiLanguage))
                 }
 
-                Section(L10n.acknowledgements(uiLanguage)) {
+                Section {
                     LabeledContent("Sussurro", value: "MIT")
                     LabeledContent("BradleyFarquharson/cohere-metal", value: "MIT")
                     LabeledContent("Cohere Transcribe 2.0 Nano", value: "Apache 2.0")
@@ -51,6 +56,14 @@ struct AboutIOSView: View {
                     Link(destination: URL(string: "https://github.com/mneves75/sussurro/blob/main/THIRD_PARTY_NOTICES.md#glide-word-indexes")!) {
                         LabeledContent("Hermit Dave · FrequencyWords", value: "CC BY-SA 4.0")
                     }
+                } header: {
+                    Text(L10n.acknowledgements(uiLanguage))
+                } footer: {
+                    Text(
+                        pt
+                            ? "Cohere Transcribe 2.0 Nano e WhisperNotes Core ML são modelos de pesos abertos executados localmente no aparelho, sem chamadas a APIs na nuvem."
+                            : "Cohere Transcribe 2.0 Nano and WhisperNotes Core ML are open-weight models executed locally on-device with no cloud API calls."
+                    )
                 }
             }
             .navigationTitle(pt ? "Sobre" : "About")

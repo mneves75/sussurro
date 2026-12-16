@@ -44,7 +44,7 @@
 		<string>$(PRODUCT_MODULE_NAME).KeyboardViewController</string>
 	</dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Sussurro Keyboard captures audio on demand for private dictation.</string>
+	<string>Sussurro Keyboard captures audio when you tap Dictate (or automatically when Auto Start or Warm Session is enabled) for on-device transcription or your paired Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Sussurro Keyboard uses on-device speech recognition when needed.</string>
 </dict>

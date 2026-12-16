@@ -4,6 +4,19 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.3] - 2026-12-16
+
+Source build 24.
+
+### Changed
+
+- Add a dedicated **Privacy Policy** section to `SECURITY.md` explicitly covering iPhone, iPad, and macOS data handling, zero third-party AI data sharing, local open-weight Cohere Transcribe 2.0 Nano execution, one-way Core ML weight downloads, optional Mac Companion disclosure, macOS-only loopback API/iCloud scope, data deletion, and controller contact details.
+- Expose in-app Privacy Policy links in Onboarding, About Sussurro, and Privacy & Sync settings, clarify on-device/offline model labels across Dictation, Keyboard, and Model Manager views, and require an explicit pre-pairing confirmation dialog before pairing a Mac Companion.
+
+### Tests
+
+- Add regression checks verifying `SECURITY.md` disclosures, in-app privacy policy links, pre-pairing confirmation gating, empty `PrivacyInfo.xcprivacy` data collection flags, and zero third-party AI inference endpoints in `Sources/SussurroCore` and `ios/`.
+
 ## [0.8.2] - 2026-12-16
 
 Source build 23.

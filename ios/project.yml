@@ -12,8 +12,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     # Keep equal to version.env (ReleaseBlockerRegressionTests.iOSProjectVersionMatchesVersionEnv).
-    MARKETING_VERSION: "0.8.2"
-    CURRENT_PROJECT_VERSION: "23"
+    MARKETING_VERSION: "0.8.3"
+    CURRENT_PROJECT_VERSION: "24"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: Q96FUTC5G8
@@ -55,7 +55,7 @@ targets:
         CFBundleLocalizations:
           - en
           - pt-BR
-        NSMicrophoneUsageDescription: Sussurro captures your voice strictly on demand for private on-device transcription.
+        NSMicrophoneUsageDescription: Sussurro records your voice when you dictate or during an optional warm keyboard session (up to 500 ms idle in-memory pre-roll) for on-device transcription or your paired Mac.
         NSSpeechRecognitionUsageDescription: Sussurro uses on-device Apple Speech recognition when selected or when memory is constrained.
         NSLocalNetworkUsageDescription: Sussurro discovers your paired Mac on the local network for optional private transcription.
         NSBonjourServices:
@@ -107,7 +107,7 @@ targets:
         CFBundleLocalizations:
           - en
           - pt-BR
-        NSMicrophoneUsageDescription: Sussurro Keyboard captures audio on demand for private dictation.
+        NSMicrophoneUsageDescription: Sussurro Keyboard captures audio when you tap Dictate (or automatically when Auto Start or Warm Session is enabled) for on-device transcription or your paired Mac.
         NSSpeechRecognitionUsageDescription: Sussurro Keyboard uses on-device speech recognition when needed.
         NSExtension:
           NSExtensionAttributes:

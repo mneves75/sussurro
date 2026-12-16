@@ -174,8 +174,8 @@ struct KeyboardSettingsIOSView: View {
             Text(pt ? "Digitação e sugestões" : "Typing and suggestions")
         } footer: {
             Text(pt
-                ? "O teclado consulta português do Brasil e inglês dos EUA. Em “Ambos”, o idioma do ditado desempata. A correção usa listas locais mesmo com o deslize desativado. Para desfazer, toque em apagar logo depois. A Apple Intelligence pode usar até seis palavras no aparelho para sugerir a próxima."
-                : "The keyboard checks Brazilian Portuguese and US English. With Both, dictation language breaks ties. Autocorrect uses local word lists even with swipe typing off. Tap Backspace immediately to undo. Apple Intelligence can use up to six words on device to suggest the next one.")
+                ? "O teclado consulta português do Brasil e inglês dos EUA. Em “Ambos”, o idioma do ditado desempata. A correção usa listas locais mesmo com o deslize desativado. Para desfazer, toque em apagar logo depois. A Apple Intelligence pode usar até seis palavras no aparelho para sugerir a próxima. Nenhum texto digitado é enviado a serviços de IA de terceiros."
+                : "The keyboard checks Brazilian Portuguese and US English. With Both, dictation language breaks ties. Autocorrect uses local word lists even with swipe typing off. Tap Backspace immediately to undo. Apple Intelligence can use up to six words on device to suggest the next one. No typed text is sent to third-party AI services.")
         }
     }
 
