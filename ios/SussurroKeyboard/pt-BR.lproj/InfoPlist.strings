@@ -1,3 +1,3 @@
 "CFBundleDisplayName" = "Teclado Sussurro";
-"NSMicrophoneUsageDescription" = "O Teclado Sussurro captura áudio sob demanda para ditado privado no aparelho.";
+"NSMicrophoneUsageDescription" = "O Teclado Sussurro captura áudio ao tocar em Ditar (ou na sessão contínua opcional) para transcrição no aparelho ou no seu Mac pareado.";
 "NSSpeechRecognitionUsageDescription" = "O Teclado Sussurro usa reconhecimento de fala local quando necessário.";

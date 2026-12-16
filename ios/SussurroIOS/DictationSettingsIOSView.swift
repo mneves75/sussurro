@@ -123,8 +123,8 @@ struct DictationSettingsIOSView: View {
             } footer: {
                 Text(
                     l.resolvedIsPortuguese
-                        ? "Mantém o microfone pronto pelo tempo selecionado para ditar direto pelo teclado usando o modelo local Cohere embarcado (offline) sem trocar de app."
-                        : "Keeps capture ready for the selected window so tapping Dictate in the keyboard records via the bundled on-device Cohere model (offline) with zero app switches."
+                        ? "Mantém o microfone pronto pelo tempo selecionado (pré-rolo em RAM de até 500 ms enquanto ocioso) para ditar pelo teclado usando o motor configurado sem trocar de app."
+                        : "Keeps the microphone ready for the selected window (up to 500 ms idle in-memory pre-roll) so keyboard dictation uses your configured engine with zero app switches."
                 )
             }
 
@@ -231,13 +231,13 @@ struct DictationSettingsIOSView: View {
             .frame(minHeight: 44)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L10n.learnedWordsTitle(l))
-            .accessibilityValue(L10n.learnedWordsCountA11y(l, count: model.learnedWordsCount))
+            .accessibilityValue(L10n.learnedWordsCountA11y(l, count: model.learnedWordsCount, pending: model.pendingLearnedWordsCount))
 
             Button(L10n.clearLearnedWords(l), role: .destructive) {
                 showClearLearnedConfirm = true
             }
             .frame(minHeight: 44)
-            .disabled(model.learnedWordsCount == 0)
+            .disabled(!model.hasStoredLearnedWords)
             .confirmationDialog(
                 L10n.clearLearnedWordsConfirmTitle(l),
                 isPresented: $showClearLearnedConfirm,
@@ -248,7 +248,7 @@ struct DictationSettingsIOSView: View {
                 }
                 Button(L10n.cancel(l), role: .cancel) {}
             } message: {
-                Text(L10n.clearLearnedWordsConfirmMessage(l, count: model.learnedWordsCount))
+                Text(L10n.clearLearnedWordsConfirmMessage(l, count: model.learnedWordsCount, pending: model.pendingLearnedWordsCount))
             }
         } header: {
             Text(L10n.personalVocabularyTitle(l))

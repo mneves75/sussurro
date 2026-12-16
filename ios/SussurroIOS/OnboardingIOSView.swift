@@ -101,9 +101,12 @@ struct OnboardingIOSView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Link(L10n.privacyPolicyTitle(l), destination: L10n.privacyPolicyURL)
-                .font(.footnote)
-                .frame(minHeight: 44, alignment: .leading)
+            Link(destination: L10n.privacyPolicyURL) {
+                Text(L10n.privacyPolicyTitle(l))
+                    .font(.footnote)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
         }
     }
 

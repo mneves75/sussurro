@@ -48,8 +48,8 @@ public enum L10n {
     }
     public static func onDeviceNoThirdPartyAISummary(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Processamento 100% no aparelho. Nenhum áudio, transcrição ou texto é enviado a serviços de IA de terceiros."
-            : "100% on-device processing. No audio, transcripts, or typed text are sent to third-party AI services."
+            ? "O reconhecimento de fala roda localmente por padrão. Se você parear um Mac opcional, o áudio pode ser processado no seu Mac pareado. O Sussurro não envia dados a serviços de IA de terceiros."
+            : "Speech recognition runs locally by default. If you pair an optional Mac, audio can be processed on your paired Mac. Sussurro does not use third-party cloud AI services."
     }
     public static func done(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Pronto" : "Done" }
     public static func close(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Fechar" : "Close" }
@@ -163,16 +163,45 @@ public enum L10n {
             ? "No aparelho · sem IA na nuvem · Mac opcional"
             : "On-device · no cloud AI · optional Mac"
     }
+    public static func companionPreferenceName(_ pref: CompanionEnginePreference, _ l: AppUILanguage) -> String {
+        switch pref {
+        case .auto:
+            l.resolvedIsPortuguese
+                ? "Automático (Mac Companion → ANE → Apple Speech)"
+                : "Auto (Mac Companion -> ANE -> Apple Speech)"
+        case .companionOnly:
+            l.resolvedIsPortuguese ? "Somente Mac Companion" : "Mac Companion Only"
+        case .localOnly:
+            l.resolvedIsPortuguese ? "Somente local no aparelho" : "Local On-Device Only"
+        }
+    }
     public static func companionPairConfirmTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Permitir envio para o seu Mac?" : "Allow sending audio to your Mac?"
     }
     public static func companionPairConfirmAction(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Permitir e Parear" : "Allow & Pair"
+        l.resolvedIsPortuguese ? "Permitir e Confirmar" : "Allow & Confirm"
     }
-    public static func companionPairConfirmMessage(_ l: AppUILanguage, host: String) -> String {
-        l.resolvedIsPortuguese
-            ? "O Sussurro enviará áudio do ditado, idioma e modo selecionados exclusivamente para o seu próprio Mac (\(host)) pela rede local ou Tailscale. Nenhum dado vai para serviços de IA de terceiros ou servidores externos."
-            : "Sussurro will send dictation audio, selected language, and mode strictly to your own Mac (\(host)) over your local network or Tailscale. No data is sent to third-party AI services or developer servers."
+    public static func companionPairConfirmMessage(
+        _ l: AppUILanguage,
+        host: String,
+        tailscaleHost: String?,
+        usesTLS: Bool
+    ) -> String {
+        let endpoint = if let tailscaleHost, !tailscaleHost.isEmpty, tailscaleHost != host {
+            "\(host) / \(tailscaleHost)"
+        } else {
+            host
+        }
+        if l.resolvedIsPortuguese {
+            let transport = usesTLS
+                ? "Usa TLS fixado por certificado."
+                : "Sem TLS na rede local (HTTP em texto plano); use apenas em rede confiável ou via Tailscale."
+            return "Ao confirmar, o Sussurro compartilha o nome deste aparelho no pareamento e pode enviar áudio de ditados, pré-visualizações em modo Automático, gravações recuperadas do teclado e arquivos importados ou compartilhados (com idioma e modo) para o Mac em \(endpoint). \(transport) Nenhum dado vai para serviços de IA de terceiros."
+        }
+        let transport = usesTLS
+            ? "Uses certificate-pinned TLS."
+            : "Local LAN traffic uses plaintext HTTP without TLS; use only on a trusted network or over Tailscale."
+        return "Once confirmed, Sussurro shares this device name when pairing and can send dictation audio, Automatic-mode previews, recovered keyboard recordings, and imported or shared audio files (with language and mode) to your Mac at \(endpoint). \(transport) No data is sent to third-party AI services."
     }
     public static func labsDiagnosticsTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Laboratório e diagnósticos" : "Labs & Diagnostics"
@@ -345,11 +374,16 @@ public enum L10n {
     public static func learnedWordsTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Palavras aprendidas no teclado" : "Keyboard learned words"
     }
-    public static func learnedWordsCountA11y(_ l: AppUILanguage, count: Int) -> String {
+    public static func learnedWordsCountA11y(_ l: AppUILanguage, count: Int, pending: Int = 0) -> String {
         if l.resolvedIsPortuguese {
-            return count == 1 ? "1 palavra aprendida" : "\(count) palavras aprendidas"
+            let learned = count == 1 ? "1 palavra aprendida" : "\(count) palavras aprendidas"
+            guard pending > 0 else { return learned }
+            let pendingLabel = pending == 1 ? "1 pendente" : "\(pending) pendentes"
+            return "\(learned) e \(pendingLabel)"
         }
-        return count == 1 ? "1 learned word" : "\(count) learned words"
+        let learned = count == 1 ? "1 learned word" : "\(count) learned words"
+        guard pending > 0 else { return learned }
+        return "\(learned) and \(pending) pending"
     }
     public static func clearLearnedWords(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Limpar aprendidas" : "Clear learned"
@@ -357,10 +391,10 @@ public enum L10n {
     public static func clearLearnedWordsConfirmTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Limpar palavras aprendidas?" : "Clear learned words?"
     }
-    public static func clearLearnedWordsConfirmMessage(_ l: AppUILanguage, count: Int) -> String {
+    public static func clearLearnedWordsConfirmMessage(_ l: AppUILanguage, count: Int, pending: Int = 0) -> String {
         l.resolvedIsPortuguese
-            ? "O teclado vai esquecer \(learnedWordsCountA11y(l, count: count)). Esta ação não pode ser desfeita."
-            : "The keyboard will forget \(learnedWordsCountA11y(l, count: count)). This can't be undone."
+            ? "O teclado vai esquecer \(learnedWordsCountA11y(l, count: count, pending: pending)). Esta ação não pode ser desfeita."
+            : "The keyboard will forget \(learnedWordsCountA11y(l, count: count, pending: pending)). This can't be undone."
     }
     public static func textReplacementsTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Substituições de Texto" : "Text Replacements"

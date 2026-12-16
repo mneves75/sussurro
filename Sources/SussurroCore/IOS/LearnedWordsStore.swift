@@ -68,6 +68,8 @@ public final class LearnedWordsStore {
     }
 
     public var count: Int { words.count }
+    public var pendingCount: Int { pending.count }
+    public var hasStoredData: Bool { !words.isEmpty || !pending.isEmpty }
 
     public func allWords() -> [String] {
         words

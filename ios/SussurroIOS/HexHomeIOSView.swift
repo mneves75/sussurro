@@ -584,7 +584,7 @@ struct HexHomeIOSView: View {
     }
 
     private var modelSummarySubtitle: String {
-        if let companion = model.pairedCompanion, model.companionPreference != .localOnly {
+        if model.canUsePairedCompanion, let companion = model.pairedCompanion {
             return L10n.companionSubtitle(l, macName: companion.serverName)
         }
         if model.bundledModelReady {

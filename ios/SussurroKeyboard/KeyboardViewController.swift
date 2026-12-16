@@ -1976,6 +1976,7 @@ class KeyboardViewController: UIInputViewController {
             do {
                 let result: TranscriptionResult
                 if let paired = CompanionKeychainStore().load(),
+                   prefs.hasConfirmedCompanionConsent,
                    prefs.companionPreferenceRaw != CompanionEnginePreference.localOnly.rawValue {
                     await self.companionClient.configure(with: paired)
                     if let remoteRes = try? await self.companionClient.transcribe(

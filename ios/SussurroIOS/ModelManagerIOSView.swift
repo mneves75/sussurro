@@ -137,7 +137,9 @@ struct ModelManagerIOSView: View {
             Section("Apple SpeechAnalyzer (iOS 26+)") {
                 LabeledContent(
                     "Fallback",
-                    value: l.resolvedIsPortuguese ? "Pronto (RAM mínima na extensão)" : "Ready (Zero extra extension RAM)"
+                    value: l.resolvedIsPortuguese
+                        ? "Integrado ao iOS (pode baixar pacote de idioma da Apple)"
+                        : "System fallback (may download Apple language assets)"
                 )
             }
 

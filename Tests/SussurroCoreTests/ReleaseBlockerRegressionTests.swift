@@ -11,7 +11,13 @@ struct ReleaseBlockerRegressionTests {
         let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
         let manifest = try #require(plist as? [String: Any])
         let categories = try #require(manifest["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
-        for (category, reason) in [("SystemBootTime", "35F9.1"), ("ActiveKeyboards", "3EC4.1")] {
+        for (category, reason) in [
+            ("UserDefaults", "CA92.1"),
+            ("UserDefaults", "1C8F.1"),
+            ("SystemBootTime", "35F9.1"),
+            ("ActiveKeyboards", "3EC4.1"),
+            ("FileTimestamp", "C617.1"),
+        ] {
             let item = try #require(categories.first {
                 $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategory" + category
             })
@@ -96,13 +102,15 @@ struct ReleaseBlockerRegressionTests {
         #expect(privacySectionRange.lowerBound < archSectionRange.lowerBound)
 
         let requiredPolicyPhrases = [
-            "third-party AI service",
+            "third-party cloud AI service",
             "Cohere Cloud API",
             "OpenAI API",
             "Cohere Transcribe 2.0 Nano",
             "open-weight",
             "on-device",
+            "Warm Keyboard Session",
             "HTTPS GET",
+            "AssetInventory.downloadAndInstall()",
             "unpaired by default",
             "127.0.0.1",
             "contato@conhecendotudo.com.br",
@@ -133,6 +141,14 @@ struct ReleaseBlockerRegressionTests {
         let hasDialog = companionSettings.contains(".confirmationDialog(") || companionSettings.contains(".alert(")
         #expect(hasDialog, "CompanionSettingsIOSView must require confirmation before pairing with a Mac")
         #expect(companionSettings.contains("model.pairCompanion"))
+        #expect(companionSettings.contains("model.confirmExistingCompanionPairing"))
+
+        let iosApp = try String(
+            contentsOf: root.appendingPathComponent("ios/SussurroIOS/SussurroIOSApp.swift"),
+            encoding: .utf8
+        )
+        #expect(iosApp.contains("keyboardPrefs.hasConfirmedCompanionConsent"))
+        #expect(!iosApp.contains("try? keychainStore.delete()"))
 
         let privacyData = try Data(contentsOf: root.appendingPathComponent("ios/Shared/PrivacyInfo.xcprivacy"))
         let plist = try PropertyListSerialization.propertyList(from: privacyData, format: nil)
@@ -140,6 +156,61 @@ struct ReleaseBlockerRegressionTests {
         #expect((manifest["NSPrivacyTracking"] as? Bool) == false)
         let collected = try #require(manifest["NSPrivacyCollectedDataTypes"] as? [Any])
         #expect(collected.isEmpty)
+    }
+
+    @Test func legacyKeyboardPreferencesDecodeRequiresCompanionConsentReconfirmation() throws {
+        let suite = "sussurro.tests.consent.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Legacy payload from 0.7.0 (20) before `companionConsentVersionStorage` existed keeps prior choices without auto-consenting.
+        var baseline = IOSKeyboardPreferences()
+        baseline.theme = .black
+        baseline.companionPreferenceRaw = "auto"
+        baseline.onboardingCompleted = true
+        let encoded = try JSONEncoder().encode(baseline)
+        var obj = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        obj.removeValue(forKey: "companionConsentVersionStorage")
+        let legacyData = try JSONSerialization.data(withJSONObject: obj)
+        defaults.set(legacyData, forKey: IOSKeyboardPreferences.storageKey)
+
+        let decoded = IOSKeyboardPreferences.load(from: defaults)
+        #expect(decoded.theme == .black)
+        #expect(decoded.onboardingCompleted == true)
+        #expect(decoded.companionConsentVersion == 0)
+        #expect(!decoded.hasConfirmedCompanionConsent)
+
+        var confirmed = decoded
+        confirmed.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
+        confirmed.save(to: defaults)
+
+        let reloaded = IOSKeyboardPreferences.load(from: defaults)
+        #expect(reloaded.hasConfirmedCompanionConsent)
+        #expect(reloaded.theme == .black)
+
+        var revoked = reloaded
+        revoked.companionConsentVersion = 0
+        revoked.save(to: defaults)
+        #expect(!IOSKeyboardPreferences.load(from: defaults).hasConfirmedCompanionConsent)
+    }
+
+    @MainActor @Test func learnedWordsPendingDataEnablesClearAndClearAllRemovesBothKeys() throws {
+        let suite = "sussurro.tests.learned.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = LearnedWordsStore(suiteName: suite)
+        store.recordStandingWord("SussurroTerm", sessionID: 1)
+        #expect(store.count == 0)
+        #expect(store.pendingCount == 1)
+        #expect(store.hasStoredData == true)
+
+        store.clearAll()
+        #expect(store.count == 0)
+        #expect(store.pendingCount == 0)
+        #expect(store.hasStoredData == false)
+        #expect(defaults.object(forKey: LearnedWordsStore.defaultsKey) == nil)
+        #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) == nil)
     }
 
     @Test func iosSourceTargetsContainNoThirdPartyAIEndpoints() throws {
