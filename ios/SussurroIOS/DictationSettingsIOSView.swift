@@ -70,6 +70,12 @@ struct DictationSettingsIOSView: View {
                         Text(p.displayName).tag(p)
                     }
                 }
+            } footer: {
+                Text(
+                    l.resolvedIsPortuguese
+                        ? "O reconhecimento de fala usa o modelo local no aparelho e o polimento opcional usa a Apple Intelligence no aparelho (FoundationModels), sem serviços de IA de terceiros."
+                        : "Speech recognition uses the on-device model and optional cleanup uses on-device Apple Intelligence (FoundationModels), with no third-party AI services."
+                )
             }
 
             Section(l.resolvedIsPortuguese ? "Formatação" : "Formatting") {
@@ -117,8 +123,8 @@ struct DictationSettingsIOSView: View {
             } footer: {
                 Text(
                     l.resolvedIsPortuguese
-                        ? "Mantém o microfone pronto pelo tempo selecionado para ditar direto pelo teclado usando o modelo Cohere embarcado sem trocar de app."
-                        : "Keeps capture ready for the selected window so tapping Dictate in the keyboard records via the bundled Cohere model with zero app switches."
+                        ? "Mantém o microfone pronto pelo tempo selecionado para ditar direto pelo teclado usando o modelo local Cohere embarcado (offline) sem trocar de app."
+                        : "Keeps capture ready for the selected window so tapping Dictate in the keyboard records via the bundled on-device Cohere model (offline) with zero app switches."
                 )
             }
 

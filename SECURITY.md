@@ -1,5 +1,28 @@
 # Security & Privacy Policy
 
+## Privacy Policy (iPhone, iPad, and macOS)
+
+### No Third-Party AI Services
+Sussurro does **not** send your voice recordings, transcripts, typed text, personal dictionary, or identifiers to any third-party AI service — including the **Cohere Cloud API**, **OpenAI API**, **Anthropic**, or any external cloud inference server.
+- **On-device speech recognition:** Speech-to-text uses **Cohere Transcribe 2.0 Nano**, an open-weight model (Apache 2.0) embedded in the app and executed locally on your device's Apple Silicon GPU (`CohereMetal`) or Neural Engine (`CohereCoreML`), with Apple's first-party on-device `SpeechAnalyzer` (`AppleSpeechActor`) as system fallback. No audio or text is sent to Cohere.
+- **On-device Apple Intelligence (`FoundationModels`):** Optional transcript cleanup, live preview refinement, keyboard next-word suggestions, and the keyboard prompt assistant run locally using Apple's first-party `SystemLanguageModel`.
+- **macOS local loopback API:** The optional OpenAI-compatible HTTP endpoint on macOS (`127.0.0.1`) is disabled by default, does not exist in the iOS app, and processes audio locally on your Mac without ever contacting OpenAI.
+
+### Data Processed, Collection, and Purpose
+Sussurro has **no user accounts, analytics, advertising, or third-party tracking SDKs** (`PrivacyInfo.xcprivacy`: `NSPrivacyTracking = false`, `NSPrivacyCollectedDataTypes = []`). The developer receives **zero** personal data from your device.
+- **On iPhone and iPad:** Microphone audio (captured only when you tap Dictate), imported or shared audio files, up to 200 saved dictations, your personal vocabulary, text replacement rules, and keyboard preferences are processed and stored strictly inside the local app and App Group (`group.dev.mneves.sussurro`) containers.
+- **Custom Keyboard (`SussurroKeyboard`):** Typing, swipe decoding, and bilingual autocorrect run offline against two read-only word lists inside the extension bundle. Full Access is requested only so the keyboard can start dictation via the host app and read up to five recent dictations on demand. What you type in other apps is never logged to a typed-word server or sent outside the device.
+- **Optional Core ML Model Download:** If you explicitly tap Download in Model Manager, the host app performs a one-way HTTPS HEAD or HTTPS GET request to fetch a static, SHA-256-verified `.mlpackage` weight archive from Hugging Face (or a custom HTTPS mirror URL you enter). Zero audio, transcripts, or personal data are uploaded; standard HTTP transport metadata (such as your IP address) applies to downloading that static file.
+- **Optional Mac Companion (`LAN / Tailscale`):** Unpaired by default. Only after you paste pairing credentials, review the in-app disclosure, and confirm pairing will Sussurro send dictation audio, selected language, and mode strictly to **your own paired Mac** over your local network or personal Tailscale network.
+
+### Third-Party Data Sharing & Protection
+Sussurro does **not** sell, rent, or share personal data with third parties for AI inference, analytics, or advertising. Optional iCloud synchronization (`CloudKit` private database) is available exclusively on macOS (opt-in, disabled by default) and is disabled in the iOS app (which carries no iCloud entitlement).
+
+### Data Retention, Deletion, and Controller Contact
+- **Delete items or clear history:** Delete individual dictations in History, clear keyboard learned words in Dictation settings, or tap **Unpair** in Privacy & Sync (which removes pairing credentials from the iOS Keychain).
+- **Remove all local data:** Deleting the app removes the local app container, App Group container, transcripts, audio clips, and dictionaries.
+- **Data Controller & Privacy Contact:** `conhecendotudo.com.br` (Brasília, DF, Brazil) · Privacy inquiries: [contato@conhecendotudo.com.br](mailto:contato@conhecendotudo.com.br) · Security reports: private GitHub Security Advisories on [`mneves75/sussurro`](https://github.com/mneves75/sussurro).
+
 ## Privacy Architecture
 By default Sussurro processes speech locally. The optional Mac Companion and sync features are described below.
 - Speech recognition runs in-process on Apple Silicon GPU/ANE via [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) (`CohereMetal`, no network audio uploads).

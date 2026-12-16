@@ -97,6 +97,13 @@ struct OnboardingIOSView: View {
                     .foregroundStyle(.secondary)
                     .padding(.top, 4)
             }
+            Label(L10n.onDeviceNoThirdPartyAISummary(l), systemImage: "lock.shield.fill")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Link(L10n.privacyPolicyTitle(l), destination: L10n.privacyPolicyURL)
+                .font(.footnote)
+                .frame(minHeight: 44, alignment: .leading)
         }
     }
 

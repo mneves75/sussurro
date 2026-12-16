@@ -39,8 +39,18 @@ public enum AppUILanguage: String, CaseIterable, Codable, Sendable, Identifiable
 
 /// Complete typed pt-BR / en-US copy catalog following Hex calm UX & App Review 5.1.1(iv).
 public enum L10n {
+    public static let privacyPolicyURL = URL(string: "https://github.com/mneves75/sussurro/blob/main/SECURITY.md")!
+
     // MARK: - General / Navigation
     public static func appName() -> String { "Sussurro" }
+    public static func privacyPolicyTitle(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Política de Privacidade" : "Privacy Policy"
+    }
+    public static func onDeviceNoThirdPartyAISummary(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese
+            ? "Processamento 100% no aparelho. Nenhum áudio, transcrição ou texto é enviado a serviços de IA de terceiros."
+            : "100% on-device processing. No audio, transcripts, or typed text are sent to third-party AI services."
+    }
     public static func done(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Pronto" : "Done" }
     public static func close(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Fechar" : "Close" }
     public static func cancel(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Cancelar" : "Cancel" }
@@ -106,17 +116,17 @@ public enum L10n {
     public static func bundledModelSubtitle(_ l: AppUILanguage, sizeMB: Int?) -> String {
         if let sizeMB {
             return l.resolvedIsPortuguese
-                ? "Cohere Nano · \(sizeMB) MB · 14 idiomas"
-                : "Cohere Nano · \(sizeMB) MB · 14 languages"
+                ? "Cohere Nano local · \(sizeMB) MB · 14 idiomas · offline"
+                : "On-device Cohere Nano · \(sizeMB) MB · 14 languages · offline"
         }
         return l.resolvedIsPortuguese
-            ? "Cohere Nano disponível offline"
-            : "Cohere Nano available offline"
+            ? "Cohere Nano local · offline no aparelho"
+            : "On-device Cohere Nano · offline"
     }
     public static func coreMLSubtitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Cohere Core ML no Neural Engine pronto"
-            : "Cohere Core ML on Neural Engine ready"
+            ? "Cohere Core ML local no Neural Engine (offline)"
+            : "On-device Cohere Core ML on Neural Engine (offline)"
     }
     public static func companionSubtitle(_ l: AppUILanguage, macName: String) -> String {
         l.resolvedIsPortuguese
@@ -150,8 +160,19 @@ public enum L10n {
     }
     public static func privacySyncSubtitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Mac Companion opcional"
-            : "Optional Mac Companion"
+            ? "No aparelho · sem IA na nuvem · Mac opcional"
+            : "On-device · no cloud AI · optional Mac"
+    }
+    public static func companionPairConfirmTitle(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Permitir envio para o seu Mac?" : "Allow sending audio to your Mac?"
+    }
+    public static func companionPairConfirmAction(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Permitir e Parear" : "Allow & Pair"
+    }
+    public static func companionPairConfirmMessage(_ l: AppUILanguage, host: String) -> String {
+        l.resolvedIsPortuguese
+            ? "O Sussurro enviará áudio do ditado, idioma e modo selecionados exclusivamente para o seu próprio Mac (\(host)) pela rede local ou Tailscale. Nenhum dado vai para serviços de IA de terceiros ou servidores externos."
+            : "Sussurro will send dictation audio, selected language, and mode strictly to your own Mac (\(host)) over your local network or Tailscale. No data is sent to third-party AI services or developer servers."
     }
     public static func labsDiagnosticsTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Laboratório e diagnósticos" : "Labs & Diagnostics"

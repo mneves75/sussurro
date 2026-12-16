@@ -84,4 +84,86 @@ struct ReleaseBlockerRegressionTests {
         #expect(!yml.contains("CFBundleShortVersionString: \"1.0.0\""))
         #expect(!yml.contains("CFBundleVersion: \"1\""))
     }
+
+    /// Guideline 5.1.1(i) & 5.1.2(i): privacy policy, in-app links, pre-pairing disclosure, and zero third-party AI sharing.
+    @Test func privacyPolicyAndInAppDisclosuresCoverNoThirdPartyAI() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+
+        let security = try String(contentsOf: root.appendingPathComponent("SECURITY.md"), encoding: .utf8)
+        let privacySectionRange = try #require(security.range(of: "## Privacy Policy (iPhone, iPad, and macOS)"))
+        let archSectionRange = try #require(security.range(of: "## Privacy Architecture"))
+        #expect(privacySectionRange.lowerBound < archSectionRange.lowerBound)
+
+        let requiredPolicyPhrases = [
+            "third-party AI service",
+            "Cohere Cloud API",
+            "OpenAI API",
+            "Cohere Transcribe 2.0 Nano",
+            "open-weight",
+            "on-device",
+            "HTTPS GET",
+            "unpaired by default",
+            "127.0.0.1",
+            "contato@conhecendotudo.com.br",
+        ]
+        for phrase in requiredPolicyPhrases {
+            #expect(security.localizedCaseInsensitiveContains(phrase), "SECURITY.md missing expected disclosure: \(phrase)")
+        }
+
+        let l10n = try String(contentsOf: root.appendingPathComponent("ios/Shared/SussurroL10n.swift"), encoding: .utf8)
+        #expect(l10n.contains("https://github.com/mneves75/sussurro/blob/main/SECURITY.md"))
+        #expect(l10n.contains("onDeviceNoThirdPartyAISummary"))
+        #expect(l10n.contains("companionPairConfirmTitle"))
+        #expect(l10n.contains("companionPairConfirmMessage"))
+
+        for relPath in [
+            "ios/SussurroIOS/AboutIOSView.swift",
+            "ios/SussurroIOS/CompanionSettingsIOSView.swift",
+            "ios/SussurroIOS/OnboardingIOSView.swift",
+        ] {
+            let source = try String(contentsOf: root.appendingPathComponent(relPath), encoding: .utf8)
+            #expect(source.contains("L10n.privacyPolicyURL"), "\(relPath) must expose an in-app Privacy Policy link")
+        }
+
+        let companionSettings = try String(
+            contentsOf: root.appendingPathComponent("ios/SussurroIOS/CompanionSettingsIOSView.swift"),
+            encoding: .utf8
+        )
+        let hasDialog = companionSettings.contains(".confirmationDialog(") || companionSettings.contains(".alert(")
+        #expect(hasDialog, "CompanionSettingsIOSView must require confirmation before pairing with a Mac")
+        #expect(companionSettings.contains("model.pairCompanion"))
+
+        let privacyData = try Data(contentsOf: root.appendingPathComponent("ios/Shared/PrivacyInfo.xcprivacy"))
+        let plist = try PropertyListSerialization.propertyList(from: privacyData, format: nil)
+        let manifest = try #require(plist as? [String: Any])
+        #expect((manifest["NSPrivacyTracking"] as? Bool) == false)
+        let collected = try #require(manifest["NSPrivacyCollectedDataTypes"] as? [Any])
+        #expect(collected.isEmpty)
+    }
+
+    @Test func iosSourceTargetsContainNoThirdPartyAIEndpoints() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let forbiddenHosts = [
+            "api.openai.com",
+            "api.cohere.com",
+            "api.cohere.ai",
+            "api.anthropic.com",
+            "generativelanguage.googleapis.com",
+        ]
+        let fm = FileManager.default
+        for relDir in ["Sources/SussurroCore", "ios"] {
+            let base = root.appendingPathComponent(relDir, isDirectory: true)
+            let enumerator = fm.enumerator(at: base, includingPropertiesForKeys: [.isRegularFileKey])
+            while let fileURL = enumerator?.nextObject() as? URL {
+                guard fileURL.pathExtension == "swift",
+                      !fileURL.path.contains("/SussurroIOSTests/") else { continue }
+                let contents = try String(contentsOf: fileURL, encoding: .utf8)
+                for host in forbiddenHosts {
+                    #expect(!contents.localizedCaseInsensitiveContains(host), "Unexpected third-party AI host \(host) in \(fileURL.path)")
+                }
+            }
+        }
+    }
 }

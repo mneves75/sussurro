@@ -43,6 +43,12 @@ struct ModelManagerIOSView: View {
                         ? (l.resolvedIsPortuguese ? "Sim" : "Yes")
                         : (l.resolvedIsPortuguese ? "Não" : "No")
                 )
+            } footer: {
+                Text(
+                    l.resolvedIsPortuguese
+                        ? "Modelo de pesos abertos (Apache 2.0) executado 100% offline na GPU do aparelho. Nenhum áudio ou texto é enviado à Cohere ou a qualquer serviço de IA na nuvem."
+                        : "Open-weight model (Apache 2.0) running 100% offline on-device GPU. No audio or text is ever sent to Cohere or any cloud AI service."
+                )
             }
 
             Section {
@@ -120,6 +126,12 @@ struct ModelManagerIOSView: View {
                 }
             } header: {
                 Text(l.resolvedIsPortuguese ? "Cohere Core ML (Teclado no Neural Engine)" : "Cohere Core ML (Keyboard on ANE)")
+            } footer: {
+                Text(
+                    l.resolvedIsPortuguese
+                        ? "Baixar busca apenas pesos estáticos somente leitura (verificados via SHA-256) do Hugging Face ou da URL HTTPS informada; nenhum áudio, transcrição ou dado pessoal é enviado."
+                        : "Downloading fetches only read-only static model weights (SHA-256 verified) from Hugging Face or your HTTPS URL; no audio, transcripts, or personal data are uploaded."
+                )
             }
 
             Section("Apple SpeechAnalyzer (iOS 26+)") {
