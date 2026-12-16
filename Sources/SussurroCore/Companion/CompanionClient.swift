@@ -44,6 +44,10 @@ public actor CompanionClient: TranscriptionEngine {
         self.timeoutSeconds = timeoutSeconds
     }
 
+    public var configuredRecord: CompanionPairingRecord? {
+        record
+    }
+
     public func configure(with record: CompanionPairingRecord?) {
         self.record = record
     }
@@ -72,7 +76,8 @@ public actor CompanionClient: TranscriptionEngine {
     public func pair(
         payload: CompanionPairingPayload,
         clientDeviceName: String,
-        useTLS: Bool = false
+        useTLS: Bool = false,
+        configureOnSuccess: Bool = true
     ) async throws -> CompanionPairingRecord {
         let pairReq = CompanionPairRequest(
             pairingToken: payload.pairingToken,
@@ -103,7 +108,9 @@ public actor CompanionClient: TranscriptionEngine {
             serverName: resp.serverName,
             useTLS: useTLS
         )
-        self.record = paired
+        if configureOnSuccess {
+            self.record = paired
+        }
         return paired
     }
 

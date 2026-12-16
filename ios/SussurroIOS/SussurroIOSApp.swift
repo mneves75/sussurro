@@ -129,6 +129,8 @@ final class AppModel {
     private var warmMachine = WarmSessionMachine()
     private var lastProcessedCommandID: String?
     private var setupPollTask: Task<Void, Never>?
+    private var companionConfigGeneration = 0
+    private var companionSyncTask: Task<Void, Never>?
 
     var missingSetupCount: Int {
         var count = 0
@@ -813,20 +815,43 @@ final class AppModel {
         }
     }
 
+    @discardableResult
+    private func enqueueCompanionClientSync() -> Task<Void, Never> {
+        let targetRecord = keyboardPrefs.hasConfirmedCompanionConsent ? pairedCompanion : nil
+        let previousTask = companionSyncTask
+        let task = Task { [companionClient] in
+            _ = await previousTask?.result
+            await companionClient.configure(with: targetRecord)
+        }
+        companionSyncTask = task
+        return task
+    }
+
     func pairCompanion(jsonPayload: String) async -> String {
         guard let payload = CompanionPairingPayload.decode(from: jsonPayload) else {
             return "JSON inválido / Invalid JSON"
         }
+        companionConfigGeneration &+= 1
+        let generation = companionConfigGeneration
         do {
             let record = try await companionClient.pair(
                 payload: payload,
                 clientDeviceName: ProcessInfo.processInfo.hostName,
-                useTLS: payload.certSHA256 != nil
+                useTLS: payload.certSHA256 != nil,
+                configureOnSuccess: false
             )
+            guard generation == companionConfigGeneration else {
+                return "Pareamento cancelado / Pairing cancelled"
+            }
             try keychainStore.save(record)
             pairedCompanion = record
             keyboardPrefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
             persistSettings()
+            let syncTask = enqueueCompanionClientSync()
+            await syncTask.value
+            guard generation == companionConfigGeneration else {
+                return "Pareamento cancelado / Pairing cancelled"
+            }
             return record.serverName
         } catch {
             return error.localizedDescription
@@ -834,25 +859,28 @@ final class AppModel {
     }
 
     func confirmExistingCompanionPairing() async {
-        guard let pairedCompanion else { return }
+        guard pairedCompanion != nil else { return }
+        companionConfigGeneration &+= 1
         keyboardPrefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
         persistSettings()
-        await companionClient.configure(with: pairedCompanion)
+        let syncTask = enqueueCompanionClientSync()
+        await syncTask.value
     }
 
     @discardableResult
     func unpairCompanion() -> Bool {
+        companionConfigGeneration &+= 1
         keyboardPrefs.companionConsentVersion = 0
         companionPreference = .localOnly
         do {
             try keychainStore.delete()
             pairedCompanion = nil
             persistSettings()
-            Task { await companionClient.configure(with: nil) }
+            enqueueCompanionClientSync()
             return true
         } catch {
             persistSettings()
-            Task { await companionClient.configure(with: nil) }
+            enqueueCompanionClientSync()
             return false
         }
     }

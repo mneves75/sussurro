@@ -73,8 +73,8 @@ struct DictationSettingsIOSView: View {
             } footer: {
                 Text(
                     l.resolvedIsPortuguese
-                        ? "O reconhecimento de fala usa o modelo local no aparelho e o polimento opcional usa a Apple Intelligence no aparelho (FoundationModels), sem serviços de IA de terceiros."
-                        : "Speech recognition uses the on-device model and optional cleanup uses on-device Apple Intelligence (FoundationModels), with no third-party AI services."
+                        ? "O reconhecimento de fala usa o modelo local no aparelho por padrão (ou o seu Mac pareado, se ativado) e o polimento opcional usa a Apple Intelligence no aparelho (FoundationModels), sem serviços de IA de terceiros."
+                        : "Speech recognition uses the on-device model by default (or your paired Mac, if enabled) and optional cleanup uses on-device Apple Intelligence (FoundationModels), with no third-party AI services."
                 )
             }
 

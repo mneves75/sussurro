@@ -62,6 +62,14 @@ public final class LearnedWordsStore {
         if let data = defaults.data(forKey: Self.pendingKey),
            let decoded = try? JSONDecoder().decode([String: PendingWord].self, from: data) {
             pending = decoded
+            prunePendingIfNeeded()
+            if pending != decoded {
+                if pending.isEmpty {
+                    defaults.removeObject(forKey: Self.pendingKey)
+                } else if let encoded = try? JSONEncoder().encode(pending) {
+                    defaults.set(encoded, forKey: Self.pendingKey)
+                }
+            }
         } else {
             pending = [:]
         }
@@ -208,7 +216,9 @@ public final class LearnedWordsStore {
     private func save() {
         guard let defaults else { return }
         defaults.set(words, forKey: Self.defaultsKey)
-        if let encoded = try? JSONEncoder().encode(pending) {
+        if pending.isEmpty {
+            defaults.removeObject(forKey: Self.pendingKey)
+        } else if let encoded = try? JSONEncoder().encode(pending) {
             defaults.set(encoded, forKey: Self.pendingKey)
         }
     }

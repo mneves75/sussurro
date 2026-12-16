@@ -492,4 +492,46 @@ struct CompanionAndSyncTests {
         guard n > 0 else { return "no response" }
         return String(decoding: buffer[0..<n], as: UTF8.self)
     }
+
+    @Test func companionPairWithoutConfigurePreservesExistingRecord() async throws {
+        let server = CompanionServer(engine: StubCompanionEngine(), serverName: "NewMac")
+        let port = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        defer { Task { await server.stop() } }
+        #expect(port > 0)
+
+        let existing = CompanionPairingRecord(
+            host: "127.0.0.1",
+            port: 1,
+            bearerToken: "existing-token",
+            serverName: "ExistingMac",
+            useTLS: false
+        )
+        let clientWithExisting = CompanionClient(record: existing, timeoutSeconds: 5.0)
+        let payload1 = await server.issuePairingPayload(host: "127.0.0.1")
+        let paired1 = try await clientWithExisting.pair(
+            payload: payload1,
+            clientDeviceName: "TestiPhone",
+            useTLS: false,
+            configureOnSuccess: false
+        )
+        #expect(paired1.serverName == "NewMac")
+        #expect(await clientWithExisting.configuredRecord == existing)
+
+        let unconfiguredClient = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        let payload2 = await server.issuePairingPayload(host: "127.0.0.1")
+        let paired2 = try await unconfiguredClient.pair(
+            payload: payload2,
+            clientDeviceName: "TestiPhone",
+            useTLS: false,
+            configureOnSuccess: false
+        )
+        #expect(await unconfiguredClient.configuredRecord == nil)
+        await #expect(throws: CompanionClientError.notConfigured) {
+            _ = try await unconfiguredClient.healthCheck()
+        }
+
+        await unconfiguredClient.configure(with: paired2)
+        let health = try await unconfiguredClient.healthCheck()
+        #expect(health.status == "ok")
+    }
 }

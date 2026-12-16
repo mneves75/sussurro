@@ -124,6 +124,9 @@ struct ReleaseBlockerRegressionTests {
         #expect(l10n.contains("onDeviceNoThirdPartyAISummary"))
         #expect(l10n.contains("companionPairConfirmTitle"))
         #expect(l10n.contains("companionPairConfirmMessage"))
+        #expect(!security.contains("Automatic-mode"))
+        #expect(!l10n.contains("Automatic-mode"))
+        #expect(!l10n.contains("pré-visualizações em modo Automático"))
 
         for relPath in [
             "ios/SussurroIOS/AboutIOSView.swift",
@@ -148,6 +151,9 @@ struct ReleaseBlockerRegressionTests {
             encoding: .utf8
         )
         #expect(iosApp.contains("keyboardPrefs.hasConfirmedCompanionConsent"))
+        #expect(iosApp.contains("configureOnSuccess: false"))
+        #expect(iosApp.contains("companionConfigGeneration"))
+        #expect(iosApp.contains("enqueueCompanionClientSync"))
         #expect(!iosApp.contains("try? keychainStore.delete()"))
 
         let privacyData = try Data(contentsOf: root.appendingPathComponent("ios/Shared/PrivacyInfo.xcprivacy"))
@@ -210,6 +216,36 @@ struct ReleaseBlockerRegressionTests {
         #expect(store.pendingCount == 0)
         #expect(store.hasStoredData == false)
         #expect(defaults.object(forKey: LearnedWordsStore.defaultsKey) == nil)
+        #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) == nil)
+    }
+
+    @MainActor @Test func learnedWordsReloadPrunesExpiredPendingEntries() throws {
+        let suite = "sussurro.tests.learned.expired.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let currentDay = Int(Date().timeIntervalSince1970 / 86_400)
+        let mixed: [String: LearnedWordsStore.PendingWord] = [
+            "staleword": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: 1, lastSessionID: 1),
+            "freshword": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: currentDay, lastSessionID: 2),
+        ]
+        defaults.set(try JSONEncoder().encode(mixed), forKey: LearnedWordsStore.pendingKey)
+
+        let store = LearnedWordsStore(suiteName: suite)
+        #expect(store.pendingCount == 1)
+        #expect(store.hasStoredData == true)
+        let updatedData = try #require(defaults.data(forKey: LearnedWordsStore.pendingKey))
+        let decodedUpdated = try JSONDecoder().decode([String: LearnedWordsStore.PendingWord].self, from: updatedData)
+        #expect(decodedUpdated["staleword"] == nil)
+        #expect(decodedUpdated["freshword"] != nil)
+
+        let onlyExpired: [String: LearnedWordsStore.PendingWord] = [
+            "expiredonly": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: 1, lastSessionID: 3),
+        ]
+        defaults.set(try JSONEncoder().encode(onlyExpired), forKey: LearnedWordsStore.pendingKey)
+        store.reload()
+        #expect(store.pendingCount == 0)
+        #expect(store.hasStoredData == false)
         #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) == nil)
     }
 
