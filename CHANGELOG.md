@@ -4,6 +4,16 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-16
+
+Source build 22.
+
+### Fixed
+
+- The emoji panel fits whole rows above the toolbar, settles on a row after dragging and removes the blur and inverted selection behind category icons. Word suggestions stay hidden until you return to typing.
+- Longer corrections use the empty third slot. A lone undo label uses the whole suggestion area. History and Dictate keep their positions.
+- Typed words can use both bundled word lists even with swipe typing off. Corrections cover more Portuguese accents, short English swaps and repeated letters such as “writting”. The keyboard still respects field settings, protected words and immediate undo.
+
 ## [0.8.0] - 2026-12-14
 
 Source build 21 for macOS and iOS.

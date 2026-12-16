@@ -166,11 +166,12 @@ public struct KeyboardLayoutEngine {
 
     public static let emojiItems = EmojiGroup.all.items
 
-    static func emojiCellSize(availableWidth: CGFloat, isPad: Bool) -> CGSize {
-        let width = max(1, availableWidth)
+    static func emojiGrid(width: CGFloat, height: CGFloat, isPad: Bool) -> (cell: CGSize, height: CGFloat) {
         let minimum: CGFloat = isPad ? 52 : 44
         let columns = max(1, floor(width / minimum))
-        return CGSize(width: floor(width / columns), height: minimum)
+        let rows = max(1, floor(height / minimum))
+        let cell = CGSize(width: max(1, floor(width / columns)), height: max(1, floor(height / rows)))
+        return (cell, min(height, rows * cell.height))
     }
 
     public static let accentVariants: [String: [String]] = {

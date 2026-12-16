@@ -1,5 +1,9 @@
 # Landing page measurements
 
+## 0.8.1 keyboard copy
+
+On December 16, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` exercised both locales and both themes in Chrome. All 16 scenarios completed with zero layout shifts, including zero with recent input. Median initial transfer was 45,240 B of encoded bodies, 46,009 B for responses and 48,805 B including request headers. This checks the documentation site. The [keyboard tests](ios-benchmarks.md) use UIKit.
+
 ## 0.8.0 with the two localized demos
 
 The site changed during the release. This final comparison uses the superseding 0.7.0 page at `3e1cdfa` as the baseline for the same four videos. The older single-film comparison below remains separate. Chrome ran the one public HTML page at 375, 390, 768 and 1440 px with both languages and themes. Each profile used a fresh cache-disabled browser, 240 ms of latency, 80,000 B/s down and 40,000 B/s up.

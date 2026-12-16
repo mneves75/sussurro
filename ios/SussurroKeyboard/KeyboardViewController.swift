@@ -462,7 +462,7 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func loadGlideVocabularyIfNeeded() {
-        guard prefs.typing.swipeTyping, !isDictationBarMode, glideVocabulary == nil else { return }
+        guard !isDictationBarMode, glideVocabulary == nil else { return }
         // The small mapped indexes can recover independently of dictation and prediction.
         let bundle = nibBundle ?? .main
         launchTasks.append(Task { @MainActor [weak self] in
@@ -634,6 +634,10 @@ class KeyboardViewController: UIInputViewController {
         flow.minimumLineSpacing = 0
         let collection = UICollectionView(frame: .zero, collectionViewLayout: flow)
         collection.backgroundColor = .clear
+        collection.contentInsetAdjustmentBehavior = .never
+        collection.topEdgeEffect.isHidden = true
+        collection.bottomEdgeEffect.isHidden = true
+        collection.showsVerticalScrollIndicator = false
         collection.dataSource = self
         collection.delegate = self
         collection.register(EmojiGridCell.self, forCellWithReuseIdentifier: EmojiGridCell.reuseIdentifier)
@@ -645,9 +649,9 @@ class KeyboardViewController: UIInputViewController {
         container.addSubview(toolbar)
         let pt = uiLanguage.resolvedIsPortuguese
         let abcButton = UIButton(type: .system)
-        var abc = UIButton.Configuration.plain()
-        abc.title = "ABC"
-        abcButton.configuration = abc
+        abcButton.setTitle("ABC", for: .normal)
+        abcButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+        abcButton.titleLabel?.adjustsFontSizeToFitWidth = true
         abcButton.accessibilityLabel = pt ? "Voltar às letras" : "Back to letters"
         abcButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
@@ -673,8 +677,9 @@ class KeyboardViewController: UIInputViewController {
             case .gestures: ("hand.wave", pt ? "Gestos" : "Gestures")
             case .symbols: ("heart", pt ? "Símbolos e objetos" : "Symbols and objects")
             }
-            let button = UIButton(type: .system)
-            button.setImage(UIImage(systemName: symbol), for: .normal)
+            // System buttons invert selected images on top of our selection fill.
+            let button = UIButton(type: .custom)
+            button.setImage(UIImage(systemName: symbol)?.withRenderingMode(.alwaysTemplate), for: .normal)
             button.accessibilityLabel = name
             button.layer.cornerRadius = 9
             button.addAction(UIAction { [weak self, weak button] _ in
@@ -685,9 +690,7 @@ class KeyboardViewController: UIInputViewController {
         }
 
         let deleteButton = UIButton(type: .system)
-        var delete = UIButton.Configuration.plain()
-        delete.image = UIImage(systemName: "delete.left")
-        deleteButton.configuration = delete
+        deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
         deleteButton.accessibilityIdentifier = "emoji.delete"
         deleteButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
@@ -762,11 +765,16 @@ class KeyboardViewController: UIInputViewController {
             emojiContainer.frame = keyArea
             let bottom = max(0, keyArea.height - 44 - metrics.keysBottom)
             let width = max(0, keyArea.width - 2 * metrics.side)
-            let size = KeyboardLayoutEngine.emojiCellSize(availableWidth: width, isPad: metrics.isPad)
-            if let flow = emojiPanel.collectionViewLayout as? UICollectionViewFlowLayout, flow.itemSize != size {
-                flow.itemSize = size
+            let grid = KeyboardLayoutEngine.emojiGrid(width: width, height: bottom, isPad: metrics.isPad)
+            let frame = CGRect(x: metrics.side, y: floor((bottom - grid.height) / 2),
+                               width: width, height: grid.height)
+            if let flow = emojiPanel.collectionViewLayout as? UICollectionViewFlowLayout,
+               flow.itemSize != grid.cell || emojiPanel.frame != frame {
+                emojiPanel.frame = frame
+                flow.itemSize = grid.cell
+                flow.invalidateLayout()
+                emojiPanel.setContentOffset(.zero, animated: false)
             }
-            emojiPanel.frame = CGRect(x: metrics.side, y: 0, width: width, height: bottom)
             emojiToolbar.frame = CGRect(x: metrics.side, y: bottom, width: width, height: 44)
         }
 
@@ -954,6 +962,10 @@ class KeyboardViewController: UIInputViewController {
         cancelPendingSuggestions()
         cancelPrediction()
         guard !keyPlane.isTrackpadActive else { return }
+        if showEmojiPanel {
+            stripView.setSuggestions([])
+            return
+        }
         let context = supplied ?? TypingContext(textDocumentProxy)
         let target = context.target
         stripTarget = target
@@ -990,7 +1002,8 @@ class KeyboardViewController: UIInputViewController {
             personalVocabulary: appSettings.personalVocabulary,
             replacementRules: appSettings.replacementRules,
             lexiconTerms: lexiconWords,
-            pendingRevert: lastAutocorrection?.edit
+            pendingRevert: lastAutocorrection?.edit,
+            bundledCorrection: glideVocabulary?.correction(for:)
         )
         if KeyboardDiagnostics.enabled, KeyboardDiagnostics.practiceActive, !suggestionsToken.isEmpty {
             KeyboardDiagnostics.event("ac.slots", "token=\(suggestionsToken) auto=\(autocorrectEngine.isAutocorrectEnabled) "
@@ -2271,6 +2284,7 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
             cancelPrediction()
             dismissTransientChips()
             showEmojiPanel = true
+            refreshSuggestions()
             applyModeVisibility()
         case .space:
             handleSpace()
@@ -2421,6 +2435,14 @@ extension KeyboardViewController: SussurroStripViewDelegate {
 // MARK: - Emoji Panel
 
 extension KeyboardViewController: UICollectionViewDataSource, UICollectionViewDelegate {
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard let flow = emojiPanel?.collectionViewLayout as? UICollectionViewFlowLayout else { return }
+        let row = flow.itemSize.height
+        let end = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+        targetContentOffset.pointee.y = min(end, max(0, (targetContentOffset.pointee.y / row).rounded() * row))
+    }
+
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         visibleEmojis.count
     }

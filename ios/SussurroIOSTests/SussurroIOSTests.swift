@@ -371,7 +371,7 @@ struct SussurroIOSTests {
                     let center = CGPoint(x: key.frame.midX, y: key.frame.midY)
                     #expect(SussurroKeyboardLayout.key(at: center, in: keys)?.id == key.id)
                 }
-                guard plane == .lettersLower || plane == .lettersUpper else { continue }
+                guard plane != .capsLock else { continue }
                 let view = SussurroKeyPlaneView(frame: CGRect(origin: .zero, size: size))
                 let isDark = plane == .lettersLower
                 view.apply(palette: .make(theme: .automatic, traitCollection: isDark ? dark : light))
@@ -594,9 +594,12 @@ struct SussurroIOSTests {
         #expect(items.count == Set(items).count)
         #expect(KeyboardLayoutEngine.EmojiGroup.gestures.items.contains("👍"))
         for width: CGFloat in [307, 362, 380, 427, 756, 1012, 1354] {
-            let size = KeyboardLayoutEngine.emojiCellSize(availableWidth: width, isPad: width > 750)
-            #expect(size.width >= 44 && size.height >= 44)
-            #expect(width.truncatingRemainder(dividingBy: size.width) < 32)
+            for height: CGFloat in [112, 157, 169, 177, 233, 320] {
+                let grid = KeyboardLayoutEngine.emojiGrid(width: width, height: height, isPad: width > 750)
+                #expect(grid.cell.width >= 44 && grid.cell.height >= 44)
+                #expect(width.truncatingRemainder(dividingBy: grid.cell.width) < 32)
+                #expect(grid.height <= height && grid.height.truncatingRemainder(dividingBy: grid.cell.height) == 0)
+            }
         }
     }
 

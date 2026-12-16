@@ -134,24 +134,25 @@ final class SussurroStripView: UIView {
         chipContainer.frame = inlinePaste ? layout.middle : area
         voiceStatus.isHidden = !voiceStatus.status.occupiesStrip && !inlinePaste &&
             (activeChip != nil || showingSuggestions)
-        let slotWidth = area.width / 3
+        // Keep slot identities stable for taps and VoiceOver. Empty slots need no space.
+        let count = slotSuggestions.compactMap { $0 }.count
+        let paired = count == 2 && slotSuggestions[1] != nil
+        let share: CGFloat = paired ? 0.44 : 1 / CGFloat(max(count, 1))
+        var x = area.minX
         for (index, slot) in slots.enumerated() {
-            slot.frame = CGRect(x: area.minX + CGFloat(index) * slotWidth, y: 0, width: slotWidth, height: area.height)
+            let fraction = paired && index == 1 ? 1 - share : share
+            let width = slotSuggestions[index] == nil ? 0 : area.width * fraction
+            slot.frame = CGRect(x: x, y: 0, width: width, height: area.height)
+            x += width
         }
-        let scale = max(1, traitCollection.displayScale)
-        let hairline = 1 / scale
+        let hairline = 1 / max(1, traitCollection.displayScale)
         for (index, divider) in dividers.enumerated() {
-            let x = area.minX + CGFloat(index + 1) * slotWidth - hairline / 2
+            let x = slots[index].frame.maxX - hairline / 2
             divider.frame = CGRect(x: x, y: (area.height - 24) / 2, width: hairline, height: 24)
         }
-        let pillHeight = min(38, area.height)
-        autocorrectPill.frame = CGRect(
-            x: area.minX + slotWidth + 3,
-            y: (area.height - pillHeight) / 2,
-            width: max(0, slotWidth - 6),
-            height: pillHeight
-        )
-        autocorrectPill.layer.cornerRadius = pillHeight / 2
+        autocorrectPill.frame = slots[1].frame.insetBy(dx: min(3, slots[1].bounds.width / 2),
+                                                        dy: max(0, (area.height - 38) / 2))
+        autocorrectPill.layer.cornerRadius = autocorrectPill.bounds.height / 2
     }
 
     // MARK: Appearance
@@ -255,11 +256,11 @@ final class SussurroStripView: UIView {
         autocorrectPill.isHidden = !autoReplace || !suggestionsVisible
         if slots[1].isSelected != autoReplace { slots[1].isSelected = autoReplace }
         setNeedsLayout()
-        for divider in dividers {
-            divider.isHidden = autoReplace || !suggestionsVisible
+        for (index, divider) in dividers.enumerated() {
+            divider.isHidden = autoReplace || !suggestionsVisible || slotSuggestions[index] == nil || slotSuggestions[index + 1] == nil
         }
-        for slot in slots {
-            slot.isHidden = !suggestionsVisible
+        for (index, slot) in slots.enumerated() {
+            slot.isHidden = !suggestionsVisible || slotSuggestions[index] == nil
         }
     }
 
@@ -458,8 +459,9 @@ private final class StripSlotControl: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = bounds.insetBy(dx: 8, dy: 0)
-        pressedBackground.frame = bounds.insetBy(dx: 3, dy: 3)
+        let padding: CGFloat = bounds.width < 110 ? 4 : 8
+        label.frame = bounds.insetBy(dx: min(padding, bounds.width / 2), dy: 0)
+        pressedBackground.frame = bounds.insetBy(dx: min(3, bounds.width / 2), dy: min(3, bounds.height / 2))
     }
 
     override var isHighlighted: Bool {
@@ -545,7 +547,8 @@ private final class SussurroVoiceKeyView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        title.frame = bounds.insetBy(dx: bounds.width < 90 ? 5 : 8, dy: 4)
+        let padding: CGFloat = bounds.width < 90 ? 5 : 8
+        title.frame = bounds.insetBy(dx: min(padding, bounds.width / 2), dy: min(4, bounds.height / 2))
         title.layer.cornerRadius = title.bounds.height * 0.42
     }
 

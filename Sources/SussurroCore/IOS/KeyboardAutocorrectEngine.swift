@@ -61,6 +61,17 @@ public struct KeyboardAutocorrectEngine: Sendable {
     private static let portugueseDiacritics: [String: String] = [
         "nao": "não",
         "ola": "olá",
+        "alguem": "alguém",
+        "ninguem": "ninguém",
+        "mae": "mãe",
+        "tres": "três",
+        "familia": "família",
+        "historia": "história",
+        "agua": "água",
+        "musica": "música",
+        "razao": "razão",
+        "arvore": "árvore",
+        "onibus": "ônibus",
         "opcao": "opção",
         "opcoes": "opções",
         "sugestao": "sugestão",
@@ -120,6 +131,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         "terca": "terça",
         "amanha": "amanhã",
         "irmao": "irmão",
+        "irmaos": "irmãos",
         "irmoes": "irmãos",
         "coracao": "coração",
         "comecar": "começar",
@@ -138,6 +150,11 @@ public struct KeyboardAutocorrectEngine: Sendable {
         "faca", "cant", "esta", "publico", "so", "ate", "sao", "sera", "audio", "ill", "lets", "id",
     ]
     private static let portugueseCompletions = portugueseDiacritics.sorted { $0.key < $1.key }
+
+    // Too short for the endpoint index, or the swap changes an endpoint.
+    private static let commonSwaps = [
+        "teh": "the", "adn": "and", "taht": "that", "thier": "their", "waht": "what", "wiht": "with",
+    ]
 
     private static let englishContractions: [String: String] = [
         "im": "I'm",
@@ -217,7 +234,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
         personalVocabulary: [String],
         replacementRules: [ReplacementRule],
         lexiconTerms: [String],
-        pendingRevert: LastAutocorrection? = nil
+        pendingRevert: LastAutocorrection? = nil,
+        bundledCorrection: ((String) -> String?)? = nil
     ) -> [KeyboardSuggestion] {
         let token = currentWordPrefix(in: contextBefore)
         if token.isEmpty {
@@ -262,6 +280,14 @@ public struct KeyboardAutocorrectEngine: Sendable {
                 slots.append(KeyboardSuggestion(displayText: customPrefixMatches[1], replacement: customPrefixMatches[1], kind: .secondary))
             }
             return slots
+        }
+
+        // Preserve the verb in phrases such as “que ele saude”.
+        if lower == "saude", !hasInnerCapitalizationOrAcronym(token) {
+            let previous = context.dropLast(token.count).suffix(24).split(whereSeparator: \.isWhitespace).last?.lowercased()
+            let noun = previous == nil || ["a", "de", "da", "à", "minha", "sua", "nossa", "boa", "mais"].contains(previous ?? "")
+            return correctionSlots(token, replacement: applyCaseShape("saúde", matching: token),
+                                   automatic: noun, alternative: customPrefixMatches.first)
         }
 
         // Both dictionaries may accept the unaccented spelling. Keep musical expressions literal.
@@ -327,6 +353,9 @@ public struct KeyboardAutocorrectEngine: Sendable {
         }
         if let partnerCode, partnerHealthy {
             rawGuesses.append(contentsOf: checker.guesses(forWord: token, language: partnerCode))
+        }
+        if let local = Self.commonSwaps[lower] ?? bundledCorrection?(lower) {
+            rawGuesses.append(local)
         }
         let rankedGuesses = rankCandidates(
             deduplicatedPreservingOrder(rawGuesses).filter { $0.lowercased() != lower },
@@ -589,6 +618,14 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let m = b.count
         if n == 0 { return Double(m) }
         if m == 0 { return Double(n) }
+
+        // An accidental double tap (or skipped duplicate) is likelier than a neighboring
+        // substitution, e.g. “writting” → “writing” rather than “writhing”.
+        if abs(n - m) == 1 {
+            let (short, long) = n < m ? (a, b) : (b, a)
+            let i = short.indices.first { short[$0] != long[$0] } ?? short.count
+            if i > 0, long[i - 1] == long[i], short[i...] == long[(i + 1)...] { return 0.4 }
+        }
 
         var dp = Array(repeating: Array(repeating: 0.0, count: m + 1), count: n + 1)
         for i in 0...n { dp[i][0] = Double(i) }

@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.8.0 (build 21) · host, keyboard, Live Activities and sharing
+**Status:** v0.8.1 (build 22) · host, keyboard, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -41,9 +41,15 @@ A key press invalidates the key frame with a small margin for antialiasing. Layo
 
 `IOSKeyboardPreferences` defaults to system clicks when the stored payload lacks a sound setting. `KeyboardInputView` opts into system input clicks. A separate haptic intensity controls typing and the preview. Verify mute and all four strengths on a physical phone with Full Access.
 
+The strip shares space among occupied slots. A lone undo label gets the entire suggestion area. In emoji mode the strip keeps its voice controls and hides word suggestions. The collection uses whole rows above a separate 44-point toolbar, with a 44-point minimum cell on phones and 52 on iPad. Dragging snaps to the nearest row. [UIKit scroll edge effects](https://developer.apple.com/documentation/uikit/uiscrolledgeeffect) are hidden because the grid does not extend under the controls. Recent items reorder on reopening the group.
+
 ### Bilingual typing
 
 The default `automatic` preference keeps pt_BR and en_US active. Dictation language orders results. The explicit Portuguese and English choices change priority. [UITextChecker](https://developer.apple.com/documentation/uikit/uitextchecker) supplies spelling, guesses and completions. The [supplementary lexicon](https://developer.apple.com/documentation/uikit/uilexicon) helps preserve user vocabulary. Apple Intelligence is independent and optional.
+
+The full keyboard loads the two bundled word lists asynchronously, even with swipe typing off. Once loaded, they supplement system guesses. The keyboard checks explicit replacements, protected terms, contextual cues and both system dictionaries before asking for a bundled candidate. When iOS accepts every probe, the engine ignores that dictionary. Common accents and a few short transpositions also work before the lists load.
+
+For lowercase Latin input without accents (5–18 ASCII letters after lowercasing), the extension examines only the two matching first/last-letter buckets. A literal or tied best match yields no bundled candidate. Unique matches can restore diacritics, swap adjacent letters or repair a doubled letter. Broader single edits require at least seven letters on both sides. The existing distance scorer compares this candidate with system guesses. The subtitle lists contain names and spelling variants, so their contents alone cannot prove spelling. See the [data sources](../THIRD_PARTY_NOTICES.md#glide-word-indexes).
 
 Swipe typing is a separate local recognizer in the full keyboard. A short drag changes the pending tap. A longer letter stroke cancels the accent timer, samples the current layout and matches a path on release. The two [frequency indexes](../THIRD_PARTY_NOTICES.md#glide-word-indexes) supply candidate words for the nearest starting and ending keys. A keyboard extension has no public API for handing a stroke to Apple's QuickPath. A stroke cannot insert into a changed target. Alternatives and single-press deletion apply only at the original caret. The preference defaults to enabled when reading older payloads.
 

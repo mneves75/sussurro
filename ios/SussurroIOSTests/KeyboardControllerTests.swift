@@ -54,6 +54,129 @@ struct KeyboardControllerTests {
         try #require(ready())
     }
 
+    @Test func stripGivesTheCorrectionRoomOnCompactKeyboards() throws {
+        for width: CGFloat in [320, 375, 440] {
+            let strip = SussurroStripView(frame: CGRect(x: 0, y: 0, width: width, height: 44))
+            strip.setHistoryMenu(UIMenu(children: []), title: "History")
+            strip.setSuggestions([
+                .init(displayText: "informacoes", replacement: "informacoes", kind: .keepLiteral),
+                .init(displayText: "informações", replacement: "informações", kind: .primary(autoReplace: true))
+            ])
+            strip.layoutIfNeeded()
+            let correction = try #require(strip.subviews.first { $0.accessibilityLabel == "informações" })
+            #expect(correction.bounds.width >= 100)
+            #expect(correction.frame.maxX <= strip.voiceLayout.action.minX - 44)
+            strip.setSuggestions([.init(displayText: "“informacoes”", replacement: "informacoes", kind: .revert)])
+            strip.layoutIfNeeded()
+            let undo = try #require(strip.subviews.first { $0.accessibilityLabel == "informacoes" })
+            #expect(undo.frame.minX == 0 && undo.frame.maxX == strip.voiceLayout.action.minX - 44)
+            strip.bounds.size.width = 0
+            strip.layoutIfNeeded()
+            for child in strip.subviews {
+                child.layoutIfNeeded()
+                #expect(!child.frame.isNull && child.subviews.allSatisfy { !$0.frame.isNull })
+            }
+        }
+    }
+
+    @Test func bundledCorrectionWithoutSystemDictionaries() async throws {
+        struct Unavailable: KeyboardSpellChecking {
+            func isWordValid(_ word: String, language: String) -> Bool { true }
+            func guesses(forWord word: String, language: String) -> [String] { [] }
+            func completions(forPartialWord partial: String, language: String) -> [String] { [] }
+        }
+        let plugins = try #require(Bundle.main.builtInPlugInsURL)
+        let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
+        let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
+        var engine = KeyboardAutocorrectEngine()
+        for language in [SupportedLanguage.pt, .en] {
+            func replacement(_ word: String, learned: [String] = []) -> String? {
+                engine.suggestions(contextBefore: word, primaryLanguage: language, checker: Unavailable(),
+                    learnedWords: learned, personalVocabulary: [], replacementRules: [], lexiconTerms: [],
+                    bundledCorrection: vocabulary.correction(for:))
+                    .first(where: \.willAutoReplace)?.replacement
+            }
+            for (typed, expected) in [
+                ("informacoes", "informações"), ("instituicao", "instituição"), ("explicacao", "explicação"),
+                ("Porutgues", "Português"), ("mensgaem", "mensagem"), ("bceause", "because"),
+                ("recieve", "receive"), ("freind", "friend"), ("tomorow", "tomorrow"),
+                ("langauge", "language"), ("definately", "definitely"), ("writting", "writing")
+            ] {
+                #expect(replacement(typed) == expected, "Offline \(typed)")
+            }
+            for literal in ["casa", "porque", "saúde", "sauce", "teclado", "writing", "ill", "uma faca",
+                            "tEclado", "https://example.org/freind", "recieve2", "que ele saude"] {
+                #expect(replacement(literal) == nil, "Literal \(literal)")
+            }
+            #expect(replacement("freind", learned: ["freind"]) == nil)
+            engine.isAutocorrectEnabled = false
+            #expect(replacement("informacoes") == nil)
+            engine.isAutocorrectEnabled = true
+        }
+    }
+
+    @Test func emojiPanelFitsWholeRowsAndInsertsRepeatedly() throws {
+        let keyboard = TypingController(nibName: nil, bundle: nil)
+        defer { keyboard.keyboardDefaults?.removePersistentDomain(forName: keyboard.suite) }
+        keyboard.loadViewIfNeeded()
+        keyboard.view.frame = CGRect(x: 0, y: 0, width: 440, height: 329)
+        keyboard.beginAppearanceTransition(true, animated: false)
+        keyboard.endAppearanceTransition()
+        defer {
+            keyboard.beginAppearanceTransition(false, animated: false)
+            keyboard.endAppearanceTransition()
+        }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.overrideUserInterfaceStyle = .dark
+        window.isHidden = false
+        defer { window.isHidden = true }
+        host.view.addSubview(keyboard.view)
+        window.layoutIfNeeded()
+        keyboard.view.layoutIfNeeded()
+        let plane = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroKeyPlaneView }.first)
+        keyboard.keyPlane(plane, didPerform: .emoji)
+        keyboard.view.layoutIfNeeded()
+        let children = keyboard.view.subviews.flatMap(\.subviews)
+        let grid = try #require(children.compactMap { $0 as? UICollectionView }.first)
+        let bar = try #require(children.compactMap { $0 as? UIStackView }.first { $0.superview === grid.superview })
+        let buttons = bar.arrangedSubviews.compactMap { $0 as? UIButton }
+        #expect(grid.topEdgeEffect.isHidden && grid.bottomEdgeEffect.isHidden)
+        #expect(buttons.filter(\.isSelected).map(\.buttonType) == [.custom])
+        for (index, button) in buttons.dropFirst().dropLast().enumerated() {
+            window.overrideUserInterfaceStyle = index.isMultiple(of: 2) ? .dark : .light
+            window.layoutIfNeeded()
+            #expect(keyboard.view.traitCollection.userInterfaceStyle == window.overrideUserInterfaceStyle)
+            button.sendActions(for: .touchUpInside)
+            grid.layoutIfNeeded()
+            #expect(grid.frame.maxY <= bar.frame.minY)
+            let image = UIGraphicsImageRenderer(size: keyboard.view.bounds.size).image { context in
+                UIColor(sussurroHex: window.overrideUserInterfaceStyle == .dark ? 0x202020 : 0xDFE1E6).setFill()
+                context.fill(keyboard.view.bounds)
+                keyboard.view.layer.render(in: context.cgContext)
+            }
+            Attachment.record(try #require(image.pngData()), named: "emoji-\(button.accessibilityLabel ?? "group").png")
+            let frames = grid.visibleCells.map(\.frame)
+            #expect(!frames.isEmpty && frames.allSatisfy { grid.bounds.insetBy(dx: -0.5, dy: -0.5).contains($0) })
+            #expect(button.isSelected && buttons.filter(\.isSelected).count == 1)
+            if grid.contentSize.height > grid.bounds.height {
+                var target = CGPoint(x: 0, y: 71)
+                keyboard.scrollViewWillEndDragging(grid, withVelocity: .zero, targetContentOffset: &target)
+                let row = try #require(frames.first?.height)
+                #expect(target.y > 0 && target.y.truncatingRemainder(dividingBy: row) == 0)
+            }
+        }
+        let first = IndexPath(item: 0, section: 0)
+        for _ in 0..<2 { keyboard.collectionView(grid, didSelectItemAt: first) }
+        #expect(keyboard.field.text == "❤️❤️")
+        buttons.last?.sendActions(for: .touchUpInside)
+        #expect(keyboard.field.text == "❤️")
+        buttons.first?.sendActions(for: .touchUpInside)
+        #expect(!plane.isHidden && grid.superview?.superview == nil)
+    }
+
     @Test(arguments: [KeyboardTypingPreferences.DictionaryLanguage.ptBR, .enUS])
     func bilingualTypingWithSpellCheckingOff(_ priority: KeyboardTypingPreferences.DictionaryLanguage) async throws {
         let plugins = try #require(Bundle.main.builtInPlugInsURL)
@@ -119,6 +242,19 @@ struct KeyboardControllerTests {
         #expect(field.text == "amanhã the teclado keyboard ")
         keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
         #expect(field.text == "amanhã the teclado keybaord")
+        for (typed, expected) in [
+            ("informacoes", "informações"), ("saude", "saúde"), ("parabens", "parabéns"),
+            ("comunicacao", "comunicação"), ("organizacao", "organização"), ("obirgado", "obrigado"),
+            ("porutgues", "português"), ("mensgaem", "mensagem"), ("bceause", "because"),
+            ("recieve", "receive"), ("freind", "friend"), ("tomorow", "tomorrow"),
+            ("langauge", "language"), ("definately", "definitely"), ("writting", "writing")
+        ] {
+            field.text = ""
+            keyboard.textDidChange(nil)
+            for ch in typed { keyboard.keyPlane(plane, didPerform: .character(String(ch))) }
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == expected + " ", "Typed \(typed)")
+        }
         field.isSecureTextEntry = true
         #expect(keyboard.glideTarget == nil)
         field.isSecureTextEntry = false

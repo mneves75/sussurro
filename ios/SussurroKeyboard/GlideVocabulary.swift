@@ -20,6 +20,50 @@ struct GlideVocabulary: Sendable {
         return result
     }
 
+    /// Use the two endpoint buckets only. A literal or tied best match vetoes the fallback.
+    func correction(for lower: String) -> String? {
+        guard (5...18).contains(lower.utf8.count), lower.utf8.allSatisfy({ (97...122).contains($0) }),
+              let first = lower.first, let last = lower.last else { return nil }
+        let pair = String([first, last])
+        let typed = Array(lower.utf8)
+        var best: String?
+        var bestRank = Int.max
+        for index in [portuguese, english] {
+            guard let bucket = index[pair] else { continue }
+            for bytes in bucket.split(separator: 32) where bytes.count >= typed.count - 1 {
+                let word = String(decoding: bytes, as: UTF8.self)
+                if word == lower { return nil }
+                guard abs(word.count - typed.count) <= 1 else { continue }
+                let folded = word.folding(options: .diacriticInsensitive, locale: nil)
+                guard let rank = Self.matchRank(typed, Array(folded.utf8)) else { continue }
+                if rank < bestRank {
+                    best = word
+                    bestRank = rank
+                } else if rank == bestRank && best != word {
+                    best = nil
+                }
+            }
+        }
+        return best
+    }
+
+    /// Prefer accent restoration and adjacent swaps. Reserve less specific edits for longer tokens.
+    private static func matchRank(_ typed: [UInt8], _ word: [UInt8]) -> Int? {
+        let n = min(typed.count, word.count)
+        var i = 0
+        while i < n && typed[i] == word[i] { i += 1 }
+        if typed.count == word.count {
+            if i == n { return 0 }
+            if i + 1 < n, typed[i] == word[i + 1], typed[i + 1] == word[i],
+               typed[(i + 2)...] == word[(i + 2)...] { return 1 }
+            return n >= 7 && typed[(i + 1)...] == word[(i + 1)...] ? 3 : nil
+        }
+        let (short, long) = typed.count < word.count ? (typed, word) : (word, typed)
+        guard long.count == n + 1, short[i...] == long[(i + 1)...] else { return nil }
+        if i > 0 && long[i - 1] == long[i] { return 2 }
+        return n >= 7 ? 3 : nil
+    }
+
     func suggestions(path: [CGPoint], centers: [Character: CGPoint], language: SupportedLanguage) -> [String] {
         KeyboardGlideDecoder().suggestions(path: path, centers: centers,
                                            candidates: candidates(path: path, centers: centers, language: language))

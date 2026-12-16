@@ -1,4 +1,8 @@
-# Sussurro 0.8.0 (build 21) · 2026-12-14
+# Sussurro 0.8.1 (build 22) · 2026-12-16
+
+Keyboard layout and typed corrections now share the [documented bilingual lookup](docs/ios-architecture.md#bilingual-typing). The [iOS results](docs/ios-benchmarks.md) cover whole emoji rows, category selection, both dictionary priorities and a simulated loss of system spelling. The [web replay](docs/web-benchmarks.md) covers both languages. Physical typing and microphone behavior remain unmeasured.
+
+## Sussurro 0.8.0 (build 21) · 2026-12-14
 
 Native baseline ce8cdc3. The web baseline moved to 3e1cdfa when the two localized demos shipped. The [CI update](https://github.com/mneves75/sussurro/pull/14) is included in the [integrated change](https://github.com/mneves75/sussurro/pull/15). Source version 0.8.0 does not imply a new App Store or TestFlight build.
 

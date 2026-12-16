@@ -1,70 +1,47 @@
 {
-  "version": "0.8.0",
-  "build": 21,
-  "originBaseline": "ce8cdc3",
-  "status": "local release verification",
+  "version": "0.8.1",
+  "build": 22,
+  "originBaseline": "eac78ea",
+  "status": "local keyboard verification",
   "checks": {
     "swift": {
+      "discovered": 198,
       "passed": 197,
       "suites": 33,
-      "skipped": 0,
-      "realCoreMLArchive": true,
+      "skipped": 1,
+      "realCoreMLArchive": false,
       "realMetal": true
     },
     "ios": {
-      "passed": 27,
+      "passed": 30,
       "suites": 2,
       "simulator": "iPhone 18 Pro",
-      "skipped": 0,
-      "hardware": false,
-      "keyboardPNGs": 15
+      "keyboardPNGs": 31,
+      "hardwareTyping": false
+    },
+    "bilingual": {
+      "bundledCases": 24,
+      "bundledMissesBefore": 24,
+      "bundledMissesAfter": 0,
+      "uiKitCases": 30,
+      "uiKitMissesAfter": 0
     },
     "specs": {
       "passed": 11,
-      "traces": 11,
-      "observations": 1050,
       "distinctStates": 2184,
       "checker": "0.4.12"
     },
     "browser": {
-      "engine": "Chrome",
-      "widths": [
-        375,
-        390,
-        768,
-        1440
-      ],
-      "locales": [
-        "pt-BR",
-        "en-US"
-      ],
-      "themes": [
-        "light",
-        "dark"
-      ],
       "scenarios": 16,
       "observedShifts": 0,
-      "baseline": "3e1cdfa",
-      "baselineShifts": 30,
-      "baselineRecentInputShifts": 26,
-      "coldBodyBytes": 45196,
-      "coldResponseBytes": 45965,
-      "coldBidirectionalBytes": 48761,
-      "localizedFilmBytes": 56194666,
-      "legacyFilmBytes": 5472579
-    },
-    "companionReplay": {
-      "transport": "HTTP loopback",
-      "stubInference": true,
-      "durationSeconds": 8,
-      "tickMs": 500,
-      "beforeBytes": 1220164,
-      "afterBytes": 146326
-    },
-    "signatures": [
-      "macOS Developer ID",
-      "iOS Simulator"
-    ]
+      "recentInputShifts": 0,
+      "coldBodyBytes": 45240
+    }
+  },
+  "baseline080": {
+    "version": "0.8.0",
+    "build": 21,
+    "reports": ["docs/ios-benchmarks.md", "docs/web-benchmarks.md"]
   },
   "previous": {
     "version": "0.7.0",

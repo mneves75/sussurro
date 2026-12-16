@@ -364,6 +364,29 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(KeyboardNextWord.adding("amanhã", to: undo) == undo)
     }
 
+    @Test(arguments: [SupportedLanguage.pt, .en])
+    func commonFormsWithoutSystemSpelling(_ language: SupportedLanguage) {
+        var engine = KeyboardAutocorrectEngine()
+        func automatic(_ typed: String) -> String? {
+            engine.suggestions(contextBefore: typed, primaryLanguage: language, checker: BrokenSimulatorChecker(),
+                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
+                .first(where: \.willAutoReplace)?.replacement
+        }
+        for word in ["alguém", "ninguém", "mãe", "três", "família", "história", "água", "música",
+                     "razão", "árvore", "irmãos", "ônibus", "avó", "café", "país", "nós"] {
+            let plain = word.folding(options: .diacriticInsensitive, locale: nil)
+            if ["avo", "cafe", "pais", "nos"].contains(plain) {
+                #expect(automatic(plain) == nil)
+            } else {
+                #expect(automatic(plain) == word, "Accent \(word)")
+            }
+        }
+        for (typed, expected) in [("teh", "the"), ("adn", "and"), ("taht", "that"),
+                                  ("thier", "their"), ("waht", "what"), ("wiht", "with")] {
+            #expect(automatic(typed) == expected, "Swap \(typed)")
+        }
+    }
+
     @Test func brokenAcceptAllDictionaryDoesNotTriggerSpuriousAutocorrect() {
         var engine = KeyboardAutocorrectEngine()
         let broken = BrokenSimulatorChecker()
