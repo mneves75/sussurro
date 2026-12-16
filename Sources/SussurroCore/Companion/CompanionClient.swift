@@ -478,3 +478,136 @@ public actor CompanionClient: TranscriptionEngine {
         return info.receivedLength >= expectedLen
     }
 }
+
+/// Serializes pairing transitions, consent revocation, and actor reconfiguration so remote
+/// routing is disabled whenever the Keychain/consent record differs from `CompanionClient`.
+@MainActor
+public final class CompanionSessionController {
+    public let client: CompanionClient
+    private let saveRecord: @MainActor (CompanionPairingRecord) throws -> Void
+    private let deleteRecord: @MainActor () throws -> Void
+    private let pairAction: @Sendable (CompanionPairingPayload, String, Bool) async throws -> CompanionPairingRecord
+
+    public private(set) var pairedRecord: CompanionPairingRecord?
+    public private(set) var syncedRecord: CompanionPairingRecord?
+    public private(set) var hasConfirmedConsent: Bool
+    private var generation = 0
+    private var syncTask: Task<Void, Never>?
+
+    public init(
+        client: CompanionClient,
+        initialRecord: CompanionPairingRecord?,
+        hasConfirmedConsent: Bool,
+        saveRecord: @escaping @MainActor (CompanionPairingRecord) throws -> Void,
+        deleteRecord: @escaping @MainActor () throws -> Void,
+        pairAction: (@Sendable (CompanionPairingPayload, String, Bool) async throws -> CompanionPairingRecord)? = nil
+    ) {
+        self.client = client
+        self.pairedRecord = initialRecord
+        self.syncedRecord = hasConfirmedConsent ? initialRecord : nil
+        self.hasConfirmedConsent = hasConfirmedConsent
+        self.saveRecord = saveRecord
+        self.deleteRecord = deleteRecord
+        self.pairAction = pairAction ?? { [client] payload, deviceName, useTLS in
+            try await client.pair(
+                payload: payload,
+                clientDeviceName: deviceName,
+                useTLS: useTLS,
+                configureOnSuccess: false
+            )
+        }
+    }
+
+    public func canRoute(preference: CompanionEnginePreference) -> Bool {
+        pairedRecord != nil
+            && preference != .localOnly
+            && hasConfirmedConsent
+            && syncedRecord == pairedRecord
+    }
+
+    @discardableResult
+    private func enqueueClientSync(targetRecord: CompanionPairingRecord?) -> Task<Void, Never> {
+        let previousTask = syncTask
+        let task = Task { [client] in
+            _ = await previousTask?.result
+            await client.configure(with: targetRecord)
+        }
+        syncTask = task
+        return task
+    }
+
+    public func pair(
+        payload: CompanionPairingPayload,
+        clientDeviceName: String,
+        useTLS: Bool,
+        onBeforeConfigure: (@MainActor () -> Void)? = nil
+    ) async -> Result<CompanionPairingRecord, Error>? {
+        generation &+= 1
+        let myGeneration = generation
+        do {
+            let record = try await pairAction(payload, clientDeviceName, useTLS)
+            guard myGeneration == generation else { return nil }
+            try saveRecord(record)
+            syncedRecord = nil
+            pairedRecord = record
+            hasConfirmedConsent = true
+            onBeforeConfigure?()
+            guard myGeneration == generation else { return nil }
+            let task = enqueueClientSync(targetRecord: record)
+            await task.value
+            if myGeneration == generation {
+                syncedRecord = record
+                return .success(record)
+            }
+            if pairedRecord == record && hasConfirmedConsent {
+                syncedRecord = record
+            }
+            return nil
+        } catch {
+            guard myGeneration == generation else { return nil }
+            return .failure(error)
+        }
+    }
+
+    public func confirmExisting(
+        onBeforeConfigure: (@MainActor () -> Void)? = nil
+    ) async -> Bool {
+        guard let record = pairedRecord else { return false }
+        generation &+= 1
+        let myGeneration = generation
+        syncedRecord = nil
+        hasConfirmedConsent = true
+        onBeforeConfigure?()
+        guard myGeneration == generation else { return false }
+        let task = enqueueClientSync(targetRecord: record)
+        await task.value
+        if myGeneration == generation {
+            syncedRecord = record
+            return true
+        }
+        if pairedRecord == record && hasConfirmedConsent {
+            syncedRecord = record
+        }
+        return false
+    }
+
+    @discardableResult
+    public func unpair() -> Bool {
+        generation &+= 1
+        syncedRecord = nil
+        hasConfirmedConsent = false
+        do {
+            try deleteRecord()
+            pairedRecord = nil
+            enqueueClientSync(targetRecord: nil)
+            return true
+        } catch {
+            enqueueClientSync(targetRecord: nil)
+            return false
+        }
+    }
+
+    public func waitForSync() async {
+        await syncTask?.value
+    }
+}

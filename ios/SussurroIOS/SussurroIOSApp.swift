@@ -69,7 +69,8 @@ final class AppModel {
         pairedCompanion != nil && !keyboardPrefs.hasConfirmedCompanionConsent
     }
     var canUsePairedCompanion: Bool {
-        pairedCompanion != nil && companionPreference != .localOnly && keyboardPrefs.hasConfirmedCompanionConsent
+        _ = companionSyncRevision
+        return companionSession.canRoute(preference: companionPreference)
     }
 
     var onboardingCompleted: Bool = false
@@ -112,6 +113,7 @@ final class AppModel {
     private var failedRecoveryJobs = Set<String>()
     private let keychainStore = CompanionKeychainStore()
     private let companionClient: CompanionClient
+    private let companionSession: CompanionSessionController
     private let metalActor: CohereMetalActor
     private let coreMLActor = CohereCoreMLActor()
     private let appleSpeechActor = AppleSpeechActor()
@@ -129,8 +131,7 @@ final class AppModel {
     private var warmMachine = WarmSessionMachine()
     private var lastProcessedCommandID: String?
     private var setupPollTask: Task<Void, Never>?
-    private var companionConfigGeneration = 0
-    private var companionSyncTask: Task<Void, Never>?
+    private var companionSyncRevision = 0
 
     var missingSetupCount: Int {
         var count = 0
@@ -169,7 +170,15 @@ final class AppModel {
 
         let loadedCompanion = keychainStore.load()
         self.pairedCompanion = loadedCompanion
-        self.companionClient = CompanionClient(record: prefs.hasConfirmedCompanionConsent ? loadedCompanion : nil)
+        let client = CompanionClient(record: prefs.hasConfirmedCompanionConsent ? loadedCompanion : nil)
+        self.companionClient = client
+        self.companionSession = CompanionSessionController(
+            client: client,
+            initialRecord: loadedCompanion,
+            hasConfirmedConsent: prefs.hasConfirmedCompanionConsent,
+            saveRecord: { [keychainStore] in try keychainStore.save($0) },
+            deleteRecord: { [keychainStore] in try keychainStore.delete() }
+        )
 
         let savedSettings = AppSettings.load(from: defaults)
         self.selectedLanguage = savedSettings.language
@@ -815,77 +824,64 @@ final class AppModel {
         }
     }
 
-    @discardableResult
-    private func enqueueCompanionClientSync() -> Task<Void, Never> {
-        let targetRecord = keyboardPrefs.hasConfirmedCompanionConsent ? pairedCompanion : nil
-        let previousTask = companionSyncTask
-        let task = Task { [companionClient] in
-            _ = await previousTask?.result
-            await companionClient.configure(with: targetRecord)
-        }
-        companionSyncTask = task
-        return task
+    private func syncCompanionObservableState() {
+        pairedCompanion = companionSession.pairedRecord
+        companionSyncRevision &+= 1
     }
 
-    func pairCompanion(jsonPayload: String) async -> String {
+    func pairCompanion(jsonPayload: String) async -> String? {
         guard let payload = CompanionPairingPayload.decode(from: jsonPayload) else {
             return "JSON inválido / Invalid JSON"
         }
-        companionConfigGeneration &+= 1
-        let generation = companionConfigGeneration
-        do {
-            let record = try await companionClient.pair(
-                payload: payload,
-                clientDeviceName: ProcessInfo.processInfo.hostName,
-                useTLS: payload.certSHA256 != nil,
-                configureOnSuccess: false
-            )
-            guard generation == companionConfigGeneration else {
-                return "Pareamento cancelado / Pairing cancelled"
+        let result = await companionSession.pair(
+            payload: payload,
+            clientDeviceName: ProcessInfo.processInfo.hostName,
+            useTLS: payload.certSHA256 != nil,
+            onBeforeConfigure: { [weak self] in
+                guard let self else { return }
+                self.keyboardPrefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
+                self.persistSettings()
+                self.syncCompanionObservableState()
             }
-            try keychainStore.save(record)
-            pairedCompanion = record
-            keyboardPrefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
-            persistSettings()
-            let syncTask = enqueueCompanionClientSync()
-            await syncTask.value
-            guard generation == companionConfigGeneration else {
-                return "Pareamento cancelado / Pairing cancelled"
-            }
+        )
+        syncCompanionObservableState()
+        switch result {
+        case let .success(record):
             return record.serverName
-        } catch {
+        case let .failure(error):
             return error.localizedDescription
+        case nil:
+            return nil
         }
     }
 
-    func confirmExistingCompanionPairing() async {
-        guard pairedCompanion != nil else { return }
-        companionConfigGeneration &+= 1
-        keyboardPrefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
-        persistSettings()
-        let syncTask = enqueueCompanionClientSync()
-        await syncTask.value
+    @discardableResult
+    func confirmExistingCompanionPairing() async -> Bool {
+        let confirmed = await companionSession.confirmExisting { [weak self] in
+            guard let self else { return }
+            self.keyboardPrefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
+            self.persistSettings()
+            self.syncCompanionObservableState()
+        }
+        syncCompanionObservableState()
+        return confirmed
     }
 
     @discardableResult
     func unpairCompanion() -> Bool {
-        companionConfigGeneration &+= 1
+        let deleted = companionSession.unpair()
         keyboardPrefs.companionConsentVersion = 0
         companionPreference = .localOnly
-        do {
-            try keychainStore.delete()
-            pairedCompanion = nil
-            persistSettings()
-            enqueueCompanionClientSync()
-            return true
-        } catch {
-            persistSettings()
-            enqueueCompanionClientSync()
-            return false
-        }
+        persistSettings()
+        syncCompanionObservableState()
+        return deleted
     }
 
     func pingCompanion() async -> String {
+        await companionSession.waitForSync()
+        guard companionSession.syncedRecord != nil, companionSession.hasConfirmedConsent else {
+            return CompanionClientError.notConfigured.localizedDescription
+        }
         do {
             let health = try await companionClient.healthCheck()
             return "\(health.serverName): \(health.status)"

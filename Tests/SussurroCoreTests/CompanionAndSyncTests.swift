@@ -534,4 +534,145 @@ struct CompanionAndSyncTests {
         let health = try await unconfiguredClient.healthCheck()
         #expect(health.status == "ok")
     }
+
+    @MainActor @Test func companionSessionControllerGuardsSaveFailureRoutingWindowAndConcurrentUnpair() async throws {
+        let recordA = CompanionPairingRecord(
+            host: "10.0.0.1",
+            port: 7443,
+            bearerToken: "token-a",
+            serverName: "MacA",
+            useTLS: false
+        )
+        let recordB = CompanionPairingRecord(
+            host: "10.0.0.2",
+            port: 7443,
+            bearerToken: "token-b",
+            serverName: "MacB",
+            useTLS: false
+        )
+        let recordC = CompanionPairingRecord(
+            host: "10.0.0.3",
+            port: 7443,
+            bearerToken: "token-c",
+            serverName: "MacC",
+            useTLS: false
+        )
+        let payload = CompanionPairingPayload(host: "10.0.0.2", port: 7443, pairingToken: "pair-tok", deviceName: "MacB")
+        enum TestError: Error { case keychainFailed }
+
+        // Case 1: Keychain save failure preserves existing Mac A everywhere.
+        let client1 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
+        let controller1 = CompanionSessionController(
+            client: client1,
+            initialRecord: recordA,
+            hasConfirmedConsent: true,
+            saveRecord: { _ in throw TestError.keychainFailed },
+            deleteRecord: {},
+            pairAction: { _, _, _ in recordB }
+        )
+        let res1 = await controller1.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        guard case .failure = res1 else {
+            Issue.record("Expected failure when Keychain save throws")
+            return
+        }
+        #expect(controller1.pairedRecord == recordA)
+        #expect(controller1.syncedRecord == recordA)
+        #expect(controller1.canRoute(preference: .auto))
+        #expect(await client1.configuredRecord == recordA)
+
+        // Case 2: Routing is disabled while actor reconfigures A -> B, then resumes cleanly on B.
+        var savedCount = 0
+        let client2 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
+        let controller2 = CompanionSessionController(
+            client: client2,
+            initialRecord: recordA,
+            hasConfirmedConsent: true,
+            saveRecord: { _ in savedCount += 1 },
+            deleteRecord: {},
+            pairAction: { _, _, _ in recordB }
+        )
+        var configuredAfterPair: CompanionPairingRecord?
+        var autoAllowedDuringTransition = true
+        var companionOnlyAllowedDuringTransition = true
+        var syncedDuringTransition: CompanionPairingRecord?
+        var pairedDuringTransition: CompanionPairingRecord?
+        let res2 = await controller2.pair(
+            payload: payload,
+            clientDeviceName: "TestiPhone",
+            useTLS: false,
+            onBeforeConfigure: {
+                autoAllowedDuringTransition = controller2.canRoute(preference: .auto)
+                companionOnlyAllowedDuringTransition = controller2.canRoute(preference: .companionOnly)
+                syncedDuringTransition = controller2.syncedRecord
+                pairedDuringTransition = controller2.pairedRecord
+            }
+        )
+        configuredAfterPair = await client2.configuredRecord
+        guard case let .success(paired2) = res2 else {
+            Issue.record("Expected successful pairing to Mac B")
+            return
+        }
+        #expect(savedCount == 1)
+        #expect(paired2 == recordB)
+        #expect(pairedDuringTransition == recordB)
+        #expect(syncedDuringTransition == nil)
+        #expect(!autoAllowedDuringTransition)
+        #expect(!companionOnlyAllowedDuringTransition)
+        #expect(controller2.syncedRecord == recordB)
+        #expect(controller2.canRoute(preference: .auto))
+        #expect(configuredAfterPair == recordB)
+
+        // Case 3: Unpairing during in-flight /pair suppresses save, stale status, and actor config.
+        let gate = AsyncStream<Void>.makeStream()
+        let started = AsyncStream<Void>.makeStream()
+        var savedAfterUnpair = false
+        let client3 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
+        let controller3 = CompanionSessionController(
+            client: client3,
+            initialRecord: recordA,
+            hasConfirmedConsent: true,
+            saveRecord: { _ in savedAfterUnpair = true },
+            deleteRecord: {},
+            pairAction: { _, _, _ in
+                started.continuation.yield()
+                for await _ in gate.stream { break }
+                return recordC
+            }
+        )
+        let pairTask = Task {
+            await controller3.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        }
+        for await _ in started.stream { break }
+        #expect(controller3.unpair())
+        gate.continuation.finish()
+        let res3 = await pairTask.value
+        #expect(res3 == nil)
+        #expect(!savedAfterUnpair)
+        #expect(controller3.pairedRecord == nil)
+        #expect(controller3.syncedRecord == nil)
+        #expect(!controller3.hasConfirmedConsent)
+        #expect(!controller3.canRoute(preference: .auto))
+        await controller3.waitForSync()
+        #expect(await client3.configuredRecord == nil)
+
+        // Case 4: Unpairing during existing-pairing confirmation keeps actor & routing nil.
+        let client4 = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        let controller4 = CompanionSessionController(
+            client: client4,
+            initialRecord: recordA,
+            hasConfirmedConsent: false,
+            saveRecord: { _ in },
+            deleteRecord: {}
+        )
+        #expect(!controller4.canRoute(preference: .auto))
+        let confirmed4 = await controller4.confirmExisting {
+            _ = controller4.unpair()
+        }
+        #expect(!confirmed4)
+        #expect(controller4.pairedRecord == nil)
+        #expect(controller4.syncedRecord == nil)
+        #expect(!controller4.canRoute(preference: .auto))
+        await controller4.waitForSync()
+        #expect(await client4.configuredRecord == nil)
+    }
 }

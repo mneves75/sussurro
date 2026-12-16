@@ -45,7 +45,7 @@ public final class LearnedWordsStore {
         return .standard
     }
 
-    public func reload() {
+    public func reload(prunePersisted: Bool = false) {
         guard let defaults else {
             words = []
             lowerSet = []
@@ -63,7 +63,7 @@ public final class LearnedWordsStore {
            let decoded = try? JSONDecoder().decode([String: PendingWord].self, from: data) {
             pending = decoded
             prunePendingIfNeeded()
-            if pending != decoded {
+            if prunePersisted, pending != decoded {
                 if pending.isEmpty {
                     defaults.removeObject(forKey: Self.pendingKey)
                 } else if let encoded = try? JSONEncoder().encode(pending) {

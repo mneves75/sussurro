@@ -315,7 +315,7 @@ class KeyboardViewController: UIInputViewController {
         logFieldTraits("appear")
         layoutEngine = KeyboardLayoutEngine()
         syncCapitalization(before: textDocumentProxy.documentContextBeforeInput)
-        learnedWordsStore.reload()
+        learnedWordsStore.reload(prunePersisted: true)
         applyPalette()
         updateVoiceKey()
         applyModeVisibility()

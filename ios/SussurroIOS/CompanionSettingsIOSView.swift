@@ -209,10 +209,13 @@ struct CompanionSettingsIOSView: View {
                 Task {
                     switch action {
                     case let .newPairing(json, _):
-                        companionStatusText = await model.pairCompanion(jsonPayload: json)
+                        if let status = await model.pairCompanion(jsonPayload: json) {
+                            companionStatusText = status
+                        }
                     case .existingPairing:
-                        await model.confirmExistingCompanionPairing()
-                        companionStatusText = model.pairedCompanion?.serverName ?? ""
+                        if await model.confirmExistingCompanionPairing() {
+                            companionStatusText = model.pairedCompanion?.serverName ?? ""
+                        }
                     case nil:
                         break
                     }

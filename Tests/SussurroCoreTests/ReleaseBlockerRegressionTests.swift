@@ -151,9 +151,8 @@ struct ReleaseBlockerRegressionTests {
             encoding: .utf8
         )
         #expect(iosApp.contains("keyboardPrefs.hasConfirmedCompanionConsent"))
-        #expect(iosApp.contains("configureOnSuccess: false"))
-        #expect(iosApp.contains("companionConfigGeneration"))
-        #expect(iosApp.contains("enqueueCompanionClientSync"))
+        #expect(iosApp.contains("companionSession"))
+        #expect(iosApp.contains("companionSession.canRoute"))
         #expect(!iosApp.contains("try? keychainStore.delete()"))
 
         let privacyData = try Data(contentsOf: root.appendingPathComponent("ios/Shared/PrivacyInfo.xcprivacy"))
@@ -229,11 +228,17 @@ struct ReleaseBlockerRegressionTests {
             "staleword": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: 1, lastSessionID: 1),
             "freshword": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: currentDay, lastSessionID: 2),
         ]
-        defaults.set(try JSONEncoder().encode(mixed), forKey: LearnedWordsStore.pendingKey)
+        let mixedData = try JSONEncoder().encode(mixed)
+        defaults.set(mixedData, forKey: LearnedWordsStore.pendingKey)
 
+        // Read-only observer reload() prunes expired items in memory without writing UserDefaults cross-process.
         let store = LearnedWordsStore(suiteName: suite)
         #expect(store.pendingCount == 1)
         #expect(store.hasStoredData == true)
+        #expect(defaults.data(forKey: LearnedWordsStore.pendingKey) == mixedData)
+
+        // Keyboard extension reload(prunePersisted: true) updates UserDefaults safely.
+        store.reload(prunePersisted: true)
         let updatedData = try #require(defaults.data(forKey: LearnedWordsStore.pendingKey))
         let decodedUpdated = try JSONDecoder().decode([String: LearnedWordsStore.PendingWord].self, from: updatedData)
         #expect(decodedUpdated["staleword"] == nil)
@@ -243,7 +248,12 @@ struct ReleaseBlockerRegressionTests {
             "expiredonly": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: 1, lastSessionID: 3),
         ]
         defaults.set(try JSONEncoder().encode(onlyExpired), forKey: LearnedWordsStore.pendingKey)
-        store.reload()
+        store.reload(prunePersisted: false)
+        #expect(store.pendingCount == 0)
+        #expect(store.hasStoredData == false)
+        #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) != nil)
+
+        store.reload(prunePersisted: true)
         #expect(store.pendingCount == 0)
         #expect(store.hasStoredData == false)
         #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) == nil)
