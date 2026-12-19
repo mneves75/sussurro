@@ -28,7 +28,7 @@ Source build 24.
 - `./init.sh check-models`: **3/3** live Core ML tests in 2 suites in **1.775 s** (`Kirinki` load `85.2 ms`, warm `57.8 ms` / `89.8× RT`, steady-state `Edit-14M` `1.01–2.37 ms` vs `Cohere Core ML` `151.4 ms` / `34.3× RT`). `CohereMetalIntegrationTests` skipped because `~/.cache/cohere-metal/nano/weights.bin` is absent on this host.
 - `SussurroIOS` Simulator (`iPhone 18 Pro`): **31/31** tests in 2 suites passed in **6.641 s**.
 - Web replay (16 Chrome scenarios): **0** shifts, **0** recent-input shifts, median LCP `1,282.0 -> 1,014.0 ms` (−20.9%), FCP `1,236.0 -> 876.0 ms` (−29.1%), initial wire `46,009 -> 46,047 B`.
-- Deploy-gate status: **BLOCK** (2-round cap reached; post-Round-2 fixes applied and locally verified; awaiting owner authorization for final acceptance check or named waiver).
+- Deploy-gate status: **PASS** (independent `gpt-6.3-astra` Round-3b acceptance on `b5b5208`; all `SEC-01..SEC-10` and `NEW-01..NEW-03` closed).
 - See [native report](docs/ios-benchmarks.md) and [web report](docs/web-benchmarks.md) for full caveats and LOC breakdown. Physical iPhone tests remain pending.
 
 ## [0.8.2] - 2026-12-16

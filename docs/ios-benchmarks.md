@@ -32,7 +32,7 @@ macOS `phys_footprint` rose `22.78 → 59.72 MB` on Kirinki load (`292.63 MB` af
 | Production LOC (`Sources` + `ios` prod + `docs` web) | 35,841 | 39,654 (`Sources=27,168`, `ios_prod=10,742`, `web=1,744`) | +3,813 (new engine/formal/installer/hardening code; `KeyboardViewController` −212) |
 | Test LOC (`Tests` + `ios/SussurroIOSTests`) | 8,012 | 8,707 (`Swift=7,421`, `iOS=1,286`) | +695 |
 
-Post-hardening live Core ML replay (`./init.sh check-models`, `1.775 s`): `Kirinki` `load=85.2 ms`, cold verbatim `413.8 ms` (`12.5×`), warm clean `57.8 ms` (`enc=9.0 ms`, `dec=10.0 ms`, `edit=2.61 ms`, `89.8× RT`), steady-state `Edit-14M` `1.01–2.37 ms`; `Cohere Core ML v2` `load=160.1 ms`, `total=151.4 ms` (`34.3× RT`), `pt_br 157.1 ms`, `en_us 139.3 ms`, `code_switch 180.6 ms`. Deploy gate verdict: **BLOCK** (2-round cap reached; post-Round-2 fixes applied and locally verified, awaiting owner sign-off).
+Post-hardening live Core ML replay (`./init.sh check-models`, `2.200 s`): `Kirinki` `load=148.5 ms`, cold verbatim `554.3 ms` (`9.4×`), warm clean `78.2 ms` (`enc=8.6 ms`, `dec=12.6 ms`, `edit=3.02 ms`, `66.4× RT`), steady-state `Edit-14M` `1.42–2.49 ms`; `Cohere Core ML v2` `load=192.8 ms`, `total=168.2 ms` (`30.9× RT`), `pt_br 178.9 ms`, `en_us 160.2 ms`, `code_switch 208.5 ms`. Deploy gate verdict: **PASS** (independent `gpt-6.3-astra` Round-3b acceptance on `b5b5208`).
 
 ### Formal verification (`everystate 0.4.13`, 14 specs, 4,579 distinct states, 1,442 trace observations)
 
