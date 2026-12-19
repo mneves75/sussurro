@@ -1,0 +1,154 @@
+import Darwin
+import Foundation
+@testable import SussurroCore
+import Testing
+
+/// Head-to-head real-weight empirical benchmark for Kirinki-110M + Edit-14M + OfflineITN
+/// versus Cohere Core ML on `en_us_sample.wav`, measuring Mach `TASK_VM_INFO` footprint,
+/// latency, RTFx, disfluency cleanup, and router language isolation.
+@Suite(.serialized)
+struct KirinkiCoreMLIntegrationTests {
+    private static var hasKirinki: Bool {
+        KirinkiCoreMLModelStore.installed(requiresMarker: false) != nil
+    }
+
+    private static var hasCohereCoreML: Bool {
+        CohereCoreMLModelStore.installed(requiresMarker: false) != nil
+    }
+
+    private static func memorySnapshot() -> (physMB: Double, neuralMB: Double, resMB: Double) {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<natural_t>.stride
+        )
+        let kr = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS else { return (-1, -1, -1) }
+        let mb = 1024.0 * 1024.0
+        return (
+            Double(info.phys_footprint) / mb,
+            Double(info.ledger_tag_neural_nofootprint + info.ledger_tag_neural_nofootprint_compressed) / mb,
+            Double(info.resident_size) / mb
+        )
+    }
+
+    @Test(.enabled(if: Self.hasKirinki))
+    func kirinkiTranscribesEnglishCleansDisfluenciesAndMeasuresRAM() async throws {
+        let installed = try #require(KirinkiCoreMLModelStore.installed(requiresMarker: false))
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let enWav = repoRoot.appendingPathComponent("ios/SussurroIOSTests/Fixtures/en_us_sample.wav")
+        let enSamples = try await AudioFileDecoder.decode16kMonoFloat(url: enWav)
+
+        let before = Self.memorySnapshot()
+        let actor = KirinkiCoreMLActor(modelDirectoryURL: installed.directory, requireMarker: false)
+        let clock = ContinuousClock()
+        let tLoad0 = clock.now
+        try await actor.warmUp(quantization: .int4, encoder: .neuralEngine)
+        let loadDt = clock.now - tLoad0
+        let loadMs = Double(loadDt.components.seconds) * 1000.0 + Double(loadDt.components.attoseconds) / 1e15
+        let afterLoad = Self.memorySnapshot()
+
+        let verbatim = try await actor.transcribe(
+            samples: enSamples,
+            language: .en,
+            mode: .verbatim,
+            timestamps: true,
+            quantization: .int4,
+            encoder: .neuralEngine
+        )
+        let clean = try await actor.transcribe(
+            samples: enSamples,
+            language: .en,
+            mode: .clean,
+            timestamps: true,
+            quantization: .int4,
+            encoder: .neuralEngine
+        )
+        let afterInfer = Self.memorySnapshot()
+
+        print(String(
+            format: "[KIRINKI-E2E] load=%.1fms mem_before=(phys=%.2f,ane=%.2f) after_load=(phys=%.2f,ane=%.2f) after_infer=(phys=%.2f,ane=%.2f)",
+            loadMs, before.physMB, before.neuralMB,
+            afterLoad.physMB, afterLoad.neuralMB,
+            afterInfer.physMB, afterInfer.neuralMB
+        ))
+        print(String(
+            format: "[KIRINKI-E2E] en_us verbatim (%.2fs): total=%.1fms enc=%.1fms dec=%.1fms rtfx=%.1fx words=%d text=\"%@\"",
+            verbatim.timing.audioSeconds, verbatim.timing.totalMs, verbatim.timing.encoderMs,
+            verbatim.timing.decoderMs, verbatim.timing.rtfx, verbatim.words.count, verbatim.text
+        ))
+        print(String(
+            format: "[KIRINKI-E2E] en_us clean (%.2fs): total=%.1fms enc=%.1fms dec=%.1fms edit=%.2fms rtfx=%.1fx words=%d text=\"%@\"",
+            clean.timing.audioSeconds, clean.timing.totalMs, clean.timing.encoderMs,
+            clean.timing.decoderMs, clean.timing.alignMs, clean.timing.rtfx, clean.words.count, clean.text
+        ))
+
+        #expect(!verbatim.text.isEmpty)
+        #expect(!clean.text.isEmpty)
+        #expect(verbatim.words.count >= 5)
+        #expect(clean.text.lowercased().contains("marcus") || clean.text.lowercased().contains("marcos"))
+        #expect(clean.text.lowercased().contains("benchmark"))
+
+        // Non-English strictly rejected by KirinkiCoreMLActor.
+        await #expect(throws: KirinkiCoreMLError.unsupportedLanguage(.pt)) {
+            try await actor.transcribe(
+                samples: enSamples,
+                language: .pt,
+                mode: .clean,
+                timestamps: false,
+                quantization: .int4,
+                encoder: .neuralEngine
+            )
+        }
+
+        // Direct Kirinki-Edit-14M + OfflineITN disfluency cleanup verification.
+        if let editURL = installed.editModel, let editVocabURL = installed.editVocab {
+            let editor = KirinkiEditActor(modelURL: editURL, vocabURL: editVocabURL, configURL: installed.editConfig)
+            let samples = [
+                "Um, meet me at seven, actually eight thirty on v four point two.",
+                "This started in build four point two wait, no, four point three.",
+                "Q four budget review. Marketing is at sixty two percent.",
+            ]
+            for input in samples {
+                let (out, editMs) = try await editor.edit(input, applyITN: true)
+                print(String(format: "[KIRINKI-EDIT] %.2fms | \"%@\" -> \"%@\"", editMs, input, out))
+                #expect(!out.isEmpty)
+            }
+            await editor.unload()
+        }
+
+        await actor.unload()
+
+        // Head-to-head Cohere Core ML comparison when installed.
+        if Self.hasCohereCoreML, let cohereInstalled = CohereCoreMLModelStore.installed(requiresMarker: false) {
+            let cBefore = Self.memorySnapshot()
+            let cohere = CohereCoreMLActor(modelDirectoryURL: cohereInstalled.directory, requireMarker: false)
+            let cLoad0 = clock.now
+            try await cohere.warmUp(quantization: .int8, encoder: .neuralEngine)
+            let cLoadDt = clock.now - cLoad0
+            let cLoadMs = Double(cLoadDt.components.seconds) * 1000.0 + Double(cLoadDt.components.attoseconds) / 1e15
+            let cRes = try await cohere.transcribe(
+                samples: enSamples,
+                language: .en,
+                mode: .clean,
+                timestamps: true,
+                quantization: .int8,
+                encoder: .neuralEngine
+            )
+            let cAfter = Self.memorySnapshot()
+            print(String(
+                format: "[COHERE-VS-KIRINKI] cohere load=%.1fms total=%.1fms rtfx=%.1fx phys_delta=+%.2fMB ane_delta=+%.2fMB text=\"%@\"",
+                cLoadMs, cRes.timing.totalMs, cRes.timing.rtfx,
+                cAfter.physMB - cBefore.physMB, cAfter.neuralMB - cBefore.neuralMB,
+                cRes.text
+            ))
+            await cohere.unload()
+        }
+    }
+}

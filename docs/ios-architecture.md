@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.8.2 (build 23) · host, keyboard, Live Activities and sharing
+**Status:** v0.9.0 (build 24) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -11,10 +11,10 @@
 
 | Target | Bundle ID | Role |
 | --- | --- | --- |
-| `SussurroCore` | SwiftPM Library | Cross-platform domain, state machines (`DictationLifecycleMachine`, `PTTStateMachine`, `IOSCaptureHandoffMachine`), `HistoryStore`, `ReplacementDictionary`, `FoundationModelsPolisher`, `SubtitleFormatter`, `CohereCoreMLActor`, `AppleSpeechActor`, `KeyboardBridge`, `MachMemoryTelemetry` |
+| `SussurroCore` | SwiftPM Library | Cross-platform domain, 14 formally modeled state machines (`DictationLifecycleMachine`, `PTTStateMachine`, `IOSCaptureHandoffMachine`, `IOSHostWork`, `KeyboardInteractionMachine`, `KeyboardPlaneMachine`, `KeyboardAudioStream`, `KeyboardCaptureOwnership`, `WarmSessionMachine`, `PasteDeliveryMachine`, `AudioCaptureLifecycleMachine`, `CompanionSessionMachine`, `EngineRoutingMachine`, `ModelInstallLifecycleMachine`), `HistoryStore`, `ReplacementDictionary`, `FoundationModelsPolisher`, `SubtitleFormatter`, `CohereCoreMLActor`, `KirinkiCoreMLActor`, `KirinkiEditActor`, `OfflineITNFormatter`, `VerifiedArchiveInstaller`, `AppleSpeechActor`, `KeyboardBridge`, `CompanionBinaryResponseCodec`, `MachMemoryTelemetry` |
 | `SussurroMac` (or `#if os(macOS)` inside `SussurroCore`) | SwiftPM | macOS-only `AudioDeviceManager`, `CarbonHotKeyManager`, `ModifierPTTMonitor`, `TextInjector`, `DictationCoordinator`, and Phase 5 `CompanionServer` |
 | `SussurroIOS` | `dev.mneves.Sussurro.ios` | Host app: Liquid Glass Live Studio, History + word-synced playback, File Transcriber, Model Manager, Companion pairing, CloudKit sync, Onboarding, and Phase 0 Hardware Diagnostics |
-| `SussurroKeyboard` | `dev.mneves.Sussurro.ios.keyboard` | Custom Keyboard Extension (`UIInputViewController`): App Review 4.4.1 Full-Access-OFF QWERTY + Voice Bar, `WebKitKeyboardCapture`, `LoadGuard` + `os_proc_available_memory` gating |
+| `SussurroKeyboard` | `dev.mneves.Sussurro.ios.keyboard` | Custom Keyboard Extension (`UIInputViewController`): App Review 4.4.1 Full-Access-OFF QWERTY + Voice Bar, extracted `KeyboardEmojiController` + `KeyboardDictationEngine`, `WebKitKeyboardCapture`, `LoadGuard` + `os_proc_available_memory` gating |
 | `SussurroWidgets` | `dev.mneves.Sussurro.ios.widgets` | ActivityKit Live Activity + Dynamic Island recording HUD, Control Center toggle, Lock Screen widget, Action Button `AppIntents` |
 | `SussurroShare` | `dev.mneves.Sussurro.ios.share` | Share Extension accepting `public.audio` and `public.movie` (WhatsApp, Voice Memos, Files) |
 | `SussurroIOSTests` | XCTest / Swift Testing | Simulator & device tests for `KeyboardBridge`, `IOSCaptureHandoffMachine`, `IOSHostWork`, `CohereCoreMLInstaller`, `MachMemoryTelemetry`, and Full-Access-OFF typing |
@@ -101,10 +101,11 @@ The share extension copies to a hidden file and renames it on completion. The ho
 One preview cursor belongs to each live recording. It ignores unchanged sample counts and copies at most the latest 240,000 samples (15 seconds at 16 kHz). In paired Automatic mode, the first nonblank Mac result enables local Cohere previews. If no local Cohere engine succeeds, the paired Mac remains the fallback. Local only never sends audio to the Mac. Final recognition uses the complete recording with no preview cursor.
 
 ### `TranscriptionEngine` Routing Matrix
-1. **Mac Companion (`MacCompanionEngine`, Phase 5):** Preferred when paired, reachable via Bonjour `_sussurro._tcp` or Tailscale, and user selects Auto/Companion. Zero keyboard RAM, ~15–30 ms Mac GPU inference + word timestamps.
-2. **In-Keyboard Local ANE (`CohereCoreMLActor`, `.cpuAndNeuralEngine`):** Whisper Notes v2 Core ML `int8` conversion (`CohereEncoder` 5/15/35 s, `NanoCrossKV`, multifunction `NanoDecoderStep` `prefill` + `main`), plus lazy `NanoCTC.bf16` + `NanoBoundary` (`.cpuOnly`) loaded only when word timestamps or `align` are requested. Compiled `.mlmodelc` bundles are written **only** by `SussurroIOS` into App Group `group.dev.mneves.sussurro` (while macOS writes into `Application Support/Sussurro/Models`) behind an atomic `.complete` SHA-256 marker. Guarded by `os_proc_available_memory()` + 2-strike `LoadGuard` Jetsam circuit breaker.
-3. **Foreground Metal 4 (`CohereMetalActor`, pending Phase 0 device verdict):** `CohereMetal` (`MetalPerformancePrimitives`) in `SussurroIOS` foreground only — never in extensions or backgrounded state — providing full 10 ms word timestamps.
-4. **Zero-RAM Instant Fallback (`AppleSpeechActor`):** iOS 26 `SpeechAnalyzer` (`SpeechTranscriber` / `DictationTranscriber`) whenever Cohere isn't downloaded, memory is tight, or `LoadGuard` trips.
+1. **Mac Companion (`MacCompanionEngine`, Phase 5):** Preferred when paired, reachable via Bonjour `_sussurro._tcp` or Tailscale, and user selects Auto/Companion. Zero keyboard RAM, ~15–30 ms Mac GPU inference + word timestamps, and `SRBR` delta-centisecond binary responses with `Content-Encoding: lzfse` (`-95.0%` vs JSON+LZFSE on a 200-word payload).
+2. **In-Keyboard English Fast Stack (`KirinkiCoreMLActor`, EN-only):** Feanor Labs `Kirinki-110M` (`lut4`/`lut6-pgc16` FastConformer-TDT, CC BY 4.0) + `Kirinki-Edit-14M` (Apache 2.0) + `OfflineITNFormatter`, pre-compiled `.mlmodelc` (`74.15 MB` ZIP, 0 s compile). Strictly rejects any `language != .en` with `KirinkiCoreMLError.unsupportedLanguage`. On iOS it targets `.cpuAndNeuralEngine` (~27 MB vendor-reported peak Jetsam footprint; physical iPhone verification pending) with a one-shot blank-frame fallback to `.cpuOnly`; on macOS it uses `.cpuAndGPU` for `Preprocessor` and `.cpuOnly` for `Decoder`/`JointDecision` to bypass the macOS 27.3 ANE blank-output bug. Separate `LoadGuard` and `KeyboardMemoryBudget.allowsKirinkiTranscription` (16 MiB headroom, <= 60 s clip).
+3. **In-Keyboard Multilingual Local ANE (`CohereCoreMLActor`, `.cpuAndNeuralEngine`):** Whisper Notes v2 Core ML `int8` conversion (`CohereEncoder` 5/15/35 s, `NanoCrossKV`, multifunction `NanoDecoderStep` `prefill` + `main`), plus lazy `NanoCTC.bf16` + `NanoBoundary` (`.cpuOnly`) loaded only when word timestamps or `align` are requested. Compiled `.mlmodelc` bundles are written **only** by `SussurroIOS` into App Group `group.dev.mneves.sussurro` (while macOS writes into `Application Support/Sussurro/Models`) behind an atomic `.complete` SHA-256 marker. Guarded by `os_proc_available_memory()` + 2-strike `LoadGuard` Jetsam circuit breaker.
+4. **Foreground Metal 4 (`CohereMetalActor`, pending Phase 0 device verdict):** `CohereMetal` (`MetalPerformancePrimitives`) in `SussurroIOS` foreground only — never in extensions or backgrounded state — providing full 10 ms word timestamps.
+5. **Zero-RAM Instant Fallback (`AppleSpeechActor`):** iOS 26 `SpeechAnalyzer` (`SpeechTranscriber` / `DictationTranscriber`) whenever Cohere/Kirinki isn't downloaded, memory is tight, or `LoadGuard` trips.
 
 ---
 

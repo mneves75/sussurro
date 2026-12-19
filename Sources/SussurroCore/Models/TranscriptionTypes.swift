@@ -83,6 +83,7 @@ public enum ModelVariant: String, CaseIterable, Codable, Sendable, Identifiable 
     case nanoQ8
     case nanoCompact
     case nanoCoreML
+    case kirinki110M
     case full215B
 
     public var id: String { rawValue }
@@ -93,6 +94,7 @@ public enum ModelVariant: String, CaseIterable, Codable, Sendable, Identifiable 
         case .nanoQ8: "nano-q8q4"
         case .nanoCompact: "nano-compact"
         case .nanoCoreML: "cohere-nano-coreml-v2"
+        case .kirinki110M: "kirinki-110m-coreml"
         case .full215B: "full"
         }
     }
@@ -103,6 +105,7 @@ public enum ModelVariant: String, CaseIterable, Codable, Sendable, Identifiable 
         case .nanoQ8: "Nano 8-bit (Q8/Q4 · ~485 MB · Timestamps)"
         case .nanoCompact: "Nano Compact (3-bit · ~210 MB · Fast)"
         case .nanoCoreML: "Nano Core ML (ANE · ~519 MB · Timestamps)"
+        case .kirinki110M: "Kirinki-110M (EN · ~74 MB · Edit-14M + ITN)"
         case .full215B: "Transcribe 2.0 (2.15B · ~4.27 GB · Max Accuracy)"
         }
     }
@@ -113,6 +116,7 @@ public enum ModelVariant: String, CaseIterable, Codable, Sendable, Identifiable 
         case .nanoQ8: "Nano Q8/Q4"
         case .nanoCompact: "Compact 3-bit"
         case .nanoCoreML: "Core ML ANE"
+        case .kirinki110M: "Kirinki 110M"
         case .full215B: "2.15B Full"
         }
     }
@@ -558,6 +562,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var polishMode: PolishMode = .off
     public var wordTimestampsEnabled: Bool = true
     public var beamSearchEnabled: Bool = false
+    public var preferKirinkiForEnglish: Bool = true
 
     public var modifierPTTKey: ModifierPTTKey = .rightOption
     public var doubleTapHandsFree: Bool = true
@@ -627,6 +632,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         polishMode = try c.decodeIfPresent(PolishMode.self, forKey: .polishMode) ?? d.polishMode
         wordTimestampsEnabled = try c.decodeIfPresent(Bool.self, forKey: .wordTimestampsEnabled) ?? d.wordTimestampsEnabled
         beamSearchEnabled = try c.decodeIfPresent(Bool.self, forKey: .beamSearchEnabled) ?? d.beamSearchEnabled
+        preferKirinkiForEnglish = try c.decodeIfPresent(Bool.self, forKey: .preferKirinkiForEnglish) ?? d.preferKirinkiForEnglish
         modifierPTTKey = try c.decodeIfPresent(ModifierPTTKey.self, forKey: .modifierPTTKey) ?? d.modifierPTTKey
         doubleTapHandsFree = try c.decodeIfPresent(Bool.self, forKey: .doubleTapHandsFree) ?? d.doubleTapHandsFree
         pasteLastShortcutEnabled = try c.decodeIfPresent(Bool.self, forKey: .pasteLastShortcutEnabled) ?? false

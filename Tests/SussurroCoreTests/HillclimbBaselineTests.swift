@@ -69,7 +69,11 @@ struct HillclimbBaselineTests {
         #expect(decompResp == rawResp)
         #expect(compResp.count * 2 <= rawResp.count)
 
-        print("[HILLCLIMB] companion_json_bytes=\(json.count) companion_srb1_bytes=\(v1.count) companion_srb2_bytes=\(v2.count) pt_srb1_bytes=\(ptV1.count) pt_srb2_bytes=\(ptV2.count) resp_json_bytes=\(rawResp.count) resp_lzfse_bytes=\(compResp.count)")
+        let srbrResp = CompanionBinaryResponseCodec.encode(resp)
+        let srbrComp = CompanionBinaryCodec.compressLZFSE(srbrResp) ?? srbrResp
+        #expect(srbrComp.count * 2 <= compResp.count)
+
+        print("[HILLCLIMB] companion_json_bytes=\(json.count) companion_srb1_bytes=\(v1.count) companion_srb2_bytes=\(v2.count) pt_srb1_bytes=\(ptV1.count) pt_srb2_bytes=\(ptV2.count) resp_json_bytes=\(rawResp.count) resp_lzfse_bytes=\(compResp.count) resp_srbr_bytes=\(srbrResp.count) resp_srbr_lzfse_bytes=\(srbrComp.count)")
     }
 
     @Test func fuzzyVocabularyMatcherAndGlideDecoderLatency() {

@@ -17,6 +17,13 @@ Sussurro incorporates or adapts ideas, code, and model artifacts from the follow
 - **License:** Apache License 2.0 — Copyright 2026 Whisper Notes
 - **Usage:** Open Core ML conversion of `CohereLabs/cohere-transcribe-2.0-nano` (`CohereEncoder.mlpackage` with 5/15/35 s enumerated shapes, `NanoCrossKV.mlpackage`, multifunction `NanoDecoderStep.mlpackage` with `prefill` + `main`, `NanoBoundary.mlpackage`, sparse BF16 `NanoCTC.bf16`, `cohere_v2.json`, `ctc_vocab.json`, `mel_filters.bin`, `tokenizer.json`). Sussurro's Swift `CohereCoreMLActor`, `CohereCoreMLAlignment`, and `CohereCoreMLFrontend` implement the corresponding Swift 6.4 strict-concurrency Core ML host runtime, sparse BF16 CTC Viterbi alignment, and ordered boundary DP refinement.
 
+## Kirinki-110M, Kirinki-Edit-14M & OfflineITN (`FeanorLabs/Kirinki-110M`)
+- **Source:** https://huggingface.co/FeanorLabs/Kirinki-110M (pinned revision `88389c943868e346a8588d456ee0163779a4be43`) · https://auri.ai/
+- **Licenses:**
+  - `Kirinki-110M` ASR Core ML weights (`Preprocessor.mlmodelc`, `Decoder.mlmodelc`, `JointDecision.mlmodelc`, `parakeet_vocab.json`): **Creative Commons Attribution 4.0 International (CC BY 4.0)** — Feanor Labs, derived from `nvidia/parakeet-tdt_ctc-110m`.
+  - `Kirinki-Edit-14M` disfluency/self-correction tagger (`KirinkiEdit.mlmodelc`, `kirinki_edit_vocab.txt`, `kirinki_edit_config.json`) and `OfflineITNFormatter` (Swift port of `offline_itn.py`): **Apache License 2.0** — Feanor Labs, derived from `google/electra-small-discriminator`.
+- **Usage:** Optional strictly English-only (`en`) Core ML dictation engine (`KirinkiCoreMLActor`, `KirinkiEditActor`, `OfflineITNFormatter`, `KirinkiCoreMLInstaller`). Distributed as a separately downloaded SHA-256-verified archive (`77,756,697 B`, `4e2fbc0dd3acbc2b71c68f467099b5b3ab5d5f74ab2acbb04663eacf9e818ea1`), never committed to the repository. Non-English dictation always routes to Cohere.
+
 ## Hex (`anomalyco/hex`)
 - **Source:** https://github.com/anomalyco/hex
 - **License:** MIT License — Copyright (c) 2026 Christopher Langton

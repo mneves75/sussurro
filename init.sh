@@ -31,7 +31,16 @@ case "$cmd" in
     done
 
     echo "==> Running fast native unit test suite..."
-    swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --skip CohereMetalIntegrationTests
+    swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --skip IntegrationTests
+    ;;
+  check-models)
+    echo "==> Running live-weight model integration tests..."
+    if [[ -f "$HOME/.cache/cohere-metal/nano/weights.bin" ]]; then
+      swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --filter IntegrationTests
+    else
+      echo "Note: skipping CohereMetalIntegrationTests (weights absent at ~/.cache/cohere-metal/nano/weights.bin)."
+      swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --filter CoreMLIntegrationTests
+    fi
     ;;
   web)
     port="${2:-4173}"
@@ -44,7 +53,7 @@ case "$cmd" in
     xcodegen generate --spec ios/project.yml
     ;;
   *)
-    echo "Usage: ./init.sh [check|web [port]|ios-gen]" >&2
+    echo "Usage: ./init.sh [check|check-models|web [port]|ios-gen]" >&2
     exit 1
     ;;
 esac

@@ -13,7 +13,7 @@
     "nav.architecture": "Architecture",
     "nav.triggers": "Shortcuts",
     "nav.install": "Install",
-    "hero.release": "Bilingual keyboard",
+    "hero.release": "Kirinki + 14 specs",
     "hero.title": "Your voice.<br><span>Your text.</span>",
     "hero.lead": "Dictate or transcribe offline in 14 languages on Mac, iPhone, and iPad. Click a word to hear the original audio.",
     "hero.ctaInstall": "How to install",
@@ -77,11 +77,11 @@
     "reader.export": "Export",
     "reader.note": "Every segment is timestamped. Click one to jump there, follow along word by word with 10 ms timestamps, and export to <code>.txt</code>, <code>.srt</code>, <code>.vtt</code> or <code>.json</code>.",
     "rel.title": "From iPhone to Mac",
-    "rel.kbdTitle": "Swipe, type or dictate",
-    "rel.kbdText": "Mix Portuguese and English in a sentence. Local word lists help correct “informacoes” and “freind” even with swipe typing off. Press Backspace once to undo. Tap ABC to leave the emoji panel.",
+    "rel.kbdTitle": "Swipe, type or dictate (with Kirinki for English)",
+    "rel.kbdText": "Mix Portuguese and English in a sentence. For English, optional Kirinki-110M (74 MB, ~27 MB RAM) removes fillers like “um” in 1.2 ms with Edit-14M and LLM-free ITN; other languages stay on Cohere.",
     "rel.kbdDetail": "Swipe typing runs on device. Dictation requires Microphone and Full Access.",
     "rel.srbTitle": "Let your Mac transcribe",
-    "rel.srbText": "Optionally, Mac Companion receives audio from your iPhone over the local network and streams back LZFSE responses. The new SRB2 codec (Burg LPC + Rice + 3-tap pitch LTP) compresses audio before it leaves iPhone.",
+    "rel.srbText": "Optionally, Mac Companion receives SRB2 audio (Burg LPC + Rice + pitch LTP) and streams compact SRBR delta-centisecond responses with LZFSE.",
     "rel.barJson": "JSON with Float32",
     "rel.barJsonVal": "856,851 bytes",
     "rel.barSrb1": "SRB1 (Int16 + LZFSE)",
@@ -95,12 +95,12 @@
     "arch.p1Title": "In-process Metal inference",
     "arch.p1Text": "<a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> links straight into the app, isolated inside <code>actor CohereMetalActor</code>. The 871 MB of weights are memory-mapped once, and <code>keepWarm()</code> keeps the GPU warm only while you're recording.",
     "arch.p1Detail": "Release build benchmark. INT4 decoder by default on Mac, with one-click switching to INT8 or Neural Engine (ANE); on iPhone 18 Pro Max (A20 Pro GPU), bundled Q8/Q4 hits 31.5 ms (164.9× RT) at 238.2 MB peak memory.",
-    "arch.p2MetricA": "11 specs",
+    "arch.p2MetricA": "14 specs",
     "arch.p2LabelA": "formal TLA+ state machines",
-    "arch.p2MetricB": "2,184",
+    "arch.p2MetricB": "4,579",
     "arch.p2LabelB": "distinct states checked with Everystate",
     "arch.p2Title": "Formally verified state machines",
-    "arch.p2Text": "Everystate 0.4.12 checks eleven TLA+ models in <code>Specs/</code>: dictation (190), push-to-talk (1,007), iOS handoff (147), host tasks (16), gestures (46), planes (7), keyboard audio (4), warm mic (5), paste delivery (27), audio capture (6) and Companion session (729). <code>everystate conform</code> checks real Swift traces in <code>swift test</code>.",
+    "arch.p2Text": "Everystate 0.4.13 checks fourteen TLA+ models in <code>Specs/</code>, including engine routing (2,360), keyboard capture ownership (5), and model install lifecycle (30). <code>everystate conform</code> checks real Swift traces in <code>swift test</code>.",
     "arch.p2Detail": "Swift 6.4 strict concurrency, with zero <code>@unchecked Sendable</code> across <code>Sources/</code> and <code>ios/</code>.",
     "arch.p3Label": "permissions and data-at-rest protection",
     "arch.p3Title": "Privacy and security",
@@ -143,7 +143,7 @@
     "inst.reqLicense": "License",
     "inst.reqLicenseVal": "MIT. Model weights under Apache 2.0, from Cohere Labs.",
     "inst.s1Title": "Clone Sussurro",
-    "inst.s1Text": "SwiftPM fetches <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> (pinned to commit <code>0a2e85f</code>) automatically during build.",
+    "inst.s1Text": "SwiftPM fetches <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> (pinned to commit <code>3ff826a</code>) automatically during build.",
     "inst.s2Title": "Export the model once",
     "inst.s2Text": "Python is only used here to write weights to <code>~/.cache/cohere-metal/nano</code>. The app doesn't depend on it at runtime.",
     "inst.s3Title": "Build, sign and install on Mac",
@@ -416,7 +416,7 @@
     };
 
     function render() {
-      fill.style.transform = `scaleX(${progress})`;
+      fill.style.setProperty("--progress", String(progress));
       pct.textContent = `${Math.floor(progress * 100)}%`;
       audio.textContent = clock(progress * TOTAL_SECONDS);
       eta.textContent = state === "done" ? "0:00" : `~${clock((1 - progress) * DEMO_SECONDS)}`;

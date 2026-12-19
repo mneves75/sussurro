@@ -12,8 +12,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     # Keep equal to version.env (ReleaseBlockerRegressionTests.iOSProjectVersionMatchesVersionEnv).
-    MARKETING_VERSION: "0.8.2"
-    CURRENT_PROJECT_VERSION: "23"
+    MARKETING_VERSION: "0.9.0"
+    CURRENT_PROJECT_VERSION: "24"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: Q96FUTC5G8
@@ -197,6 +197,8 @@ targets:
       - path: SussurroIOSTests/Fixtures
         buildPhase: resources
       - path: SussurroKeyboard/KeyboardViewController.swift
+      - path: SussurroKeyboard/KeyboardEmojiController.swift
+      - path: SussurroKeyboard/KeyboardDictationEngine.swift
       - path: SussurroKeyboard/ContainingAppOpener.swift
       - path: SussurroKeyboard/GlideVocabulary.swift
       - path: SussurroKeyboard/SussurroKeyboardLayout.swift

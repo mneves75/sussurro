@@ -4,6 +4,33 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-19
+
+Source build 24.
+
+### Added
+
+- **Kirinki-110M English Core ML stack (`KirinkiCoreMLActor`, `KirinkiEditActor`, `OfflineITNFormatter`, `KirinkiCoreMLInstaller`):** Optional pre-compiled `FeanorLabs/Kirinki-110M` bundle (`74.15 MB` ZIP, SHA-256 verified, CC BY 4.0 ASR + Apache 2.0 Edit-14M & OfflineITN) strictly isolated to English (`language != .en` throws `KirinkiCoreMLError.unsupportedLanguage`; `SussurroEngineRouter` routes non-English to Cohere). On macOS, `Preprocessor` runs on `.cpuAndGPU` and `Decoder`/`JointDecision` run on `.cpuOnly` to bypass the macOS 27.3 ANE blank-output bug; on iOS, `Preprocessor` targets `.cpuAndNeuralEngine` with a one-shot blank-frame fallback to `.cpuOnly`.
+- **Shared `VerifiedArchiveInstaller` & `ModelInstallLifecycleMachine`:** Unifies strict ZIP validation, streaming SHA-256, read-only override guards, `OperationLock`, and atomic swap across Cohere and Kirinki installers.
+- **`SRBR` binary Companion response codec (`CompanionBinaryResponseCodec`):** Delta-centisecond timestamped response format negotiated via `Accept: application/vnd.sussurro.response-v1` alongside LZFSE compression (`19,829 B` raw JSON -> `6,162 B` JSON+LZFSE -> `306 B` `SRBR+LZFSE`, **−95.0%** vs JSON+LZFSE on a 200-word payload).
+- **Three new TLA+ state machines (14 total, 4,579 distinct states, 1,442 conforming trace observations on `everystate 0.4.13`):** `KeyboardCaptureOwnership`, `EngineRouting` (caught and fixed an ABA `switchGen` counter-wrap bug), and `ModelInstallLifecycle`, with negative counterexample tests via `checkTraceRejected`.
+
+### Changed
+
+- Updated `BradleyFarquharson/cohere-metal` from `0a2e85f` to `3ff826a9d4ffd43a42632aed550627dab60c6408` (enabling word timestamps on 2.15B bundles) and `everystate` to `0.4.13`.
+- Extracted `KeyboardEmojiController` and `KeyboardDictationEngine` out of `KeyboardViewController` (−212 LOC in the controller) with live palette and recent-emoji providers.
+- Split `.github/workflows/ci.yml` into parallel `swift-core` and `ios-keyboard` jobs with DerivedData caching, and split `init.sh` into fast `check` (`--skip IntegrationTests`) and live-weight `check-models`.
+- Optimized `docs/` landing page with high-priority LCP image preload, `contain-intrinsic-block-size`, `contain: layout style paint`, `forced-colors` borders, and CSS custom-property progress transform; removed 4 unreferenced dead assets (`5,481,100 B`).
+
+### Verification
+
+- `./init.sh check`: **205/205** tests in 32 suites in **0.995 s** (14/14 TLA+ specs, `0` `@unchecked Sendable`, `0` `SUSSURRO_DIAGNOSTICS`).
+- `./init.sh check-models`: **3/3** live Core ML tests in 2 suites in **1.775 s** (`Kirinki` load `85.2 ms`, warm `57.8 ms` / `89.8× RT`, steady-state `Edit-14M` `1.01–2.37 ms` vs `Cohere Core ML` `151.4 ms` / `34.3× RT`). `CohereMetalIntegrationTests` skipped because `~/.cache/cohere-metal/nano/weights.bin` is absent on this host.
+- `SussurroIOS` Simulator (`iPhone 18 Pro`): **31/31** tests in 2 suites passed in **6.641 s**.
+- Web replay (16 Chrome scenarios): **0** shifts, **0** recent-input shifts, median LCP `1,282.0 -> 1,014.0 ms` (−20.9%), FCP `1,236.0 -> 876.0 ms` (−29.1%), initial wire `46,009 -> 46,047 B`.
+- Deploy-gate status: **PASS** (independent `gpt-6.3-astra` Round-3b acceptance on `b5b5208`; all `SEC-01..SEC-10` and `NEW-01..NEW-03` closed).
+- See [native report](docs/ios-benchmarks.md) and [web report](docs/web-benchmarks.md) for full caveats and LOC breakdown. Physical iPhone tests remain pending.
+
 ## [0.8.2] - 2026-12-16
 
 Source build 23.

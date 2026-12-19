@@ -274,8 +274,24 @@ struct CohereCoreMLTests {
         let localZip = root.appendingPathComponent("local-coreml.zip")
         try zipData.write(to: localZip)
 
+        // Default release strictly rejects substituted/unpinned local archives (SEC-01).
+        await #expect(throws: CohereCoreMLInstaller.InstallError.self) {
+            try await CohereCoreMLInstaller.installLocalArchive(
+                at: localZip,
+                root: root,
+                compile: { $0 }
+            )
+        }
+
+        let localRelease = CohereCoreMLModelStore.Release(
+            id: "test-local",
+            asset: "local-coreml.zip",
+            bytes: Int64(zipData.count),
+            sha256: try CohereCoreMLInstaller.sha256(file: localZip)
+        )
         let installedDir = try await CohereCoreMLInstaller.installLocalArchive(
             at: localZip,
+            release: localRelease,
             root: root,
             compile: { _ in
                 let compiled = root.appendingPathComponent("c-\(UUID().uuidString).mlmodelc", isDirectory: true)
