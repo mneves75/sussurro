@@ -107,7 +107,7 @@
   section { padding-block: clamp(56px, 7vw, 92px); }
   .release, .architecture, .triggers, .install, .site-footer {
     content-visibility: auto;
-    contain-intrinsic-size: auto 560px;
+    contain-intrinsic-block-size: auto 34rem;
   }
 
   .section-title {
@@ -263,6 +263,7 @@
   .frame-figure { max-width: 1050px; margin: 34px auto 0; & figcaption { margin-top: 14px; color: var(--text-2); font-size: 13px; text-align: center; } }
 
   .app-frame {
+    contain: layout style paint;
     overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface);
     box-shadow: 0 1px 0 color-mix(in oklch, white 40%, transparent) inset, 0 30px 80px -30px var(--shadow), 0 8px 24px -12px var(--shadow);
   }
@@ -361,7 +362,7 @@
   .file-chip { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; & svg { flex: none; color: var(--text-2); } }
   .stream-status { min-inline-size: 9em; color: var(--accent); font-size: 13px; font-weight: 600; &[data-state="done"] { color: var(--ok); } &[data-state="cancelled"] { color: var(--text-2); } }
   .progress { height: 6px; overflow: hidden; border-radius: 3px; background: var(--surface-2); }
-  .progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform: scaleX(0.42); transform-origin: left center; }
+  .progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform: scaleX(var(--progress, 0.42)); transform-origin: left center; }
   .stream-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; margin: 0; & dt { color: var(--text-2); font-size: 12px; } & dd { margin: 2px 0 0; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; } }
   .stream-actions { display: flex; justify-content: flex-end; }
   .btn-small {
@@ -584,6 +585,12 @@
 
   @media (prefers-contrast: more) {
     :root { --line: light-dark(oklch(68% 0.02 260), oklch(54% 0.02 264)); --text-2: light-dark(oklch(30% 0.03 262), oklch(88% 0.012 260)); }
+  }
+
+  @media (forced-colors: active) {
+    .frame-tabs [aria-selected="true"]::after { border-block-end: 3px solid Highlight; }
+    .lang-switch button[aria-pressed="true"],
+    .mode-switch button[aria-pressed="true"] { border: 1px solid Highlight; }
   }
 
   @media (prefers-reduced-motion: no-preference) {

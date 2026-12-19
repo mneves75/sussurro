@@ -357,6 +357,9 @@ public actor CompanionServer {
                     encoder: transReq.encoder
                 )
                 let resp = CompanionTranscribeResponse(result: result, serverName: serverName)
+                if Self.acceptsMediaType(req.headers["accept"], target: CompanionBinaryResponseCodec.contentType) {
+                    return (200, "OK", CompanionBinaryResponseCodec.contentType, CompanionBinaryResponseCodec.encode(resp))
+                }
                 let data = try JSONEncoder().encode(resp)
                 return (200, "OK", "application/json", data)
             } catch {
@@ -385,6 +388,9 @@ public actor CompanionServer {
                     encoder: header.encoder
                 )
                 let resp = CompanionTranscribeResponse(result: result, serverName: serverName)
+                if Self.acceptsMediaType(req.headers["accept"], target: CompanionBinaryResponseCodec.contentType) {
+                    return (200, "OK", CompanionBinaryResponseCodec.contentType, CompanionBinaryResponseCodec.encode(resp))
+                }
                 let data = try JSONEncoder().encode(resp)
                 return (200, "OK", "application/json", data)
             } catch {
@@ -427,6 +433,54 @@ public actor CompanionServer {
             port: activePort
         ) {
             return (403, "Forbidden", "application/json", Self.jsonError(headerFailure))
+        }
+        return nil
+    }
+
+    /// Parses an RFC 9110 §12.4.2 `Accept` header and returns true only when `target` matches
+    /// an exact media type with a syntactically valid quality weight `q > 0`.
+    static func acceptsMediaType(_ header: String?, target: String) -> Bool {
+        guard let header, !header.isEmpty else { return false }
+        let normalizedTarget = target.lowercased()
+        for entry in header.split(separator: ",", omittingEmptySubsequences: false) {
+            let parts = entry.split(separator: ";", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard let mediaType = parts.first?.lowercased(), mediaType == normalizedTarget else {
+                continue
+            }
+            var qValue = 1.0
+            var seenQ = false
+            var valid = true
+            for param in parts.dropFirst() {
+                let kv = param.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                if kv.count == 2, kv[0].lowercased() == "q" {
+                    guard !seenQ, let parsed = parseRFC9110QValue(kv[1]) else {
+                        valid = false
+                        break
+                    }
+                    seenQ = true
+                    qValue = parsed
+                }
+            }
+            return valid && qValue > 0.0
+        }
+        return false
+    }
+
+    private static func parseRFC9110QValue(_ raw: String) -> Double? {
+        guard !raw.isEmpty else { return nil }
+        if raw == "0" { return 0.0 }
+        if raw == "1" { return 1.0 }
+        if raw.hasPrefix("0.") {
+            let frac = raw.dropFirst(2)
+            guard frac.count <= 3, frac.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            return Double(raw)
+        }
+        if raw.hasPrefix("1.") {
+            let frac = raw.dropFirst(2)
+            guard frac.count <= 3, frac.allSatisfy({ $0 == "0" }) else { return nil }
+            return 1.0
         }
         return nil
     }

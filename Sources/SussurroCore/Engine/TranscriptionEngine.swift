@@ -28,6 +28,7 @@ public enum ModelBundleKind: String, Codable, Equatable, Sendable {
     case quantized
     case compact3Bit
     case coreMLNano
+    case kirinki110M
     case full215B
 
     public var displayLabel: String {
@@ -36,6 +37,7 @@ public enum ModelBundleKind: String, Codable, Equatable, Sendable {
         case .quantized: "Nano Q8/Q4"
         case .compact3Bit: "Compact 3-bit"
         case .coreMLNano: "Nano Core ML (ANE)"
+        case .kirinki110M: "Kirinki-110M (EN · ANE)"
         case .full215B: "2.15B Full"
         }
     }
@@ -76,15 +78,15 @@ public struct ModelFolderStatus: Equatable, Sendable {
     public let hasPreQuantizedDecoder: Bool
 
     public var supportsNeuralEngine: Bool {
-        hasNeuralEngineEncoder && bundleKind != .full215B && bundleKind != .compact3Bit && bundleKind != .coreMLNano
+        hasNeuralEngineEncoder && bundleKind != .full215B && bundleKind != .compact3Bit && bundleKind != .coreMLNano && bundleKind != .kirinki110M
     }
 
     public var supportsDecoderPrecisionSelection: Bool {
-        !hasPreQuantizedDecoder && bundleKind != .compact3Bit && bundleKind != .coreMLNano
+        !hasPreQuantizedDecoder && bundleKind != .compact3Bit && bundleKind != .coreMLNano && bundleKind != .kirinki110M
     }
 
     public var supportsBeamSearch: Bool {
-        bundleKind != .coreMLNano
+        bundleKind != .coreMLNano && bundleKind != .kirinki110M
     }
 
     public init(
@@ -125,6 +127,9 @@ public protocol TranscriptionEngine: Sendable {
     func setModelFolder(_ folderURL: URL) async
     func configure(variant: ModelVariant, folderURL: URL) async
     func setBeamSearchEnabled(_ enabled: Bool) async
+    func setPreferKirinkiForEnglish(_ enabled: Bool) async
+    func beginModelRemoval(_ variant: ModelVariant) async -> Bool
+    func endModelRemoval() async
     func loadedEngineInfo() async -> LoadedEngineInfo?
     func align(samples: [Float], text: String, language: SupportedLanguage) async throws -> [TimedWord]
     func transcribe(
@@ -163,6 +168,9 @@ public extension TranscriptionEngine {
         await setModelFolder(folderURL)
     }
     func setBeamSearchEnabled(_ enabled: Bool) async {}
+    func setPreferKirinkiForEnglish(_ enabled: Bool) async {}
+    func beginModelRemoval(_ variant: ModelVariant) async -> Bool { true }
+    func endModelRemoval() async {}
     func loadedEngineInfo() async -> LoadedEngineInfo? { nil }
     func align(samples: [Float], text: String, language: SupportedLanguage) async throws -> [TimedWord] {
         throw UnsupportedAlignmentError.unsupported("Forced alignment is not supported by this engine.")

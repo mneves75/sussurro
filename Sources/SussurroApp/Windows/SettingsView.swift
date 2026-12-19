@@ -288,7 +288,7 @@ private struct EngineSettingsTab: View {
                 Picker("Model Variant", selection: $coordinator.settings.modelVariant) {
                     ForEach(ModelVariant.allCases) { variant in
                         let installed = SussurroEngineRouter.inspectModelFolder(for: variant).hasRequiredWeights
-                        let missingLabel = variant == .nanoCoreML ? "Not Installed" : "Not Exported"
+                        let missingLabel = (variant == .nanoCoreML || variant == .kirinki110M) ? "Not Installed" : "Not Exported"
                         Text(installed ? variant.displayName : "\(variant.displayName) · \(missingLabel)")
                             .tag(variant)
                     }
@@ -321,6 +321,38 @@ private struct EngineSettingsTab: View {
                             .foregroundStyle(.secondary)
                     }
                     Text("Apple Neural Engine INT8 encoder (5/15/35 s) & decoder with 10 ms word timestamps (Whisper Notes Apache 2.0 conversion).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                let kirinkiInstalled = SussurroEngineRouter.inspectModelFolder(for: .kirinki110M).hasRequiredWeights
+                if coordinator.settings.modelVariant == .kirinki110M || kirinkiInstalled {
+                    let usingKirinkiOverride = KirinkiCoreMLModelStore.isUsingOverrideDirectory
+                    if coordinator.isInstallingKirinki {
+                        ProgressView(coordinator.kirinkiInstallStatus)
+                    } else if !kirinkiInstalled {
+                        Button("Download Kirinki-110M (EN · ~74 MB)") {
+                            Task { await coordinator.downloadKirinkiModel() }
+                        }
+                        .disabled(usingKirinkiOverride)
+                    } else {
+                        Toggle("Use Kirinki-110M for English (Edit-14M + ITN)", isOn: $coordinator.settings.preferKirinkiForEnglish)
+                        Button("Remove Kirinki-110M Bundle", role: .destructive) {
+                            Task { await coordinator.removeKirinkiModel() }
+                        }
+                        .disabled(usingKirinkiOverride || coordinator.isDictationActive)
+                    }
+                    if usingKirinkiOverride {
+                        Text("Custom directory override (SUSSURRO_KIRINKI_COREML_DIR) is managed externally and read-only.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if !coordinator.isInstallingKirinki && !coordinator.kirinkiInstallStatus.isEmpty {
+                        Text(coordinator.kirinkiInstallStatus)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("English-only 74 MB Core ML bundle with 1.1 ms Kirinki-Edit-14M cleanup and deterministic ITN (Feanor Labs, CC BY 4.0 / Apache 2.0). Other languages always route to Cohere.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -384,8 +416,11 @@ private struct EngineSettingsTab: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if coordinator.modelFolderStatus.bundleKind == .coreMLNano {
-                    LabeledContent("Encoder Backend", value: "Apple Neural Engine (Core ML · 10 ms Word Timestamps)")
+                if coordinator.modelFolderStatus.bundleKind == .coreMLNano || coordinator.modelFolderStatus.bundleKind == .kirinki110M {
+                    let backendLabel = coordinator.modelFolderStatus.bundleKind == .kirinki110M
+                        ? "Apple Neural Engine (Kirinki-110M · EN + Edit-14M)"
+                        : "Apple Neural Engine (Core ML · 10 ms Word Timestamps)"
+                    LabeledContent("Encoder Backend", value: backendLabel)
                 } else {
                     Picker("Encoder Backend", selection: $coordinator.settings.encoderPreference) {
                         Text("Metal GPU (Default · Word Timestamps)").tag(EncoderPreference.gpu)

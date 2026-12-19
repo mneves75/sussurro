@@ -128,7 +128,8 @@ public enum SubtitleFormatter {
     }
 
     public static func formatTimestamp(_ seconds: Double, comma: Bool) -> String {
-        let totalMs = max(0, Int((seconds * 1000.0).rounded()))
+        let clamped = seconds.isFinite ? max(0.0, min(1_000_000_000.0, seconds)) : 0.0
+        let totalMs = Int((clamped * 1000.0).rounded())
         let h = totalMs / 3_600_000
         let m = (totalMs % 3_600_000) / 60_000
         let s = (totalMs % 60_000) / 1_000

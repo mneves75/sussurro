@@ -196,7 +196,7 @@ public actor CohereMetalActor: TranscriptionEngine {
 
         let hasAlignmentFile = fm.fileExists(atPath: resolvedFolder.appendingPathComponent("alignment.json").path)
         let hasAlignmentHead = tensors["align.ctc.w"] != nil
-        let hasWordTimestamps = !is215B && hasAlignmentFile && hasAlignmentHead
+        let hasWordTimestamps = hasAlignmentFile && hasAlignmentHead
         let hasANE = !is215B && fm.fileExists(atPath: resolvedFolder.appendingPathComponent("encoder.mlmodelc").path)
 
         return ModelFolderStatus(

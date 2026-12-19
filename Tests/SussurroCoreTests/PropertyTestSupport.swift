@@ -17,7 +17,7 @@ struct SplitMix64 {
     mutating func nextInt(_ upper: Int) -> Int { Int(next() % UInt64(upper)) }
 }
 
-func checkTraceConformance<Step: Encodable>(_ trace: [Step], specName: String) throws {
+func traceConformanceExitStatus<Step: Encodable>(_ trace: [Step], specName: String) throws -> Int32 {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let spec = root.appendingPathComponent("Specs/\(specName).tla")
@@ -37,5 +37,15 @@ func checkTraceConformance<Step: Encodable>(_ trace: [Step], specName: String) t
     let checker = try Process.run(URL(fileURLWithPath: "/usr/bin/env"),
                                   arguments: ["everystate", "conform", "-trace", file.path, spec.path])
     checker.waitUntilExit()
-    #expect(checker.terminationStatus == 0, "everystate conform failed for \(specName)")
+    return checker.terminationStatus
+}
+
+func checkTraceConformance<Step: Encodable>(_ trace: [Step], specName: String) throws {
+    let status = try traceConformanceExitStatus(trace, specName: specName)
+    #expect(status == 0, "everystate conform failed for \(specName)")
+}
+
+func checkTraceRejected<Step: Encodable>(_ trace: [Step], specName: String) throws {
+    let status = try traceConformanceExitStatus(trace, specName: specName)
+    #expect(status != 0, "everystate conform unexpectedly accepted invalid trace for \(specName)")
 }

@@ -113,11 +113,28 @@ struct CohereBundleInspectionTests {
             withIntermediateDirectories: true
         )
 
+        try touch(dir.appendingPathComponent("alignment.json"), data: Data("{}".utf8))
         let status = CohereMetalActor.inspectModelFolder(dir)
         #expect(status.hasRequiredWeights)
         #expect(status.bundleKind == .full215B)
         #expect(status.hasWordTimestamps == false)
         #expect(status.supportsNeuralEngine == false)
+
+        let indexWithAlign = """
+        {
+          "config": { "encoder": { "layers": 48, "dim": 1280 } },
+          "tensors": {
+            "enc.0.ff1.gu.w": { "dtype": "f16" },
+            "dec.0.self.qkv.w": { "dtype": "f16" },
+            "align.ctc.w": { "dtype": "f16" }
+          }
+        }
+        """
+        try touch(dir.appendingPathComponent("index.json"), data: Data(indexWithAlign.utf8))
+        let statusWithAlign = CohereMetalActor.inspectModelFolder(dir)
+        #expect(statusWithAlign.bundleKind == .full215B)
+        #expect(statusWithAlign.hasWordTimestamps == true)
+        #expect(statusWithAlign.supportsNeuralEngine == false)
         #expect(status.supportsDecoderPrecisionSelection)
     }
 

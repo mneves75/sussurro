@@ -47,6 +47,9 @@ struct AboutIOSView: View {
                     Link(destination: URL(string: "https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml")!) {
                         LabeledContent("WhisperNotes Core ML", value: "Apache 2.0")
                     }
+                    Link(destination: URL(string: "https://huggingface.co/FeanorLabs/Kirinki-110M")!) {
+                        LabeledContent("Feanor Labs · Kirinki-110M", value: "CC BY 4.0 / Apache 2.0")
+                    }
                     LabeledContent("anomalyco/hex", value: "MIT")
                     Link(destination: URL(string: "https://github.com/mneves75/sussurro/blob/main/THIRD_PARTY_NOTICES.md#glide-word-indexes")!) {
                         LabeledContent("Hermit Dave · FrequencyWords", value: "CC BY-SA 4.0")

@@ -7,33 +7,6 @@ import Synchronization
 import UIKit
 import UniformTypeIdentifiers
 
-private final class EmojiGridCell: UICollectionViewCell {
-    static let reuseIdentifier = "EmojiCell"
-
-    private let label = UILabel()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        label.frame = contentView.bounds
-        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        label.textAlignment = .center
-        label.font = .systemFont(ofSize: 30)
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-        contentView.addSubview(label)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func configure(emoji: String) {
-        label.text = emoji
-        accessibilityLabel = emoji
-    }
-}
-
 /// Overlay that only intercepts touches landing on its interactive subviews (style menu);
 /// callouts are non-interactive so typing passes straight through to the key plane.
 private final class KeyboardOverlayHostView: UIView {
@@ -89,9 +62,7 @@ class KeyboardViewController: UIInputViewController {
     private let bridge = KeyboardBridgeStore()
     private let walWriter = KeyboardWALWriter(wal: AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory()))
     private let historyStore: HistoryStore
-    private let loadGuard = LoadGuard(modelKey: "cohereCoreML")
-    private let coreMLActor = CohereCoreMLActor()
-    private let appleSpeechActor = AppleSpeechActor()
+    private let dictationEngine = KeyboardDictationEngine()
     private let companionClient = CompanionClient()
     private let learnedWordsStore = LearnedWordsStore()
     private var autocorrectEngine = KeyboardAutocorrectEngine()
@@ -120,9 +91,6 @@ class KeyboardViewController: UIInputViewController {
     }
     private var isTranscribing: Bool { interactionMachine.state == .transcribing }
     private var isStoppingLocalCapture: Bool { isTranscribing && activeCapture != nil }
-    private var isTranscribingCoreML = false
-    private var releaseCoreMLAfterTranscription = false
-    private var verifiedCoreMLANE: Bool?
     private var activeJobID: String?
     private var warmMeterTask: Task<Void, Never>?
     private var warmWaitTask: Task<Void, Never>?
@@ -171,11 +139,7 @@ class KeyboardViewController: UIInputViewController {
     private let keyPlane = SussurroKeyPlaneView()
     private var styleMenu: SussurroStyleMenuOverlay?
     private let overlayHost = KeyboardOverlayHostView()
-    private var emojiContainer: UIView?
-    private var emojiPanel: UICollectionView?
-    private var emojiToolbar: UIStackView?
-    private var emojiButtons: [UIButton] = []
-    private var visibleEmojis: [String] = []
+    private let emojiController = KeyboardEmojiController()
     private var keyboardHeightConstraint: NSLayoutConstraint?
     private var metrics = KeyboardMetrics.resolve(KeyboardMetrics.Environment(
         isPad: false, isFloating: false, isLandscape: false, containerWidth: 0, screenMaxDimension: 0
@@ -288,7 +252,7 @@ class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        loadGuard.noteLaunch()
+        dictationEngine.noteLaunch()
         reloadPreferences()
         syncCapitalization(before: textDocumentProxy.documentContextBeforeInput)
         setupViews()
@@ -422,11 +386,7 @@ class KeyboardViewController: UIInputViewController {
             capturedSamples.removeAll(keepingCapacity: false)
         }
         KeyboardWebCapturePool.shared.handleMemoryWarning(ownerID: keyboardID)
-        if isTranscribingCoreML {
-            releaseCoreMLAfterTranscription = true
-        } else {
-            Task { await coreMLActor.unload() }
-        }
+        dictationEngine.handleMemoryWarning()
     }
 
     private func scheduleLaunchWork() {
@@ -629,114 +589,58 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func ensureEmojiContainer() -> UIView {
-        if let emojiContainer {
-            return emojiContainer
-        }
-        let container = UIView()
-        let flow = UICollectionViewFlowLayout()
-        flow.minimumInteritemSpacing = 0
-        flow.minimumLineSpacing = 0
-        let collection = UICollectionView(frame: .zero, collectionViewLayout: flow)
-        collection.backgroundColor = .clear
-        collection.contentInsetAdjustmentBehavior = .never
-        collection.topEdgeEffect.isHidden = true
-        collection.bottomEdgeEffect.isHidden = true
-        collection.showsVerticalScrollIndicator = false
-        collection.dataSource = self
-        collection.delegate = self
-        collection.register(EmojiGridCell.self, forCellWithReuseIdentifier: EmojiGridCell.reuseIdentifier)
-        container.addSubview(collection)
-
-        let toolbar = UIStackView()
-        toolbar.distribution = .fillEqually
-        toolbar.tintColor = palette.textBase
-        container.addSubview(toolbar)
-        let pt = uiLanguage.resolvedIsPortuguese
-        let abcButton = UIButton(type: .system)
-        abcButton.setTitle("ABC", for: .normal)
-        abcButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
-        abcButton.titleLabel?.adjustsFontSizeToFitWidth = true
-        abcButton.accessibilityLabel = pt ? "Voltar às letras" : "Back to letters"
-        abcButton.addAction(UIAction { [weak self] _ in
+        emojiController.onBackToLetters = { [weak self] in
             guard let self else { return }
             self.tearDownEmojiPanel()
             self.layoutEngine.plane = .lettersLower
             self.syncCapitalization(before: self.textDocumentProxy.documentContextBeforeInput)
             self.applyModeVisibility()
             self.refreshSuggestions()
-        }, for: .touchUpInside)
-        toolbar.addArrangedSubview(abcButton)
-        if needsInputModeSwitchKey {
-            let globe = UIButton(type: .system)
-            globe.setImage(UIImage(systemName: "globe"), for: .normal)
-            globe.accessibilityLabel = pt ? "Mudar teclado" : "Switch keyboard"
-            globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-            toolbar.addArrangedSubview(globe)
         }
-
-        for group in KeyboardLayoutEngine.EmojiGroup.allCases {
-            let (symbol, name) = switch group {
-            case .all: ("clock", pt ? "Recentes e todos" : "Recents and all")
-            case .faces: ("face.smiling", pt ? "Rostos" : "Faces")
-            case .gestures: ("hand.wave", pt ? "Gestos" : "Gestures")
-            case .symbols: ("heart", pt ? "Símbolos e objetos" : "Symbols and objects")
-            }
-            // System buttons invert selected images on top of our selection fill.
-            let button = UIButton(type: .custom)
-            button.setImage(UIImage(systemName: symbol)?.withRenderingMode(.alwaysTemplate), for: .normal)
-            button.accessibilityLabel = name
-            button.layer.cornerRadius = 9
-            button.addAction(UIAction { [weak self, weak button] _ in
-                self?.selectEmojiGroup(group, button: button)
-            }, for: .touchUpInside)
-            emojiButtons.append(button)
-            toolbar.addArrangedSubview(button)
-        }
-
-        let deleteButton = UIButton(type: .system)
-        deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
-        deleteButton.accessibilityIdentifier = "emoji.delete"
-        deleteButton.addAction(UIAction { [weak self] _ in
+        emojiController.onDelete = { [weak self] in
             guard let self else { return }
             if self.isAIPromptMode, self.handleAIPromptAction(.backspace(isRepeat: false)) { return }
             self.handleBackspace(isRepeat: false)
-        }, for: .touchUpInside)
-        deleteButton.accessibilityLabel = pt ? "Apagar" : "Delete"
-        toolbar.addArrangedSubview(deleteButton)
-
-        container.isHidden = true
-        view.insertSubview(container, belowSubview: overlayHost)
-        (view as? KeyboardInputView)?.noteMountedSubview(container)
-
-        emojiContainer = container
-        emojiPanel = collection
-        emojiToolbar = toolbar
-        selectEmojiGroup(.all, button: emojiButtons.first)
-        layoutChrome()
-        return container
-    }
-
-    private func selectEmojiGroup(_ group: KeyboardLayoutEngine.EmojiGroup, button: UIButton?) {
-        for item in emojiButtons {
-            item.isSelected = item === button
-            item.backgroundColor = item.isSelected ? palette.selectionFill : .clear
         }
-        // Freeze the order while typing so repeated taps insert the same emoji.
-        visibleEmojis = group.orderedItems(recents: prefs.recentEmojis)
-        emojiPanel?.reloadData()
-        emojiPanel?.setContentOffset(.zero, animated: false)
+        emojiController.onSelectEmoji = { [weak self] emoji in
+            guard let self else { return }
+            if self.isAIPromptMode {
+                self.aiPromptBuffer.append(emoji)
+                self.refreshAIPromptBar()
+            } else {
+                self.textDocumentProxy.insertText(emoji)
+                self.lastAutocorrection = nil
+            }
+            self.prefs.recentEmojis.removeAll { $0 == emoji }
+            self.prefs.recentEmojis.insert(emoji, at: 0)
+            if self.prefs.recentEmojis.count > 12 {
+                self.prefs.recentEmojis = Array(self.prefs.recentEmojis.prefix(12))
+            }
+            if let defaults = self.keyboardDefaults {
+                var latest = IOSKeyboardPreferences.load(from: defaults)
+                latest.recentEmojis = self.prefs.recentEmojis
+                latest.save(to: defaults)
+            }
+            self.refreshSuggestions(forcePasteboardCheck: false)
+        }
+        emojiController.recentEmojisProvider = { [weak self] in
+            self?.prefs.recentEmojis ?? []
+        }
+        return emojiController.ensureContainer(
+            in: view,
+            below: overlayHost,
+            uiLanguage: uiLanguage,
+            globeTarget: needsInputModeSwitchKey ? self : nil,
+            globeAction: needsInputModeSwitchKey ? #selector(handleInputModeList(from:with:)) : nil,
+            palette: palette,
+            recentEmojis: prefs.recentEmojis,
+            layoutCallback: { [weak self] in self?.layoutChrome() }
+        )
     }
 
     private func tearDownEmojiPanel() {
         showEmojiPanel = false
-        emojiPanel?.dataSource = nil
-        emojiPanel?.delegate = nil
-        emojiContainer?.removeFromSuperview()
-        emojiContainer = nil
-        emojiPanel = nil
-        emojiToolbar = nil
-        emojiButtons.removeAll()
-        visibleEmojis.removeAll()
+        emojiController.tearDown()
     }
 
     private func resolveMetrics() -> KeyboardMetrics {
@@ -765,22 +669,7 @@ class KeyboardViewController: UIInputViewController {
         keyPlane.frame = keyArea
         overlayHost.frame = bounds
 
-        if let emojiContainer, let emojiPanel, let emojiToolbar {
-            emojiContainer.frame = keyArea
-            let bottom = max(0, keyArea.height - 44 - metrics.keysBottom)
-            let width = max(0, keyArea.width - 2 * metrics.side)
-            let grid = KeyboardLayoutEngine.emojiGrid(width: width, height: bottom, isPad: metrics.isPad)
-            let frame = CGRect(x: metrics.side, y: floor((bottom - grid.height) / 2),
-                               width: width, height: grid.height)
-            if let flow = emojiPanel.collectionViewLayout as? UICollectionViewFlowLayout,
-               flow.itemSize != grid.cell || emojiPanel.frame != frame {
-                emojiPanel.frame = frame
-                flow.itemSize = grid.cell
-                flow.invalidateLayout()
-                emojiPanel.setContentOffset(.zero, animated: false)
-            }
-            emojiToolbar.frame = CGRect(x: metrics.side, y: bottom, width: width, height: 44)
-        }
+        emojiController.layout(in: keyArea, metrics: metrics)
 
         if let styleMenu {
             // Narrow keyboards lend the whole strip to the six style/menu actions.
@@ -889,10 +778,7 @@ class KeyboardViewController: UIInputViewController {
         palette = .make(theme: prefs.theme, traitCollection: view.traitCollection)
         keyPlane.apply(palette: palette)
         stripView.apply(palette: palette)
-        emojiToolbar?.tintColor = palette.textBase
-        for button in emojiButtons where button.isSelected {
-            button.backgroundColor = palette.selectionFill
-        }
+        emojiController.apply(palette: palette)
         if let styleMenu, !styleMenu.isHidden {
             styleMenu.configure(selected: prefs.formatting.style, language: uiLanguage, palette: palette)
         }
@@ -908,7 +794,7 @@ class KeyboardViewController: UIInputViewController {
             let container = ensureEmojiContainer()
             container.isHidden = false
         } else {
-            emojiContainer?.isHidden = true
+            emojiController.containerView?.isHidden = true
         }
         rebuildKeys(force: false)
     }
@@ -1584,7 +1470,7 @@ class KeyboardViewController: UIInputViewController {
         } else if let warmUntil = bridge.readSnapshot()?.warmUntil, warmUntil > Date().timeIntervalSince1970 {
             status = .warm
         } else {
-            status = loadGuard.isCircuitOpen ? .degraded : .ready
+            status = dictationEngine.isCircuitOpen ? .degraded : .ready
         }
         stripView.setVoiceKey(
             status: status,
@@ -2094,59 +1980,13 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func transcribeOnDeviceInKeyboard(samples: [Float], settings: AppSettings) async throws -> TranscriptionResult {
-        let audioSeconds = Double(samples.count) / 16_000.0
         let warnedAgo = memoryWarnedAt.map { Date().timeIntervalSince($0) }
-        if !loadGuard.isCircuitOpen,
-           CohereCoreMLActor.hasNeuralEngine,
-           CohereCoreMLModelStore.isKeyboardEligible(),
-           KeyboardMemoryBudget.allowsCoreMLTranscription(
-               headroomBytes: availableMemoryBytes(),
-               memoryWarned: memoryWarned,
-               memoryWarnedAgo: warnedAgo,
-               audioSeconds: audioSeconds
-           ),
-           let installed = CohereCoreMLModelStore.installed() {
-            if verifiedCoreMLANE == nil {
-                let ratio = await CohereCoreMLActor.encoderNeuralEngineRatio(encoderURL: installed.encoder)
-                verifiedCoreMLANE = ratio >= 0.5
-            }
-            if verifiedCoreMLANE == true {
-                isTranscribingCoreML = true
-                loadGuard.beginAttempt()
-                do {
-                    let res = try await coreMLActor.transcribe(
-                        samples: samples,
-                        language: settings.language,
-                        mode: settings.transcriptMode,
-                        timestamps: false,
-                        quantization: .int8,
-                        encoder: .neuralEngine
-                    )
-                    loadGuard.endAttempt(succeeded: true)
-                    isTranscribingCoreML = false
-                    if releaseCoreMLAfterTranscription {
-                        releaseCoreMLAfterTranscription = false
-                        await coreMLActor.unload()
-                    }
-                    return res
-                } catch {
-                    loadGuard.endAttempt(succeeded: false)
-                    isTranscribingCoreML = false
-                    if releaseCoreMLAfterTranscription {
-                        releaseCoreMLAfterTranscription = false
-                        await coreMLActor.unload()
-                    }
-                    // Fall back to on-device Apple Speech if Cohere CoreML fails inside the extension.
-                }
-            }
-        }
-        return try await appleSpeechActor.transcribe(
+        return try await dictationEngine.transcribeOnDevice(
             samples: samples,
-            language: settings.language,
-            mode: settings.transcriptMode,
-            timestamps: false,
-            quantization: .int8,
-            encoder: .neuralEngine
+            settings: settings,
+            headroomBytes: availableMemoryBytes(),
+            memoryWarned: memoryWarned,
+            memoryWarnedAgo: warnedAgo
         )
     }
 
@@ -2442,53 +2282,4 @@ extension KeyboardViewController: SussurroStripViewDelegate {
     }
 }
 
-// MARK: - Emoji Panel
-
-extension KeyboardViewController: UICollectionViewDataSource, UICollectionViewDelegate {
-    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
-                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        guard let flow = emojiPanel?.collectionViewLayout as? UICollectionViewFlowLayout else { return }
-        let row = flow.itemSize.height
-        let end = max(0, scrollView.contentSize.height - scrollView.bounds.height)
-        targetContentOffset.pointee.y = min(end, max(0, (targetContentOffset.pointee.y / row).rounded() * row))
-    }
-
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        visibleEmojis.count
-    }
-
-    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        guard let cell = collectionView.dequeueReusableCell(
-            withReuseIdentifier: EmojiGridCell.reuseIdentifier,
-            for: indexPath
-        ) as? EmojiGridCell else {
-            return collectionView.dequeueReusableCell(withReuseIdentifier: EmojiGridCell.reuseIdentifier, for: indexPath)
-        }
-        cell.configure(emoji: visibleEmojis[indexPath.item])
-        return cell
-    }
-
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard visibleEmojis.indices.contains(indexPath.item) else { return }
-        let emoji = visibleEmojis[indexPath.item]
-        collectionView.deselectItem(at: indexPath, animated: false)
-        if isAIPromptMode {
-            aiPromptBuffer.append(emoji)
-            refreshAIPromptBar()
-        } else {
-            textDocumentProxy.insertText(emoji)
-            lastAutocorrection = nil
-        }
-        prefs.recentEmojis.removeAll { $0 == emoji }
-        prefs.recentEmojis.insert(emoji, at: 0)
-        if prefs.recentEmojis.count > 12 {
-            prefs.recentEmojis = Array(prefs.recentEmojis.prefix(12))
-        }
-        if let defaults = keyboardDefaults {
-            var latest = IOSKeyboardPreferences.load(from: defaults)
-            latest.recentEmojis = prefs.recentEmojis
-            latest.save(to: defaults)
-        }
-        refreshSuggestions(forcePasteboardCheck: false)
-    }
-}
+// MARK: - Legacy Emoji Extension Removed (see KeyboardEmojiController.swift)

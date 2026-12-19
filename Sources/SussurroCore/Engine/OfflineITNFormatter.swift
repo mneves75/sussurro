@@ -1,0 +1,596 @@
+import Foundation
+
+/// Deterministic, zero-weight English Inverse Text Normalization (ITN v2).
+/// Ported from Feanor Labs `offline_itn.py` (Apache License 2.0):
+/// https://huggingface.co/FeanorLabs/Kirinki-110M
+///
+/// Converts spoken numbers, decimals, versions, quarters, percentages, currencies, times,
+/// month-ordinals, phone numbers, identifiers, slash paths, and unambiguous emails/domains.
+public enum OfflineITNFormatter: Sendable {
+    private static let units: [String: Int] = [
+        "zero": 0, "oh": 0, "one": 1, "two": 2, "three": 3, "four": 4,
+        "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    ]
+    private static let teens: [String: Int] = [
+        "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+        "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    ]
+    private static let tens: [String: Int] = [
+        "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+        "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+    ]
+    private static let scales: [String: Int] = [
+        "hundred": 100, "thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000,
+    ]
+    private static let ordinalWords: [String: (Int, String)] = [
+        "first": (1, "1st"), "second": (2, "2nd"), "third": (3, "3rd"), "fourth": (4, "4th"),
+        "fifth": (5, "5th"), "sixth": (6, "6th"), "seventh": (7, "7th"), "eighth": (8, "8th"),
+        "ninth": (9, "9th"), "tenth": (10, "10th"), "eleventh": (11, "11th"), "twelfth": (12, "12th"),
+        "thirteenth": (13, "13th"), "fourteenth": (14, "14th"), "fifteenth": (15, "15th"),
+        "sixteenth": (16, "16th"), "seventeenth": (17, "17th"), "eighteenth": (18, "18th"),
+        "nineteenth": (19, "19th"), "twentieth": (20, "20th"), "thirtieth": (30, "30th"),
+    ]
+    private static let unitNouns: Set<String> = [
+        "seconds", "second", "minutes", "minute", "hours", "hour", "miles", "mile",
+        "feet", "foot", "inches", "inch", "pounds", "grams", "kilograms", "meters",
+        "kilometers", "gb", "mb", "kb", "tb", "ms", "hz", "khz", "px",
+    ]
+    private static let emailBlocklist: Set<String> = [
+        "a", "an", "the", "is", "are", "was", "were", "be", "been", "to", "of", "in", "on",
+        "for", "with", "by", "from", "or", "and", "but", "if", "it", "we", "he", "she", "they",
+        "you", "i", "this", "that", "look", "looking", "meet", "meeting", "back", "live",
+        "work", "working", "stay", "staying", "start", "starting", "end", "ending",
+        "arrived", "arrive",
+    ]
+    private static let slashBlocklist: Set<String> = [
+        "and", "or", "yes", "no", "true", "false", "he", "she", "they", "him", "her", "his",
+        "it", "a", "an", "the", "to", "in", "on", "at", "for", "with", "by", "of", "is", "are",
+        "was", "were", "be", "if", "so", "not", "this", "that", "either", "neither", "both",
+    ]
+    private static let timeFollowBlocklist: Set<String> = unitNouns.union([
+        "hundred", "thousand", "million", "billion", "percent", "dollars", "dollar",
+        "cents", "cent", "days", "day", "weeks", "week", "months", "month", "years", "year",
+        "requests", "commits", "people", "items", "times", "blocks", "floors", "rooms",
+        "street", "st", "avenue", "ave", "road", "rd", "lane", "ln", "court", "ct",
+        "drive", "dr", "boulevard", "blvd", "way", "place", "pl",
+    ])
+    private static let scaleNextBlocklist: Set<String> = [
+        "hundred", "thousand", "million", "billion", "percent", "dollars", "dollar",
+    ]
+
+    private static let digitWordPart = "(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)"
+    private static let nonzeroDigitPart = "(?:one|two|three|four|five|six|seven|eight|nine)"
+    private static let tenTo99Part =
+        "(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+        + "(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?)"
+    private static let minuteWordPart =
+        "(?:oh\\s+(?:one|two|three|four|five|six|seven|eight|nine)|"
+        + "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+        + "(?:twenty|thirty|forty|fifty)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?)"
+    private static let hourWordPart = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+    private static let streetSuffixPart =
+        "(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Court|Ct|Drive|Dr|Boulevard|Blvd|Way|Place|Pl|Parkway|Pkwy|Circle|Cir|Trail|Trl)"
+    private static let numPhrasePart =
+        "(?:(?:a\\s+)?(?:hundred|thousand|million|billion)|"
+        + "zero|one|two|three|four|five|six|seven|eight|nine|"
+        + "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+        + "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+        + "(?:[\\s-]+(?:and[\\s-]+)?(?:"
+        + "zero|one|two|three|four|five|six|seven|eight|nine|"
+        + "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+        + "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+        + "hundred|thousand|million|billion))*"
+    private static let digitRunOrPairPart =
+        "(?:\(digitWordPart)(?:[\\s,-]+\(digitWordPart)){2,7}|"
+        + "\(tenTo99Part)[\\s-]+(?:oh\\s+\(nonzeroDigitPart)|\(tenTo99Part))|"
+        + "\(nonzeroDigitPart)[\\s-]+(?:oh\\s+\(nonzeroDigitPart)|\(tenTo99Part)))"
+    private static let fracPart =
+        "(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)(?:\\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))*|\(numPhrasePart))"
+    private static let monthPart =
+        "(?:january|february|march|april|may|june|july|august|september|october|november|december)"
+    private static let ordKeysPart = ordinalWords.keys.sorted { $0.count > $1.count }.joined(separator: "|")
+
+    private static let emailRE = compile(
+        "\\b([A-Za-z][A-Za-z0-9._-]{1,30})\\s+at\\s+([A-Za-z][A-Za-z0-9-]{1,30})\\s+dot\\s+(com|org|net|io|ai|dev|app|edu|gov|co)\\b",
+        caseInsensitive: true
+    )
+    private static let domainRE = compile(
+        "(?<!@)\\b([A-Za-z][A-Za-z0-9_-]{1,30})(?:\\s+dot\\s+([A-Za-z][A-Za-z0-9_-]{1,30}))?\\s+dot\\s+(com|org|net|io|ai|co|dev|app|edu|gov|ts|tsx|js|jsx|py|swift|rs|go|json|yaml|yml|toml|md|sql|sh|html|css)\\b",
+        caseInsensitive: true
+    )
+    private static let doctorRE = compile("\\bDoctor\\s+([A-Z][A-Za-z'-]{1,30})\\b", caseInsensitive: false)
+    private static let phone10RE = compile(
+        "\\b" + Array(repeating: "(\(digitWordPart))", count: 10).joined(separator: "(?:[\\s,-]+)") + "\\b",
+        caseInsensitive: true
+    )
+    private static let phone7RE = compile(
+        "\\b(number(?:\\s+is)?|phone(?:\\s+is)?|fax(?:\\s+is)?|call|text|dial)\\s+"
+            + Array(repeating: "(\(digitWordPart))", count: 7).joined(separator: "(?:[\\s,-]+)") + "\\b",
+        caseInsensitive: true
+    )
+    private static let hashIDRE = compile("\\b(?:hash|pound)\\s+(\(digitRunOrPairPart)|\(numPhrasePart))\\b", caseInsensitive: true)
+    private static let labeledIDRE = compile(
+        "\\b(invoice|order|ticket|issue|case|confirmation|ext|extension|pin|port|code)\\s+(?:(number|hash|pound)\\s+)?(\(digitRunOrPairPart))\\b",
+        caseInsensitive: true
+    )
+    private static let quarterRE = compile("\\b(Q)\\s+(one|two|three|four)\\b", caseInsensitive: false)
+    private static let labeledSmallIntRE = compile(
+        "\\b(version|build|terminal|gate|tier|phase|step|part|chapter|room|floor)\\s+(one|two|three|four|five|six|seven|eight|nine)(?!\\s+point\\b)\\b",
+        caseInsensitive: true
+    )
+    private static let versionDecRE = compile("\\b(v)\\s+(\(numPhrasePart))\\s+point\\s+(\(fracPart))\\b", caseInsensitive: true)
+    private static let versionIntRE = compile("\\b(v)\\s+(one|two|three|four|five|six|seven|eight|nine|ten)\\b", caseInsensitive: true)
+    private static let decPercentRE = compile("\\b(\(numPhrasePart))\\s+point\\s+(\(fracPart))\\s+percent\\b", caseInsensitive: true)
+    private static let intPercentRE = compile("\\b(\(numPhrasePart))\\s+percent\\b", caseInsensitive: true)
+    private static let dollarsCentsRE = compile("\\b(\(numPhrasePart))\\s+dollars?(?:\\s+and)?\\s+(\(numPhrasePart))\\s+cents?\\b", caseInsensitive: true)
+    private static let decScaleDollarsRE = compile("\\b(\(numPhrasePart))\\s+point\\s+(\(fracPart))\\s+(thousand|million|billion)\\s+dollars?\\b", caseInsensitive: true)
+    private static let dollarsRE = compile("\\b(\(numPhrasePart))\\s+dollars?\\b", caseInsensitive: true)
+    private static let decimalRE = compile("\\b(\(numPhrasePart))\\s+point\\s+(\(fracPart))\\b", caseInsensitive: true)
+    private static let timeMinRE = compile("\\b(\(hourWordPart))\\s+(\(minuteWordPart))\\s*(a\\.?m\\.?|p\\.?m\\.?)\\b", caseInsensitive: true)
+    private static let timeHourRE = compile("\\b(\(hourWordPart))\\s+(a\\.?m\\.?|p\\.?m\\.?)\\b", caseInsensitive: true)
+    private static let prepTimeHMRE = compile("\\b(at|around|by|until|till|before|after)\\s+(\(hourWordPart))\\s+(\(minuteWordPart))\\b", caseInsensitive: true)
+    private static let prepTimeHRE = compile("\\b(at|around)\\s+(\(hourWordPart))(?=[.,?!]|$)", caseInsensitive: true)
+    private static let streetAddrRE = compile("\\b(\(digitRunOrPairPart))\\s+([A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?\\s+\(streetSuffixPart))\\b", caseInsensitive: false)
+    private static let digitRun3PlusRE = compile("\\b(\(digitWordPart)(?:[\\s-]+\(digitWordPart)){2,7})\\b", caseInsensitive: true)
+    private static let monthOrdRE = compile("\\b(\(monthPart))\\s+(?:the\\s+)?((?:twenty|thirty)[\\s-]+(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|\(ordKeysPart))\\b", caseInsensitive: true)
+    private static let compoundOrdRE = compile("\\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\\s-]+(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)\\b", caseInsensitive: true)
+    private static let standaloneNumRE = compile("\\b(\(numPhrasePart))\\b", caseInsensitive: true)
+    private static let slashPathRE = compile("\\b([A-Za-z][A-Za-z0-9_-]{1,24})\\s+slash\\s+(\\d{2,4}|[A-Za-z0-9_-]{2,24})\\b", caseInsensitive: true)
+    private static let splitSepRE = compile("[\\s,-]+", caseInsensitive: false)
+    private static let nextWordRE = compile("^([a-z]+)\\b", caseInsensitive: true)
+    private static let orToAfterRE = compile("^(?:or|to)\\s+(?:one|two|three|four|five|six|seven|eight|nine|ten)\\b", caseInsensitive: true)
+    private static let orToBeforeRE = compile("\\b(?:one|two|three|four|five|six|seven|eight|nine)\\s+(?:or|to)$", caseInsensitive: true)
+
+    private static func compile(_ pattern: String, caseInsensitive: Bool) -> NSRegularExpression {
+        let options: NSRegularExpression.Options = caseInsensitive ? [.caseInsensitive] : []
+        do {
+            return try NSRegularExpression(pattern: pattern, options: options)
+        } catch {
+            preconditionFailure("Invalid OfflineITNFormatter regex: \(pattern) -> \(error)")
+        }
+    }
+
+    public static func format(_ text: String) -> String {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return text }
+        var out = text
+
+        // 1. Emails, standalone domains/files, titles
+        out = replace(out, with: emailRE) { match, ns in
+            let user = group(match, 1, in: ns)
+            let domain = group(match, 2, in: ns)
+            let tld = group(match, 3, in: ns)
+            guard !emailBlocklist.contains(user.lowercased()), !emailBlocklist.contains(domain.lowercased()) else {
+                return group(match, 0, in: ns)
+            }
+            return "\(user.lowercased())@\(domain.lowercased()).\(tld.lowercased())"
+        }
+        out = replace(out, with: domainRE) { match, ns in
+            let p1 = group(match, 1, in: ns)
+            let p2 = optionalGroup(match, 2, in: ns)
+            let ext = group(match, 3, in: ns)
+            guard !emailBlocklist.contains(p1.lowercased()) else { return group(match, 0, in: ns) }
+            if let p2, emailBlocklist.contains(p2.lowercased()) { return group(match, 0, in: ns) }
+            var parts = [p1.lowercased()]
+            if let p2 { parts.append(p2.lowercased()) }
+            parts.append(ext.lowercased())
+            return parts.joined(separator: ".")
+        }
+        out = replace(out, with: doctorRE) { match, ns in "Dr. \(group(match, 1, in: ns))" }
+
+        // 1b. Phone numbers
+        out = replace(out, with: phone10RE) { match, ns in
+            let digits = (1...10).compactMap { units[group(match, $0, in: ns).lowercased()].map(String.init) }.joined()
+            guard digits.count == 10 else { return group(match, 0, in: ns) }
+            let a = digits.prefix(3), b = digits.dropFirst(3).prefix(3), c = digits.suffix(4)
+            return "(\(a)) \(b)-\(c)"
+        }
+        out = replace(out, with: phone7RE) { match, ns in
+            let prefix = group(match, 1, in: ns)
+            let digits = (2...8).compactMap { units[group(match, $0, in: ns).lowercased()].map(String.init) }.joined()
+            guard digits.count == 7 else { return group(match, 0, in: ns) }
+            return "\(prefix) \(digits.prefix(3))-\(digits.suffix(4))"
+        }
+
+        // 1c. Identifiers, quarters, labeled small integers
+        out = replace(out, with: hashIDRE) { match, ns in
+            guard let parsed = parseDigitRunOrPair(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
+            return "#\(parsed)"
+        }
+        out = replace(out, with: labeledIDRE) { match, ns in
+            let label = group(match, 1, in: ns)
+            let sepKW = optionalGroup(match, 2, in: ns)?.lowercased()
+            let numRaw = group(match, 3, in: ns)
+            guard let parsed = parseDigitRunOrPair(numRaw) else { return group(match, 0, in: ns) }
+            return (sepKW == "hash" || sepKW == "pound") ? "\(label) #\(parsed)" : "\(label) \(parsed)"
+        }
+        out = replace(out, with: quarterRE) { match, ns in
+            let n = units[group(match, 2, in: ns).lowercased()] ?? 0
+            return "\(group(match, 1, in: ns))\(n)"
+        }
+        out = replace(out, with: labeledSmallIntRE) { match, ns in
+            let n = units[group(match, 2, in: ns).lowercased()] ?? 0
+            return "\(group(match, 1, in: ns)) \(n)"
+        }
+
+        // 2. Version strings
+        out = replace(out, with: versionDecRE) { match, ns in
+            guard let dec = parseDecimalPhrase(group(match, 2, in: ns), group(match, 3, in: ns)) else {
+                return group(match, 0, in: ns)
+            }
+            return "v\(dec)"
+        }
+        out = replace(out, with: versionIntRE) { match, ns in
+            guard let val = parseNumberWords(group(match, 2, in: ns)) else { return group(match, 0, in: ns) }
+            return "v\(val)"
+        }
+
+        // 3. Percentages
+        out = replace(out, with: decPercentRE) { match, ns in
+            guard let dec = parseDecimalPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) else {
+                return group(match, 0, in: ns)
+            }
+            return "\(dec)%"
+        }
+        out = replace(out, with: intPercentRE) { match, ns in
+            guard let val = parseNumberWords(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
+            return "\(val)%"
+        }
+
+        // 4. Currency
+        out = replace(out, with: dollarsCentsRE) { match, ns in
+            guard let d = parseNumberWords(group(match, 1, in: ns)),
+                  let c = parseNumberWords(group(match, 2, in: ns)),
+                  (0...99).contains(c) else { return group(match, 0, in: ns) }
+            return formatCurrency(d, cents: c)
+        }
+        out = replace(out, with: decScaleDollarsRE) { match, ns in
+            guard let dec = parseDecimalPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) else {
+                return group(match, 0, in: ns)
+            }
+            return "$\(dec) \(group(match, 3, in: ns).lowercased())"
+        }
+        out = replace(out, with: dollarsRE) { match, ns in
+            guard let d = parseNumberWords(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
+            return formatCurrency(d)
+        }
+
+        // 5. Standalone decimals
+        out = replace(out, with: decimalRE) { match, ns in
+            parseDecimalPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) ?? group(match, 0, in: ns)
+        }
+
+        // 6. Times
+        out = replaceTimes(out)
+
+        // 6b. Street addresses and digit runs
+        out = replace(out, with: streetAddrRE) { match, ns in
+            guard let parsed = parseDigitRunOrPair(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
+            return "\(parsed) \(group(match, 2, in: ns))"
+        }
+        out = replace(out, with: digitRun3PlusRE) { match, ns in
+            let endLoc = match.range.location + match.range.length
+            let after = ns.substring(from: endLoc).trimmingCharacters(in: .whitespaces).lowercased()
+            if let nextW = firstGroup(after, with: nextWordRE), scaleNextBlocklist.contains(nextW) {
+                return group(match, 0, in: ns)
+            }
+            return parseDigitRunOrPair(group(match, 1, in: ns)) ?? group(match, 0, in: ns)
+        }
+
+        // 7. Month-ordinals & compound ordinals
+        out = replace(out, with: monthOrdRE) { match, ns in
+            guard let ord = parseOrdinal(group(match, 2, in: ns)) else { return group(match, 0, in: ns) }
+            return "\(group(match, 1, in: ns)) \(ord)"
+        }
+        out = replace(out, with: compoundOrdRE) { match, ns in
+            parseOrdinal(group(match, 0, in: ns)) ?? group(match, 0, in: ns)
+        }
+
+        // 8. Standalone numbers >= 10, years, and 2..9 before explicit units
+        out = replace(out, with: standaloneNumRE) { match, ns in
+            let raw = group(match, 0, in: ns)
+            let lower = raw.lowercased()
+            let range = match.range
+            let before = ns.substring(to: range.location).trimmingCharacters(in: .whitespaces).lowercased()
+            let after = ns.substring(from: range.location + range.length).trimmingCharacters(in: .whitespaces).lowercased()
+
+            if scales[lower] != nil || ["a hundred", "a thousand", "a million", "a billion"].contains(lower) {
+                return raw
+            }
+            if firstGroup(after, with: orToAfterRE) != nil || firstMatch(before, with: orToBeforeRE) {
+                return raw
+            }
+            if (lower == "a hundred" || lower == "one hundred") && after.hasPrefix("percent") {
+                return raw
+            }
+            guard let val = parseNumberWords(raw) else { return raw }
+            if val >= 10 {
+                let tokenCount = splitTokens(lower).count
+                if (1900...2099).contains(val), tokenCount == 2 || tokenCount == 3 {
+                    return String(val)
+                }
+                return formatInt(val)
+            }
+            if (2...9).contains(val), let nextW = firstGroup(after, with: nextWordRE), unitNouns.contains(nextW) {
+                return String(val)
+            }
+            return raw
+        }
+
+        // 9. Slash paths
+        out = replace(out, with: slashPathRE) { match, ns in
+            let lhs = group(match, 1, in: ns)
+            let rhs = group(match, 2, in: ns)
+            guard !slashBlocklist.contains(lhs.lowercased()), !slashBlocklist.contains(rhs.lowercased()) else {
+                return group(match, 0, in: ns)
+            }
+            return "\(lhs)/\(rhs)"
+        }
+
+        return out
+    }
+
+    public static func parseNumberWords(_ phrase: String) -> Int? {
+        var tokens = splitTokens(phrase.lowercased()).filter { $0 != "and" }
+        guard !tokens.isEmpty else { return nil }
+        if tokens == ["a", "hundred"] { return 100 }
+        if tokens == ["a", "thousand"] { return 1_000 }
+        if tokens == ["a", "million"] { return 1_000_000 }
+        if tokens == ["a", "billion"] { return 1_000_000_000 }
+        if tokens[0] == "a", tokens.count >= 2, scales[tokens[1]] != nil {
+            tokens[0] = "one"
+        }
+
+        // Spoken year/pair: "twenty twenty six" -> 2026
+        if tokens.count == 2 || tokens.count == 3, tokens[0] == "nineteen" || tokens[0] == "twenty",
+           let hi = teens[tokens[0]] ?? tens[tokens[0]] {
+            if tokens.count == 2, let lo = tens[tokens[1]] ?? teens[tokens[1]] {
+                return hi * 100 + lo
+            }
+            if tokens.count == 3, tokens[1] == "oh", let u = units[tokens[2]] {
+                return hi * 100 + u
+            }
+            if tokens.count == 3, let t = tens[tokens[1]], let u = units[tokens[2]], tokens[2] != "oh" {
+                return hi * 100 + t + u
+            }
+        }
+
+        var total = 0
+        var current = 0
+        var seenAny = false
+        for tok in tokens {
+            if tok == "oh" { return nil }
+            if let u = units[tok] {
+                guard current % 10 == 0 || current >= 100 else { return nil }
+                if current % 10 != 0 { return nil }
+                let (nextCurrent, addOverflow) = current.addingReportingOverflow(u)
+                guard !addOverflow else { return nil }
+                current = nextCurrent
+                seenAny = true
+            } else if let t = teens[tok] {
+                guard current % 100 == 0 else { return nil }
+                let (nextCurrent, addOverflow) = current.addingReportingOverflow(t)
+                guard !addOverflow else { return nil }
+                current = nextCurrent
+                seenAny = true
+            } else if let t = tens[tok] {
+                guard current % 100 == 0 else { return nil }
+                let (nextCurrent, addOverflow) = current.addingReportingOverflow(t)
+                guard !addOverflow else { return nil }
+                current = nextCurrent
+                seenAny = true
+            } else if tok == "hundred" {
+                let base = current == 0 ? 1 : current
+                let (nextCurrent, mulOverflow) = base.multipliedReportingOverflow(by: 100)
+                guard !mulOverflow else { return nil }
+                current = nextCurrent
+                seenAny = true
+            } else if let s = scales[tok] {
+                guard seenAny || s >= 1_000 else { return nil }
+                let base = current == 0 ? 1 : current
+                let (scaled, mulOverflow) = base.multipliedReportingOverflow(by: s)
+                guard !mulOverflow else { return nil }
+                let (nextTotal, addOverflow) = total.addingReportingOverflow(scaled)
+                guard !addOverflow else { return nil }
+                total = nextTotal
+                current = 0
+                seenAny = true
+            } else {
+                return nil
+            }
+        }
+        guard seenAny else { return nil }
+        let (finalTotal, overflow) = total.addingReportingOverflow(current)
+        return overflow ? nil : finalTotal
+    }
+
+    private static func replaceTimes(_ text: String) -> String {
+        var out = replace(text, with: timeMinRE) { match, ns in
+            guard let h = parseNumberWords(group(match, 1, in: ns)), (1...12).contains(h),
+                  let minText = parseMinute(group(match, 2, in: ns)) else { return group(match, 0, in: ns) }
+            let mer = group(match, 3, in: ns).replacingOccurrences(of: ".", with: "").uppercased()
+            return "\(h):\(minText) \(mer)"
+        }
+        out = replace(out, with: timeHourRE) { match, ns in
+            guard let h = parseNumberWords(group(match, 1, in: ns)), (1...12).contains(h) else { return group(match, 0, in: ns) }
+            let mer = group(match, 2, in: ns).replacingOccurrences(of: ".", with: "").uppercased()
+            return "\(h) \(mer)"
+        }
+        out = replace(out, with: prepTimeHMRE) { match, ns in
+            let endLoc = match.range.location + match.range.length
+            let after = ns.substring(from: endLoc).trimmingCharacters(in: .whitespaces).lowercased()
+            if let nextW = firstGroup(after, with: nextWordRE), timeFollowBlocklist.contains(nextW) {
+                return group(match, 0, in: ns)
+            }
+            if after.hasPrefix("a.m") || after.hasPrefix("p.m") || after.hasPrefix("am") || after.hasPrefix("pm") {
+                return group(match, 0, in: ns)
+            }
+            guard let h = parseNumberWords(group(match, 2, in: ns)), (1...12).contains(h),
+                  let minText = parseMinute(group(match, 3, in: ns)) else { return group(match, 0, in: ns) }
+            return "\(group(match, 1, in: ns)) \(h):\(minText)"
+        }
+        out = replace(out, with: prepTimeHRE) { match, ns in
+            guard let h = parseNumberWords(group(match, 2, in: ns)), (1...12).contains(h) else { return group(match, 0, in: ns) }
+            return "\(group(match, 1, in: ns)) \(h)"
+        }
+        return out
+    }
+
+    private static func parseMinute(_ phrase: String) -> String? {
+        let toks = splitTokens(phrase.lowercased())
+        if toks.count == 2, toks[0] == "oh", let u = units[toks[1]], toks[1] != "oh" {
+            return String(format: "%02d", u)
+        }
+        guard let v = parseNumberWords(phrase), (0...59).contains(v) else { return nil }
+        return String(format: "%02d", v)
+    }
+
+    private static func parseDecimalPhrase(_ intPart: String, _ fracPart: String) -> String? {
+        guard let intVal = parseNumberWords(intPart) else { return nil }
+        let fracTokens = splitTokens(fracPart.lowercased())
+        guard !fracTokens.isEmpty else { return nil }
+        if fracTokens.allSatisfy({ units[$0] != nil }) {
+            let digits = fracTokens.compactMap { units[$0].map(String.init) }.joined()
+            return "\(intVal).\(digits)"
+        }
+        if let fracVal = parseNumberWords(fracPart), (0..<1000).contains(fracVal) {
+            return "\(intVal).\(fracVal)"
+        }
+        return nil
+    }
+
+    private static func parseOrdinal(_ text: String) -> String? {
+        let clean = splitTokens(text.lowercased()).joined(separator: " ")
+        if let entry = ordinalWords[clean] { return entry.1 }
+        let parts = clean.split(separator: " ").map(String.init)
+        if parts.count == 2, let t = tens[parts[0]], let o = ordinalWords[parts[1]] {
+            return ordinalSuffix(t + o.0)
+        }
+        return nil
+    }
+
+    private static func ordinalSuffix(_ n: Int) -> String {
+        if (11...13).contains(n % 100) { return "\(n)th" }
+        return switch n % 10 {
+        case 1: "\(n)st"
+        case 2: "\(n)nd"
+        case 3: "\(n)rd"
+        default: "\(n)th"
+        }
+    }
+
+    private static func parseDigitRunOrPair(_ phrase: String) -> String? {
+        let tokens = splitTokens(phrase.lowercased())
+        guard !tokens.isEmpty else { return nil }
+        if tokens.count >= 3, tokens.allSatisfy({ units[$0] != nil }) {
+            return tokens.compactMap { units[$0].map(String.init) }.joined()
+        }
+        func parse10to99(_ toks: ArraySlice<String>) -> Int? {
+            if toks.count == 1, let v = teens[toks[toks.startIndex]] ?? tens[toks[toks.startIndex]] { return v }
+            if toks.count == 2, let t = tens[toks[toks.startIndex]],
+               let u = units[toks[toks.startIndex + 1]], toks[toks.startIndex + 1] != "oh" {
+                return t + u
+            }
+            return nil
+        }
+        func parseSecondPair(_ toks: ArraySlice<String>) -> String? {
+            if toks.count == 2, toks[toks.startIndex] == "oh",
+               let u = units[toks[toks.startIndex + 1]], toks[toks.startIndex + 1] != "oh" {
+                return "0\(u)"
+            }
+            if let v = parse10to99(toks) { return String(format: "%02d", v) }
+            return nil
+        }
+        if let u = units[tokens[0]], tokens[0] != "oh", let sec = parseSecondPair(tokens[1...]) {
+            return "\(u)\(sec)"
+        }
+        for split in [1, 2] where split < tokens.count {
+            if let first = parse10to99(tokens[..<split]), let sec = parseSecondPair(tokens[split...]) {
+                return "\(first)\(sec)"
+            }
+        }
+        return parseNumberWords(phrase).map(String.init)
+    }
+
+    private static func formatInt(_ n: Int) -> String {
+        guard abs(n) >= 10_000 else { return String(n) }
+        return formatWithCommas(n)
+    }
+
+    private static func formatCurrency(_ n: Int, cents: Int? = nil) -> String {
+        if let cents {
+            let formatted = n >= 10_000 ? formatWithCommas(n) : String(n)
+            return "$\(formatted).\(String(format: "%02d", cents))"
+        }
+        if n >= 1_000_000_000, n % 1_000_000_000 == 0 { return "$\(n / 1_000_000_000) billion" }
+        if n >= 1_000_000, n % 1_000_000 == 0 { return "$\(n / 1_000_000) million" }
+        return n >= 1_000 ? "$\(formatWithCommas(n))" : "$\(n)"
+    }
+
+    private static func formatWithCommas(_ value: Int) -> String {
+        let sign = value < 0 ? "-" : ""
+        let chars = Array(String(abs(value)))
+        var out = ""
+        out.reserveCapacity(chars.count + chars.count / 3 + 1)
+        for (idx, ch) in chars.enumerated() {
+            if idx > 0 && (chars.count - idx) % 3 == 0 { out.append(",") }
+            out.append(ch)
+        }
+        return sign + out
+    }
+
+    private static func splitTokens(_ text: String) -> [String] {
+        let ns = text as NSString
+        let matches = splitSepRE.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        var out: [String] = []
+        var cursor = 0
+        for m in matches {
+            if m.range.location > cursor {
+                out.append(ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor)))
+            }
+            cursor = m.range.location + m.range.length
+        }
+        if cursor < ns.length {
+            out.append(ns.substring(from: cursor))
+        }
+        return out.filter { !$0.isEmpty }
+    }
+
+    private static func replace(
+        _ input: String,
+        with regex: NSRegularExpression,
+        transform: (NSTextCheckingResult, NSString) -> String
+    ) -> String {
+        let ns = input as NSString
+        let matches = regex.matches(in: input, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return input }
+        let mutable = NSMutableString(string: input)
+        for match in matches.reversed() {
+            let replacement = transform(match, ns)
+            mutable.replaceCharacters(in: match.range, with: replacement)
+        }
+        return mutable as String
+    }
+
+    private static func group(_ match: NSTextCheckingResult, _ index: Int, in ns: NSString) -> String {
+        let range = match.range(at: index)
+        guard range.location != NSNotFound else { return "" }
+        return ns.substring(with: range)
+    }
+
+    private static func optionalGroup(_ match: NSTextCheckingResult, _ index: Int, in ns: NSString) -> String? {
+        let range = match.range(at: index)
+        guard range.location != NSNotFound else { return nil }
+        return ns.substring(with: range)
+    }
+
+    private static func firstGroup(_ text: String, with regex: NSRegularExpression) -> String? {
+        let ns = text as NSString
+        guard let m = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return m.numberOfRanges > 1 ? optionalGroup(m, 1, in: ns) : group(m, 0, in: ns)
+    }
+
+    private static func firstMatch(_ text: String, with regex: NSRegularExpression) -> Bool {
+        let ns = text as NSString
+        return regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) != nil
+    }
+}

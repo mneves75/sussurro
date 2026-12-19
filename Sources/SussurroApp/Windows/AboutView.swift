@@ -50,6 +50,7 @@ struct AboutView: View {
                 resource("BradleyFarquharson/cohere-metal", "cpu", "https://github.com/BradleyFarquharson/cohere-metal")
                 resource("Cohere Transcribe 2.0 Nano", "waveform", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano")
                 resource("WhisperNotes Core ML (Apache 2.0)", "cpu", "https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml")
+                resource("Kirinki-110M (CC BY 4.0 / Apache 2.0)", "waveform.badge.magnifyingglass", "https://huggingface.co/FeanorLabs/Kirinki-110M")
                 Text("© 2026 Marcus Neves · Licença MIT")
                     .foregroundStyle(.secondary)
             }
