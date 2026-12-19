@@ -454,8 +454,9 @@ public actor CompanionServer {
             for param in parts.dropFirst() {
                 let kv = param.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                if kv.count == 2, kv[0].lowercased() == "q" {
-                    guard !seenQ, let parsed = parseRFC9110QValue(kv[1]) else {
+                guard let key = kv.first?.lowercased() else { continue }
+                if key == "q" {
+                    guard kv.count == 2, !seenQ, let parsed = parseRFC9110QValue(kv[1]) else {
                         valid = false
                         break
                     }

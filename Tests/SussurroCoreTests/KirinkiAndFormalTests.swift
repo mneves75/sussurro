@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 @testable import SussurroCore
 import Testing
 
@@ -480,8 +481,49 @@ struct KirinkiAndFormalTests {
         #expect(!CompanionServer.acceptsMediaType("\(srbr);q=.5", target: srbr))
         #expect(!CompanionServer.acceptsMediaType("\(srbr);q=1.5", target: srbr))
         #expect(!CompanionServer.acceptsMediaType("\(srbr);q=invalid", target: srbr))
+        #expect(!CompanionServer.acceptsMediaType("\(srbr);q", target: srbr))
+        #expect(!CompanionServer.acceptsMediaType("\(srbr);q=1;q", target: srbr))
         #expect(!CompanionServer.acceptsMediaType("*/*", target: srbr))
         #expect(!CompanionServer.acceptsMediaType("\(srbr)-extra", target: srbr))
+
+        // NEW-02: true FIFO exclusive slot reservation prevents newcomers from cutting ahead.
+        let order = Mutex<(queued: [Int], admitted: [Int])>(([], []))
+        let (holdStream, holdCont) = AsyncStream<Void>.makeStream()
+        let holderStarted = AsyncStream<Void>.makeStream()
+        let holder = Task {
+            await router.runSerializedForTesting {
+                holderStarted.continuation.yield(())
+                holderStarted.continuation.finish()
+                for await _ in holdStream { break }
+            }
+        }
+        for await _ in holderStarted.stream { break }
+
+        var queuedTasks: [Task<Void, Never>] = []
+        for i in 0..<8 {
+            let queued = AsyncStream<Void>.makeStream()
+            let t = Task {
+                await router.runSerializedForTesting(
+                    onQueued: {
+                        order.withLock { $0.queued.append(i) }
+                        queued.continuation.yield(())
+                        queued.continuation.finish()
+                    },
+                    {
+                        order.withLock { $0.admitted.append(i) }
+                    }
+                )
+            }
+            queuedTasks.append(t)
+            for await _ in queued.stream { break }
+        }
+        holdCont.yield(())
+        holdCont.finish()
+        await holder.value
+        for t in queuedTasks { await t.value }
+        let recorded = order.withLock { $0 }
+        #expect(recorded.queued == Array(0..<8))
+        #expect(recorded.admitted == recorded.queued)
     }
 }
 

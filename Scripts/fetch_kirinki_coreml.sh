@@ -35,22 +35,42 @@ validate_target_dir() {
   fi
 }
 
-canonical_path() {
-  python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"
-}
-
 is_same_or_within() {
-  local candidate="$1"
-  local boundary="$2"
-  [[ "$candidate" == "$boundary" || "$candidate" == "$boundary/"* ]]
+  python3 -c '
+import os, sys, unicodedata
+cand = os.path.realpath(sys.argv[1])
+bound = os.path.realpath(sys.argv[2])
+bound_exists = os.path.exists(bound)
+cur = cand
+while True:
+    if bound_exists and os.path.exists(cur):
+        try:
+            if os.path.samefile(cur, bound):
+                sys.exit(0)
+        except OSError:
+            pass
+    parent = os.path.dirname(cur)
+    if parent == cur:
+        break
+    cur = parent
+if sys.platform == "darwin":
+    cand_cf = unicodedata.normalize("NFC", cand).casefold()
+    bound_cf = unicodedata.normalize("NFC", bound).casefold()
+    if cand_cf == bound_cf or cand_cf.startswith(bound_cf.rstrip(os.sep) + os.sep):
+        sys.exit(0)
+else:
+    if cand == bound or cand.startswith(bound.rstrip(os.sep) + os.sep):
+        sys.exit(0)
+sys.exit(1)
+' "$1" "$2"
 }
 
 validate_target_dir "$TARGET_DIR"
 
-CANON_TARGET="$(canonical_path "$TARGET_DIR")"
-if [[ -n "${SUSSURRO_KIRINKI_COREML_DIR:-}" ]]; then
-  CANON_OVERRIDE="$(canonical_path "${SUSSURRO_KIRINKI_COREML_DIR%/}")"
-  if is_same_or_within "$CANON_TARGET" "$CANON_OVERRIDE"; then
+OVERRIDE_DIR="${SUSSURRO_KIRINKI_COREML_DIR:-}"
+if [[ -n "$OVERRIDE_DIR" ]]; then
+  OVERRIDE_DIR="${OVERRIDE_DIR%/}"
+  if is_same_or_within "$TARGET_DIR" "$OVERRIDE_DIR"; then
     echo "Error: refusing to mutate read-only override directory SUSSURRO_KIRINKI_COREML_DIR: $TARGET_DIR" >&2
     exit 1
   fi
@@ -61,13 +81,11 @@ if [[ -n "$ZIP_CACHE" ]]; then
     echo "Error: refusing unsafe ZIP cache path (symlink or directory): $ZIP_CACHE" >&2
     exit 1
   fi
-  CANON_ZIP_CACHE="$(canonical_path "$ZIP_CACHE")"
-  CANON_ZIP_PARENT="$(canonical_path "$(dirname "$ZIP_CACHE")")"
-  if is_same_or_within "$CANON_ZIP_CACHE" "$CANON_TARGET" || is_same_or_within "$CANON_ZIP_PARENT" "$CANON_TARGET"; then
+  if is_same_or_within "$ZIP_CACHE" "$TARGET_DIR" || is_same_or_within "$(dirname "$ZIP_CACHE")" "$TARGET_DIR"; then
     echo "Error: ZIP cache path must not reside inside target directory: $ZIP_CACHE" >&2
     exit 1
   fi
-  if [[ -n "${CANON_OVERRIDE:-}" ]] && { is_same_or_within "$CANON_ZIP_CACHE" "$CANON_OVERRIDE" || is_same_or_within "$CANON_ZIP_PARENT" "$CANON_OVERRIDE"; }; then
+  if [[ -n "$OVERRIDE_DIR" ]] && { is_same_or_within "$ZIP_CACHE" "$OVERRIDE_DIR" || is_same_or_within "$(dirname "$ZIP_CACHE")" "$OVERRIDE_DIR"; }; then
     echo "Error: ZIP cache path must not reside inside read-only override directory: $ZIP_CACHE" >&2
     exit 1
   fi

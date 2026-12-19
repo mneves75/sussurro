@@ -12,6 +12,7 @@ public actor SussurroEngineRouter: TranscriptionEngine {
     private var preferKirinkiForEnglish: Bool = true
     private var routing = EngineRoutingMachine()
     private var switchGeneration: UInt64 = 0
+    private var inferSlotActive = false
     private var inferWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(
@@ -64,18 +65,33 @@ public actor SussurroEngineRouter: TranscriptionEngine {
         }
     }
 
-    private func waitForIdleInference() async {
-        while routing.inferBackend != .none {
-            await withCheckedContinuation { continuation in
-                inferWaiters.append(continuation)
-            }
+    private func acquireExclusiveSlot(onQueued: (@Sendable () -> Void)? = nil) async {
+        if !inferSlotActive {
+            inferSlotActive = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            inferWaiters.append(continuation)
+            onQueued?()
         }
     }
 
-    private func wakeNextInferWaiter() {
-        guard routing.inferBackend == .none, !inferWaiters.isEmpty else { return }
-        let next = inferWaiters.removeFirst()
-        next.resume()
+    private func releaseExclusiveSlot() {
+        if !inferWaiters.isEmpty {
+            let next = inferWaiters.removeFirst()
+            next.resume()
+        } else {
+            inferSlotActive = false
+        }
+    }
+
+    internal func runSerializedForTesting<T: Sendable>(
+        onQueued: (@Sendable () -> Void)? = nil,
+        _ work: @Sendable () async -> T
+    ) async -> T {
+        await acquireExclusiveSlot(onQueued: onQueued)
+        defer { releaseExclusiveSlot() }
+        return await work()
     }
 
     private func engineFor(language: SupportedLanguage) -> (backend: EngineRoutingMachine.Backend, engine: any TranscriptionEngine) {
@@ -132,7 +148,6 @@ public actor SussurroEngineRouter: TranscriptionEngine {
             ) != nil
             _ = routing.apply(.setKirinkiInstalled(installed))
         }
-        wakeNextInferWaiter()
     }
 
     public static func defaultModelFolder(for variant: ModelVariant) -> URL {
@@ -171,35 +186,27 @@ public actor SussurroEngineRouter: TranscriptionEngine {
     }
 
     public func setModelVariant(_ variant: ModelVariant) async {
-        await waitForIdleInference()
-        guard variant != activeVariant else {
-            wakeNextInferWaiter()
-            return
-        }
+        await acquireExclusiveSlot()
+        defer { releaseExclusiveSlot() }
+        guard variant != activeVariant else { return }
         let previousEngine = activeEngine
         let prevBackend = Self.machineVariant(activeVariant)
         let nextBackend = Self.machineVariant(variant)
-        guard routing.apply(.switchVariant(nextBackend)) else {
-            wakeNextInferWaiter()
-            return
-        }
+        guard routing.apply(.switchVariant(nextBackend)) else { return }
         switchGeneration &+= 1
         activeVariant = variant
         if prevBackend != nextBackend {
             await previousEngine.unload()
         }
-        wakeNextInferWaiter()
     }
 
     public func configure(variant: ModelVariant, folderURL: URL) async {
-        await waitForIdleInference()
+        await acquireExclusiveSlot()
+        defer { releaseExclusiveSlot() }
         let previousEngine = activeEngine
         let prevBackend = Self.machineVariant(activeVariant)
         let nextBackend = Self.machineVariant(variant)
-        guard routing.apply(.beginConfigure(nextBackend)) else {
-            wakeNextInferWaiter()
-            return
-        }
+        guard routing.apply(.beginConfigure(nextBackend)) else { return }
         switchGeneration &+= 1
         let gen = switchGeneration
         let configGen = routing.pendingConfigGen
@@ -209,7 +216,6 @@ public actor SussurroEngineRouter: TranscriptionEngine {
         }
         guard gen == switchGeneration else {
             _ = routing.apply(.dropStaleConfigure(gen: configGen))
-            wakeNextInferWaiter()
             return
         }
         _ = routing.apply(.commitConfigure(gen: configGen))
@@ -222,7 +228,6 @@ public actor SussurroEngineRouter: TranscriptionEngine {
             }
         }
         await activeEngine.setModelFolder(folderURL)
-        wakeNextInferWaiter()
     }
 
     public func setModelFolder(_ folderURL: URL) async {
@@ -273,20 +278,14 @@ public actor SussurroEngineRouter: TranscriptionEngine {
         quantization: QuantizationMode,
         encoder: EncoderPreference
     ) async throws -> TranscriptionResult {
-        await waitForIdleInference()
-        if Task.isCancelled {
-            wakeNextInferWaiter()
-            throw CancellationError()
-        }
+        await acquireExclusiveSlot()
+        defer { releaseExclusiveSlot() }
+        try Task.checkCancellation()
         let (_, target) = engineFor(language: language)
         guard routing.apply(.beginInfer(lang: Self.inferLang(language))) else {
-            wakeNextInferWaiter()
             throw KirinkiCoreMLError.invalidModelOutput("engine backend under removal")
         }
-        defer {
-            _ = routing.apply(.endInfer)
-            wakeNextInferWaiter()
-        }
+        defer { _ = routing.apply(.endInfer) }
         return try await target.transcribe(
             samples: samples,
             language: language,
@@ -305,20 +304,14 @@ public actor SussurroEngineRouter: TranscriptionEngine {
         quantization: QuantizationMode,
         encoder: EncoderPreference
     ) async throws -> TranscriptionResult {
-        await waitForIdleInference()
-        if Task.isCancelled {
-            wakeNextInferWaiter()
-            throw CancellationError()
-        }
+        await acquireExclusiveSlot()
+        defer { releaseExclusiveSlot() }
+        try Task.checkCancellation()
         let (_, target) = engineFor(language: language)
         guard routing.apply(.beginInfer(lang: Self.inferLang(language))) else {
-            wakeNextInferWaiter()
             throw KirinkiCoreMLError.invalidModelOutput("engine backend under removal")
         }
-        defer {
-            _ = routing.apply(.endInfer)
-            wakeNextInferWaiter()
-        }
+        defer { _ = routing.apply(.endInfer) }
         return try await target.transcribeFile(
             url: url,
             language: language,
@@ -339,20 +332,14 @@ public actor SussurroEngineRouter: TranscriptionEngine {
         encoder: EncoderPreference,
         onProgress: @escaping @Sendable (TranscriptionProgress) -> Void
     ) async throws -> TranscriptionResult {
-        await waitForIdleInference()
-        if Task.isCancelled {
-            wakeNextInferWaiter()
-            throw CancellationError()
-        }
+        await acquireExclusiveSlot()
+        defer { releaseExclusiveSlot() }
+        try Task.checkCancellation()
         let (_, target) = engineFor(language: language)
         guard routing.apply(.beginInfer(lang: Self.inferLang(language))) else {
-            wakeNextInferWaiter()
             throw KirinkiCoreMLError.invalidModelOutput("engine backend under removal")
         }
-        defer {
-            _ = routing.apply(.endInfer)
-            wakeNextInferWaiter()
-        }
+        defer { _ = routing.apply(.endInfer) }
         return try await target.transcribeStreaming(
             samples: samples,
             sourceName: sourceName,
