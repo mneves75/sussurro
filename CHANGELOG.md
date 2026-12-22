@@ -18,7 +18,7 @@ Source build 25.
 ### Fixed
 
 - `./Scripts/package_app.sh release` still required the old cohere-metal revision, so it stopped before compiling. The guard now expects `6a63cfa`, and a test fails if `Package.swift`, `Package.resolved` and the guard disagree.
-- cohere-metal `6a63cfa` refuses beam search for compact bundles whose decoder embedding is not Q4 or trellis-coded. Sussurro now reads that format from `compact.json`. It no longer offers beam search for NF3/NF4 bundles, which would otherwise fail every dictation while the setting was on.
+- cohere-metal `6a63cfa` refuses beam search for compact bundles whose decoder embedding is not Q4 or trellis-coded. Sussurro now reads that format from `compact.json`. It no longer offers beam search for NF3/NF4 bundles, which would otherwise fail every dictation while the setting was on. Settings explains why, and the runtime label shows the real decoder format instead of always Q4.
 - If an AV1 film fails, the page switches to H.264 at the same position and keeps the error panel hidden. The panel still appears when H.264 also fails. Playback resumes only if the viewer was playing. The saved position applies only to the same film.
 - The web replay waited 75 ms past the demo's 450 ms settle timer, so 7 of 16 concurrent scenarios read it too early. It now waits up to 500 ms more and fails beyond that.
 
@@ -37,7 +37,7 @@ Source build 25.
 - `./init.sh check`: 207/207 tests in 32 suites in 1.222 s, 14 TLA+ models with 4,579 distinct states, zero `@unchecked Sendable`.
 - `./init.sh check-models`: `CohereMetalIntegrationTests` 5/5 against real weights. The Core ML and Kirinki archive tests skipped because the archives are absent on this host.
 - Web replay: 16 scenarios at 375, 390, 768 and 1440 px in both locales and themes, zero layout shifts. Initial wire bytes rose from 46,047 to 46,539 B (+1.1%) for the fallback code. Back-to-back median LCP was 1,472 ms at `0370a0b` and 1,300 ms on this build.
-- Release gate (fresh-context cross-model review): the first round blocked on the packaging pin. It also reported upstream risks in cohere-metal `6a63cfa`. `checkTrellis` uses unchecked offset arithmetic and does not match tensor shapes to the model config. A malformed local bundle could trap or read out of bounds on the GPU, but no remote delivery path was found. `tools/trellis.py` loads a temporary dylib and `build_tiny.sh` downloads archives without digests, but neither runs during a SwiftPM build. All three are accepted for 0.9.1 and left for upstream.
+- Release gate (fresh-context cross-model review): the first round blocked on the packaging pin. It also reported upstream risks in cohere-metal `6a63cfa`. `checkTrellis` uses unchecked offset arithmetic and does not match tensor shapes to the model config. A malformed local bundle could trap or read out of bounds on the GPU, but no remote delivery path was found. `tools/trellis.py` loads a temporary dylib and `build_tiny.sh` downloads archives without digests, but neither runs during a SwiftPM build. All three are accepted for 0.9.1 and left for upstream, because compact Metal bundles come only from local folders. Revisit this before distributing compact models remotely. The second round passed on the fixes.
 - Not verified here: iOS Simulator tests (no simulator runtime on this host; CI runs the UIKit keyboard suite), Safari and Firefox AV1 playback, physical devices, and an App Store or TestFlight build.
 
 ## [0.9.0] - 2026-12-19

@@ -150,10 +150,9 @@ public actor CohereMetalActor: TranscriptionEngine {
         if isCompactCandidate {
             let required = ["compact.json", "weights.compact.bin", "vocab.json"]
             let missing = required.filter { !fm.fileExists(atPath: resolvedFolder.appendingPathComponent($0).path) }
-            // cohere-metal's beam kernel reads only a Q4 or trellis-coded decoder embedding.
             let embed = (try? Data(contentsOf: compactJSON))
                 .flatMap { try? JSONDecoder().decode(IndexMetadata.self, from: $0) }?
-                .tensors?["dec.embed"]?.dtype ?? ""
+                .tensors?["dec.embed"]?.dtype
             return ModelFolderStatus(
                 folderURL: resolvedFolder,
                 hasRequiredWeights: missing.isEmpty,
@@ -162,7 +161,7 @@ public actor CohereMetalActor: TranscriptionEngine {
                 hasWordTimestamps: false,
                 bundleKind: .compact3Bit,
                 hasPreQuantizedDecoder: true,
-                decoderSupportsBeam: embed == "q4_g32" || embed.hasPrefix("tr")
+                compactDecoderFormat: embed
             )
         }
 
@@ -597,7 +596,7 @@ public actor CohereMetalActor: TranscriptionEngine {
                 self.cachedRuntimeInfo = LoadedEngineInfo(
                     bundleKind: .compact3Bit,
                     encoderWeights: "3-bit",
-                    decoderPrecisionLabel: "Q4",
+                    decoderPrecisionLabel: check.compactDecoderLabel,
                     gpuProfile: CohereMetal.GPUProfile.detect(device: compact.device).profile.rawValue,
                     hasWordTimestamps: false,
                     supportsBeamSearch: check.supportsBeamSearch

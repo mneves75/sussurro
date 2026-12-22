@@ -76,8 +76,20 @@ public struct ModelFolderStatus: Equatable, Sendable {
     public let hasWordTimestamps: Bool
     public let bundleKind: ModelBundleKind
     public let hasPreQuantizedDecoder: Bool
-    /// False when the decoder's format has no beam kernel (compact NF3/NF4 embeddings).
-    public let decoderSupportsBeam: Bool
+    /// The compact bundle's decoder embedding format from `compact.json`, such as `q4_g32`, `tr3_g64` or `nf4_g64`.
+    public let compactDecoderFormat: String?
+
+    /// cohere-metal's beam kernel reads only a Q4 or trellis-coded compact decoder embedding.
+    public var decoderSupportsBeam: Bool {
+        guard bundleKind == .compact3Bit else { return true }
+        let format = compactDecoderFormat ?? ""
+        return format == "q4_g32" || format.hasPrefix("tr")
+    }
+
+    /// The compact decoder's format for the runtime label, such as `Q4` or `NF4`.
+    public var compactDecoderLabel: String {
+        compactDecoderFormat?.split(separator: "_").first.map { $0.uppercased() } ?? "unknown"
+    }
 
     public var supportsNeuralEngine: Bool {
         hasNeuralEngineEncoder && bundleKind != .full215B && bundleKind != .compact3Bit && bundleKind != .coreMLNano && bundleKind != .kirinki110M
@@ -99,7 +111,7 @@ public struct ModelFolderStatus: Equatable, Sendable {
         hasWordTimestamps: Bool = true,
         bundleKind: ModelBundleKind = .standardFP16,
         hasPreQuantizedDecoder: Bool = false,
-        decoderSupportsBeam: Bool = true
+        compactDecoderFormat: String? = nil
     ) {
         self.folderURL = folderURL
         self.hasRequiredWeights = hasRequiredWeights
@@ -108,7 +120,7 @@ public struct ModelFolderStatus: Equatable, Sendable {
         self.hasWordTimestamps = hasWordTimestamps
         self.bundleKind = bundleKind
         self.hasPreQuantizedDecoder = hasPreQuantizedDecoder
-        self.decoderSupportsBeam = decoderSupportsBeam
+        self.compactDecoderFormat = compactDecoderFormat
     }
 }
 
