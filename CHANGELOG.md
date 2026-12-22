@@ -18,9 +18,9 @@ Source build 29.
 - **Cancellation and timeouts.** Choosing local processing cancels a pending pairing. Cancelling a preview closes its connection. A silent Mac can no longer stall pairing or transcription indefinitely. The app reports certificate and Keychain errors.
 - **Shared audio.** Exactly two hours of audio now fits the limit. The app explains the 512 MB and two-hour limits, keeps empty or unreadable files for retry and waits until the clip is saved before removing a recovery copy. It can restore a missing clip without duplicating its transcript.
 - **Temporary exports.** Changing formats replaces the previous export. Leaving the transcript or relaunching the app removes leftover copies.
-
 - **Numbers in English dictation with Kirinki.** In Clean mode, 0.9.0 to 0.9.3 could write a wrong number when you corrected yourself. "Five hundred fifty, wait five hundred sixty dollars" became "$55,560", and "twenty five, actually thirty five seconds" became "2035 seconds". A correction now keeps only the new wording, or everything as you said it, and two numbers never run together. If you dictated amounts, dates or quantities in English with Kirinki, compare them with the recording. Verbatim mode, other languages and the Cohere and Apple engines were not affected.
 - **Pairing a Mac again.** In 0.9.2 and 0.9.3, unpairing also switched the iPhone or iPad to local recognition only, without saying so, and a new pairing was then never used. Unpairing now keeps your routing choice, and nothing is sent without your consent. If you unpaired with one of those versions, choose **Auto** again in **Privacy & Sync**, under **Inference Routing**.
+- **Corrections in context.** Clean mode keeps both endpoints of a spoken range, avoids cutting a capitalized name in half and recognizes a new time in “at seven, actually eight thirty”.
 - **Sentence starts.** Removing a filler word at the start of an English sentence no longer leaves a lower-case first letter.
 - **Keyboard AI bar.** Text in the field can no longer pose as your request. The filter missed `<prompt>` tags and the second copy of a doubled tag.
 
@@ -37,7 +37,7 @@ Source build 29.
 
 ### CI
 
-- Xcode boots the iPhone simulator during the UIKit test step. Missing simulators and runs with no passing tests fail the job. Both CI jobs have a 20-minute limit.
+- Xcode boots the iPhone simulator during the test step and runs the host, keyboard and recovery suites without the device benchmark. Missing simulators and runs with no passing tests fail the job. Both CI jobs have a 20-minute limit.
 
 ### Corrected measurement
 

@@ -50,7 +50,7 @@ Everystate 0.4.13 checked 15 models with 5,042 distinct states. `CompanionRoutin
 
 ### Companion and shared audio
 
-On the build 29 sources, `./init.sh check` passed 231 tests across 34 suites. The routing replay includes 12 generated traces. A loopback check with a matching certificate rejected a TLS 1.2-only server. The control with TLS 1.2 explicitly enabled on both sides succeeded, as did the normal TLS 1.3 exchange.
+At `5d3c2fe` (build 29), `./init.sh check` passed 230 tests across 34 suites. The real-weight check ran all ten integration tests, including the Swift archive installer. The Kirinki encoder’s first pass took 403.16 ms without preparation and 28.47 ms with preparation on this Mac (one comparison, Xcode 27.2). Of 48 spoken corrections, 40 were applied and eight were preserved. The test for “at seven, actually eight thirty” now passes with the published Edit-14M weights. The routing replay includes 12 generated traces. A loopback check with a matching certificate rejected a TLS 1.2-only server. The control with TLS 1.2 explicitly enabled on both sides succeeded, as did the normal TLS 1.3 exchange.
 
 In the [isolated iPhone simulation](https://github.com/mneves75/sussurro/actions/runs/51151468623) based on `8df20d3`, 32 tests passed without the optional live-weight benchmark. Removing the oversized-file cleanup in a separate run made `sharedInboxDropsOnlyFilesOverTheLimit` fail because the synthetic copy remained. This check uses an isolated directory. It does not exercise a physical microphone.
 

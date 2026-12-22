@@ -2,7 +2,7 @@
 
 ## 0.10.0 (build 29) bilingual release link
 
-On December 22, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` tested both locales and themes at four widths. The first translation wrapped the release link onto a second line in Portuguese. Shortening both labels kept the link on one line. All 16 scenarios passed with zero layout shifts, including zero shifts after recent input. Both films loaded on request in every scenario. Median initial HTTP response size was 46,578 B and median largest contentful paint was 1,496 ms on this host.
+On December 22, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` tested both locales and themes at four widths. The first translation wrapped the release link onto a second line in Portuguese. Shortening both labels kept the link on one line. All 16 scenarios passed with zero layout shifts, including zero shifts after recent input. Both films loaded on request in every scenario. After adding a content security policy, setting the referrer policy and correcting the dependency revision in both languages, the final replay measured a median initial HTTP response size of 46,682 B and a median largest contentful paint of 1,414 ms. The earlier replay measured 46,578 B and 1,496 ms. These are single runs on a shared host.
 
 ## 0.9.1 (build 25) AV1 films and JPEG social card
 

@@ -5,14 +5,17 @@
   "status": "release verification",
   "checks": {
     "swift": {
-      "passed": 231,
+      "passed": 230,
       "suites": 34,
-      "seconds": 3.468,
+      "seconds": 3.585,
       "buildSystem": "swiftbuild"
     },
     "modelIntegration": {
       "cohereMetalPassed": 5,
-      "optionalSkipped": 5
+      "cohereCoreMLPassed": 2,
+      "kirinkiPassed": 3,
+      "optionalSkipped": 0,
+      "seconds": 54.406
     },
     "iosSimulator": {
       "source": "8df20d3",
@@ -23,7 +26,8 @@
       "oversizeNegativeControl": "expected assertion failed"
     },
     "kirinkiIntegration": {
-      "measuredOnBuild": 28,
+      "measuredOnBuild": 29,
+      "firstEncoderMs": { "unprepared": 403.16, "prepared": 28.47 },
       "passed": 3,
       "realWeights": true,
       "correctionsApplied": "40/48"
@@ -31,7 +35,9 @@
     "web": {
       "scenarios": 16,
       "layoutShifts": 0,
-      "recentInputShifts": 0
+      "recentInputShifts": 0,
+      "medianInitialResponseBytes": 46682,
+      "medianLcpMs": 1414
     },
     "spokenNumbers": {
       "measuredOnBuild": 28,

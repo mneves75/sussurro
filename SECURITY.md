@@ -77,5 +77,11 @@ In Automatic mode the iOS host asks the paired Mac for the first useful preview,
 - Background `AppIntents` enforce `IntentAuthenticationPolicy.requiresLocalDeviceAuthentication`.
 - Auto-paste verifies the frontmost application PID matches the window active when dictation began (`.copiedFocusChanged` prevents pasting into an unintended window), and preserves clipboards > 25 MB or overlapping transient pastes intact.
 
+## If a device or release credential is lost
+
+Stop Companion and quit Sussurro on the Mac to invalidate every pairing. On iOS, unpair the missing Mac and choose local processing. Mark a lost device as lost through Find My. Review trusted devices before pairing again.
+
+For a release credential, the repository owner should suspend publishing, revoke it at the issuing provider, review GitHub activity, Actions logs and the published commit against the last verified tag, then issue a replacement with the minimum permissions. Verify the signing identity and release contents before resuming publication. Keep device encryption and screen locking enabled on release hosts.
+
 ## Reporting a Vulnerability
 Please open a private GitHub Security Advisory on `mneves75/sussurro` or contact the repository owner directly. Do not disclose security issues in public issues.

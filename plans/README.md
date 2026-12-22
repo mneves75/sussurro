@@ -29,3 +29,7 @@ Plan 004 replaces the key-centre swipe fixtures as the acceptance evidence. It u
 | 3 | [Listener surviving a stop](009-companion-listeners.md) | Implemented, restart checks passed |
 
 The three changes can be verified independently. Keep the local API port configurable. Port 8421 is the default. Increasing the client deadline alone would leave the server's short test window unchanged.
+
+## Build 29 integration review
+
+[Interrupted recovery, corrections and concurrent pairing](010-integrated-replay.md) records the independent checks added after plans 007–009. Implemented and verified at `5d3c2fe`.

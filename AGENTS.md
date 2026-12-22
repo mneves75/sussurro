@@ -46,7 +46,7 @@ Only valid PCM from the current recording may advance the local keyboard to list
 
 - Use synthetic pairing codes from the test Mac. Check certificate mismatch, replacement codes, cancellation during the handshake and a silent peer. Wait for the server to receive data before cancellation. A closed socket is a failure when checking that the server is waiting for a body.
 - Exercise [routing changes](plans/008-companion-cancellation.md) and [listener restarts](plans/009-companion-listeners.md) independently. Keep the HTTP API on loopback. Require TLS 1.3 and a matching certificate for Companion.
-- Use an isolated inbox for [audio recovery](plans/007-audio-recovery.md). Never scan an existing App Group in the test. Check the exact limit, a larger file, an empty file and failed clip persistence.
+- Use an isolated inbox for [audio recovery](plans/007-audio-recovery.md). Never scan an existing App Group in the test. Check the exact limit, a larger file, an empty file and failed clip persistence. Simulate a keyboard exit after text commit and before log removal. Reopen history through a second store and check the clip reference. A stale writer must respect a deletion.
 
 ## Verification Gates
 - Run `./init.sh check` after code changes (`Tests/SussurroCoreTests/` fast gate skips `IntegrationTests` and covers all-format audio conversion, layout-aware paste injection, dictionary protection & auto-learning, Companion `SRB2`/`SRBR` codecs & loopback OpenAI API security, complexity > 5, TLA+ trace conformance + negative controls, and bug-regression property tests). Run `./init.sh check-models` for live-weight `KirinkiCoreMLIntegrationTests`, `CohereCoreMLIntegrationTests`, and (when `~/.cache/cohere-metal/nano/weights.bin` exists) `CohereMetalIntegrationTests`.

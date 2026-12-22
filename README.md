@@ -117,7 +117,7 @@ xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destinat
 
 Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `./init.sh check` or `swift test`. All fifteen trace checks require it. CI caches the SHA-256 verified `0.4.13` binary. `./init.sh check` skips `IntegrationTests` for fast feedback; run `./init.sh check-models` for live Core ML (and Metal when `~/.cache/cohere-metal/nano/weights.bin` exists) integration tests.
 
-The UIKit CI step uses the checked-in Xcode project and a simulator-only resource directory without speech weights. It runs `KeyboardControllerTests` on an available iPhone with iOS 26 or later and rejects a run with zero passing tests. A runner without that simulator fails the job. Always stage real weights and run the full iOS scheme locally before installation.
+The UIKit CI step uses the checked-in Xcode project and a simulator-only resource directory without speech weights. It runs the host, keyboard and recovery tests on an available iPhone with iOS 26 or later. Only `phase0DeviceTelemetryAndBenchmarks` requires real weights and is excluded. A run with zero passing tests fails. A runner without that simulator fails the job. Always stage real weights and run the full iOS scheme locally before installation.
 
 ## Architecture
 
