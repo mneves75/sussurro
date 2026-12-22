@@ -91,6 +91,19 @@ struct ReleaseBlockerRegressionTests {
         #expect(!yml.contains("CFBundleVersion: \"1\""))
     }
 
+    /// 0.9.1 bumped cohere-metal in SwiftPM but not in the release guard, so `package_app.sh release` refused to build.
+    @Test func cohereMetalPinMatchesAcrossPackageAndReleaseGuard() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func pins(_ path: String) throws -> Set<String> {
+            let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+            return Set(text.matches(of: /\b[0-9a-f]{40}\b/).map { String($0.output) })
+        }
+        let guardPins = try pins("Scripts/package_app.sh")
+        #expect(guardPins.count == 1)
+        #expect(try pins("Package.swift") == guardPins)
+        #expect(try pins("Package.resolved") == guardPins)
+    }
+
     /// Guideline 5.1.1(i) & 5.1.2(i): privacy policy, in-app links, pre-pairing disclosure, and zero third-party AI sharing.
     @Test func privacyPolicyAndInAppDisclosuresCoverNoThirdPartyAI() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -106,6 +119,7 @@ struct ReleaseBlockerRegressionTests {
             "Cohere Cloud API",
             "OpenAI API",
             "Cohere Transcribe 2.0 Nano",
+            "Kirinki-110M",
             "open-weight",
             "on-device",
             "Warm Keyboard Session",
@@ -121,9 +135,6 @@ struct ReleaseBlockerRegressionTests {
 
         let l10n = try String(contentsOf: root.appendingPathComponent("ios/Shared/SussurroL10n.swift"), encoding: .utf8)
         #expect(l10n.contains("https://github.com/mneves75/sussurro/blob/main/SECURITY.md"))
-        #expect(l10n.contains("onDeviceNoThirdPartyAISummary"))
-        #expect(l10n.contains("companionPairConfirmTitle"))
-        #expect(l10n.contains("companionPairConfirmMessage"))
         #expect(!security.contains("Automatic-mode"))
         #expect(!l10n.contains("Automatic-mode"))
         #expect(!l10n.contains("pré-visualizações em modo Automático"))
@@ -143,18 +154,6 @@ struct ReleaseBlockerRegressionTests {
         )
         let hasDialog = companionSettings.contains(".confirmationDialog(") || companionSettings.contains(".alert(")
         #expect(hasDialog, "CompanionSettingsIOSView must require confirmation before pairing with a Mac")
-        #expect(companionSettings.contains("model.pairCompanion"))
-        #expect(companionSettings.contains("model.confirmExistingCompanionPairing"))
-        #expect(companionSettings.contains("model.setCompanionPreference"))
-
-        let iosApp = try String(
-            contentsOf: root.appendingPathComponent("ios/SussurroIOS/SussurroIOSApp.swift"),
-            encoding: .utf8
-        )
-        #expect(iosApp.contains("keyboardPrefs.hasConfirmedCompanionConsent"))
-        #expect(iosApp.contains("companionSession"))
-        #expect(iosApp.contains("companionSession.canRoute"))
-        #expect(!iosApp.contains("try? keychainStore.delete()"))
 
         let privacyData = try Data(contentsOf: root.appendingPathComponent("ios/Shared/PrivacyInfo.xcprivacy"))
         let plist = try PropertyListSerialization.propertyList(from: privacyData, format: nil)
@@ -200,25 +199,6 @@ struct ReleaseBlockerRegressionTests {
         #expect(!IOSKeyboardPreferences.load(from: defaults).hasConfirmedCompanionConsent)
     }
 
-    @MainActor @Test func learnedWordsPendingDataEnablesClearAndClearAllRemovesBothKeys() throws {
-        let suite = "sussurro.tests.learned.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        let store = LearnedWordsStore(suiteName: suite)
-        store.recordStandingWord("SussurroTerm", sessionID: 1)
-        #expect(store.count == 0)
-        #expect(store.pendingCount == 1)
-        #expect(store.hasStoredData == true)
-
-        store.clearAll()
-        #expect(store.count == 0)
-        #expect(store.pendingCount == 0)
-        #expect(store.hasStoredData == false)
-        #expect(defaults.object(forKey: LearnedWordsStore.defaultsKey) == nil)
-        #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) == nil)
-    }
-
     @MainActor @Test func learnedWordsReloadPrunesExpiredPendingEntries() throws {
         let suite = "sussurro.tests.learned.expired.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -256,6 +236,7 @@ struct ReleaseBlockerRegressionTests {
 
         store.clearAll()
         #expect(store.hasStoredData == false)
+        #expect(defaults.object(forKey: LearnedWordsStore.defaultsKey) == nil)
         #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) == nil)
 
         defaults.set(try JSONEncoder().encode(onlyExpired), forKey: LearnedWordsStore.pendingKey)

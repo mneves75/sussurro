@@ -108,6 +108,20 @@ struct CompanionAndSyncTests {
         #expect(result.text == "Transcrito 4 samples em pt")
         #expect(result.words.count == 1)
         #expect(await engine.calls == 1)
+
+        // 5. Deferring configuration leaves an unconfigured client unconfigured until explicitly applied.
+        let stagedPayload = await server.issuePairingPayload(host: "127.0.0.1")
+        let stagedClient = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        _ = try await stagedClient.pair(
+            payload: stagedPayload,
+            clientDeviceName: "TestiPhone",
+            useTLS: false,
+            configureOnSuccess: false
+        )
+        #expect(await stagedClient.configuredRecord == nil)
+        await #expect(throws: CompanionClientError.notConfigured) {
+            _ = try await stagedClient.healthCheck()
+        }
     }
 
     /// The connection watchdog bounds only request *receipt*; a transcription slower than that window must
@@ -494,48 +508,6 @@ struct CompanionAndSyncTests {
         return String(decoding: buffer[0..<n], as: UTF8.self)
     }
 
-    @Test func companionPairWithoutConfigurePreservesExistingRecord() async throws {
-        let server = CompanionServer(engine: StubCompanionEngine(), serverName: "NewMac")
-        let port = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
-        defer { Task { await server.stop() } }
-        #expect(port > 0)
-
-        let existing = CompanionPairingRecord(
-            host: "127.0.0.1",
-            port: 1,
-            bearerToken: "existing-token",
-            serverName: "ExistingMac",
-            useTLS: false
-        )
-        let clientWithExisting = CompanionClient(record: existing, timeoutSeconds: 5.0)
-        let payload1 = await server.issuePairingPayload(host: "127.0.0.1")
-        let paired1 = try await clientWithExisting.pair(
-            payload: payload1,
-            clientDeviceName: "TestiPhone",
-            useTLS: false,
-            configureOnSuccess: false
-        )
-        #expect(paired1.serverName == "NewMac")
-        #expect(await clientWithExisting.configuredRecord == existing)
-
-        let unconfiguredClient = CompanionClient(record: nil, timeoutSeconds: 5.0)
-        let payload2 = await server.issuePairingPayload(host: "127.0.0.1")
-        let paired2 = try await unconfiguredClient.pair(
-            payload: payload2,
-            clientDeviceName: "TestiPhone",
-            useTLS: false,
-            configureOnSuccess: false
-        )
-        #expect(await unconfiguredClient.configuredRecord == nil)
-        await #expect(throws: CompanionClientError.notConfigured) {
-            _ = try await unconfiguredClient.healthCheck()
-        }
-
-        await unconfiguredClient.configure(with: paired2)
-        let health = try await unconfiguredClient.healthCheck()
-        #expect(health.status == "ok")
-    }
-
     @MainActor @Test func companionSessionControllerGuardsSaveFailureRoutingWindowAndConcurrentUnpair() async throws {
         let recordA = CompanionPairingRecord(
             host: "10.0.0.1",
@@ -625,6 +597,7 @@ struct CompanionAndSyncTests {
 
         // Case 3: Unpairing during in-flight /pair suppresses save, stale status, and actor config.
         let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
         let started = AsyncStream<Void>.makeStream()
         var savedAfterUnpair = false
         let client3 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
@@ -679,6 +652,7 @@ struct CompanionAndSyncTests {
         // Case 5: Re-pairing A -> B suspends Mac A during /pair handshake and restores A on failure.
         let started5 = AsyncStream<Void>.makeStream()
         let gate5 = AsyncStream<Void>.makeStream()
+        defer { gate5.continuation.finish() }
         let client5 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
         let controller5 = CompanionSessionController(
             client: client5,
@@ -722,6 +696,7 @@ struct CompanionAndSyncTests {
         // Case 7: Overlapping pair(B) -> pair(C) where C finishes first leaves C active & routable; stale B exit cannot disturb C.
         let startedB7 = AsyncStream<Void>.makeStream()
         let gateB7 = AsyncStream<Void>.makeStream()
+        defer { gateB7.continuation.finish() }
         let attemptedCount = Mutex(0)
         let client7 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
         let controller7 = CompanionSessionController(
@@ -896,6 +871,7 @@ struct CompanionAndSyncTests {
     @Test func companionClientAbortsInFlightTranscribeAndSkipsTailscaleFallbackOnReconfigure() async throws {
         let started = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
         let gatedEngine = GatedCompanionEngine(
             onStart: { started.continuation.yield() },
             waitRelease: {

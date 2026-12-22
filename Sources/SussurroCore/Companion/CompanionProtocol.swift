@@ -696,134 +696,147 @@ public enum CompanionBinaryCodec {
         var fBuf = [Double](repeating: 0, count: blockSize)
         var bBuf = [Double](repeating: 0, count: blockSize)
 
-        var start = 0
-        while start < samples.count {
-            let m = min(blockSize, samples.count - start)
-            let s0 = samples[start]
-            var allEqual = true
-            for i in 1..<m where samples[start + i] != s0 {
-                allEqual = false
-                break
-            }
-            if allEqual {
-                if s0 == 0 {
-                    out.append(0x00)
-                } else {
-                    out.append(0x01)
-                    var le = s0.littleEndian
-                    withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+        samples.withUnsafeBufferPointer { sPtr in
+            guard let sBase = sPtr.baseAddress else { return }
+            let totalCount = sPtr.count
+            var start = 0
+            while start < totalCount {
+                let m = min(blockSize, totalCount - start)
+                let s0 = sBase[start]
+                var allEqual = true
+                for i in 1..<m where sBase[start + i] != s0 {
+                    allEqual = false
+                    break
                 }
-                start += m
-                continue
-            }
+                if allEqual {
+                    if s0 == 0 {
+                        out.append(0x00)
+                    } else {
+                        out.append(0x01)
+                        var le = s0.littleEndian
+                        withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+                    }
+                    start += m
+                    continue
+                }
 
-            let candidateCount = computeBurgLPCs(
-                samples: samples,
-                start: start,
-                count: m,
-                f: &fBuf,
-                b: &bBuf,
-                into: &candidateCoeffs
-            )
-            var bestTotalBits = (1 + m * 2) * 8
-            var bestCandidateIdx = -1
-            var bestPartExp = 0
-            var useLTP = false
-            var bestLag = 0
-            var ltpShift = 13
-            var ltpCoeffs: (Int16, Int16, Int16) = (0, 0, 0)
+                let candidateCount = computeBurgLPCs(
+                    samples: sPtr,
+                    start: start,
+                    count: m,
+                    f: &fBuf,
+                    b: &bBuf,
+                    into: &candidateCoeffs
+                )
+                var bestTotalBits = (1 + m * 2) * 8
+                var bestCandidateIdx = -1
+                var bestPartExp = 0
+                var useLTP = false
+                var bestLag = 0
+                var ltpShift = 13
+                var ltpCoeffs: (Int16, Int16, Int16) = (0, 0, 0)
 
-            if candidateCount > 0 {
-                for cIdx in 0..<candidateCount {
-                    let cand = candidateCoeffs[cIdx]
-                    let order = cand.order
-                    let shift = cand.shift
-                    let roundBias: Int64 = shift > 0 ? (Int64(1) << (shift - 1)) : 0
-                    let resCount = m - order
-                    let coeffBytes = order * (cand.wideCoeffs ? 4 : 2)
-                    guard resCount > 0 else { continue }
+                if candidateCount > 0 {
+                    for cIdx in 0..<candidateCount {
+                        let cand = candidateCoeffs[cIdx]
+                        let order = cand.order
+                        let shift = cand.shift
+                        let roundBias: Int64 = shift > 0 ? (Int64(1) << (shift - 1)) : 0
+                        let resCount = m - order
+                        let coeffBytes = order * (cand.wideCoeffs ? 4 : 2)
+                        guard resCount > 0 else { continue }
 
-                    residuals.withUnsafeMutableBufferPointer { resBuf in
-                        for i in order..<m {
-                            var acc: Int64 = 0
-                            for j in 0..<order {
-                                acc &+= Int64(cand.coeffs[j]) &* Int64(samples[start + i - 1 - j])
+                        cand.coeffs.withUnsafeBufferPointer { cPtr in
+                            guard let cBase = cPtr.baseAddress else { return }
+                            residuals.withUnsafeMutableBufferPointer { resBuf in
+                                guard let rBase = resBuf.baseAddress else { return }
+                                for i in order..<m {
+                                    var acc: Int64 = 0
+                                    let idx = start + i - 1
+                                    for j in 0..<order {
+                                        acc &+= Int64(cBase[j]) &* Int64(sBase[idx - j])
+                                    }
+                                    let rawPred = (acc + roundBias) >> shift
+                                    let pred = min(32767, max(-32768, rawPred))
+                                    let res = Int64(sBase[start + i]) - pred
+                                    rBase[i - order] = UInt32((res << 1) ^ (res >> 63))
+                                }
+
+                                let roBuf = UnsafeBufferPointer(resBuf)
+                                let single = optimalRiceK(for: roBuf, lo: 0, hi: resCount)
+                                let headerBytes0 = 1 + 1 + 1 + 1 + order * 2 + coeffBytes
+                                let bits0 = headerBytes0 * 8 + single.bits
+                                if bits0 < bestTotalBits {
+                                    bestTotalBits = bits0
+                                    bestCandidateIdx = cIdx
+                                    bestPartExp = 0
+                                    bestPartK[0] = single.k
+                                    bestResiduals.withUnsafeMutableBufferPointer { brBuf in
+                                        brBuf.baseAddress?.update(from: rBase, count: resCount)
+                                    }
+                                }
                             }
-                            let rawPred = (acc + roundBias) >> shift
-                            let pred = min(32767, max(-32768, rawPred))
-                            let res = Int64(samples[start + i]) - pred
-                            resBuf[i - order] = UInt32((res << 1) ^ (res >> 63))
                         }
+                    }
 
-                        let roBuf = UnsafeBufferPointer(resBuf)
-                        // Option A: 1 partition across the block across all Burg candidate orders.
-                        let single = optimalRiceK(for: roBuf, lo: 0, hi: resCount)
-                        let headerBytes0 = 1 + 1 + 1 + 1 + order * 2 + coeffBytes
-                        let bits0 = headerBytes0 * 8 + single.bits
-                        if bits0 < bestTotalBits {
-                            bestTotalBits = bits0
-                            bestCandidateIdx = cIdx
-                            bestPartExp = 0
-                            bestPartK[0] = single.k
-                            for i in 0..<resCount { bestResiduals[i] = roBuf[i] }
+                    if bestCandidateIdx >= 0 {
+                        let winCand = candidateCoeffs[bestCandidateIdx]
+                        let winOrder = winCand.order
+                        let resCount = m - winOrder
+                        let coeffBytes = winOrder * (winCand.wideCoeffs ? 4 : 2)
+                        if resCount >= 16 {
+                            bestResiduals.withUnsafeBufferPointer { bestBuf in
+                                let partCount = 4
+                                var bits4 = (1 + 1 + 1 + partCount + winOrder * 2 + coeffBytes) * 8
+                                for p in 0..<partCount {
+                                    let lo = (p * resCount) / partCount
+                                    let hi = ((p + 1) * resCount) / partCount
+                                    let opt = optimalRiceK(for: bestBuf, lo: lo, hi: hi)
+                                    partK[p] = opt.k
+                                    bits4 += opt.bits
+                                }
+                                if bits4 < bestTotalBits {
+                                    bestTotalBits = bits4
+                                    bestPartExp = 2
+                                    for p in 0..<partCount { bestPartK[p] = partK[p] }
+                                }
+                            }
                         }
                     }
                 }
 
-                // Evaluate 4-partition split ONLY on the winning Burg order (3x fewer Rice scans).
-                if bestCandidateIdx >= 0 {
-                    let winCand = candidateCoeffs[bestCandidateIdx]
-                    let winOrder = winCand.order
-                    let resCount = m - winOrder
-                    let coeffBytes = winOrder * (winCand.wideCoeffs ? 4 : 2)
-                    if resCount >= 16 {
-                        bestResiduals.withUnsafeBufferPointer { bestBuf in
-                            let partCount = 4
-                            var bits4 = (1 + 1 + 1 + partCount + winOrder * 2 + coeffBytes) * 8
-                            for p in 0..<partCount {
-                                let lo = (p * resCount) / partCount
-                                let hi = ((p + 1) * resCount) / partCount
-                                let opt = optimalRiceK(for: bestBuf, lo: lo, hi: hi)
-                                partK[p] = opt.k
-                                bits4 += opt.bits
-                            }
-                            if bits4 < bestTotalBits {
-                                bestTotalBits = bits4
-                                bestPartExp = 2
-                                for p in 0..<partCount { bestPartK[p] = partK[p] }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Option C: 3-tap Long-Term Pitch predictor (tag 0x04) when history >= 256 samples.
-            if start >= 256 {
-                if let ltp = computePitchLTP(samples: samples, start: start, count: m, shift: 13) {
+                if start >= 256,
+                   let ltp = computePitchLTP(samples: sPtr, start: start, count: m, shift: 13) {
                     let roundBias: Int64 = ltp.shift > 0 ? (Int64(1) << (ltp.shift - 1)) : 0
-                    for i in 0..<m {
-                        let sIdx = start + i
-                        let acc = Int64(ltp.c0) &* Int64(samples[sIdx - ltp.lag + 1])
-                            &+ Int64(ltp.c1) &* Int64(samples[sIdx - ltp.lag])
-                            &+ Int64(ltp.c2) &* Int64(samples[sIdx - ltp.lag - 1])
-                        let rawPred = (acc + roundBias) >> ltp.shift
-                        let pred = min(32767, max(-32768, rawPred))
-                        let res = Int64(samples[sIdx]) - pred
-                        residuals[i] = UInt32((res << 1) ^ (res >> 63))
-                    }
                     residuals.withUnsafeMutableBufferPointer { resBuf in
+                        guard let rBase = resBuf.baseAddress else { return }
+                        let c0 = Int64(ltp.c0), c1 = Int64(ltp.c1), c2 = Int64(ltp.c2)
+                        let lag = ltp.lag
+                        let sh = ltp.shift
+                        for i in 0..<m {
+                            let sIdx = start + i
+                            let acc = c0 &* Int64(sBase[sIdx - lag + 1])
+                                &+ c1 &* Int64(sBase[sIdx - lag])
+                                &+ c2 &* Int64(sBase[sIdx - lag - 1])
+                            let rawPred = (acc + roundBias) >> sh
+                            let pred = min(32767, max(-32768, rawPred))
+                            let res = Int64(sBase[sIdx]) - pred
+                            rBase[i] = UInt32((res << 1) ^ (res >> 63))
+                        }
                         let roBuf = UnsafeBufferPointer(resBuf)
                         let single = optimalRiceK(for: roBuf, lo: 0, hi: m)
                         let bits0 = (1 + 1 + 1 + 1 + 6) * 8 + single.bits
                         if bits0 < bestTotalBits {
                             bestTotalBits = bits0
                             useLTP = true
-                            bestLag = ltp.lag
-                            ltpShift = ltp.shift
+                            bestLag = lag
+                            ltpShift = sh
                             ltpCoeffs = (ltp.c0, ltp.c1, ltp.c2)
                             bestPartExp = 0
                             bestPartK[0] = single.k
-                            for i in 0..<m { bestResiduals[i] = roBuf[i] }
+                            bestResiduals.withUnsafeMutableBufferPointer { brBuf in
+                                brBuf.baseAddress?.update(from: rBase, count: m)
+                            }
                         }
                         if m >= 16 {
                             let partCount = 4
@@ -838,90 +851,74 @@ public enum CompanionBinaryCodec {
                             if bits4 < bestTotalBits {
                                 bestTotalBits = bits4
                                 useLTP = true
-                                bestLag = ltp.lag
-                                ltpShift = ltp.shift
+                                bestLag = lag
+                                ltpShift = sh
                                 ltpCoeffs = (ltp.c0, ltp.c1, ltp.c2)
                                 bestPartExp = 2
                                 for p in 0..<partCount { bestPartK[p] = partK[p] }
-                                for i in 0..<m { bestResiduals[i] = roBuf[i] }
+                                bestResiduals.withUnsafeMutableBufferPointer { brBuf in
+                                    brBuf.baseAddress?.update(from: rBase, count: m)
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            if useLTP, (bestTotalBits + 7) / 8 < (1 + m * 2) {
-                let partCount = 1 << bestPartExp
-                out.append(0x04)
-                out.append(UInt8(bestLag))
-                out.append(UInt8((ltpShift & 0x0F) | ((bestPartExp & 0x03) << 4)))
-                for p in 0..<partCount {
-                    out.append(UInt8(bestPartK[p]))
-                }
-                for c in [ltpCoeffs.0, ltpCoeffs.1, ltpCoeffs.2] {
-                    var le = c.littleEndian
-                    withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
-                }
-                appendPartitionedRiceBits(
-                    to: &out,
-                    residuals: bestResiduals,
-                    count: m,
-                    partCount: partCount,
-                    partK: bestPartK
-                )
-                start += m
-                continue
-            }
-
-            if bestCandidateIdx >= 0, (bestTotalBits + 7) / 8 < (1 + m * 2) {
-                let win = candidateCoeffs[bestCandidateIdx]
-                let order = win.order
-                let shift = win.shift
-                let partCount = 1 << bestPartExp
-                let resCount = m - order
-                let meta: UInt8 = UInt8(shift & 0x1F)
-                    | UInt8((bestPartExp & 0x03) << 5)
-                    | (win.wideCoeffs ? 0x80 : 0)
-                out.append(0x03)
-                out.append(UInt8(order))
-                out.append(meta)
-                for p in 0..<partCount {
-                    out.append(UInt8(bestPartK[p]))
-                }
-                for i in 0..<order {
-                    var le = samples[start + i].littleEndian
-                    withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
-                }
-                if win.wideCoeffs {
-                    for j in 0..<order {
-                        var le = win.coeffs[j].littleEndian
+                if useLTP, (bestTotalBits + 7) / 8 < (1 + m * 2) {
+                    let partCount = 1 << bestPartExp
+                    out.append(0x04)
+                    out.append(UInt8(bestLag))
+                    out.append(UInt8((ltpShift & 0x0F) | ((bestPartExp & 0x03) << 4)))
+                    for p in 0..<partCount { out.append(UInt8(bestPartK[p])) }
+                    for c in [ltpCoeffs.0, ltpCoeffs.1, ltpCoeffs.2] {
+                        var le = c.littleEndian
                         withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
                     }
-                } else {
-                    for j in 0..<order {
-                        var le = Int16(truncatingIfNeeded: win.coeffs[j]).littleEndian
-                        withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
-                    }
+                    appendPartitionedRiceBits(to: &out, residuals: bestResiduals, count: m, partCount: partCount, partK: bestPartK)
+                    start += m
+                    continue
                 }
 
-                appendPartitionedRiceBits(
-                    to: &out,
-                    residuals: bestResiduals,
-                    count: resCount,
-                    partCount: partCount,
-                    partK: bestPartK
-                )
-                start += m
-                continue
-            }
+                if bestCandidateIdx >= 0, (bestTotalBits + 7) / 8 < (1 + m * 2) {
+                    let win = candidateCoeffs[bestCandidateIdx]
+                    let order = win.order
+                    let shift = win.shift
+                    let partCount = 1 << bestPartExp
+                    let resCount = m - order
+                    let meta: UInt8 = UInt8(shift & 0x1F)
+                        | UInt8((bestPartExp & 0x03) << 5)
+                        | (win.wideCoeffs ? 0x80 : 0)
+                    out.append(0x03)
+                    out.append(UInt8(order))
+                    out.append(meta)
+                    for p in 0..<partCount { out.append(UInt8(bestPartK[p])) }
+                    for i in 0..<order {
+                        var le = sBase[start + i].littleEndian
+                        withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+                    }
+                    if win.wideCoeffs {
+                        for j in 0..<order {
+                            var le = win.coeffs[j].littleEndian
+                            withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+                        }
+                    } else {
+                        for j in 0..<order {
+                            var le = Int16(truncatingIfNeeded: win.coeffs[j]).littleEndian
+                            withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+                        }
+                    }
+                    appendPartitionedRiceBits(to: &out, residuals: bestResiduals, count: resCount, partCount: partCount, partK: bestPartK)
+                    start += m
+                    continue
+                }
 
-            // Fallback block tag 0x02: raw Int16 LE for noisy/short blocks.
-            out.append(0x02)
-            for i in 0..<m {
-                var le = samples[start + i].littleEndian
-                withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+                out.append(0x02)
+                for i in 0..<m {
+                    var le = sBase[start + i].littleEndian
+                    withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+                }
+                start += m
             }
-            start += m
         }
         return out
     }
@@ -1181,12 +1178,12 @@ public enum CompanionBinaryCodec {
     }
 
     private static func computePitchLTP(
-        samples: [Int16],
+        samples: UnsafeBufferPointer<Int16>,
         start: Int,
         count: Int,
         shift: Int
     ) -> (lag: Int, shift: Int, c0: Int16, c1: Int16, c2: Int16)? {
-        // Coarse-to-fine pitch lag search across 17...254 (60 coarse + 9 fine lags instead of 238 full scans).
+        guard let sBase = samples.baseAddress else { return nil }
         var coarseLag = 0
         var coarseScore = -Double.infinity
         var lag = 17
@@ -1195,8 +1192,8 @@ public enum CompanionBinaryCodec {
             var energy = 0.0
             var i = 0
             while i < count {
-                let x = Double(samples[start + i])
-                let y = Double(samples[start + i - lag])
+                let x = Double(sBase[start + i])
+                let y = Double(sBase[start + i - lag])
                 corr += x * y
                 energy += y * y
                 i += 8
@@ -1219,8 +1216,8 @@ public enum CompanionBinaryCodec {
             var energy = 0.0
             var i = 0
             while i < count {
-                let x = Double(samples[start + i])
-                let y = Double(samples[start + i - fineLag])
+                let x = Double(sBase[start + i])
+                let y = Double(sBase[start + i - fineLag])
                 corr += x * y
                 energy += y * y
                 i += 4
@@ -1235,19 +1232,18 @@ public enum CompanionBinaryCodec {
         }
         guard bestLag >= 16, bestScore > 0 else { return nil }
 
-        // Fit 3-tap FIR [lag - 1, lag, lag + 1] via regularized normal equations (3x3).
         var m00 = 1e-3, m01 = 0.0, m02 = 0.0, m11 = 1e-3, m12 = 0.0, m22 = 1e-3
         var b0 = 0.0, b1 = 0.0, b2 = 0.0
         for i in 0..<count {
-            let y = Double(samples[start + i])
-            let x0 = Double(samples[start + i - bestLag + 1])
-            let x1 = Double(samples[start + i - bestLag])
-            let x2 = Double(samples[start + i - bestLag - 1])
+            let y = Double(sBase[start + i])
+            let baseIdx = start + i - bestLag
+            let x0 = Double(sBase[baseIdx + 1])
+            let x1 = Double(sBase[baseIdx])
+            let x2 = Double(sBase[baseIdx - 1])
             m00 += x0 * x0; m01 += x0 * x1; m02 += x0 * x2
             m11 += x1 * x1; m12 += x1 * x2; m22 += x2 * x2
             b0 += y * x0; b1 += y * x1; b2 += y * x2
         }
-        // Symmetric 3x3 determinant & cofactor solve.
         let det = m00 * (m11 * m22 - m12 * m12)
             - m01 * (m01 * m22 - m12 * m02)
             + m02 * (m01 * m12 - m11 * m02)
@@ -1270,7 +1266,7 @@ public enum CompanionBinaryCodec {
     }
 
     private static func computeBurgLPCs(
-        samples: [Int16],
+        samples: UnsafeBufferPointer<Int16>,
         start: Int,
         count: Int,
         f: inout [Double],
@@ -1278,68 +1274,76 @@ public enum CompanionBinaryCodec {
         into outCandidates: inout [LPCCandidate]
     ) -> Int {
         let maxOrder = count >= 32 ? 8 : (count >= 8 ? 4 : 0)
-        guard maxOrder > 0 else { return 0 }
-        for i in 0..<count {
-            let v = Double(samples[start + i])
-            f[i] = v
-            b[i] = v
-        }
+        guard maxOrder > 0, let sBase = samples.baseAddress else { return 0 }
         var a = [Double](repeating: 0, count: maxOrder)
         var prev = [Double](repeating: 0, count: maxOrder)
         var candIdx = 0
 
-        @inline(__always) func appendCandidate(order: Int, wide: Bool, maxShift: Int, limit: Double) {
-            var maxAbs = 0.0
-            for j in 0..<order {
-                let v = abs(a[j])
-                if v > maxAbs { maxAbs = v }
-            }
-            var shift = maxShift
-            while shift > 0 && (maxAbs * Double(1 << shift)).rounded() > limit {
-                shift -= 1
-            }
-            let scale = Double(1 << shift)
-            outCandidates[candIdx].order = order
-            outCandidates[candIdx].shift = shift
-            outCandidates[candIdx].wideCoeffs = wide
-            for j in 0..<order {
-                let scaled = (a[j] * scale).rounded()
-                outCandidates[candIdx].coeffs[j] = Int32(max(-limit, min(limit, scaled)))
-            }
-            candIdx += 1
-        }
-
-        for k in 0..<maxOrder {
-            var num = 0.0
-            var den = 0.0
-            for i in (k + 1)..<count {
-                let fi = f[i]
-                let biPrev = b[i - 1]
-                num += fi * biPrev
-                den += fi * fi + biPrev * biPrev
-            }
-            guard den > 1e-9 else { break }
-            let rc = max(-0.999999, min(0.999999, (2.0 * num) / den))
-            a[k] = rc
-            for j in 0..<k {
-                a[j] = prev[j] - rc * prev[k - 1 - j]
-            }
-            for j in 0...k { prev[j] = a[j] }
-
-            if k + 1 < maxOrder {
-                for i in stride(from: count - 1, through: k + 1, by: -1) {
-                    let fi = f[i]
-                    let biPrev = b[i - 1]
-                    f[i] = fi - rc * biPrev
-                    b[i] = biPrev - rc * fi
+        f.withUnsafeMutableBufferPointer { fBuf in
+            b.withUnsafeMutableBufferPointer { bBuf in
+                guard let fBase = fBuf.baseAddress, let bBase = bBuf.baseAddress else { return }
+                for i in 0..<count {
+                    let v = Double(sBase[start + i])
+                    fBase[i] = v
+                    bBase[i] = v
                 }
-            }
 
-            let order = k + 1
-            if order == 2 {
-                appendCandidate(order: order, wide: false, maxShift: 14, limit: 32_767.0)
-            } else if order == 4 || order == 8 {
-                appendCandidate(order: order, wide: true, maxShift: 22, limit: Double(Int32.max - 1))
+                @inline(__always) func appendCandidate(order: Int, wide: Bool, maxShift: Int, limit: Double) {
+                    var maxAbs = 0.0
+                    for j in 0..<order {
+                        let v = abs(a[j])
+                        if v > maxAbs { maxAbs = v }
+                    }
+                    var shift = maxShift
+                    while shift > 0 && (maxAbs * Double(1 << shift)).rounded() > limit {
+                        shift -= 1
+                    }
+                    let scale = Double(1 << shift)
+                    outCandidates[candIdx].order = order
+                    outCandidates[candIdx].shift = shift
+                    outCandidates[candIdx].wideCoeffs = wide
+                    for j in 0..<order {
+                        let scaled = (a[j] * scale).rounded()
+                        outCandidates[candIdx].coeffs[j] = Int32(max(-limit, min(limit, scaled)))
+                    }
+                    candIdx += 1
+                }
+
+                for k in 0..<maxOrder {
+                    var num = 0.0
+                    var den = 0.0
+                    for i in (k + 1)..<count {
+                        let fi = fBase[i]
+                        let biPrev = bBase[i - 1]
+                        num += fi * biPrev
+                        den += fi * fi + biPrev * biPrev
+                    }
+                    guard den > 1e-9 else { break }
+                    let rc = max(-0.999999, min(0.999999, (2.0 * num) / den))
+                    a[k] = rc
+                    for j in 0..<k {
+                        a[j] = prev[j] - rc * prev[k - 1 - j]
+                    }
+                    for j in 0...k { prev[j] = a[j] }
+
+                    if k + 1 < maxOrder {
+                        var i = count - 1
+                        while i >= k + 1 {
+                            let fi = fBase[i]
+                            let biPrev = bBase[i - 1]
+                            fBase[i] = fi - rc * biPrev
+                            bBase[i] = biPrev - rc * fi
+                            i -= 1
+                        }
+                    }
+
+                    let order = k + 1
+                    if order == 2 {
+                        appendCandidate(order: order, wide: false, maxShift: 14, limit: 32_767.0)
+                    } else if order == 4 || order == 8 {
+                        appendCandidate(order: order, wide: true, maxShift: 22, limit: Double(Int32.max - 1))
+                    }
+                }
             }
         }
         return candIdx

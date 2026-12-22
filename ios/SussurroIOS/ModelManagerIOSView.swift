@@ -6,7 +6,9 @@ struct ModelManagerIOSView: View {
     @Bindable var model: AppModel
     @State private var customZipURLString = ""
     @State private var showZipImporter = false
+    @State private var showKirinkiZipImporter = false
     @State private var killCount = LoadGuard(modelKey: "cohereCoreML").consecutiveKills
+    @State private var kirinkiKillCount = LoadGuard(modelKey: "kirinkiCoreML").consecutiveKills
 
     private var l: AppUILanguage { model.uiLanguage }
 
@@ -134,6 +136,70 @@ struct ModelManagerIOSView: View {
                 )
             }
 
+            Section {
+                SettingsSummary(
+                    symbol: "waveform.badge.magnifyingglass",
+                    title: "Kirinki-110M · English Core ML",
+                    detail: l.resolvedIsPortuguese
+                        ? "74 MB · ~27 MB RAM no teclado + remoção de vícios em 1,2 ms (Edit-14M) e ITN. Apenas inglês."
+                        : "74 MB · ~27 MB keyboard RAM + 1.2 ms Edit-14M cleanup and ITN. English only."
+                )
+                LabeledContent(
+                    "Status",
+                    value: model.kirinkiInstalled
+                        ? (l.resolvedIsPortuguese ? "Instalado (.mlmodelc)" : "Installed (.mlmodelc)")
+                        : (l.resolvedIsPortuguese ? "Não instalado" : "Not Installed")
+                )
+                LabeledContent(
+                    l.resolvedIsPortuguese ? "Elegível no teclado (4 GB+)" : "Keyboard Eligible (4 GB+)",
+                    value: KirinkiCoreMLModelStore.isKeyboardEligible()
+                        ? (l.resolvedIsPortuguese ? "Sim" : "Yes")
+                        : (l.resolvedIsPortuguese ? "Não" : "No")
+                )
+                LabeledContent(
+                    "Kirinki Kill Guard",
+                    value: kirinkiKillCount >= 2 ? "Tripped (\(kirinkiKillCount))" : "OK (\(kirinkiKillCount)/2)"
+                )
+                if kirinkiKillCount > 0 {
+                    Button(l.resolvedIsPortuguese ? "Reiniciar Kirinki Kill Guard" : "Reset Kirinki Kill Guard") {
+                        LoadGuard(modelKey: "kirinkiCoreML").reset()
+                        kirinkiKillCount = 0
+                    }
+                }
+                if !model.kirinkiInstalled {
+                    Button(l.resolvedIsPortuguese ? "Baixar Kirinki-110M (EN · ~74 MB)" : "Download Kirinki-110M (EN · ~74 MB)") {
+                        Task { await model.installKirinki(.official) }
+                    }
+                    .disabled(model.isInstallingCoreML || KirinkiCoreMLModelStore.isUsingOverrideDirectory)
+                }
+                Button(l.resolvedIsPortuguese ? "Instalar Kirinki de .zip local…" : "Install Kirinki from Local .zip…") {
+                    showKirinkiZipImporter = true
+                }
+                .disabled(model.isInstallingCoreML || KirinkiCoreMLModelStore.isUsingOverrideDirectory)
+                if model.isInstallingCoreML && !model.kirinkiInstallMessage.isEmpty {
+                    ProgressView(model.kirinkiInstallMessage)
+                }
+                if model.kirinkiInstalled {
+                    Button(l.resolvedIsPortuguese ? "Remover Kirinki-110M" : "Remove Kirinki-110M", role: .destructive) {
+                        Task { await model.removeKirinkiModel() }
+                    }
+                    .disabled(model.isInstallingCoreML || model.isCoreMLBusyWithDictation || KirinkiCoreMLModelStore.isUsingOverrideDirectory)
+                }
+                if !model.isInstallingCoreML && !model.kirinkiInstallMessage.isEmpty {
+                    Text(model.kirinkiInstallMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text(l.resolvedIsPortuguese ? "Kirinki-110M (Inglês rápido no teclado)" : "Kirinki-110M (Fast English Keyboard)")
+            } footer: {
+                Text(
+                    l.resolvedIsPortuguese
+                        ? "Baixar busca apenas o pacote Core ML estático em inglês (~74 MB, verificado via SHA-256) do Hugging Face ou .zip local; roda localmente no Neural Engine sem enviar áudio ou texto."
+                        : "Downloading fetches only the static English Core ML bundle (~74 MB, SHA-256 verified) from Hugging Face or a local .zip; runs locally on the Neural Engine with no audio or text uploaded."
+                )
+            }
+
             Section("Apple SpeechAnalyzer (iOS 26+)") {
                 LabeledContent(
                     "Fallback",
@@ -159,10 +225,16 @@ struct ModelManagerIOSView: View {
                 Task { await model.installCoreML(.archive(url)) }
             }
         }
+        .fileImporter(isPresented: $showKirinkiZipImporter, allowedContentTypes: [.zip]) { result in
+            if case let .success(url) = result {
+                Task { await model.installKirinki(.archive(url)) }
+            }
+        }
     }
 
     private func refreshStatuses() {
         killCount = LoadGuard(modelKey: "cohereCoreML").consecutiveKills
+        kirinkiKillCount = LoadGuard(modelKey: "kirinkiCoreML").consecutiveKills
         model.refreshSetupStatus()
     }
 }

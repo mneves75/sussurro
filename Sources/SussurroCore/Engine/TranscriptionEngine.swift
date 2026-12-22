@@ -28,6 +28,7 @@ public enum ModelBundleKind: String, Codable, Equatable, Sendable {
     case quantized
     case compact3Bit
     case coreMLNano
+    case kirinki110M
     case full215B
 
     public var displayLabel: String {
@@ -36,6 +37,7 @@ public enum ModelBundleKind: String, Codable, Equatable, Sendable {
         case .quantized: "Nano Q8/Q4"
         case .compact3Bit: "Compact 3-bit"
         case .coreMLNano: "Nano Core ML (ANE)"
+        case .kirinki110M: "Kirinki-110M (EN · ANE)"
         case .full215B: "2.15B Full"
         }
     }
@@ -74,17 +76,31 @@ public struct ModelFolderStatus: Equatable, Sendable {
     public let hasWordTimestamps: Bool
     public let bundleKind: ModelBundleKind
     public let hasPreQuantizedDecoder: Bool
+    /// The compact bundle's decoder embedding format from `compact.json`, such as `q4_g32`, `tr3_g64` or `nf4_g64`.
+    public let compactDecoderFormat: String?
+
+    /// cohere-metal's beam kernel reads only a Q4 or trellis-coded compact decoder embedding.
+    public var decoderSupportsBeam: Bool {
+        guard bundleKind == .compact3Bit else { return true }
+        let format = compactDecoderFormat ?? ""
+        return format == "q4_g32" || format.hasPrefix("tr")
+    }
+
+    /// The compact decoder's format for the runtime label, such as `Q4` or `NF4`.
+    public var compactDecoderLabel: String {
+        compactDecoderFormat?.split(separator: "_").first.map { $0.uppercased() } ?? "unknown"
+    }
 
     public var supportsNeuralEngine: Bool {
-        hasNeuralEngineEncoder && bundleKind != .full215B && bundleKind != .compact3Bit && bundleKind != .coreMLNano
+        hasNeuralEngineEncoder && bundleKind != .full215B && bundleKind != .compact3Bit && bundleKind != .coreMLNano && bundleKind != .kirinki110M
     }
 
     public var supportsDecoderPrecisionSelection: Bool {
-        !hasPreQuantizedDecoder && bundleKind != .compact3Bit && bundleKind != .coreMLNano
+        !hasPreQuantizedDecoder && bundleKind != .compact3Bit && bundleKind != .coreMLNano && bundleKind != .kirinki110M
     }
 
     public var supportsBeamSearch: Bool {
-        bundleKind != .coreMLNano
+        decoderSupportsBeam && bundleKind != .coreMLNano && bundleKind != .kirinki110M
     }
 
     public init(
@@ -94,7 +110,8 @@ public struct ModelFolderStatus: Equatable, Sendable {
         missingFiles: [String],
         hasWordTimestamps: Bool = true,
         bundleKind: ModelBundleKind = .standardFP16,
-        hasPreQuantizedDecoder: Bool = false
+        hasPreQuantizedDecoder: Bool = false,
+        compactDecoderFormat: String? = nil
     ) {
         self.folderURL = folderURL
         self.hasRequiredWeights = hasRequiredWeights
@@ -103,6 +120,7 @@ public struct ModelFolderStatus: Equatable, Sendable {
         self.hasWordTimestamps = hasWordTimestamps
         self.bundleKind = bundleKind
         self.hasPreQuantizedDecoder = hasPreQuantizedDecoder
+        self.compactDecoderFormat = compactDecoderFormat
     }
 }
 
@@ -125,6 +143,9 @@ public protocol TranscriptionEngine: Sendable {
     func setModelFolder(_ folderURL: URL) async
     func configure(variant: ModelVariant, folderURL: URL) async
     func setBeamSearchEnabled(_ enabled: Bool) async
+    func setPreferKirinkiForEnglish(_ enabled: Bool) async
+    func beginModelRemoval(_ variant: ModelVariant) async -> Bool
+    func endModelRemoval() async
     func loadedEngineInfo() async -> LoadedEngineInfo?
     func align(samples: [Float], text: String, language: SupportedLanguage) async throws -> [TimedWord]
     func transcribe(
@@ -163,6 +184,9 @@ public extension TranscriptionEngine {
         await setModelFolder(folderURL)
     }
     func setBeamSearchEnabled(_ enabled: Bool) async {}
+    func setPreferKirinkiForEnglish(_ enabled: Bool) async {}
+    func beginModelRemoval(_ variant: ModelVariant) async -> Bool { true }
+    func endModelRemoval() async {}
     func loadedEngineInfo() async -> LoadedEngineInfo? { nil }
     func align(samples: [Float], text: String, language: SupportedLanguage) async throws -> [TimedWord] {
         throw UnsupportedAlignmentError.unsupported("Forced alignment is not supported by this engine.")

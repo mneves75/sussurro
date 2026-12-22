@@ -4,18 +4,88 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.3] - 2026-12-16
+## [0.9.2] - 2026-12-22
 
-Source build 24.
+Source build 26 (App Store iOS version `1.0`, build `26`).
 
 ### Changed
 
-- Add a dedicated **Privacy Policy** section to `SECURITY.md` explicitly covering iPhone, iPad, and macOS data handling, zero third-party AI data sharing, local open-weight Cohere Transcribe 2.0 Nano execution, one-way Core ML weight downloads, optional Mac Companion disclosure, macOS-only loopback API/iCloud scope, data deletion, and controller contact details.
-- Expose in-app Privacy Policy links in Onboarding, About Sussurro, and Privacy & Sync settings, clarify on-device/offline model labels across Dictation, Keyboard, and Model Manager views, and require an explicit pre-pairing confirmation dialog before pairing a Mac Companion.
+- Add a dedicated **Privacy Policy** section to `SECURITY.md` explicitly covering iPhone, iPad, and macOS data handling, zero third-party AI data sharing, local open-weight Cohere Transcribe 2.0 Nano and optional English-only Kirinki-110M execution, one-way SHA-256 verified Core ML downloads, Apple `SpeechAnalyzer` system fallback, optional Mac Companion disclosure, macOS-only loopback API/iCloud scope, data deletion, and controller contact details.
+- Expose in-app Privacy Policy links in Onboarding, About Sussurro, and Privacy & Sync settings, clarify on-device/offline model labels across Dictation, Keyboard, and Model Manager (including Kirinki-110M), add `NSPrivacyAccessedAPICategoryFileTimestamp` (`C617.1`) to `PrivacyInfo.xcprivacy`, and update host and keyboard `NSMicrophoneUsageDescription` strings for manual Dictate, Auto Start, and optional Warm Keyboard Session.
+- Require explicit versioned consent (`companionConsentVersion`) and a pre-pairing confirmation dialog before pairing or reactivating upgraded Mac Companion credentials.
+
+### Fixed
+
+- Serialize Companion pairing, confirmation, unpair, and `.localOnly` transitions in `CompanionSessionController` with `configEpoch` checks, `NWConnection.forceCancel()`, and atomic `SecItemUpdate` Keychain writes (`SecItemAdd` only on `errSecItemNotFound`), blocking in-flight uploads, Tailscale fallbacks, and stale UI status overwrites (including `SRBR` binary responses).
+- Keep `LearnedWordsStore.reload(prunePersisted: false)` read-only in the host app to prevent cross-process `UserDefaults` races while preserving "Clear learned" availability when expired pending bytes remain on disk; `KeyboardViewController` runs persisted pruning on appear.
 
 ### Tests
 
-- Add regression checks verifying `SECURITY.md` disclosures, in-app privacy policy links, pre-pairing confirmation gating, empty `PrivacyInfo.xcprivacy` data collection flags, and zero third-party AI inference endpoints in `Sources/SussurroCore` and `ios/`.
+- Prune duplicate `learnedWordsPendingDataEnablesClearAndClearAllRemovesBothKeys` and standalone `companionPairWithoutConfigurePreservesExistingRecord` (folding staged pairing check into `companionLoopbackPairingAuthAndTranscriptionRoundTrip`); simplify `privacyPolicyAndInAppDisclosuresCoverNoThirdPartyAI` to standing policy/manifest/dialog contracts (including `Kirinki-110M`).
+- Add `defer` stream cleanup across `CompanionAndSyncTests` concurrency cases, non-blocking `Mutex`-backed `withTimeout`, and regression checks for legacy preference decoding, expired-only pending word cleanup, `forceCancel()` silent-socket abort, overlapping pairing ownership, and `.localOnly` oscillation.
+
+## [0.9.1] - 2026-12-22
+
+Source build 25.
+
+### Changed
+
+- Updated `BradleyFarquharson/cohere-metal` from `3ff826a` to `6a63cfa`. It adds 2- and 3-bit trellis-coded compact weights with a bounds-checked loader. Real-weight `CohereMetalIntegrationTests` passed 5/5, including beam search.
+- `./init.sh` and CI use SwiftPM's default Swift Build. The deprecated native backend cannot find the FoundationModels macro plugin on Xcode 27.2.
+- The landing page plays AV1 copies of the four demo films when the browser reports smooth AV1 decoding. Chrome fetched 11,545,330 B after input instead of 28,134,115 B (−59.0%). The AV1 files scored VMAF 96.0–96.9 against the previous films. The H.264 files every other browser gets shrank 20.1% at VMAF 96.3–97.5. `Scripts/encode_films.sh` rebuilds both sets.
+- The social card is a 65,747 B JPEG instead of a 281,111 B PNG.
+
+### Fixed
+
+- `./Scripts/package_app.sh release` still required the old cohere-metal revision, so it stopped before compiling. The guard now expects `6a63cfa`, and a test fails if `Package.swift`, `Package.resolved` and the guard disagree.
+- cohere-metal `6a63cfa` refuses beam search for compact bundles whose decoder embedding is not Q4 or trellis-coded. Sussurro now reads that format from `compact.json`. It no longer offers beam search for NF3/NF4 bundles, which would otherwise fail every dictation while the setting was on. Settings explains why, and the runtime label shows the real decoder format instead of always Q4.
+- If an AV1 film fails, the page switches to H.264 at the same position and keeps the error panel hidden. The panel still appears when H.264 also fails. Playback resumes only if the viewer was playing. The saved position applies only to the same film.
+- The web replay waited 75 ms past the demo's 450 ms settle timer, so 7 of 16 concurrent scenarios read it too early. It now waits up to 500 ms more and fails beyond that.
+
+### CI
+
+- Changes that touch only `docs/`, `plans/`, `Reviews/`, Markdown or `LICENSE` skip both native jobs.
+- The iOS keyboard job enables Xcode compilation caching and falls back to any earlier keyboard cache after a version bump. A warm run hit 22 of 23 cacheable compile tasks and finished the build in about 49 s instead of about 6 minutes.
+- The Swift job finished in 51–52 s with a warm Swift Build cache instead of 2 min 34 s.
+
+### Tests
+
+- Removed a duplicated iOS memory-sample test and reduced a prompt-token test to the vocabulary IDs no other test pins.
+
+### Verification
+
+- `./init.sh check`: 207/207 tests in 32 suites in 1.222 s, 14 TLA+ models with 4,579 distinct states, zero `@unchecked Sendable`.
+- `./init.sh check-models`: `CohereMetalIntegrationTests` 5/5 against real weights. The Core ML and Kirinki archive tests skipped because the archives are absent on this host.
+- Web replay: 16 scenarios at 375, 390, 768 and 1440 px in both locales and themes, zero layout shifts. Initial wire bytes rose from 46,047 to 46,539 B (+1.1%) for the fallback code. Back-to-back median LCP was 1,472 ms at `0370a0b` and 1,300 ms on this build.
+- Release gate (fresh-context cross-model review): the first round blocked on the packaging pin. It also reported upstream risks in cohere-metal `6a63cfa`. `checkTrellis` uses unchecked offset arithmetic and does not match tensor shapes to the model config. A malformed local bundle could trap or read out of bounds on the GPU, but no remote delivery path was found. `tools/trellis.py` loads a temporary dylib and `build_tiny.sh` downloads archives without digests, but neither runs during a SwiftPM build. All three are accepted for 0.9.1 and left for upstream, because compact Metal bundles come only from local folders. Revisit this before distributing compact models remotely. The second round passed on the fixes.
+- Not verified here: iOS Simulator tests (no simulator runtime on this host; CI runs the UIKit keyboard suite), Safari and Firefox AV1 playback, physical devices, and an App Store or TestFlight build.
+
+## [0.9.0] - 2026-12-19
+
+Source build 24.
+
+### Added
+
+- **Kirinki-110M English Core ML stack (`KirinkiCoreMLActor`, `KirinkiEditActor`, `OfflineITNFormatter`, `KirinkiCoreMLInstaller`):** Optional pre-compiled `FeanorLabs/Kirinki-110M` bundle (`74.15 MB` ZIP, SHA-256 verified, CC BY 4.0 ASR + Apache 2.0 Edit-14M & OfflineITN) strictly isolated to English (`language != .en` throws `KirinkiCoreMLError.unsupportedLanguage`; `SussurroEngineRouter` routes non-English to Cohere). On macOS, `Preprocessor` runs on `.cpuAndGPU` and `Decoder`/`JointDecision` run on `.cpuOnly` to bypass the macOS 27.3 ANE blank-output bug; on iOS, `Preprocessor` targets `.cpuAndNeuralEngine` with a one-shot blank-frame fallback to `.cpuOnly`.
+- **Shared `VerifiedArchiveInstaller` & `ModelInstallLifecycleMachine`:** Unifies strict ZIP validation, streaming SHA-256, read-only override guards, `OperationLock`, and atomic swap across Cohere and Kirinki installers.
+- **`SRBR` binary Companion response codec (`CompanionBinaryResponseCodec`):** Delta-centisecond timestamped response format negotiated via `Accept: application/vnd.sussurro.response-v1` alongside LZFSE compression (`19,829 B` raw JSON -> `6,162 B` JSON+LZFSE -> `306 B` `SRBR+LZFSE`, **−95.0%** vs JSON+LZFSE on a 200-word payload).
+- **Three new TLA+ state machines (14 total, 4,579 distinct states, 1,442 conforming trace observations on `everystate 0.4.13`):** `KeyboardCaptureOwnership`, `EngineRouting` (caught and fixed an ABA `switchGen` counter-wrap bug), and `ModelInstallLifecycle`, with negative counterexample tests via `checkTraceRejected`.
+
+### Changed
+
+- Updated `BradleyFarquharson/cohere-metal` from `0a2e85f` to `3ff826a9d4ffd43a42632aed550627dab60c6408` (enabling word timestamps on 2.15B bundles) and `everystate` to `0.4.13`.
+- Extracted `KeyboardEmojiController` and `KeyboardDictationEngine` out of `KeyboardViewController` (−212 LOC in the controller) with live palette and recent-emoji providers.
+- Split `.github/workflows/ci.yml` into parallel `swift-core` and `ios-keyboard` jobs with DerivedData caching, and split `init.sh` into fast `check` (`--skip IntegrationTests`) and live-weight `check-models`.
+- Optimized `docs/` landing page with high-priority LCP image preload, `contain-intrinsic-block-size`, `contain: layout style paint`, `forced-colors` borders, and CSS custom-property progress transform; removed 4 unreferenced dead assets (`5,481,100 B`).
+
+### Verification
+
+- `./init.sh check`: **205/205** tests in 32 suites in **0.995 s** (14/14 TLA+ specs, `0` `@unchecked Sendable`, `0` `SUSSURRO_DIAGNOSTICS`).
+- `./init.sh check-models`: **3/3** live Core ML tests in 2 suites in **1.775 s** (`Kirinki` load `85.2 ms`, warm `57.8 ms` / `89.8× RT`, steady-state `Edit-14M` `1.01–2.37 ms` vs `Cohere Core ML` `151.4 ms` / `34.3× RT`). `CohereMetalIntegrationTests` skipped because `~/.cache/cohere-metal/nano/weights.bin` is absent on this host.
+- `SussurroIOS` Simulator (`iPhone 18 Pro`): **31/31** tests in 2 suites passed in **6.641 s**.
+- Web replay (16 Chrome scenarios): **0** shifts, **0** recent-input shifts, median LCP `1,282.0 -> 1,014.0 ms` (−20.9%), FCP `1,236.0 -> 876.0 ms` (−29.1%), initial wire `46,009 -> 46,047 B`.
+- Deploy-gate status: **PASS** (independent `gpt-6.3-astra` Round-3b acceptance on `b5b5208`; all `SEC-01..SEC-10` and `NEW-01..NEW-03` closed).
+- See [native report](docs/ios-benchmarks.md) and [web report](docs/web-benchmarks.md) for full caveats and LOC breakdown. Physical iPhone tests remain pending.
 
 ## [0.8.2] - 2026-12-16
 

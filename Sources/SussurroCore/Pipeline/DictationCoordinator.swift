@@ -82,6 +82,9 @@ public final class DictationCoordinator {
     public var isInstallingCoreML: Bool = false
     public private(set) var isRemovingCoreML: Bool = false
     public var coreMLInstallStatus: String = ""
+    public var isInstallingKirinki: Bool = false
+    public private(set) var isRemovingKirinki: Bool = false
+    public var kirinkiInstallStatus: String = ""
     public var isDictationActive: Bool {
         phase.isBusy || lifecycle.state.phase.isBusy || isDrainingStop || isDirectTranscribing
     }
@@ -109,6 +112,7 @@ public final class DictationCoordinator {
     private var lifecycle = DictationLifecycleMachine()
     private var keepWarmTask: Task<Void, Never>?
     private var livePreviewTask: Task<Void, Never>?
+    private var retiringPreviewTask: Task<Void, Never>?
     private var liveAFMTask: Task<Void, Never>?
     private var lastAFMInput: String = ""
     private var lastAFMOutput: String = ""
@@ -200,6 +204,7 @@ public final class DictationCoordinator {
         modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: variant)
         await engine.configure(variant: variant, folderURL: folderURL)
         await engine.setBeamSearchEnabled(settings.beamSearchEnabled)
+        await engine.setPreferKirinkiForEnglish(settings.preferKirinkiForEnglish)
         guard modelFolderStatus.hasRequiredWeights else {
             loadedEngineInfo = nil
             engineStatus = .missingModel(path: modelFolderStatus.folderURL.path)
@@ -306,7 +311,7 @@ public final class DictationCoordinator {
         if isTestingMic {
             stopMicTest()
         }
-        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDrainingStop, !isRemovingCoreML else { return }
+        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDrainingStop, !isRemovingCoreML, !isRemovingKirinki else { return }
         if captureEngine.hasPendingRetirements {
             pendingCaptureWaitTask = Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -693,7 +698,7 @@ public final class DictationCoordinator {
     }
 
     public func transcribeFile(url: URL) {
-        guard !isRemovingCoreML else { return }
+        guard !isRemovingCoreML, !isRemovingKirinki else { return }
         if isTestingMic { stopMicTest() }
         let effects = lifecycle.send(.startFileTranscribe)
         guard effects.contains(.runTranscription(generation: lifecycle.state.generation)) else { return }
@@ -761,7 +766,7 @@ public final class DictationCoordinator {
     }
 
     public func transcribeFileDirect(url: URL, language: SupportedLanguage) async throws -> String {
-        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDirectTranscribing, !isRemovingCoreML else {
+        guard !phase.isBusy, !lifecycle.state.phase.isBusy, !isDirectTranscribing, !isRemovingCoreML, !isRemovingKirinki else {
             throw AudioCaptureError.alreadyRecording
         }
         isDirectTranscribing = true
@@ -964,6 +969,11 @@ public final class DictationCoordinator {
             decodeFraction: 1.0
         ))
         do {
+            if let retiring = retiringPreviewTask {
+                await retiring.value
+                retiringPreviewTask = nil
+            }
+            try Task.checkCancellation()
             let result = try await engine.transcribeStreaming(
                 samples: samples,
                 sourceName: sourceName,
@@ -1281,7 +1291,10 @@ public final class DictationCoordinator {
     private func stopRecordingLoops() {
         keepWarmTask?.cancel()
         keepWarmTask = nil
-        livePreviewTask?.cancel()
+        if let livePreviewTask {
+            livePreviewTask.cancel()
+            retiringPreviewTask = livePreviewTask
+        }
         livePreviewTask = nil
         liveAFMTask?.cancel()
         liveAFMTask = nil
@@ -1372,6 +1385,12 @@ public final class DictationCoordinator {
             let enabled = new.beamSearchEnabled
             Task { [weak self] in
                 await self?.engine.setBeamSearchEnabled(enabled)
+            }
+        }
+        if old.preferKirinkiForEnglish != new.preferKirinkiForEnglish {
+            let enabled = new.preferKirinkiForEnglish
+            Task { [weak self] in
+                await self?.engine.setPreferKirinkiForEnglish(enabled)
             }
         }
         if old.modelVariant != new.modelVariant || old.quantization != new.quantization || old.encoderPreference != new.encoderPreference {
@@ -1519,9 +1538,15 @@ public final class DictationCoordinator {
             isRemovingCoreML = false
             isInstallingCoreML = false
         }
+        guard await engine.beginModelRemoval(.nanoCoreML) else {
+            coreMLInstallStatus = isPT
+                ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
+                : "Finish the active recording or transcription before removing the Core ML model."
+            return
+        }
         if settings.modelVariant == .nanoCoreML {
-            await engine.unload()
             guard !isDictationActive else {
+                await engine.endModelRemoval()
                 coreMLInstallStatus = isPT
                     ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
                     : "Finish the active recording or transcription before removing the Core ML model."
@@ -1533,14 +1558,101 @@ public final class DictationCoordinator {
             try await CohereCoreMLInstaller.removeInstalled()
             coreMLInstallStatus = ""
             modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: settings.modelVariant)
+            await engine.endModelRemoval()
             if settings.modelVariant == .nanoCoreML {
                 reloadEngine()
             }
         } catch {
+            await engine.endModelRemoval()
             if let installError = error as? CohereCoreMLInstaller.InstallError {
                 coreMLInstallStatus = installError.localizedDescription(portuguese: isPT)
             } else {
                 coreMLInstallStatus = error.localizedDescription
+            }
+        }
+    }
+
+    public func downloadKirinkiModel() async {
+        guard !isInstallingKirinki else { return }
+        let isPT = preferPortugueseUI
+        guard !KirinkiCoreMLModelStore.isUsingOverrideDirectory else {
+            kirinkiInstallStatus = isPT
+                ? "Diretório personalizado (SUSSURRO_KIRINKI_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_KIRINKI_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingKirinki = true
+        kirinkiInstallStatus = isPT ? "Preparando download Kirinki-110M…" : "Preparing Kirinki-110M download…"
+        defer { isInstallingKirinki = false }
+        do {
+            _ = try await KirinkiCoreMLInstaller.downloadAndInstall(onStage: { [weak self] stage in
+                let message = stage.localizedDescription(portuguese: isPT)
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.kirinkiInstallStatus = message
+                }
+            })
+            kirinkiInstallStatus = isPT
+                ? "Kirinki-110M instalado e pronto."
+                : "Kirinki-110M installed and ready."
+            modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: settings.modelVariant)
+            reloadEngine()
+        } catch {
+            if let installError = error as? KirinkiCoreMLInstaller.InstallError {
+                kirinkiInstallStatus = installError.localizedDescription(portuguese: isPT)
+            } else {
+                kirinkiInstallStatus = error.localizedDescription
+            }
+        }
+    }
+
+    public func removeKirinkiModel() async {
+        guard !isInstallingKirinki else { return }
+        let isPT = preferPortugueseUI
+        guard !isDictationActive else {
+            kirinkiInstallStatus = isPT
+                ? "Finalize a gravação ou transcrição antes de remover o Kirinki-110M."
+                : "Finish the active recording or transcription before removing Kirinki-110M."
+            return
+        }
+        guard !KirinkiCoreMLModelStore.isUsingOverrideDirectory else {
+            kirinkiInstallStatus = isPT
+                ? "Diretório personalizado (SUSSURRO_KIRINKI_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_KIRINKI_COREML_DIR) is read-only."
+            return
+        }
+        isInstallingKirinki = true
+        isRemovingKirinki = true
+        defer {
+            isRemovingKirinki = false
+            isInstallingKirinki = false
+        }
+        guard await engine.beginModelRemoval(.kirinki110M) else {
+            kirinkiInstallStatus = isPT
+                ? "Finalize a gravação ou transcrição antes de remover o Kirinki-110M."
+                : "Finish the active recording or transcription before removing Kirinki-110M."
+            return
+        }
+        guard !isDictationActive else {
+            await engine.endModelRemoval()
+            kirinkiInstallStatus = isPT
+                ? "Finalize a gravação ou transcrição antes de remover o Kirinki-110M."
+                : "Finish the active recording or transcription before removing Kirinki-110M."
+            reloadEngine()
+            return
+        }
+        do {
+            try await KirinkiCoreMLInstaller.removeInstalled()
+            kirinkiInstallStatus = ""
+            modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: settings.modelVariant)
+            await engine.endModelRemoval()
+            reloadEngine()
+        } catch {
+            await engine.endModelRemoval()
+            if let installError = error as? KirinkiCoreMLInstaller.InstallError {
+                kirinkiInstallStatus = installError.localizedDescription(portuguese: isPT)
+            } else {
+                kirinkiInstallStatus = error.localizedDescription
             }
         }
     }

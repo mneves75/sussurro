@@ -230,7 +230,15 @@ async function measure({ width, height, mobile, lang, theme }) {
         await sleep(120);
         await evaluate(events);
         await sleep(525);
-        probe.push({ caseName, expected, actual: await state() });
+        // Sixteen concurrent browsers can delay the 450 ms settle timer by a few hundred ms; a settle
+        // that needs more than 500 ms beyond the first sample is a regression, not load.
+        let actual = await state(), lateMs = 0;
+        while (actual !== expected && lateMs < 500) {
+          await sleep(50);
+          lateMs += 50;
+          actual = await state();
+        }
+        probe.push({ caseName, expected, actual, lateMs });
         await evaluate('window.dispatchEvent(new Event("blur"))');
       }
       await writeFile(resolve(out, name + "-ownership.json"), JSON.stringify(probe, null, 2));
@@ -295,7 +303,9 @@ async function measure({ width, height, mobile, lang, theme }) {
         const selected = await evaluate('document.querySelector("[data-film][aria-pressed=true]").dataset.film');
         assert.equal(selected, id);
         const stem = "./assets/filmes/sussurro-" + id + "-" + lang;
-        assert.equal(await evaluate('document.querySelector("video").getAttribute("src")'), stem + ".mp4");
+        // The page upgrades to AV1 when Chrome reports smooth decoding; either file is the same film.
+        assert.match(await evaluate('document.querySelector("video").getAttribute("src")'),
+          new RegExp("^" + stem.replace(/[.]/g, "\\.") + "(?:\\.av1)?\\.mp4$"));
         assert.equal(await evaluate('document.querySelector("track").getAttribute("src")'), stem + ".vtt");
         assert.equal(await evaluate('document.querySelector("track").srclang'), lang);
       }

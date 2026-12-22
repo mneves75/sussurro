@@ -1,4 +1,24 @@
-# Sussurro 0.8.2 (build 23) · 2026-12-16
+# Sussurro 0.9.2 (build 26) · 2026-12-22
+
+Resolves Apple App Store Review Guidelines 5.1.1(i) & 5.1.2(i) on top of `v0.9.1` (`ff27d13`), including optional **Kirinki-110M** disclosures, in-app Privacy Policy links, `PrivacyInfo.xcprivacy` `FileTimestamp` (`C617.1`), versioned Mac Companion consent, `CompanionSessionController` + `configEpoch` + `NWConnection.forceCancel()` (including `SRBR` responses), atomic `SecItemUpdate` Keychain writes, cross-process-safe `LearnedWordsStore.reload(prunePersisted:)`, and `cccc`/`mneves-prune-tests` cleanup.
+
+# Sussurro 0.9.1 (build 25) · 2026-12-22
+
+Updates `cohere-metal` to `6a63cfa`, moves the Swift gate to Swift Build, speeds up CI and cuts demo-film bytes. Plan and triage: [plan 006](plans/006-deps-ci-bytes-0.9.1.md).
+
+- `./init.sh check` passed 207/207 tests in 1.222 s. Everystate 0.4.13 checked 14 models and 4,579 distinct states, and all conformance tests passed. Real-weight `CohereMetalIntegrationTests` passed 5/5. The Core ML and Kirinki archive tests skipped because the archives are absent on this host.
+- In Chrome the page fetched 59.0% fewer bytes after input with AV1 films (VMAF 96.0–96.9). The H.264 fallbacks are 20.1% smaller. All 16 replay scenarios had zero layout shifts. Initial wire bytes rose 1.1%.
+- On the runner, the Swift job took 51–52 s with a warm cache instead of 2 min 34 s. The iOS build hit 22 of 23 compile-cache tasks and built in about 49 s instead of about 6 minutes. Prose-only changes skip both jobs.
+- Release-mode numbers are already small: the SRB2 round-trip test takes 28 ms, a fuzzy vocabulary pass 1.7 ms and a glide decode 18 µs. The 1.2 s test in the debug suite is build-mode cost, so the codecs were left alone.
+- Not met or not verified: 100× speed and halving the source (no proven dead code was found), iOS Simulator tests on this host (no simulator runtime; CI runs the UIKit keyboard suite), Safari and Firefox AV1 playback, physical devices, and an App Store or TestFlight upload (this host has no signing identity and no App Store Connect key).
+- The release gate's first round blocked: `package_app.sh release` still expected the old cohere-metal pin. The guard is fixed and a test pins all three files together. The ad-hoc release package now builds, signs and verifies. Compact NF3/NF4 bundles no longer offer beam search, which the new cohere-metal rejects. The AV1 fallback now keeps a paused film paused and drops a saved position when the viewer switches films. Chrome confirmed both. The upstream bounds-checking and tooling notes are recorded in the CHANGELOG as accepted risks.
+- One CI run failed three `TextInjector` auto-submit tests on a cold runner. The rerun and every later run passed. The cause is unconfirmed.
+
+# Sussurro 0.9.0 (build 24) · 2026-12-19
+
+Integrates optional strictly English-only `FeanorLabs/Kirinki-110M` + `Kirinki-Edit-14M` + `OfflineITNFormatter` (`74.15 MB` ZIP, SHA-256 verified), updates `cohere-metal` to `3ff826a` and `everystate` to `0.4.13`, adds shared `VerifiedArchiveInstaller`, `SRBR` delta-centisecond binary Companion responses (`6,162 B` -> `306 B` with LZFSE, −95.0%), splits `KeyboardEmojiController` + `KeyboardDictationEngine` out of `KeyboardViewController`, expands formal verification to 14 TLA+ specs (`4,579` distinct states, `1,442` trace observations), splits CI into parallel `swift-core` and `ios-keyboard` jobs, and cuts landing-page median LCP `1,282 -> 1,014 ms` with 0 layout shifts (`5,481,100 B` dead assets removed). `./init.sh check` passed 205/205 tests in `0.995 s`; `./init.sh check-models` passed 3/3 Core ML integration tests in `1.775 s` (Kirinki load `85.2 ms`, warm `57.8 ms` / `89.8× RT`, steady-state Edit `1.01–2.37 ms` vs Cohere Core ML `151.4 ms` / `34.3× RT`); `SussurroIOS` passed 31/31 Simulator tests in `6.641 s`. Deploy gate: **PASS** (independent `gpt-6.3-astra` Round-3b acceptance on `b5b5208`). Remaining unverified: physical iPhone Jetsam/audio/typing run for Kirinki and `CohereMetalIntegrationTests` (Metal weights absent at `~/.cache/cohere-metal/nano`). Open PR #16 (`fix/app-review-5-1-privacy`) left untouched.
+
+## Sussurro 0.8.2 (build 23) · 2026-12-16
 
 [Keyboard follow-up](plans/005-keyboard-reopen.md) covers stale controls, delayed vocabulary and ambiguous Portuguese words. The [iOS replay](docs/ios-benchmarks.md) passed 31 tests with 39 images. SwiftPM discovered 198 tests in 33 suites. 197 passed, including real Metal and Core ML inference. The optional archive-install test skipped because the archive was absent. Everystate checked 11 models and 2,184 states. All 1,050 trace observations matched. The [site replay](docs/web-benchmarks.md) had zero shifts in 16 scenarios. Real typing, audio routing and memory pressure on hardware remain separate checks.
 

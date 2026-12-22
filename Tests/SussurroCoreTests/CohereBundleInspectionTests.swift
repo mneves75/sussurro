@@ -92,6 +92,20 @@ struct CohereBundleInspectionTests {
         #expect(status.supportsDecoderPrecisionSelection == false)
     }
 
+    /// cohere-metal 6a63cfa refuses beam search unless the decoder embedding is Q4 or trellis-coded.
+    @Test(arguments: [("q4_g32", true), ("tr3_g64", true), ("nf4_g64", false), ("nf3_g64", false), (nil, false)] as [(String?, Bool)])
+    func compactBeamSearchFollowsDecoderFormat(dtype: String?, expected: Bool) throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let manifest = dtype.map { #"{"tensors":{"dec.embed":{"dtype":"\#($0)"}}}"# } ?? "{}"
+        try touch(dir.appendingPathComponent("compact.json"), data: Data(manifest.utf8))
+        try touch(dir.appendingPathComponent("weights.compact.bin"), data: Data([0x00]))
+        try touch(dir.appendingPathComponent("vocab.json"), data: Data("[]".utf8))
+
+        #expect(CohereMetalActor.inspectModelFolder(dir).supportsBeamSearch == expected)
+    }
+
     @Test func inspectsFull215BBundleWithoutAlignmentOrANE() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -113,11 +127,28 @@ struct CohereBundleInspectionTests {
             withIntermediateDirectories: true
         )
 
+        try touch(dir.appendingPathComponent("alignment.json"), data: Data("{}".utf8))
         let status = CohereMetalActor.inspectModelFolder(dir)
         #expect(status.hasRequiredWeights)
         #expect(status.bundleKind == .full215B)
         #expect(status.hasWordTimestamps == false)
         #expect(status.supportsNeuralEngine == false)
+
+        let indexWithAlign = """
+        {
+          "config": { "encoder": { "layers": 48, "dim": 1280 } },
+          "tensors": {
+            "enc.0.ff1.gu.w": { "dtype": "f16" },
+            "dec.0.self.qkv.w": { "dtype": "f16" },
+            "align.ctc.w": { "dtype": "f16" }
+          }
+        }
+        """
+        try touch(dir.appendingPathComponent("index.json"), data: Data(indexWithAlign.utf8))
+        let statusWithAlign = CohereMetalActor.inspectModelFolder(dir)
+        #expect(statusWithAlign.bundleKind == .full215B)
+        #expect(statusWithAlign.hasWordTimestamps == true)
+        #expect(statusWithAlign.supportsNeuralEngine == false)
         #expect(status.supportsDecoderPrecisionSelection)
     }
 

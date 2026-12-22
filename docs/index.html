@@ -13,10 +13,10 @@
   <meta property="og:site_name" content="Sussurro">
   <meta property="og:url" content="https://mneves75.github.io/sussurro/">
   <meta property="og:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
-  <meta property="og:description" content="Dictate and transcribe in 14 languages offline. Click a word to hear it again. Sussurro 0.8.2 supports the Apple Neural Engine.">
-  <meta property="og:image" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=20">
-  <meta property="og:image:secure_url" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=20">
-  <meta property="og:image:type" content="image/png">
+  <meta property="og:description" content="Dictate and transcribe in 14 languages offline. Sussurro 0.9.2 updates privacy disclosures and Mac Companion consent.">
+  <meta property="og:image" content="https://mneves75.github.io/sussurro/assets/og-card.jpg?v=21">
+  <meta property="og:image:secure_url" content="https://mneves75.github.io/sussurro/assets/og-card.jpg?v=21">
+  <meta property="og:image:type" content="image/jpeg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Sussurro no Mac, iPhone e iPad. O teclado mostra “Quero que você faça” e oferece desfazer a correção.">
@@ -25,12 +25,13 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:creator" content="@mneves75">
   <meta name="twitter:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
-  <meta name="twitter:description" content="Dictate and transcribe in 14 languages offline. Click a word to hear it again. Sussurro 0.8.2 supports the Apple Neural Engine.">
-  <meta name="twitter:image" content="https://mneves75.github.io/sussurro/assets/og-card.png?v=20">
+  <meta name="twitter:description" content="Dictate and transcribe in 14 languages offline. Sussurro 0.9.2 updates privacy disclosures and Mac Companion consent.">
+  <meta name="twitter:image" content="https://mneves75.github.io/sussurro/assets/og-card.jpg?v=21">
   <meta name="twitter:image:alt" content="Sussurro no Mac, iPhone e iPad. O teclado mostra “Quero que você faça” e oferece desfazer a correção.">
+  <link rel="preload" as="image" href="./assets/filmes/festa.avif" fetchpriority="high" type="image/avif">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316213e'/%3E%3Cpath d='M9 16h2.5M14 10v12M18 7v18M22 12v8' stroke='%23e85a50' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="apple-touch-icon" href="./assets/icon-180.png">
-  <link rel="stylesheet" href="./styles.css?v=0.8.2-23">
+  <link rel="stylesheet" href="./styles.css?v=0.9.0-24">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="ui.skip">Pular para o conteúdo</a>
@@ -69,7 +70,7 @@
     <section class="hero" id="top">
       <div class="container hero-inner">
         <div class="pitch">
-          <a class="release-link" href="https://github.com/mneves75/sussurro/blob/main/CHANGELOG.md#082---2026-12-16"><strong>0.8.2</strong> <span data-i18n="hero.release">Teclado bilíngue</span> <span aria-hidden="true">↗</span></a>
+          <a class="release-link" href="https://github.com/mneves75/sussurro/blob/main/CHANGELOG.md#092---2026-12-22"><strong>0.9.2</strong> <span data-i18n="hero.release">Vídeos até 59% menores</span> <span aria-hidden="true">↗</span></a>
           <h1 data-i18n="hero.title">Sua voz.<br><span>Seu texto.</span></h1>
           <p class="lead" data-i18n="hero.lead">Dite ou transcreva em 14 idiomas no Mac, iPhone e iPad, mesmo offline. Clique em uma palavra para ouvir o trecho original.</p>
           <div class="cta-row">
@@ -265,13 +266,13 @@
         <h2 id="release-title" class="section-title" data-i18n="rel.title">Do iPhone ao Mac</h2>
         <div class="release-grid">
           <article class="release-item">
-            <h3 data-i18n="rel.kbdTitle">Deslize, digite ou dite</h3>
-            <p data-i18n="rel.kbdText">Digite em português e inglês na mesma frase. Mesmo com o deslize desativado, as listas locais ajudam a corrigir “informacoes” e “freind”. Toque em Apagar para desfazer. No painel de emojis, toque em ABC para voltar.</p>
+            <h3 data-i18n="rel.kbdTitle">Deslize, digite ou dite (com Kirinki em inglês)</h3>
+            <p data-i18n="rel.kbdText">Digite em português e inglês na mesma frase. No inglês, o Kirinki-110M opcional (74 MB, ~27 MB de RAM) limpa vícios como “um” em 1,2 ms com o Edit-14M e ITN sem LLM; outros idiomas seguem no Cohere.</p>
             <p class="detail" data-i18n="rel.kbdDetail">O deslize funciona no aparelho. Para ditar, permita o uso do microfone e o Acesso Total.</p>
           </article>
           <article class="release-item">
             <h3 data-i18n="rel.srbTitle">Use o Mac para transcrever</h3>
-            <p data-i18n="rel.srbText">Se preferir, o Mac Companion recebe o áudio do iPhone pela rede local e devolve a resposta em LZFSE. O novo codec SRB2 (Burg LPC + Rice + pitch de 3 taps) comprime o envio antes de sair do iPhone.</p>
+            <p data-i18n="rel.srbText">Se preferir, o Mac Companion recebe o áudio em SRB2 (Burg LPC + Rice + pitch LTP) e devolve respostas compactas SRBR com delta-centissegundos e LZFSE.</p>
             <dl class="bytes">
               <div class="bytes-row">
                 <dt data-i18n="rel.barJson">JSON com Float32</dt>
@@ -312,13 +313,13 @@
           <article class="pillar">
             <div class="pillar-metric">
               <div class="metric-pair">
-                <p><span class="metric num" data-i18n="arch.p2MetricA">11 specs</span><span class="metric-label" data-i18n="arch.p2LabelA">máquinas de estado TLA+ formais</span></p>
-                <p><span class="metric num" data-i18n="arch.p2MetricB">2.184</span><span class="metric-label" data-i18n="arch.p2LabelB">estados distintos verificados com Everystate</span></p>
+                <p><span class="metric num" data-i18n="arch.p2MetricA">14 specs</span><span class="metric-label" data-i18n="arch.p2LabelA">máquinas de estado TLA+ formais</span></p>
+                <p><span class="metric num" data-i18n="arch.p2MetricB">4.579</span><span class="metric-label" data-i18n="arch.p2LabelB">estados distintos verificados com Everystate</span></p>
               </div>
             </div>
             <div class="pillar-body">
               <h3 data-i18n="arch.p2Title">Máquinas de estado verificadas formalmente</h3>
-              <p data-i18n="arch.p2Text">O Everystate 0.4.12 verifica onze modelos TLA+ em <code>Specs/</code>: ditado (190), atalho de voz (1.007), handoff iOS (147), tarefas do app (16), gestos (46), planos (7), áudio do teclado (4), sessão aquecida (5), colagem segura (27), captura de áudio (6) e Companion (729). O <code>everystate conform</code> valida rastros reais em Swift no <code>swift test</code>.</p>
+              <p data-i18n="arch.p2Text">O Everystate 0.4.13 verifica catorze modelos TLA+ em <code>Specs/</code>, incluindo roteamento de motores (2.360), posse da captura no teclado (5) e ciclo de instalação (30). O <code>everystate conform</code> valida rastros reais em Swift no <code>swift test</code>.</p>
               <p class="detail" data-i18n="arch.p2Detail">Swift 6.4 com concorrência estrita e zero <code>@unchecked Sendable</code> em <code>Sources/</code> e <code>ios/</code>.</p>
             </div>
           </article>
@@ -426,7 +427,7 @@
         <ol class="steps">
           <li class="step">
             <h3 data-i18n="inst.s1Title">Clone o Sussurro</h3>
-            <p data-i18n="inst.s1Text">O SwiftPM baixa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> (fixado no commit <code>0a2e85f</code>) automaticamente durante o build.</p>
+            <p data-i18n="inst.s1Text">O SwiftPM baixa o <a href="https://github.com/BradleyFarquharson/cohere-metal" target="_blank" rel="noopener noreferrer"><code>cohere-metal</code></a> (fixado no commit <code>3ff826a</code>) automaticamente durante o build.</p>
             <div class="code-block">
               <pre id="cmd-clone"><code>git clone https://github.com/mneves75/sussurro.git
 cd sussurro</code></pre>
@@ -478,6 +479,6 @@ open ios/SussurroIOS.xcodeproj</code></pre>
   </footer>
 
   <p class="sr-only" id="live-region" aria-live="polite"></p>
-  <script defer src="./app.js?v=0.8.2-23"></script>
+  <script defer src="./app.js?v=0.9.2-26"></script>
 </body>
 </html>

@@ -30,6 +30,12 @@ private struct PolishedTranscript {
     var text: String
 }
 
+@Generable(description: "Ready-to-insert text written for the user's keyboard request")
+private struct KeyboardPromptReply {
+    @Guide(description: "Only the text to insert in the field, with no markdown fences or commentary")
+    var text: String
+}
+
 public enum FoundationModelsPolisher {
     private static let maxChunkCharacters = 1_800
     private static let maxChunksPerRequest = 24
@@ -234,7 +240,7 @@ public enum FoundationModelsPolisher {
             let session = LanguageModelSession(instructions: instructions)
             let response = try await session.respond(
                 to: userPrompt,
-                generating: PolishedTranscript.self,
+                generating: KeyboardPromptReply.self,
                 options: GenerationOptions(temperature: 0.4)
             )
             let candidate = response.content.text.trimmingCharacters(in: .whitespacesAndNewlines)

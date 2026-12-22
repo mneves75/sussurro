@@ -1,5 +1,46 @@
 # Landing page measurements
 
+## 0.9.1 (build 25) AV1 films and JPEG social card
+
+On December 21, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` replayed all 16 throttled, cache-disabled Chrome scenarios across both locales and both themes. Chrome reported smooth AV1 decoding, so the page chose the `.av1.mp4` films. The base revision `0370a0b` and this build ran back to back on the same Mac mini.
+
+| Per scenario | 0.9.0 (`0370a0b`) | 0.9.1 (build 25) | Delta |
+| --- | ---: | ---: | ---: |
+| Bytes fetched after input (both films, en-US) | 28,134,115 B | 11,545,330 B | −59.0% |
+| Initial HTTP wire response bytes | 46,047 B | 46,539 B | +492 B (+1.1%) |
+| Median largest contentful paint (back to back) | 1,472 ms | 1,300 ms | run-to-run noise |
+| Layout shift events across 16 runs | 0 | 0 | 0 |
+| Events flagged as recent input | 0 | 0 | 0 |
+
+| Film | Before | AV1 (VMAF) | H.264 fallback (VMAF) |
+| --- | ---: | ---: | ---: |
+| `festa-pt-BR` | 19,069,003 B | 7,974,498 B (96.08) | 14,838,680 B (96.27) |
+| `festa-en-US` | 19,071,689 B | 7,898,333 B (96.04) | 14,764,928 B (96.28) |
+| `voo-pt-BR` | 9,032,076 B | 3,610,708 B (96.94) | 7,663,584 B (97.53) |
+| `voo-en-US` | 9,021,898 B | 3,606,469 B (96.94) | 7,623,574 B (97.55) |
+| Total | 56,194,666 B | 23,090,008 B (−58.9%) | 44,890,766 B (−20.1%) |
+
+VMAF compares each new file with the previous 1080p60 film. `og-card` moved from a 281,111 B PNG to a 65,747 B progressive JPEG. In a served copy with a corrupted AV1 file, Chrome switched to H.264 and was playing 3.9 s in with the error panel hidden. With both files corrupted the panel appeared (`MEDIA_ERR_SRC_NOT_SUPPORTED`). The ownership probe's settle never ran more than 50 ms late. Safari and Firefox were not replayed.
+
+## 0.9.0 (build 24) preload, containment & asset cleanup
+
+On December 19, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` replayed all 16 throttled cache-disabled Chrome scenarios (`240 ms` RTT, `80,000 B/s` down, `40,000 B/s` up) across both locales and both themes before and after adding `<link rel="preload" as="image" href="./assets/filmes/festa.avif" fetchpriority="high" type="image/avif">`, `contain-intrinsic-block-size: auto 34rem`, `contain: layout style paint` on `.app-frame`, `@media (forced-colors: active)` borders, and the `--progress` CSS custom property. Four unreferenced legacy assets (`docs/assets/sussurro.mp4`, `en.vtt`, `pt.vtt`, `keyboard.avif`, 5,481,100 B total) were removed from the repository.
+
+| Median per scenario (16 runs) | 0.8.2 (`0a14453`) | 0.9.0 (build 24) | Delta |
+| --- | ---: | ---: | ---: |
+| Initial requests | 4 | 4 | 0 |
+| Initial HTTP wire response bytes | 46,009 B | 46,047 B | +38 B |
+| Largest contentful paint (range) | 1,282.0 ms (1,016–1,400) | 1,014.0 ms (992–1,336) | −268.0 ms (−20.9%) |
+| First contentful paint (range) | 1,236.0 ms (976–1,344) | 876.0 ms (824–1,320) | −360.0 ms (−29.1%) |
+| Load event | 1,239.8 ms | 1,004.8 ms | −235.0 ms (−19.0%) |
+| TTFB | 247.3 ms | 242.7 ms | −4.6 ms |
+| Slowest observed interaction event | 148.0 ms | 192.0 ms | +44.0 ms |
+| Layout shift events across 16 runs | 0 | 0 | 0 |
+| Events flagged as recent input | 0 | 0 | 0 |
+| Console/page errors | 0 | 0 | 0 |
+
+All 16 scenarios passed with zero layout shifts and zero recent-input shifts. One run observed a 159 ms long task (`maxLongTask=159`, baseline `0`) during concurrent browser scheduling; these are single-machine lab measurements, not field CWV/INP guarantees.
+
 ## 0.8.2 release link
 
 The December 16 replay of the build 23 page repeated all 16 Chrome scenarios below. Both the overall and recent-input shift counts remained zero. Median encoded bodies, responses and total HTTP bytes were 45,240 B, 46,009 B and 48,805 B respectively.

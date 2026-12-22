@@ -27,7 +27,9 @@ public enum KeyboardMemoryBudget: Sendable {
     public static let startCaptureHeadroomBytes: UInt64 = 32 * 1_048_576
     public static let restartCaptureHeadroomBytes: UInt64 = 24 * 1_048_576
     public static let coreMLTranscriptionHeadroomBytes: UInt64 = 28 * 1_048_576
+    public static let kirinkiTranscriptionHeadroomBytes: UInt64 = 16 * 1_048_576
     public static let maxCoreMLAudioSeconds: Double = 35.0
+    public static let maxKirinkiAudioSeconds: Double = 60.0
     public static let maxInKeyboardRecordingSeconds: Double = 90.0
     public static let maxInKeyboardSampleCount: Int = Int(maxInKeyboardRecordingSeconds * 16_000)
     public static let reloadAfterWarningCooldown: TimeInterval = 300.0
@@ -66,17 +68,62 @@ public enum KeyboardMemoryBudget: Sendable {
         }
         return true
     }
+
+    /// Gates in-keyboard `KirinkiCoreMLActor` transcription (~27.3 MB peak `phys_footprint`).
+    public static func allowsKirinkiTranscription(
+        headroomBytes: UInt64,
+        memoryWarned: Bool,
+        memoryWarnedAgo: TimeInterval?,
+        audioSeconds: Double
+    ) -> Bool {
+        if memoryWarned {
+            return false
+        }
+        if let ago = memoryWarnedAgo, ago < reloadAfterWarningCooldown {
+            return false
+        }
+        guard audioSeconds > 0, audioSeconds <= maxKirinkiAudioSeconds else {
+            return false
+        }
+        if headroomBytes > 0 && headroomBytes < kirinkiTranscriptionHeadroomBytes {
+            return false
+        }
+        return true
+    }
 }
 
 /// Single-shared-`WKWebView` ownership state machine preventing multiple `KeyboardViewController`
 /// instances in the same extension process from leaking or overlapping capture transports.
+/// Aligned 1:1 with `Specs/KeyboardCaptureOwnership.tla`.
 public struct KeyboardCaptureOwnership: Equatable, Sendable {
+    public struct TraceObservation: Encodable, Equatable, Sendable {
+        public let owner: Int
+        public let isCapturing: Bool
+    }
+
+    public struct TraceStep: Encodable, Equatable, Sendable {
+        public let action: String?
+        public let state: TraceObservation
+    }
+
     public private(set) var owner: Int?
     public private(set) var isCapturing: Bool = false
+    public var trace: [TraceStep] = []
 
-    public init(owner: Int? = nil, isCapturing: Bool = false) {
+    public init(owner: Int? = nil, isCapturing: Bool = false, recordTrace: Bool = false) {
         self.owner = owner
         self.isCapturing = isCapturing
+        if recordTrace {
+            trace.append(TraceStep(action: nil, state: observation))
+        }
+    }
+
+    public var observation: TraceObservation {
+        TraceObservation(owner: owner ?? 0, isCapturing: isCapturing)
+    }
+
+    public var holdsAllInvariants: Bool {
+        !isCapturing || owner != nil
     }
 
     public func canAcquire(by id: Int) -> Bool {
@@ -84,56 +131,63 @@ public struct KeyboardCaptureOwnership: Equatable, Sendable {
     }
 
     @discardableResult
-    public mutating func acquireIdle(by id: Int) -> Bool {
+    public mutating func acquireIdle(by id: Int, recordTrace: Bool = false) -> Bool {
         guard !isCapturing else { return false }
         owner = id
+        if recordTrace { trace.append(TraceStep(action: "AcquireIdle", state: observation)) }
         return true
     }
 
     @discardableResult
-    public mutating func beginCapture(by id: Int) -> Bool {
+    public mutating func beginCapture(by id: Int, recordTrace: Bool = false) -> Bool {
         guard canAcquire(by: id) else { return false }
         owner = id
         isCapturing = true
+        if recordTrace { trace.append(TraceStep(action: "BeginCapture", state: observation)) }
         return true
     }
 
-    public mutating func endCapture(by id: Int) {
+    public mutating func endCapture(by id: Int, recordTrace: Bool = false) {
         guard owner == id else { return }
         isCapturing = false
+        if recordTrace { trace.append(TraceStep(action: "EndCapture", state: observation)) }
     }
 
     /// Parks the shared capture when `id` owns it (or nobody does), allowing detachment without teardown.
     @discardableResult
-    public mutating func park(by id: Int) -> Bool {
+    public mutating func park(by id: Int, recordTrace: Bool = false) -> Bool {
         guard owner == nil || owner == id else { return false }
         owner = nil
         isCapturing = false
+        if recordTrace { trace.append(TraceStep(action: "Park", state: observation)) }
         return true
     }
 
     /// Allows memory-warning eviction whenever no active capture is holding the microphone.
     @discardableResult
-    public mutating func evictForMemoryWarning(by id: Int) -> Bool {
+    public mutating func evictForMemoryWarning(by id: Int, recordTrace: Bool = false) -> Bool {
         guard !isCapturing else { return false }
         owner = nil
         isCapturing = false
+        if recordTrace { trace.append(TraceStep(action: "EvictForMemoryWarning", state: observation)) }
         return true
     }
 
     @discardableResult
-    public mutating func ownerDidDeinit(_ id: Int) -> Bool {
+    public mutating func ownerDidDeinit(_ id: Int, recordTrace: Bool = false) -> Bool {
         guard owner == id else { return false }
         owner = nil
         isCapturing = false
+        if recordTrace { trace.append(TraceStep(action: "OwnerDidDeinit", state: observation)) }
         return true
     }
 
     @discardableResult
-    public mutating func dropTerminated(by id: Int?) -> Bool {
+    public mutating func dropTerminated(by id: Int?, recordTrace: Bool = false) -> Bool {
         guard id == nil || owner == nil || owner == id else { return false }
         owner = nil
         isCapturing = false
+        if recordTrace { trace.append(TraceStep(action: "DropTerminated", state: observation)) }
         return true
     }
 }

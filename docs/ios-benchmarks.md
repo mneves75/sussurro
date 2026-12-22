@@ -1,5 +1,55 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.9.1 (build 25) cohere-metal 6a63cfa and Swift Build
+
+| Check | Result |
+| --- | --- |
+| `./init.sh check` on Swift Build | 207/207 tests in 32 suites, 1.222 s test time |
+| Clean build with tests / rebuild after touching every source / no-op | 22 s / 10.4 s / 1.0 s |
+| `CohereMetalIntegrationTests` (real `nano` weights, `cohere-metal 6a63cfa`) | 5/5, including beam search on pt-BR |
+| Release-mode SRB2 round trip test / fuzzy vocabulary pass / glide decode | 28 ms / 1.7 ms / 18 µs |
+| Everystate 0.4.13 | 14 models, 4,579 distinct states, conformance tests pass |
+
+Companion payload sizes are unchanged from 0.9.0 (`SRB2` 44,165 B for 10 s of synthetic speech, `SRBR+LZFSE` 306 B). The Core ML and Kirinki archive tests skipped because the archives are absent on this host. This host also has no iOS Simulator runtime, so the UIKit keyboard suite ran only in CI.
+
+## 0.9.0 (build 24) Kirinki-110M, SRBR codec, formal specs & fast gate
+
+Measured December 19, 2026 on macOS 27.3 (M5 Pro, Swift 6.4.4, Xcode 27.3, `everystate 0.4.13`). These results measure individual workloads honestly; they do **not** claim a global 100× app speedup or 50% source reduction.
+
+### Live Core ML head-to-head (`en_us_sample.wav`, 5.19 s)
+
+| Engine | Load | Enc | Dec | Edit-14M | Total | RTFx | Words | Output note |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Kirinki-110M (cold GPU warmup, verbatim) | 622.0 ms | 692.5 ms | 25.9 ms | — | 718.8 ms | 7.2× | 12 | `...for Cisero.` |
+| Kirinki-110M + Edit-14M (warm GPU + CPU dec/joint, clean) | — | 14.5 ms | 29.0 ms | 4.06 ms | 113.3 ms¹ | 45.8×¹ | 12 | `...for Cisero.` |
+| Cohere Core ML v2 (`int8`, ANE ratio 1.000) | 303.5 ms | — | — | — | 229.6 ms | 22.6× | 12 | `...for Cicero.` |
+
+¹ `113.3 ms` includes the first-time `KirinkiEdit.mlmodelc` load inside `edit()`. Summing steady-state phases (`14.5 + 29.0 + 4.06 = 47.6 ms`, ~109× RT). On macOS 27.3, running `Kirinki` `Preprocessor.mlmodelc` on `.cpuAndNeuralEngine` returned 0 tokens (all blank); switching macOS to `.cpuAndGPU` (`Decoder`/`JointDecision` `.cpuOnly`) resolved it, and iOS retains `.cpuAndNeuralEngine` with a one-shot blank-frame fallback to `.cpuOnly`. Steady-state `KirinkiEditActor` calls measured `1.99–3.38 ms`:
+- `"Um, meet me at seven, actually eight thirty on v four point two."` → `"meet me at 8:30 on v4.2."` (`2.18 ms`)
+- `"Q four budget review. Marketing is at sixty two percent."` → `"Q4 budget review. Marketing is at 62%."` (`1.99 ms`)
+- `"This started in build four point two wait, no, four point three."` → `"This started in build 4.4 point three."` (`3.38 ms` — known Edit/ITN edge case where `"two wait, no,"` is deleted leaving `"four four point three"`).
+
+macOS `phys_footprint` rose `22.78 → 59.72 MB` on Kirinki load (`292.63 MB` after GPU infer in the shared test process; GPU Metal buffers count toward `phys_footprint` on macOS, while ANE offload `773.03 → 1039.66 MB` also shared the process with `CohereCoreMLIntegrationTests`). Physical iPhone Jetsam RAM (`27.3 MB` vendor-reported on A17 Pro) remains unverified on hardware. `CohereCoreMLIntegrationTests` also passed `pt_br` (`276.4 ms`, 13 words), `en_us` (`263.4 ms`, 12 words), and `code_switch` (`273.9 ms`, 16 words). `CohereMetalIntegrationTests` was skipped because `~/.cache/cohere-metal/nano/weights.bin` is absent on this host.
+
+### Wire bytes, latency & verification gates
+
+| Metric | Baseline (`0.8.2`) | `0.9.0` (build 24) | Delta |
+| --- | ---: | ---: | ---: |
+| 200-word Companion response (`JSON` / `JSON+LZFSE` / `SRBR` / `SRBR+LZFSE`) | 19,829 / 6,191 B | 19,829 / 6,162 / 4,312 / **306 B** | **−95.0%** vs `JSON+LZFSE` (**−98.5%** vs JSON) |
+| Synthetic 10 s audio (`JSON` / `SRB1` / `SRB2`) | 856,851 / 98,967 / 44,165 B | 856,851 / 98,967 / 44,165 B | −55.4% vs `SRB1` |
+| `pt_br_sample.wav` (`SRB1` / `SRB2`) | 134,258 / 86,214 B | 134,258 / 86,214 B | −35.8% vs `SRB1` |
+| Fast gate `./init.sh check` (debug) | 56.934 s (incl. integration) | **0.995 s** (205 tests, 32 suites) | Integration split to `check-models` (`1.775 s`) |
+| `fuzzy_10x_ms` / `glide_25x_ms` (debug) | 359.97 / 2.36 ms | 421.92 / 3.33 ms | Within debug noise |
+| `SussurroIOS` Simulator (`iPhone 18 Pro`) | 31 tests (2 suites) | **31/31 tests** (2 suites, `6.641 s`) | All passed (`q8q4` staged) |
+| Production LOC (`Sources` + `ios` prod + `docs` web) | 35,841 | 39,654 (`Sources=27,168`, `ios_prod=10,742`, `web=1,744`) | +3,813 (new engine/formal/installer/hardening code; `KeyboardViewController` −212) |
+| Test LOC (`Tests` + `ios/SussurroIOSTests`) | 8,012 | 8,707 (`Swift=7,421`, `iOS=1,286`) | +695 |
+
+Post-hardening live Core ML replay (`./init.sh check-models`, `2.200 s`): `Kirinki` `load=148.5 ms`, cold verbatim `554.3 ms` (`9.4×`), warm clean `78.2 ms` (`enc=8.6 ms`, `dec=12.6 ms`, `edit=3.02 ms`, `66.4× RT`), steady-state `Edit-14M` `1.42–2.49 ms`; `Cohere Core ML v2` `load=192.8 ms`, `total=168.2 ms` (`30.9× RT`), `pt_br 178.9 ms`, `en_us 160.2 ms`, `code_switch 208.5 ms`. Deploy gate verdict: **PASS** (independent `gpt-6.3-astra` Round-3b acceptance on `b5b5208`).
+
+### Formal verification (`everystate 0.4.13`, 14 specs, 4,579 distinct states, 1,442 trace observations)
+
+Added `KeyboardCaptureOwnership` (5 states, 155 obs), `EngineRouting` (2,360 states, 153 obs — caught & fixed an ABA `switchGen` wrap bug), and `ModelInstallLifecycle` (30 states, 84 obs), plus negative counterexample checks via `checkTraceRejected`. Existing 11 specs unchanged (`AudioCaptureLifecycle` 6/12, `CompanionSession` 729/20, `DictationLifecycle` 190/19, `IOSCaptureHandoff` 147/11, `IOSHostWork` 16/198, `KeyboardAudioStream` 4/228, `KeyboardInteraction` 46/14, `KeyboardPlane` 7/501, `PTTStateMachine` 1,007/13, `PasteDelivery` 27/21, `WarmSession` 5/13).
+
 ## 0.8.2 (build 23) keyboard regression checks
 
 Xcode 27.3 ran 31 tests in two suites on the iPhone 18 Pro Simulator. The [full scheme command](../README.md#requirements--setup) includes the synthetic WebKit audio case. The 39 screenshots cover 12 emoji views, 24 key planes and three appearance changes in one input. The emoji controller checks the first and last visible rows at 320 × 260, 440 × 329 and 852 × 205 pt. It exercises drag targets, repeated insertion, deletion and return to letters.
@@ -54,7 +104,7 @@ For paired local runs, use the same exported FP16 weights, installed Core ML mod
 
 ~~~sh
 ./init.sh check
-swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --no-parallel
+swift test --force-resolved-versions --disable-index-store -debug-info-format none --no-parallel
 ~~~
 
 The [partial cache hit on ae6d108](https://github.com/mneves75/sussurro/actions/runs/49367588981) took 56 seconds including a 15.77 second Swift build. A repeat of the full local suite with the archive enabled passed in 177.73 seconds wall time under concurrent load, including 151.84 seconds installing the archive. The fast check with the archive enabled took 156.45 seconds. These deliberately include a prerequisite omitted in the paired timings.

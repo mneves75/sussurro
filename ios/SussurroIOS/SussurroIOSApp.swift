@@ -102,6 +102,8 @@ final class AppModel {
     private var isRemovingCoreML: Bool { work.phase == .removing }
     var coreMLInstallMessage = ""
     var coreMLInstalled = CohereCoreMLModelStore.installed() != nil
+    var kirinkiInstalled = KirinkiCoreMLModelStore.installed() != nil
+    var kirinkiInstallMessage = ""
     var isCoreMLBusyWithDictation: Bool {
         isRecording || work.phase == .preparing || isTranscribing
     }
@@ -116,6 +118,7 @@ final class AppModel {
     private let companionSession: CompanionSessionController
     private let metalActor: CohereMetalActor
     private let coreMLActor = CohereCoreMLActor()
+    private let kirinkiActor = KirinkiCoreMLActor()
     private let appleSpeechActor = AppleSpeechActor()
     private let learnedWordsStore = LearnedWordsStore()
     private let liveAFMRefiner = FoundationModelsLiveRefiner()
@@ -311,6 +314,7 @@ final class AppModel {
         pendingLearnedWordsCount = learnedWordsStore.pendingCount
         hasStoredLearnedWords = learnedWordsStore.hasStoredData
         coreMLInstalled = CohereCoreMLModelStore.installed() != nil
+        kirinkiInstalled = KirinkiCoreMLModelStore.installed() != nil
 
         if !keyboardAdded {
             lastBecameActiveAt = Date().timeIntervalSince1970
@@ -698,6 +702,27 @@ final class AppModel {
             } catch {
                 try Task.checkCancellation()
                 if companionPreference == .companionOnly { throw error }
+            }
+        }
+
+        // For English dictation when Kirinki-110M is installed, run the 74 MB ANE + Edit-14M + ITN stack first.
+        if !isRemovingCoreML, language == .en, KirinkiCoreMLModelStore.installed() != nil {
+            do {
+                let result = try await kirinkiActor.transcribe(
+                    samples: samples,
+                    language: .en,
+                    mode: mode,
+                    timestamps: timestamps,
+                    quantization: .int4,
+                    encoder: .neuralEngine
+                )
+                if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return result
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Fall through cleanly to Cohere / Apple Speech.
             }
         }
 
@@ -1249,6 +1274,83 @@ final class AppModel {
             refreshSetupStatus()
         } catch {
             coreMLInstallMessage = localizedInstallError(error)
+        }
+    }
+
+    func installKirinki(_ source: ModelSource) async {
+        guard !isInstallingCoreML else { return }
+        let isPT = uiLanguage.resolvedIsPortuguese
+        guard !KirinkiCoreMLModelStore.isUsingOverrideDirectory else {
+            kirinkiInstallMessage = isPT
+                ? "Diretório personalizado (SUSSURRO_KIRINKI_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_KIRINKI_COREML_DIR) is read-only."
+            return
+        }
+        let id = UUID()
+        activeInstallID = id
+        defer { activeInstallID = nil }
+        let onStage: @Sendable (KirinkiCoreMLInstaller.InstallStage) -> Void = { [weak self] stage in
+            Task { @MainActor in
+                guard let self, self.activeInstallID == id else { return }
+                self.kirinkiInstallMessage = stage.localizedDescription(portuguese: isPT)
+            }
+        }
+        do {
+            switch source {
+            case .official:
+                kirinkiInstallMessage = KirinkiCoreMLInstaller.InstallStage.downloading.localizedDescription(portuguese: isPT)
+                try await KirinkiCoreMLInstaller.downloadAndInstall(onStage: onStage)
+            case .mirror(let input):
+                guard let url = ModelSource.mirrorURL(input) else {
+                    kirinkiInstallMessage = isPT
+                        ? "Informe uma URL HTTPS válida (.zip)."
+                        : "Enter a valid HTTPS .zip URL."
+                    return
+                }
+                kirinkiInstallMessage = isPT ? "Baixando \(url.lastPathComponent)…" : "Downloading \(url.lastPathComponent)…"
+                try await KirinkiCoreMLInstaller.downloadAndInstall(from: url, onStage: onStage)
+            case .archive(let url):
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                kirinkiInstallMessage = isPT
+                    ? "Verificando e descompactando Kirinki-110M…"
+                    : "Verifying & unpacking Kirinki-110M…"
+                try await KirinkiCoreMLInstaller.installLocalArchive(at: url, onStage: onStage)
+            }
+            await kirinkiActor.unload()
+            kirinkiInstallMessage = isPT
+                ? "Kirinki-110M instalado e pronto."
+                : "Kirinki-110M installed and ready."
+            refreshSetupStatus()
+        } catch {
+            kirinkiInstallMessage = localizedInstallError(error)
+        }
+    }
+
+    func removeKirinkiModel() async {
+        guard !isInstallingCoreML else { return }
+        let isPT = uiLanguage.resolvedIsPortuguese
+        guard !isCoreMLBusyWithDictation else {
+            kirinkiInstallMessage = isPT
+                ? "Finalize a gravação ou transcrição antes de remover o Kirinki-110M."
+                : "Finish the active recording or transcription before removing Kirinki-110M."
+            return
+        }
+        guard !KirinkiCoreMLModelStore.isUsingOverrideDirectory else {
+            kirinkiInstallMessage = isPT
+                ? "Diretório personalizado (SUSSURRO_KIRINKI_COREML_DIR) é somente leitura."
+                : "Custom directory override (SUSSURRO_KIRINKI_COREML_DIR) is read-only."
+            return
+        }
+        guard work.beginRemoval() else { return }
+        defer { finishWork() }
+        await kirinkiActor.unload()
+        do {
+            try await KirinkiCoreMLInstaller.removeInstalled()
+            kirinkiInstallMessage = ""
+            refreshSetupStatus()
+        } catch {
+            kirinkiInstallMessage = localizedInstallError(error)
         }
     }
 }

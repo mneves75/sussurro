@@ -226,6 +226,10 @@ public actor CompanionClient: TranscriptionEngine {
         guard code == 200 else {
             throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
         }
+        if let binResp = CompanionBinaryResponseCodec.decode(data) {
+            try ensureEpoch(expectedEpoch, matches: record)
+            return binResp.result
+        }
         let resp = try JSONDecoder().decode(CompanionTranscribeResponse.self, from: data)
         try ensureEpoch(expectedEpoch, matches: record)
         return resp.result
@@ -433,7 +437,7 @@ public actor CompanionClient: TranscriptionEngine {
             throw CompanionClientError.notConfigured
         }
 
-        var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nAccept-Encoding: lzfse\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+        var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nAccept: \(CompanionBinaryResponseCodec.contentType), application/json\r\nAccept-Encoding: lzfse\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
         if let bearerToken {
             header += "Authorization: Bearer \(bearerToken)\r\n"
         }

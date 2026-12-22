@@ -5,6 +5,9 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 cmd="${1:-check}"
+# Swift Build is the SwiftPM default; the deprecated native backend misses the
+# FoundationModels macro plugin on Xcode 27.2.
+swift_test=(swift test --force-resolved-versions --disable-index-store -debug-info-format none)
 
 case "$cmd" in
   check)
@@ -31,7 +34,16 @@ case "$cmd" in
     done
 
     echo "==> Running fast native unit test suite..."
-    swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --skip CohereMetalIntegrationTests
+    "${swift_test[@]}" --skip IntegrationTests
+    ;;
+  check-models)
+    echo "==> Running live-weight model integration tests..."
+    if [[ -f "$HOME/.cache/cohere-metal/nano/weights.bin" ]]; then
+      "${swift_test[@]}" --filter IntegrationTests
+    else
+      echo "Note: skipping CohereMetalIntegrationTests (weights absent at ~/.cache/cohere-metal/nano/weights.bin)."
+      "${swift_test[@]}" --filter CoreMLIntegrationTests
+    fi
     ;;
   web)
     port="${2:-4173}"
@@ -44,7 +56,7 @@ case "$cmd" in
     xcodegen generate --spec ios/project.yml
     ;;
   *)
-    echo "Usage: ./init.sh [check|web [port]|ios-gen]" >&2
+    echo "Usage: ./init.sh [check|check-models|web [port]|ios-gen]" >&2
     exit 1
     ;;
 esac

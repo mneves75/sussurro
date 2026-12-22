@@ -209,7 +209,8 @@ struct KeyboardControllerTests {
             #expect(button.isSelected && buttons.filter(\.isSelected).count == 1)
             if grid.contentSize.height > grid.bounds.height {
                 var target = CGPoint(x: 0, y: 71)
-                keyboard.scrollViewWillEndDragging(grid, withVelocity: .zero, targetContentOffset: &target)
+                let delegate = try #require(grid.delegate)
+                delegate.scrollViewWillEndDragging?(grid, withVelocity: .zero, targetContentOffset: &target)
                 let row = try #require(frames.first?.height)
                 #expect(target.y > 0 && target.y.truncatingRemainder(dividingBy: row) == 0)
                 grid.setContentOffset(CGPoint(x: 0, y: grid.contentSize.height - grid.bounds.height), animated: false)
@@ -219,7 +220,8 @@ struct KeyboardControllerTests {
             }
         }
         let first = IndexPath(item: 0, section: 0)
-        for _ in 0..<2 { keyboard.collectionView(grid, didSelectItemAt: first) }
+        let delegate = try #require(grid.delegate)
+        for _ in 0..<2 { delegate.collectionView?(grid, didSelectItemAt: first) }
         #expect(keyboard.field.text == "❤️❤️")
         buttons.last?.sendActions(for: .touchUpInside)
         #expect(keyboard.field.text == "❤️")
