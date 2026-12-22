@@ -19,17 +19,23 @@ for language, checksum in SOURCES.items():
         raise ValueError(f"Upstream checksum changed for {language}")
     buckets = {}
     seen = set()
-    for line in data.decode().splitlines():
-        word = normalize("NFC", line.split()[0].lower())
-        if not 2 <= len(word) <= 18 or not word.isalpha() or word in seen:
-            continue
-        keys = normalize("NFD", word).encode("ascii", "ignore").decode()
-        if len(keys) != len(word) or len(set(keys)) == 1:
-            continue
-        seen.add(word)
-        buckets.setdefault(keys[0] + keys[-1], []).append(word)
-        if len(seen) == 30000:
-            break
+    # Existing candidates keep their original ranking. Add missing everyday terms last.
+    common = (line.split()[0] for line in data.decode().splitlines())
+    everyday = (OUTPUT / f"Everyday-{language}.txt").read_text(encoding="utf-8").split()
+    for words, limit in ((common, 30_000), (everyday, None)):
+        for term in words:
+            word = normalize("NFC", term.lower())
+            if word in seen:
+                continue
+            keys = normalize("NFD", word).encode("ascii", "ignore").decode()
+            if not (2 <= len(word) <= 18 and word.isalpha() and len(keys) == len(word) and len(set(keys)) > 1):
+                if limit is None:
+                    raise ValueError(f"Unsupported {language} term: {term}")
+                continue
+            seen.add(word)
+            buckets.setdefault(keys[0] + keys[-1], []).append(word)
+            if len(seen) == limit:
+                break
     lines = [key + " " + " ".join(words) for key, words in sorted(buckets.items())]
     (OUTPUT / f"Glide-{language}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(language, len(seen), "words,", len(lines), "endpoint pairs")

@@ -2,7 +2,7 @@
 
 Use the shared interface and release checks above for both apps. See [inline keyboard dictation](docs/ios-architecture.md#inline-keyboard-dictation) for the controls and capture indicators, and [target topology](docs/ios-architecture.md#1-target-topology) for the app and extensions.
 
-Follow the [bilingual typing and swipe checks](docs/ios-architecture.md#bilingual-typing) when changing the key plane, suggestion strip or dictionary data.
+Follow the [bilingual typing and swipe checks](docs/ios-architecture.md#bilingual-typing) when changing the key plane, suggestion strip or dictionary data. For offline completions, follow the [dictionary replay](AGENTS.md#keyboard-dictionary) with each language first.
 
 Replay [emoji, strip and delayed vocabulary checks](docs/ios-benchmarks.md#082-build-23-keyboard-regression-checks) in UIKit. Check [contextual correction and undo](docs/ios-benchmarks.md#053-contextual-autocorrection) separately from tap-only next-word predictions.
 

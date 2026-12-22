@@ -4,11 +4,47 @@ import SussurroCore
 /// The two small UTF-8 indexes stay mapped. Only words with matching endpoints become Strings.
 struct GlideVocabulary: Sendable {
     @concurrent static func readIndexes(in bundle: Bundle) async -> GlideVocabulary {
-        GlideVocabulary(portuguese: load("pt_br", in: bundle), english: load("en", in: bundle))
+        GlideVocabulary(portuguese: load("pt_br", in: bundle), english: load("en", in: bundle),
+                        ptPrefixes: prefixes("pt_br", in: bundle), enPrefixes: prefixes("en", in: bundle))
     }
 
     private let portuguese: [String: Data]
     private let english: [String: Data]
+    private struct Entry: Sendable {
+        let word: String
+        let key: String
+    }
+    private let ptPrefixes: [String: [Entry]]
+    private let enPrefixes: [String: [Entry]]
+
+    // Only the small everyday lists are indexed by prefix. The full swipe indexes stay mapped.
+    private static func prefixes(_ language: String, in bundle: Bundle) -> [String: [Entry]] {
+        guard let url = bundle.url(forResource: "Everyday-\(language)", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        let entries = text.split(whereSeparator: \.isWhitespace).map { word in
+            Entry(word: String(word), key: word.lowercased().folding(options: .diacriticInsensitive, locale: nil))
+        }
+        return Dictionary(grouping: entries) { String($0.key.prefix(3)) }
+    }
+
+    func completions(for lower: String, language: SupportedLanguage) -> [String] {
+        guard (3...18).contains(lower.count) else { return [] }
+        let key = lower.folding(options: .diacriticInsensitive, locale: nil)
+        let bucket = String(key.prefix(3))
+        let indexes = language == .en ? [enPrefixes, ptPrefixes] : [ptPrefixes, enPrefixes]
+        var matches: [String] = []
+        for index in indexes {
+            guard let entries = index[bucket] else { continue }
+            for entry in entries where entry.key.hasPrefix(key) && entry.key != key {
+                // An explicit accent is evidence, even with the opposite dictionary first.
+                guard key == lower || entry.word.lowercased().hasPrefix(lower),
+                      !matches.contains(entry.word) else { continue }
+                matches.append(entry.word)
+                if matches.count == 3 { return matches }
+            }
+        }
+        return matches
+    }
 
     private static func load(_ language: String, in bundle: Bundle) -> [String: Data] {
         guard let url = bundle.url(forResource: "Glide-\(language)", withExtension: "txt"),

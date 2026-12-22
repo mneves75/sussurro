@@ -32,6 +32,10 @@
 7. **Signing & Bundling:** Always build/install via `./Scripts/package_app.sh release` so `cohere-metal_CohereMetal.bundle` is copied to `Contents/Resources/` and signed with Developer ID + Hardened Runtime (`com.apple.security.device.audio-input`).
 8. **Spoken corrections.** Edit-14M proposes deletions and `SpokenCorrectionGuard` decides. Preserve all operands when a sign, conjunction or chain makes a correction ambiguous. Check both orders of a range, pronouns before prices and the original replacement-only cases. After changing the guard, formatter or weights, run `SpokenNumberTests` and the live `KirinkiCoreMLIntegrationTests`. Report skipped weights explicitly.
 
+## Keyboard dictionary
+
+Maintain the two `ios/SussurroKeyboard/Everyday-*.txt` files in suggestion order. Regenerate the Glide indexes after editing them. Check every old bucket retains its original order and every everyday term appears in the corresponding index. Run `bundledCorrectionWithoutSystemDictionaries` with both language priorities. Verify `transcri`, `Transcriç`, `meu pais` and `meus pais` in the keyboard. An offered completion must never commit on Space by itself.
+
 ## Keyboard audio
 
 Only valid PCM from the current recording may advance the local keyboard to listening. Run the synthetic WebKit test in the iOS scheme. It covers the page, Swift handler, 48 kHz conversion and meter. A physical keyboard run is still required to confirm real microphone routing and memory pressure.

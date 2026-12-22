@@ -4,6 +4,14 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-22
+
+### iOS keyboard beta · TestFlight 1.0 (29)
+
+- Added offline prefix suggestions for 416 Brazilian Portuguese and 388 US English terms. Both lists work with swipe typing disabled. The existing spelling and swipe indexes gained 46 Portuguese and 38 English entries.
+- Restore accents in phrases such as `meu país` and `um café`. Keep ambiguous spellings such as `meus pais`, `well` and `were` unless the user chooses an alternative. Recognize more contractions and keep typographic apostrophes inside words.
+- Suggest the next word from a familiar phrase in either language, even when the other dictionary has priority.
+
 ## [0.9.4] - 2026-12-22
 
 Source build 28.

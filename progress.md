@@ -1,4 +1,8 @@
-# Sussurro 0.9.4 (build 28) · 2026-12-22
+# Sussurro 0.10.0 (build 29) · iOS beta · 2026-12-22
+
+The iOS 1.0 beta adds 804 offline completions. Regenerating the swipe dictionaries preserved every existing bucket prefix and added 84 missing terms. The expanded Swift dictionary checks produced 68 failed assertions before the changes and zero after. Use [the bilingual keyboard replay](AGENTS.md#keyboard-dictionary) for priority, accent and literal-word checks. Physical typing and swipe accuracy need a phone.
+
+## Sussurro 0.9.4 (build 28) · 2026-12-22
 
 Kirinki Clean mode preserves ambiguous amounts and correction chains. Mac preparation starts in the background. The first recording may still wait. A post-transcription script that stops reading early now leaves the original text intact.
 

@@ -184,6 +184,16 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(choices("I dont").contains { $0.replacement == "don't" && $0.willAutoReplace })
         #expect(choices("Eu nao").contains { $0.replacement == "não" && $0.willAutoReplace })
         #expect(choices("sugest").contains { $0.replacement == "sugestão" && !$0.willAutoReplace })
+        for (literal, alternative) in [("meus pais", "país"), ("a cafe", "café"), ("nos", "nós"),
+                                       ("feel well", "we'll"), ("we were", "we're"), ("its", "it's")] {
+            let slots = choices(literal)
+            #expect(slots.allSatisfy { !$0.willAutoReplace }, "Preserve \(literal)")
+            #expect(slots.contains { $0.replacement == alternative }, "Offer \(alternative)")
+        }
+        for typed in ["we’re", "don’t", "I’ll", "it’s", "d’água"] {
+            let slots = choices(typed)
+            #expect(slots.first?.replacement == typed && slots.allSatisfy { !$0.willAutoReplace })
+        }
     }
 
     @Test(arguments: [SupportedLanguage.pt, .en])
@@ -203,7 +213,9 @@ struct KeyboardAutocorrectAndDictionaryTests {
                                  ("Por favor, faca", "faça"), ("Não faca", "faça"),
                                  ("Você esta", "está"), ("Como esta", "está"), ("Eles sao", "são"),
                                  ("Ela sera", "será"), ("Eles serao", "serão"), ("Vocês estao", "estão"),
-                                 ("I cant", "can't"), ("They wont", "won't"), ("Agora Faca", "Faça")] {
+                                 ("I cant", "can't"), ("They wont", "won't"), ("Agora Faca", "Faça"),
+                                 ("meu pais", "país"), ("neste pais", "país"), ("do pais", "país"),
+                                 ("um cafe", "café"), ("tomar cafe", "café"), ("de cafe", "café")] {
             #expect(correction(text) == expected, "Input \(text)")
         }
         for text in ["uma faca", "Pegue a faca", "faca", "Agora. faca", "Agora\nfaca",
@@ -211,7 +223,8 @@ struct KeyboardAutocorrectAndDictionaryTests {
                      "sotto voce faca", "mezza voce faca", "a sua faca", "que você use uma faca",
                      "desagora faca", "Agora FACA", "Agora fAca", "Agora #faca", "Agora /faca",
                      "Esta", "Quero esta", "Quero uma como esta", "Sao", "technical cant",
-                     "favor faca", "agora_faca", "https://exemplo.com/agora faca", "`Agora faca"] {
+                     "favor faca", "agora_faca", "https://exemplo.com/agora faca", "`Agora faca",
+                     "meus pais", "dos pais", "meu\npais", "my cafe", "do PAIS", "https://example.org/meu pais"] {
             #expect(correction(text) == nil, "Input \(text)")
         }
         #expect(correction("Quero que você faca", learned: ["faca"]) == nil)
@@ -373,7 +386,9 @@ struct KeyboardAutocorrectAndDictionaryTests {
                 .first(where: \.willAutoReplace)?.replacement
         }
         for word in ["alguém", "ninguém", "mãe", "três", "família", "história", "água", "música",
-                     "razão", "árvore", "irmãos", "ônibus", "avó", "café", "país", "nós"] {
+                     "razão", "árvore", "irmãos", "ônibus", "avó", "café", "país", "nós",
+                     "autenticação", "atualizações", "configurações", "orçamentos",
+                     "empréstimo", "apresentação", "comunicação", "reuniões", "transcrições", "relatórios"] {
             let plain = word.folding(options: .diacriticInsensitive, locale: nil)
             if ["avo", "cafe", "pais", "nos"].contains(plain) {
                 #expect(automatic(plain) == nil)
@@ -382,6 +397,9 @@ struct KeyboardAutocorrectAndDictionaryTests {
             }
         }
         for (typed, expected) in [("teh", "the"), ("adn", "and"), ("taht", "that"),
+                                  ("thnaks", "thanks"), ("youre", "you're"), ("theyll", "they'll"),
+                                  ("wouldve", "would've"), ("shouldve", "should've"), ("couldve", "could've"),
+                                  ("doesnt", "doesn't"), ("whats", "what's"), ("whos", "who's"),
                                   ("thier", "their"), ("waht", "what"), ("wiht", "with")] {
             #expect(automatic(typed) == expected, "Swap \(typed)")
         }

@@ -8,6 +8,10 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 > **Sussurro v0.9.4** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 28). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#094---2026-12-22).
 
+## iOS keyboard beta
+
+Source **0.10.0 (29)** uses **1.0 (29)** on TestFlight. Choose Brazilian Portuguese or US English to put that dictionary first. Both stay available when you switch languages mid-sentence. With system completions unavailable, try `confir` and tap **confirmação** or **confirmation**. Space can change `meu pais` to **meu país** while keeping **meus pais**. The strip offers **we'll** for **well** and waits for a tap.
+
 ## Find your way around
 
 - **Mac.** Open the menu bar waveform for recording, Studio, History and Settings. The Settings sidebar groups preferences by task. Choose **Sobre o Sussurro** for the installed build, active engine, model and project links.

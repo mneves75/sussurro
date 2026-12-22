@@ -894,7 +894,8 @@ class KeyboardViewController: UIInputViewController {
             replacementRules: appSettings.replacementRules,
             lexiconTerms: lexiconWords,
             pendingRevert: lastAutocorrection?.edit,
-            bundledCorrection: glideVocabulary?.correction(for:)
+            bundledCorrection: glideVocabulary?.correction(for:),
+            bundledCompletions: glideVocabulary?.completions(for:language:)
         )
         if KeyboardDiagnostics.enabled, KeyboardDiagnostics.practiceActive, !suggestionsToken.isEmpty {
             KeyboardDiagnostics.event("ac.slots", "token=\(suggestionsToken) auto=\(autocorrectEngine.isAutocorrectEnabled) "

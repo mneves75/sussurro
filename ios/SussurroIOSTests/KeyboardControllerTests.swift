@@ -124,6 +124,17 @@ struct KeyboardControllerTests {
         let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
         var engine = KeyboardAutocorrectEngine()
         for language in [SupportedLanguage.pt, .en] {
+            for (prefix, expected) in [("confir", language == .pt ? "confirmação" : "confirmation"),
+                                       ("transcri", language == .pt ? "transcrição" : "transcription"),
+                                       ("autent", "autenticação"), ("screensh", "screenshot"),
+                                       ("Transcriç", "Transcrição"), ("workfl", "workflow")] {
+                let choices = engine.suggestions(contextBefore: prefix, primaryLanguage: language, checker: Unavailable(),
+                    learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
+                    bundledCorrection: vocabulary.correction(for:), bundledCompletions: vocabulary.completions(for:language:))
+                #expect(choices.first?.replacement == prefix)
+                #expect(choices.dropFirst().first?.replacement == expected, "Prefix \(prefix) in \(language)")
+                #expect(choices.allSatisfy { !$0.willAutoReplace })
+            }
             func replacement(_ word: String, learned: [String] = []) -> String? {
                 engine.suggestions(contextBefore: word, primaryLanguage: language, checker: Unavailable(),
                     learnedWords: learned, personalVocabulary: [], replacementRules: [], lexiconTerms: [],
@@ -134,7 +145,9 @@ struct KeyboardControllerTests {
                 ("informacoes", "informações"), ("instituicao", "instituição"), ("explicacao", "explicação"),
                 ("Porutgues", "Português"), ("mensgaem", "mensagem"), ("bceause", "because"),
                 ("recieve", "receive"), ("freind", "friend"), ("tomorow", "tomorrow"),
-                ("langauge", "language"), ("definately", "definitely"), ("writting", "writing")
+                ("langauge", "language"), ("definately", "definitely"), ("writting", "writing"),
+                ("screesnhot", "screenshot"), ("worklfow", "workflow"),
+                ("agendmaento", "agendamento"), ("comprovnate", "comprovante"), ("bolteo", "boleto")
             ] {
                 #expect(replacement(typed) == expected, "Offline \(typed)")
             }
@@ -450,6 +463,8 @@ struct KeyboardControllerTests {
         let plane = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroKeyPlaneView }.first)
         let field = keyboard.field
         for (text, expected) in [("Agora faca", "Agora faça "), ("uma faca", "uma faca "),
+                                 ("meu pais", "meu país "), ("meus pais", "meus pais "),
+                                 ("we were", "we were "), ("we’re", "we’re "),
                                  ("Eu nao", "Eu não "), ("voce", "você "), ("I dont", "I don't ")] {
             field.text = text
             keyboard.textDidChange(nil)
