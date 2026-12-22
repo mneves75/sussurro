@@ -104,6 +104,7 @@ public final class DictationCoordinator {
     private let hotKeyManager = CarbonHotKeyManager()
     private let pttMonitor = ModifierPTTMonitor()
     private let companionServer: CompanionServer
+    private let localAPIServer: CompanionServer
     private let cloudSyncActor = SussurroCloudSyncActor()
     private let correctionMonitor = PostPasteCorrectionMonitor()
     private let liveAFMRefiner = FoundationModelsLiveRefiner()
@@ -153,6 +154,7 @@ public final class DictationCoordinator {
         self.historyStore = historyStore
         self.settings = settings
         self.companionServer = CompanionServer(engine: resolvedEngine)
+        self.localAPIServer = CompanionServer(engine: resolvedEngine)
         self.modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: settings.modelVariant)
         self.foundationModelsAvailability = FoundationModelsPolisher.availability()
     }
@@ -1408,43 +1410,25 @@ public final class DictationCoordinator {
     }
 
     public func applyCompanionSettings() async {
-        let companionOn = settings.companionServerEnabled
-        let openAIOn = settings.localOpenAIAPIEnabled
-
-        if companionOn || openAIOn {
-            let portToBind = companionOn ? settings.companionServerPort : settings.localOpenAIAPIPort
-            let localhostOnly = !companionOn && openAIOn
-            let advertiseBonjour = companionOn
-            do {
-                let port = try await companionServer.start(
-                    port: portToBind,
-                    localhostOnly: localhostOnly,
-                    advertiseBonjour: advertiseBonjour,
-                    localOpenAIAPIEnabled: openAIOn
-                )
-                companionServerRunning = companionOn
-                companionListeningPort = companionOn ? port : 0
-                localOpenAIAPIRunning = openAIOn
-                localOpenAIAPIListeningPort = openAIOn ? port : 0
-                if companionOn {
-                    await regenerateCompanionPairingPayload()
-                } else {
-                    companionPairingJSON = ""
-                }
-            } catch {
-                companionServerRunning = false
-                companionListeningPort = 0
-                localOpenAIAPIRunning = false
-                localOpenAIAPIListeningPort = 0
-            }
+        if settings.companionServerEnabled {
+            companionListeningPort = (try? await companionServer.start(port: settings.companionServerPort)) ?? 0
         } else {
             await companionServer.stop()
-            companionServerRunning = false
             companionListeningPort = 0
-            companionPairingJSON = ""
-            localOpenAIAPIRunning = false
+        }
+        companionServerRunning = companionListeningPort > 0
+        companionPairingJSON = ""
+        await regenerateCompanionPairingPayload()
+
+        if settings.localOpenAIAPIEnabled {
+            localOpenAIAPIListeningPort = (try? await localAPIServer.start(
+                port: settings.localOpenAIAPIPort, localOpenAIAPIEnabled: true
+            )) ?? 0
+        } else {
+            await localAPIServer.stop()
             localOpenAIAPIListeningPort = 0
         }
+        localOpenAIAPIRunning = localOpenAIAPIListeningPort > 0
     }
 
     public func regenerateCompanionPairingPayload() async {
@@ -1454,7 +1438,7 @@ public final class DictationCoordinator {
             host: host,
             tailscaleHost: settings.companionTailscaleHost
         )
-        companionPairingJSON = payload.encodedJSONString() ?? ""
+        companionPairingJSON = payload?.encodedJSONString() ?? ""
     }
 
     public func syncWithICloudNow() async {

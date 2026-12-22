@@ -24,11 +24,13 @@ public enum CompanionServerError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Opt-in Mac Companion + optional hardened loopback OpenAI-compatible transcription server (off by default).
-/// Advertises `_sussurro._tcp` via Bonjour when enabled and requires one-time pairing secret exchange
-/// followed by per-device Bearer token authentication on `/transcribe`.
-/// When `localOpenAIAPIEnabled` is true, also serves `/v1/health` and `/v1/audio/transcriptions` strictly to
-/// verified loopback requests (`isLoopbackPeer`, `Origin` absent, loopback `Host` header).
+/// Opt-in Mac Companion, or the optional hardened loopback OpenAI-compatible transcription server (both off by default).
+/// The two need an instance each, because only the first one is encrypted.
+///
+/// The Companion speaks TLS with this Mac's own certificate, advertises `_sussurro._tcp` via Bonjour and requires
+/// one-time pairing secret exchange followed by per-device Bearer token authentication on `/transcribe`.
+/// With `localOpenAIAPIEnabled`, the server speaks plain HTTP on the loopback interface only and serves `/v1/health` and
+/// `/v1/audio/transcriptions` to verified requests (`isLoopbackPeer`, `Origin` absent, loopback `Host` header).
 public actor CompanionServer {
     private let engine: any TranscriptionEngine
     private let serverName: String
@@ -38,6 +40,8 @@ public actor CompanionServer {
     /// Only the newest code pairs. Issuing another one or stopping the server cancels it.
     private var pendingPairingToken: String?
     private var issuedBearerTokens: Set<String> = []
+    /// Kept as long as the tokens, so a paired iPhone still recognizes this Mac after the server is turned off and on.
+    private var tls: CompanionTLSCredentials?
     private var sessionMachine = CompanionSessionMachine()
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionServer")
     private let requestReceiveTimeout: Duration
@@ -60,11 +64,12 @@ public actor CompanionServer {
         activePort
     }
 
+    /// Returns nil unless the encrypted listener is running: the code carries its port and certificate.
     public func issuePairingPayload(
         host: String = "127.0.0.1",
-        tailscaleHost: String? = nil,
-        certSHA256: String? = nil
-    ) -> CompanionPairingPayload {
+        tailscaleHost: String? = nil
+    ) -> CompanionPairingPayload? {
+        guard let tls, isRunning else { return nil }
         let secret = CompanionAuth.generateSecretToken()
         pendingPairingToken = secret
         sessionMachine.apply(.issuePairingToken)
@@ -73,7 +78,7 @@ public actor CompanionServer {
             host: host,
             port: activePort,
             tailscaleHost: tailscaleHost,
-            certSHA256: certSHA256,
+            certSHA256: tls.certSHA256,
             pairingToken: secret,
             deviceName: serverName
         )
@@ -99,23 +104,15 @@ public actor CompanionServer {
         port: UInt16 = 0,
         localhostOnly: Bool = false,
         advertiseBonjour: Bool = true,
-        tlsIdentity: SecIdentity? = nil,
         localOpenAIAPIEnabled: Bool = false
     ) async throws -> UInt16 {
         stop()
         self.localOpenAIAPIEnabled = localOpenAIAPIEnabled
 
-        let params: NWParameters
-        if let tlsIdentity {
-            let tlsOpts = NWProtocolTLS.Options()
-            if let secIdentity = sec_identity_create(tlsIdentity) {
-                sec_protocol_options_set_local_identity(tlsOpts.securityProtocolOptions, secIdentity)
-            }
-            params = NWParameters(tls: tlsOpts, tcp: NWProtocolTCP.Options())
-        } else {
-            params = NWParameters.tcp
-        }
-        if localhostOnly {
+        // Without encryption nothing may leave this Mac.
+        let loopbackOnly = localhostOnly || localOpenAIAPIEnabled
+        let params = try localOpenAIAPIEnabled ? NWParameters.tcp : encryptedParameters()
+        if loopbackOnly {
             params.requiredInterfaceType = .loopback
         }
 
@@ -129,7 +126,7 @@ public actor CompanionServer {
             newListener = try NWListener(using: params, on: nwPort)
         }
 
-        if advertiseBonjour && !localhostOnly {
+        if advertiseBonjour && !loopbackOnly {
             newListener.service = NWListener.Service(name: serverName, type: CompanionAuth.bonjourServiceType)
         }
 
@@ -186,6 +183,15 @@ public actor CompanionServer {
         self.listener = newListener
         self.activePort = readyPort
         return readyPort
+    }
+
+    private func encryptedParameters() throws -> NWParameters {
+        let tls = try self.tls ?? CompanionTLSCredentials()
+        self.tls = tls
+        let options = NWProtocolTLS.Options()
+        sec_protocol_options_set_local_identity(options.securityProtocolOptions, try tls.makeIdentity())
+        sec_protocol_options_set_min_tls_protocol_version(options.securityProtocolOptions, .TLSv13)
+        return NWParameters(tls: options)
     }
 
     public func stop() {

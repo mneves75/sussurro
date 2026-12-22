@@ -184,8 +184,7 @@ public enum L10n {
     public static func companionPairConfirmMessage(
         _ l: AppUILanguage,
         host: String,
-        tailscaleHost: String?,
-        usesTLS: Bool
+        tailscaleHost: String?
     ) -> String {
         let endpoint = if let tailscaleHost, !tailscaleHost.isEmpty, tailscaleHost != host {
             "\(host) / \(tailscaleHost)"
@@ -193,15 +192,9 @@ public enum L10n {
             host
         }
         if l.resolvedIsPortuguese {
-            let transport = usesTLS
-                ? "Usa TLS fixado por certificado."
-                : "Sem TLS na rede local (HTTP em texto plano); use apenas em rede confiável ou via Tailscale."
-            return "Ao confirmar, o Sussurro compartilha o nome deste aparelho no pareamento e pode enviar áudio de ditados, pré-visualizações ao vivo, gravações recuperadas do teclado e arquivos importados ou compartilhados (com idioma e modo) para o Mac em \(endpoint). \(transport) Nenhum dado vai para serviços de IA de terceiros."
+            return "Ao confirmar, o Sussurro compartilha o nome deste aparelho no pareamento e pode enviar áudio de ditados, pré-visualizações ao vivo, gravações recuperadas do teclado e arquivos importados ou compartilhados (com idioma e modo) para o Mac em \(endpoint). A conexão é criptografada e só aceita o certificado desse Mac. Nenhum dado vai para serviços de IA de terceiros."
         }
-        let transport = usesTLS
-            ? "Uses certificate-pinned TLS."
-            : "Local LAN traffic uses plaintext HTTP without TLS; use only on a trusted network or over Tailscale."
-        return "Once confirmed, Sussurro shares this device name when pairing and can send dictation audio, live dictation previews, recovered keyboard recordings, and imported or shared audio files (with language and mode) to your Mac at \(endpoint). \(transport) No data is sent to third-party AI services."
+        return "Once confirmed, Sussurro shares this device name when pairing and can send dictation audio, live dictation previews, recovered keyboard recordings, and imported or shared audio files (with language and mode) to your Mac at \(endpoint). The connection is encrypted and accepts only that Mac's certificate. No data is sent to third-party AI services."
     }
     public static func labsDiagnosticsTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Laboratório e diagnósticos" : "Labs & Diagnostics"

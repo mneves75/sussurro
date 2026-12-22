@@ -879,7 +879,6 @@ final class AppModel {
         let result = await companionSession.pair(
             payload: payload,
             clientDeviceName: ProcessInfo.processInfo.hostName,
-            useTLS: payload.certSHA256 != nil,
             onBeforeConfigure: { [weak self] in
                 guard let self else { return }
                 self.keyboardPrefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion

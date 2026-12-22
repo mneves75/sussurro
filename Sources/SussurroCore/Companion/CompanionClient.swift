@@ -17,7 +17,7 @@ public enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
         switch self {
         case .notConfigured: "Mac Companion is not paired."
         case .invalidEndpoint: "Invalid Mac Companion host or port."
-        case .certificatePinMismatch: "Mac Companion TLS certificate fingerprint did not match the paired QR pin."
+        case .certificatePinMismatch: "The Mac's certificate is not the one in this pairing. If you reopened Sussurro on the Mac, pair again."
         case .unauthorized: "Mac Companion rejected bearer token (re-pair required)."
         case let .httpError(code, body): "Mac Companion error HTTP \(code): \(body)"
         case .emptyAudio: "No audio samples to send to Mac Companion."
@@ -27,7 +27,7 @@ public enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
 }
 
 /// Cross-platform Zero-Trust Mac Companion client conforming to `TranscriptionEngine`.
-/// Supports Bonjour `_sussurro._tcp` discovery, optional SHA-256 leaf cert pinning over TLS,
+/// Supports Bonjour `_sussurro._tcp` discovery, TLS that accepts only the certificate in the pairing code,
 /// and direct Tailscale/LAN host fallback using strict actor isolation.
 public actor CompanionClient: TranscriptionEngine {
     private static let maxHTTPResponseBytes = CompanionBinaryCodec.maxHTTPCompressedPayloadBytes + 64 * 1024
@@ -90,7 +90,6 @@ public actor CompanionClient: TranscriptionEngine {
     public func pair(
         payload: CompanionPairingPayload,
         clientDeviceName: String,
-        useTLS: Bool = false,
         configureOnSuccess: Bool = true
     ) async throws -> CompanionPairingRecord {
         // Unpairing or starting another pairing calls `configure(with:)`, which must also stop this request.
@@ -107,7 +106,6 @@ public actor CompanionClient: TranscriptionEngine {
             path: "/pair",
             bearerToken: nil,
             pinnedCertSHA256: payload.certSHA256,
-            useTLS: useTLS,
             body: body,
             expectedEpoch: expectedEpoch
         )
@@ -122,8 +120,7 @@ public actor CompanionClient: TranscriptionEngine {
             tailscaleHost: payload.tailscaleHost,
             certSHA256: payload.certSHA256,
             bearerToken: resp.bearerToken,
-            serverName: resp.serverName,
-            useTLS: useTLS
+            serverName: resp.serverName
         )
         if configureOnSuccess {
             configure(with: paired)
@@ -298,7 +295,6 @@ public actor CompanionClient: TranscriptionEngine {
                 path: path,
                 bearerToken: bearerToken,
                 pinnedCertSHA256: record.certSHA256,
-                useTLS: record.useTLS,
                 contentType: contentType,
                 body: body,
                 expectedEpoch: expectedEpoch
@@ -313,7 +309,6 @@ public actor CompanionClient: TranscriptionEngine {
                     path: path,
                     bearerToken: bearerToken,
                     pinnedCertSHA256: record.certSHA256,
-                    useTLS: record.useTLS,
                     contentType: contentType,
                     body: body,
                     expectedEpoch: expectedEpoch
@@ -329,8 +324,7 @@ public actor CompanionClient: TranscriptionEngine {
         method: String,
         path: String,
         bearerToken: String?,
-        pinnedCertSHA256: String?,
-        useTLS: Bool,
+        pinnedCertSHA256: String,
         contentType: String = "application/json",
         body: Data,
         expectedEpoch: UInt64? = nil
@@ -341,34 +335,28 @@ public actor CompanionClient: TranscriptionEngine {
         guard !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw CompanionClientError.invalidEndpoint
         }
-        let params: NWParameters
+        // The pin replaces the system's trust check, so even a certificate from a public authority is refused.
+        let expectedPin = pinnedCertSHA256.lowercased()
         let pinMismatch = Mutex(false)
-        if useTLS {
-            let tlsOpts = NWProtocolTLS.Options()
-            if let expectedPin = pinnedCertSHA256?.lowercased(), !expectedPin.isEmpty {
-                sec_protocol_options_set_verify_block(tlsOpts.securityProtocolOptions, { _, trust, complete in
-                    let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()
-                    guard let chain = SecTrustCopyCertificateChain(secTrust) as? [SecCertificate],
-                          let leaf = chain.first else {
-                        pinMismatch.withLock { $0 = true }
-                        complete(false)
-                        return
-                    }
-                    let der = SecCertificateCopyData(leaf) as Data
-                    let actual = CompanionAuth.sha256Hex(of: der)
-                    let ok = CompanionAuth.constantTimeEquals(actual, expectedPin)
-                    if !ok {
-                        pinMismatch.withLock { $0 = true }
-                    }
-                    complete(ok)
-                }, queue)
+        let tlsOpts = NWProtocolTLS.Options()
+        sec_protocol_options_set_verify_block(tlsOpts.securityProtocolOptions, { _, trust, complete in
+            let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()
+            guard let chain = SecTrustCopyCertificateChain(secTrust) as? [SecCertificate],
+                  let leaf = chain.first else {
+                pinMismatch.withLock { $0 = true }
+                complete(false)
+                return
             }
-            params = NWParameters(tls: tlsOpts, tcp: NWProtocolTCP.Options())
-        } else {
-            params = NWParameters.tcp
-        }
+            let der = SecCertificateCopyData(leaf) as Data
+            let actual = CompanionAuth.sha256Hex(of: der)
+            let ok = CompanionAuth.constantTimeEquals(actual, expectedPin)
+            if !ok {
+                pinMismatch.withLock { $0 = true }
+            }
+            complete(ok)
+        }, queue)
 
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: NWParameters(tls: tlsOpts))
         let connID: UUID? = expectedEpoch != nil ? UUID() : nil
         if let connID { activeConnections[connID] = connection }
         defer {
@@ -380,53 +368,36 @@ public actor CompanionClient: TranscriptionEngine {
             }
         }
 
-        let connected = Mutex(false)
+        let settled = Mutex(false)
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let settle: @Sendable (Result<Void, Error>) -> Void = { result in
+                    let isFirst = settled.withLock { flag -> Bool in
+                        defer { flag = true }
+                        return !flag
+                    }
+                    if isFirst { continuation.resume(with: result) }
+                }
                 connection.stateUpdateHandler = { state in
                     switch state {
                     case .ready:
-                        let win = connected.withLock { flag -> Bool in
-                            guard !flag else { return false }
-                            flag = true
-                            return true
-                        }
-                        if win { continuation.resume() }
-                    case let .failed(error):
-                        let win = connected.withLock { flag -> Bool in
-                            guard !flag else { return false }
-                            flag = true
-                            return true
-                        }
-                        if win {
-                            if pinMismatch.withLock({ $0 }) {
-                                continuation.resume(throwing: CompanionClientError.certificatePinMismatch)
-                            } else {
-                                continuation.resume(throwing: error)
-                            }
+                        settle(.success(()))
+                    case .failed, .waiting:
+                        // After refusing the certificate, the connection waits for another network instead of failing.
+                        if pinMismatch.withLock({ $0 }) {
+                            settle(.failure(CompanionClientError.certificatePinMismatch))
+                        } else if case let .failed(error) = state {
+                            settle(.failure(error))
                         }
                     case .cancelled:
-                        let win = connected.withLock { flag -> Bool in
-                            guard !flag else { return false }
-                            flag = true
-                            return true
-                        }
-                        if win { continuation.resume(throwing: CompanionClientError.timeout) }
+                        settle(.failure(CompanionClientError.timeout))
                     default:
                         break
                     }
                 }
                 connection.start(queue: queue)
                 queue.asyncAfter(deadline: .now() + timeoutSeconds) {
-                    let timedOut = connected.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if timedOut {
-                        connection.cancel()
-                        continuation.resume(throwing: CompanionClientError.timeout)
-                    }
+                    settle(.failure(CompanionClientError.timeout))
                 }
             }
         } catch {
@@ -569,7 +540,7 @@ public final class CompanionSessionController {
     public let client: CompanionClient
     private let saveRecord: @MainActor (CompanionPairingRecord) throws -> Void
     private let deleteRecord: @MainActor () throws -> Void
-    private let pairAction: @Sendable (CompanionPairingPayload, String, Bool) async throws -> CompanionPairingRecord
+    private let pairAction: @Sendable (CompanionPairingPayload, String) async throws -> CompanionPairingRecord
 
     public private(set) var pairedRecord: CompanionPairingRecord?
     public private(set) var syncedRecord: CompanionPairingRecord?
@@ -596,7 +567,7 @@ public final class CompanionSessionController {
         initialPreference: CompanionEnginePreference = .auto,
         saveRecord: @escaping @MainActor (CompanionPairingRecord) throws -> Void,
         deleteRecord: @escaping @MainActor () throws -> Void,
-        pairAction: (@Sendable (CompanionPairingPayload, String, Bool) async throws -> CompanionPairingRecord)? = nil
+        pairAction: (@Sendable (CompanionPairingPayload, String) async throws -> CompanionPairingRecord)? = nil
     ) {
         self.client = client
         self.pairedRecord = initialRecord
@@ -607,11 +578,10 @@ public final class CompanionSessionController {
         self.hasConfirmedConsent = hasConfirmedConsent
         self.saveRecord = saveRecord
         self.deleteRecord = deleteRecord
-        self.pairAction = pairAction ?? { [client] payload, deviceName, useTLS in
+        self.pairAction = pairAction ?? { [client] payload, deviceName in
             try await client.pair(
                 payload: payload,
                 clientDeviceName: deviceName,
-                useTLS: useTLS,
                 configureOnSuccess: false
             )
         }
@@ -662,7 +632,6 @@ public final class CompanionSessionController {
     public func pair(
         payload: CompanionPairingPayload,
         clientDeviceName: String,
-        useTLS: Bool,
         onBeforeConfigure: (@MainActor () -> Void)? = nil
     ) async -> Result<CompanionPairingRecord, Error>? {
         generation &+= 1
@@ -682,7 +651,7 @@ public final class CompanionSessionController {
         guard myGeneration == generation else { return nil }
 
         do {
-            let record = try await pairAction(payload, clientDeviceName, useTLS)
+            let record = try await pairAction(payload, clientDeviceName)
             guard myGeneration == generation else { return nil }
             try saveRecord(record)
             clearPairingOwnership()
