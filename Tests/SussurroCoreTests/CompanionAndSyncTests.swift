@@ -935,7 +935,15 @@ struct CompanionAndSyncTests {
         #expect(await gatedEngine.callCount == 1)
     }
 
-    @Test func companionClientForceCancelsSilentSocketBeforeResponseAndSkipsTailscaleFallback() async throws {
+    enum SilentSocketRequest: CaseIterable {
+        case transcribe, pair, pairDuringTLSHandshake
+    }
+
+    /// Unpairing must stop every request in flight, including a pairing that has not finished connecting.
+    @Test(arguments: SilentSocketRequest.allCases)
+    func companionClientForceCancelsSilentSocketBeforeResponseAndSkipsTailscaleFallback(
+        _ request: SilentSocketRequest
+    ) async throws {
         let listener = try #require(Self.bindSilentIPv4Listener())
         defer { close(listener.fd) }
 
@@ -955,15 +963,30 @@ struct CompanionAndSyncTests {
             useTLS: false
         )
         let client = CompanionClient(record: record, timeoutSeconds: 15.0)
-        let transcribeTask = Task {
-            try await client.transcribe(
-                samples: [0.1, 0.2],
-                language: .en,
-                mode: .clean,
-                timestamps: false,
-                quantization: .int4,
-                encoder: .gpu
-            )
+        let requestTask = Task {
+            switch request {
+            case .transcribe:
+                _ = try await client.transcribe(
+                    samples: [0.1, 0.2],
+                    language: .en,
+                    mode: .clean,
+                    timestamps: false,
+                    quantization: .int4,
+                    encoder: .gpu
+                )
+            case .pair, .pairDuringTLSHandshake:
+                _ = try await client.pair(
+                    payload: CompanionPairingPayload(
+                        host: "127.0.0.1",
+                        port: listener.port,
+                        pairingToken: "once",
+                        deviceName: "SilentMac"
+                    ),
+                    clientDeviceName: "TestiPhone",
+                    useTLS: request == .pairDuringTLSHandshake,
+                    configureOnSuccess: false
+                )
+            }
         }
 
         let clientConn = try await Self.withTimeout(seconds: 2.0) {
@@ -977,7 +1000,7 @@ struct CompanionAndSyncTests {
         await client.configure(with: nil)
         try await Self.withTimeout(seconds: 2.0) {
             await #expect(throws: CompanionClientError.notConfigured) {
-                _ = try await transcribeTask.value
+                _ = try await requestTask.value
             }
         }
         _ = await acceptTask.value

@@ -15,10 +15,12 @@ Source build 27 (App Store iOS version `1.0`, build `27`).
 ### Fixed
 
 - Show **Cancel** next to **Allow & Confirm** before pairing with a Mac. iOS 26 hides the cancel button of a confirmation dialog, so the only visible choice was to allow. An alert now shows both, for new pairings and for pairings kept from an earlier build.
+- Stop a Mac pairing in progress when you unpair or start another one. Its request kept running and could still send the device name and pairing code.
 
 ### Tests
 
 - Require an alert with both buttons for pairing consent. The check failed on the previous view.
+- Run the silent-socket cancellation test for transcription, for pairing and for pairing during the TLS handshake. Both pairing cases failed before the fix.
 
 ## [0.9.2] - 2026-12-22
 

@@ -21,7 +21,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 ## What changed in 0.9.3
 
-Before pairing with a Mac, the iPhone and iPad app now shows **Cancel** next to **Allow & Confirm**. iOS 26 was hiding the cancel button. **Labs & Diagnostics** no longer calls its on-device readings "telemetry". See [CHANGELOG.md](CHANGELOG.md#093---2026-12-22).
+Before pairing with a Mac, the iPhone and iPad app now shows **Cancel** next to **Allow & Confirm**. iOS 26 was hiding the cancel button. Unpairing also stops a pairing in progress. **Labs & Diagnostics** no longer calls its on-device readings "telemetry". See [CHANGELOG.md](CHANGELOG.md#093---2026-12-22).
 
 ## What changed in 0.9.2
 
