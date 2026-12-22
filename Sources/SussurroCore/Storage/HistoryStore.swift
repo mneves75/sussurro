@@ -214,15 +214,23 @@ public actor HistoryStore {
     @discardableResult
     public func commitClip(from tempURL: URL, entryID: UUID, fileName: String) -> Bool {
         defer { try? FileManager.default.removeItem(at: tempURL) }
-        guard knownEntryIDs.contains(entryID),
-              let destURL = containedClipURL(for: fileName) else {
-            return false
-        }
-        try? FileManager.default.removeItem(at: destURL)
+        guard let destURL = containedClipURL(for: fileName) else { return false }
         do {
-            try FileManager.default.moveItem(at: tempURL, to: destURL)
-            applyFilePermissionsAndProtection(to: destURL)
-            return true
+            return try withHistoryLock {
+                // Another process may have removed the row since encoding began.
+                var entries = try readEntries()
+                guard let index = entries.firstIndex(where: { $0.id == entryID }) else { return false }
+                if let expected = entries[index].audioFileName {
+                    guard expected == fileName else { return false }
+                } else {
+                    // The keyboard saved text before it was interrupted. Reserve the same name on every retry.
+                    guard fileName == newClipDestination(id: entryID, ext: "m4a").fileName else { return false }
+                    entries[index].audioFileName = fileName
+                    try commitEntries(entries, maxEntries: entries.count)
+                }
+                applyFilePermissionsAndProtection(to: tempURL)
+                return rename(tempURL.path, destURL.path) == 0
+            }
         } catch {
             return false
         }

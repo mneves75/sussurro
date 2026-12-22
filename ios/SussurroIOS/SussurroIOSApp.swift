@@ -675,11 +675,14 @@ final class AppModel {
     }
 
     private func saveClip(_ samples: [Float], for entry: HistoryEntry) async -> Bool {
-        guard let fileName = entry.audioFileName else { return false }
+        let fileName = entry.audioFileName ?? historyStore.newClipDestination(id: entry.id, ext: "m4a").fileName
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("sussurro-tmp-\(UUID()).m4a")
         do {
             try await AudioCaptureEngine.writeCompressedClipAsync(samples: samples, to: temp)
-            if await historyStore.commitClip(from: temp, entryID: entry.id, fileName: fileName) { return true }
+            if await historyStore.commitClip(from: temp, entryID: entry.id, fileName: fileName) {
+                if entry.audioFileName == nil { history = await historyStore.loadEntries() }
+                return true
+            }
         } catch {
             try? FileManager.default.removeItem(at: temp)
         }
@@ -841,6 +844,8 @@ final class AppModel {
     }
 
     private func recover(_ samples: [Float], id: UUID, sourceName: String) async -> Bool {
+        // The keyboard can commit a transcript after the host loaded its launch snapshot.
+        history = await historyStore.loadEntries()
         if let entry = history.first(where: { $0.id == id }) {
             if await historyStore.clipURL(for: entry.audioFileName) != nil { return true }
             return await saveClip(samples, for: entry)
