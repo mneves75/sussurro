@@ -75,14 +75,14 @@ The host gives a fresh keyboard request priority over recovery. If the host is a
 ## Requirements & Setup
 
 1. **macOS 26+** on Apple Silicon + **Xcode 27+ with Swift 6.4** (tested on macOS 27.3, Apple M5 Pro, Xcode 27.3 / Swift 6.4.4).
-2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `3ff826a9d4ffd43a42632aed550627dab60c6408` automatically — no sibling checkout needed to build) and either export the Cohere Transcribe 2.0 Nano weights to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`, install the optional Apple Neural Engine Core ML v2 bundle from [`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml) (`519 MB`, 5/15/35 s windows + 10 ms word timestamps) via `./Scripts/fetch_cohere_coreml.sh`, or install the optional English-only [`FeanorLabs/Kirinki-110M`](https://huggingface.co/FeanorLabs/Kirinki-110M) bundle (`74.15 MB` ZIP, pre-compiled `.mlmodelc` + Edit-14M + OfflineITN) via `./Scripts/fetch_kirinki_coreml.sh`.
+2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `6a63cfa0d53b4153ec0430e861e3fc058f007e48` automatically — no sibling checkout needed to build) and either export the Cohere Transcribe 2.0 Nano weights to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`, install the optional Apple Neural Engine Core ML v2 bundle from [`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml) (`519 MB`, 5/15/35 s windows + 10 ms word timestamps) via `./Scripts/fetch_cohere_coreml.sh`, or install the optional English-only [`FeanorLabs/Kirinki-110M`](https://huggingface.co/FeanorLabs/Kirinki-110M) bundle (`74.15 MB` ZIP, pre-compiled `.mlmodelc` + Edit-14M + OfflineITN) via `./Scripts/fetch_kirinki_coreml.sh`.
 3. Build, sign with Developer ID, and install into `/Applications/Sussurro.app`:
 
 ```sh
 INSTALL_APPS=1 ./Scripts/package_app.sh release
 ```
 
-If SDK cache validation stalls in SwiftPM, run `swift test --build-system native` and prefix the packaging command with `SWIFTPM_BUILD_SYSTEM=native`. The script queries the selected backend for the binary and resource bundle paths.
+`./init.sh` and CI use SwiftPM's default Swift Build. The deprecated native backend (`swift test --build-system native`, or `SWIFTPM_BUILD_SYSTEM=native` for packaging) cannot find the FoundationModels macro plugin on Xcode 27.2. Use it only on a toolchain where it still builds. The packaging script queries the selected backend for the binary and resource bundle paths.
 
 For iOS, open the generated project, select your development team and a paired device, then run the SussurroIOS scheme. See [iOS architecture](docs/ios-architecture.md) for keyboard, model and App Group requirements.
 

@@ -230,13 +230,15 @@ async function measure({ width, height, mobile, lang, theme }) {
         await sleep(120);
         await evaluate(events);
         await sleep(525);
-        // Sixteen concurrent browsers can delay the 450 ms settle timer; wait for it, not past it.
-        let actual = await state();
-        for (let waited = 0; actual !== expected && waited < 2000; waited += 50) {
+        // Sixteen concurrent browsers can delay the 450 ms settle timer by a few hundred ms; a settle
+        // that needs more than 500 ms beyond the first sample is a regression, not load.
+        let actual = await state(), lateMs = 0;
+        while (actual !== expected && lateMs < 500) {
           await sleep(50);
+          lateMs += 50;
           actual = await state();
         }
-        probe.push({ caseName, expected, actual });
+        probe.push({ caseName, expected, actual, lateMs });
         await evaluate('window.dispatchEvent(new Event("blur"))');
       }
       await writeFile(resolve(out, name + "-ownership.json"), JSON.stringify(probe, null, 2));

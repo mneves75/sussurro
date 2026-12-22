@@ -13,7 +13,7 @@
     "nav.architecture": "Architecture",
     "nav.triggers": "Shortcuts",
     "nav.install": "Install",
-    "hero.release": "59% smaller films",
+    "hero.release": "Films up to 59% smaller",
     "hero.title": "Your voice.<br><span>Your text.</span>",
     "hero.lead": "Dictate or transcribe offline in 14 languages on Mac, iPhone, and iPad. Click a word to hear the original audio.",
     "hero.ctaInstall": "How to install",
@@ -596,7 +596,7 @@
   const choices = [...picker.querySelectorAll("[data-film]")];
   const failure = document.querySelector(".film-error");
   let selectedFilm = choices.find(b => b.dataset.film === params.get("film")) ?? choices[0];
-  // AV1 halves the bytes on play; H.264 stays the default until the browser says it decodes AV1 smoothly.
+  // AV1 cuts the bytes on play by 59%; H.264 stays the default until the browser says it decodes AV1 smoothly.
   let filmExt = ".mp4";
   navigator.mediaCapabilities?.decodingInfo({ type: "file", video: {
     contentType: 'video/mp4; codecs="av01.0.09M.10"', width: 1920, height: 1080, bitrate: 1100000, framerate: 60,
@@ -642,14 +642,21 @@
   });
   film.addEventListener("error", () => {
     if (filmExt === ".mp4") return playbackError();
+    // H.264 carries the same cut, so a failed AV1 file resumes where the viewer was.
+    const resumeAt = film.currentTime, playing = watch.hidden;
     filmExt = ".mp4";
     selectFilm(selectedFilm);
+    if (!playing) return;
+    film.addEventListener("loadedmetadata", () => { film.currentTime = resumeAt; }, { once: true });
+    watch.click();
   });
   watch.addEventListener("click", () => {
     watch.hidden = true;
     film.controls = true;
     film.focus({ preventScroll: true });
-    film.play().catch(err => { if (err.name !== "AbortError") playbackError(); });
+    const src = film.getAttribute("src");
+    // A rejection for a file the AV1 fallback already replaced is not a playback failure.
+    film.play().catch(err => { if (err.name !== "AbortError" && film.getAttribute("src") === src) playbackError(); });
   });
 
   activateTab(0, false);
