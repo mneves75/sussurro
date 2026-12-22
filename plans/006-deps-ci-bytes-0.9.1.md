@@ -1,5 +1,7 @@
 # Plan 006: dependencies, CI, wire bytes and release 0.9.1
 
+Status: done in 0.9.1 (build 25). Results are in `progress.md` and `docs/web-benchmarks.md`.
+
 Base: `origin/main` at `0370a0b` (0.9.0, build 24). Branch: `t3/deps-perf-ui-overhaul`.
 Host: Mac mini, Xcode 27.2, Swift 6.4.2, no code-signing identities and no App Store Connect key.
 

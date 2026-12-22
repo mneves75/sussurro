@@ -4,6 +4,39 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-22
+
+Source build 25.
+
+### Changed
+
+- Updated `BradleyFarquharson/cohere-metal` from `3ff826a` to `6a63cfa`. It adds 2- and 3-bit trellis-coded compact weights with a bounds-checked loader. Real-weight `CohereMetalIntegrationTests` passed 5/5, including beam search.
+- `./init.sh` and CI use SwiftPM's default Swift Build. The deprecated native backend cannot find the FoundationModels macro plugin on Xcode 27.2.
+- The landing page plays AV1 copies of the four demo films when the browser reports smooth AV1 decoding. Chrome fetched 11,545,330 B after input instead of 28,134,115 B (−59.0%). The AV1 files scored VMAF 96.0–96.9 against the previous films. The H.264 files every other browser gets shrank 20.1% at VMAF 96.3–97.5. `Scripts/encode_films.sh` rebuilds both sets.
+- The social card is a 65,747 B JPEG instead of a 281,111 B PNG.
+
+### Fixed
+
+- If an AV1 film fails, the page switches to H.264 at the same position and keeps the error panel hidden. The panel still appears when H.264 also fails.
+- The web replay waited 75 ms past the demo's 450 ms settle timer, so 7 of 16 concurrent scenarios read it too early. It now waits up to 500 ms more and fails beyond that.
+
+### CI
+
+- Changes that touch only `docs/`, `plans/`, `Reviews/`, Markdown or `LICENSE` skip both native jobs.
+- The iOS keyboard job enables Xcode compilation caching and falls back to any earlier keyboard cache after a version bump. A warm run hit 22 of 23 cacheable compile tasks and finished the build in about 49 s instead of about 6 minutes.
+- The Swift job finished in 51–52 s with a warm Swift Build cache instead of 2 min 34 s.
+
+### Tests
+
+- Removed a duplicated iOS memory-sample test and reduced a prompt-token test to the vocabulary IDs no other test pins.
+
+### Verification
+
+- `./init.sh check`: 205/205 tests in 32 suites in 1.219 s, 14 TLA+ models with 4,579 distinct states, zero `@unchecked Sendable`.
+- `./init.sh check-models`: `CohereMetalIntegrationTests` 5/5 against real weights. The Core ML and Kirinki archive tests skipped because the archives are absent on this host.
+- Web replay: 16 scenarios at 375, 390, 768 and 1440 px in both locales and themes, zero layout shifts. Initial wire bytes rose from 46,047 to 46,469 B (+0.9%) for the fallback code. Back-to-back median LCP was 1,472 ms at `0370a0b` and 1,300 ms on this build.
+- Not verified here: iOS Simulator tests (no simulator runtime on this host; CI runs the UIKit keyboard suite), Safari and Firefox AV1 playback, physical devices, and an App Store or TestFlight build.
+
 ## [0.9.0] - 2026-12-19
 
 Source build 24.
