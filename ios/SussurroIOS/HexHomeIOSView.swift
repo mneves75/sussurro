@@ -587,6 +587,11 @@ struct HexHomeIOSView: View {
         if model.canUsePairedCompanion, let companion = model.pairedCompanion {
             return L10n.companionSubtitle(l, macName: companion.serverName)
         }
+        if model.selectedLanguage == .en, model.kirinkiInstalled {
+            return l.resolvedIsPortuguese
+                ? "Kirinki-110M · Local no aparelho (EN)"
+                : "Kirinki-110M · On-device (EN)"
+        }
         if model.bundledModelReady {
             return L10n.bundledModelSubtitle(l, sizeMB: model.bundledModelSizeMB)
         }

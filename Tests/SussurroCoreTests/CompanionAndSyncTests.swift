@@ -109,7 +109,7 @@ struct CompanionAndSyncTests {
         #expect(result.words.count == 1)
         #expect(await engine.calls == 1)
 
-        // 5. Deferring configuration leaves an unconfigured client unconfigured until explicitly applied.
+        // 5. Deferring configuration leaves both nil and previously configured clients untouched until explicitly applied.
         let stagedPayload = await server.issuePairingPayload(host: "127.0.0.1")
         let stagedClient = CompanionClient(record: nil, timeoutSeconds: 5.0)
         _ = try await stagedClient.pair(
@@ -122,6 +122,17 @@ struct CompanionAndSyncTests {
         await #expect(throws: CompanionClientError.notConfigured) {
             _ = try await stagedClient.healthCheck()
         }
+
+        let existingPayload = await server.issuePairingPayload(host: "127.0.0.1")
+        let existingClient = CompanionClient(record: pairedRecord, timeoutSeconds: 5.0)
+        let deferredRecord = try await existingClient.pair(
+            payload: existingPayload,
+            clientDeviceName: "TestiPhone",
+            useTLS: false,
+            configureOnSuccess: false
+        )
+        #expect(deferredRecord.serverName == "TestMac")
+        #expect(await existingClient.configuredRecord == pairedRecord)
     }
 
     /// The connection watchdog bounds only request *receipt*; a transcription slower than that window must

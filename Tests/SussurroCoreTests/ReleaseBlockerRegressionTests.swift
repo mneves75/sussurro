@@ -152,8 +152,14 @@ struct ReleaseBlockerRegressionTests {
             contentsOf: root.appendingPathComponent("ios/SussurroIOS/CompanionSettingsIOSView.swift"),
             encoding: .utf8
         )
-        let hasDialog = companionSettings.contains(".confirmationDialog(") || companionSettings.contains(".alert(")
-        #expect(hasDialog, "CompanionSettingsIOSView must require confirmation before pairing with a Mac")
+        let requiresPairingConsentDialog =
+            companionSettings.contains(".confirmationDialog(")
+            && companionSettings.contains("L10n.companionPairConfirmTitle(l)")
+            && companionSettings.contains("L10n.companionPairConfirmAction(l)")
+            && companionSettings.contains("L10n.companionPairConfirmMessage(")
+            && companionSettings.contains("model.pairCompanion(")
+            && companionSettings.contains("model.confirmExistingCompanionPairing(")
+        #expect(requiresPairingConsentDialog, "CompanionSettingsIOSView must require the dedicated confirmation dialog before pairing or re-confirming a Mac")
 
         let privacyData = try Data(contentsOf: root.appendingPathComponent("ios/Shared/PrivacyInfo.xcprivacy"))
         let plist = try PropertyListSerialization.propertyList(from: privacyData, format: nil)

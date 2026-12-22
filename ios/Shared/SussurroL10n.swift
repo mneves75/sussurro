@@ -167,8 +167,8 @@ public enum L10n {
         switch pref {
         case .auto:
             l.resolvedIsPortuguese
-                ? "Automático (Mac Companion → ANE → Apple Speech)"
-                : "Auto (Mac Companion -> ANE -> Apple Speech)"
+                ? "Automático (Mac → Kirinki EN / GPU / ANE → Apple Speech)"
+                : "Auto (Mac -> Kirinki EN / GPU / ANE -> Apple Speech)"
         case .companionOnly:
             l.resolvedIsPortuguese ? "Somente Mac Companion" : "Mac Companion Only"
         case .localOnly:
