@@ -750,7 +750,7 @@ public actor CompanionServer {
             body = compressed
             encodingHeader = "Content-Encoding: lzfse\r\nVary: Accept-Encoding\r\n"
         }
-        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(contentType)\r\n\(encodingHeader)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(contentType)\r\n\(encodingHeader)Cache-Control: no-store\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         var packet = Data(header.utf8)
         packet.append(body)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
