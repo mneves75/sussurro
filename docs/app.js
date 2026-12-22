@@ -596,6 +596,15 @@
   const choices = [...picker.querySelectorAll("[data-film]")];
   const failure = document.querySelector(".film-error");
   let selectedFilm = choices.find(b => b.dataset.film === params.get("film")) ?? choices[0];
+  // AV1 halves the bytes on play; H.264 stays the default until the browser says it decodes AV1 smoothly.
+  let filmExt = ".mp4";
+  navigator.mediaCapabilities?.decodingInfo({ type: "file", video: {
+    contentType: 'video/mp4; codecs="av01.0.09M.10"', width: 1920, height: 1080, bitrate: 1100000, framerate: 60,
+  } }).then(info => {
+    if (!info.supported || !info.smooth || film.readyState > 0 || !film.paused) return;
+    filmExt = ".av1.mp4";
+    selectFilm(selectedFilm);
+  }, () => {});
 
   function playbackError() {
     watch.hidden = true;
@@ -611,13 +620,13 @@
     for (const choice of choices) choice.setAttribute("aria-pressed", String(choice === button));
     film.setAttribute("aria-label", button.textContent.trim());
     const track = film.querySelector("track");
-    if (film.getAttribute("src") !== base + ".mp4") {
+    if (film.getAttribute("src") !== base + filmExt) {
       film.pause();
       film.poster = "./assets/filmes/" + (id === "festa" ? "festa" : "voo-" + lang) + ".avif";
       track.srclang = lang;
       track.label = lang === "pt-BR" ? "Português" : "English";
       track.src = base + ".vtt";
-      film.src = base + ".mp4";
+      film.src = base + filmExt;
     }
     failure.querySelector("a").href = base + ".mp4";
     watch.querySelector(".num").textContent = button.querySelector(".num").textContent;
@@ -631,7 +640,11 @@
   for (const choice of choices) choice.addEventListener("click", () => {
     if (choice !== selectedFilm) selectFilm(choice);
   });
-  film.addEventListener("error", playbackError);
+  film.addEventListener("error", () => {
+    if (filmExt === ".mp4") return playbackError();
+    filmExt = ".mp4";
+    selectFilm(selectedFilm);
+  });
   watch.addEventListener("click", () => {
     watch.hidden = true;
     film.controls = true;
