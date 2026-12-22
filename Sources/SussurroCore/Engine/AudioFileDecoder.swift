@@ -57,8 +57,9 @@ public enum AudioFileDecoder {
         guard values.isRegularFile == true else {
             throw AudioDecodeError.invalidURL(resolved.lastPathComponent)
         }
-        let fileSize = Int64(values.fileSize ?? 0)
-        guard fileSize > 0, fileSize <= maxBytes else {
+        guard let fileSize = values.fileSize else { throw AudioDecodeError.invalidURL(resolved.lastPathComponent) }
+        guard fileSize > 0 else { throw AudioDecodeError.emptyAudio(resolved.lastPathComponent) }
+        guard Int64(fileSize) <= maxBytes else {
             throw AudioDecodeError.fileTooLarge(resolved.lastPathComponent, maxBytes)
         }
         return resolved
@@ -89,13 +90,13 @@ public enum AudioFileDecoder {
             throw AudioDecodeError.converterUnavailable(url.lastPathComponent)
         }
 
-        let estimated = Int(Double(file.length) * 16_000.0 / max(file.processingFormat.sampleRate, 1)) + 256
-        guard estimated <= maxDecodedSamples else {
+        let estimated = Double(file.length) * 16_000.0 / max(file.processingFormat.sampleRate, 1)
+        guard estimated <= Double(maxDecodedSamples) else {
             throw AudioDecodeError.audioTooLong(url.lastPathComponent)
         }
 
         var samples: [Float] = []
-        samples.reserveCapacity(max(estimated, 1024))
+        samples.reserveCapacity(max(Int(estimated), 1024))
         var lastReported = -0.05
 
         var finished = false
@@ -136,7 +137,7 @@ public enum AudioFileDecoder {
                 }
                 samples.append(contentsOf: UnsafeBufferPointer(start: ptr, count: count))
                 if let onProgress, estimated > 0 {
-                    let fraction = min(1.0, Double(samples.count) / Double(estimated))
+                    let fraction = min(1.0, Double(samples.count) / estimated)
                     if fraction - lastReported >= 0.02 || fraction >= 1.0 {
                         lastReported = fraction
                         onProgress(fraction)
