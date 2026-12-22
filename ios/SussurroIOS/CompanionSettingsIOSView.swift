@@ -214,10 +214,9 @@ struct CompanionSettingsIOSView: View {
                 )
             }
         }
-        .confirmationDialog(
+        .alert(
             L10n.companionPairConfirmTitle(l),
-            isPresented: $showPairConfirmation,
-            titleVisibility: .visible
+            isPresented: $showPairConfirmation
         ) {
             Button(L10n.companionPairConfirmAction(l)) {
                 let action = pendingConsent

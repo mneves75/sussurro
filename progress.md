@@ -1,3 +1,14 @@
+# Sussurro 0.9.3 (build 27) · 2026-12-22
+
+Makes the Mac pairing choice clear before iOS version `1.0` goes back to App Review.
+
+- Build 26 was signed and uploaded but never submitted. On iOS 26 its pairing dialog hid the cancel button. An alert now shows **Cancel** and **Allow & Confirm**. On the simulator both appeared in pt-BR and en-US, Cancel left the app unpaired, and Cancel stayed reachable at the largest text size.
+- An independent review found that unpairing did not stop a pairing in progress. The request could still send the device name and pairing code. Two new test cases failed before the fix and pass now.
+- `./init.sh check` passed 214 tests and 14 models with 4,579 distinct states. The five tests with the real Cohere model passed. Three more skipped because the Core ML and Kirinki archives are absent on this host. The iOS suite passed 30 tests on an iPhone 18 Pro simulator.
+- The site replay covered 16 scenarios with no layout shifts.
+- Known limit: the Companion still uses unencrypted HTTP on the local network. The alert and [SECURITY.md](SECURITY.md) say so.
+- Not verified: a physical iPhone, or pairing build 27 with a real Mac.
+
 # Sussurro 0.9.2 (build 26) · 2026-12-22
 
 Resolves Apple App Store Review Guidelines 5.1.1(i) & 5.1.2(i) on top of `v0.9.1` (`ff27d13`), including optional **Kirinki-110M** disclosures, in-app Privacy Policy links, `PrivacyInfo.xcprivacy` `FileTimestamp` (`C617.1`), versioned Mac Companion consent, `CompanionSessionController` + `configEpoch` + `NWConnection.forceCancel()` (including `SRBR` responses), atomic `SecItemUpdate` Keychain writes, cross-process-safe `LearnedWordsStore.reload(prunePersisted:)`, and `cccc`/`mneves-prune-tests` cleanup.

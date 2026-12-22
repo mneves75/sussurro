@@ -152,14 +152,17 @@ struct ReleaseBlockerRegressionTests {
             contentsOf: root.appendingPathComponent("ios/SussurroIOS/CompanionSettingsIOSView.swift"),
             encoding: .utf8
         )
+        // iOS 26+ hides the `.cancel` button of a `confirmationDialog`, so declining was invisible. An alert shows both.
         let requiresPairingConsentDialog =
-            companionSettings.contains(".confirmationDialog(")
+            companionSettings.contains(".alert(")
+            && !companionSettings.contains(".confirmationDialog(")
+            && companionSettings.contains("Button(L10n.cancel(l), role: .cancel)")
             && companionSettings.contains("L10n.companionPairConfirmTitle(l)")
             && companionSettings.contains("L10n.companionPairConfirmAction(l)")
             && companionSettings.contains("L10n.companionPairConfirmMessage(")
             && companionSettings.contains("model.pairCompanion(")
             && companionSettings.contains("model.confirmExistingCompanionPairing(")
-        #expect(requiresPairingConsentDialog, "CompanionSettingsIOSView must require the dedicated confirmation dialog before pairing or re-confirming a Mac")
+        #expect(requiresPairingConsentDialog, "CompanionSettingsIOSView must show an alert with visible Cancel and Allow buttons before pairing or re-confirming a Mac")
 
         let privacyData = try Data(contentsOf: root.appendingPathComponent("ios/Shared/PrivacyInfo.xcprivacy"))
         let plist = try PropertyListSerialization.propertyList(from: privacyData, format: nil)
