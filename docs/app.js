@@ -143,7 +143,7 @@
     "inst.reqLicense": "License",
     "inst.reqLicenseVal": "MIT. Model weights under Apache 2.0, from Cohere Labs.",
     "inst.s1Title": "Clone Sussurro",
-    "inst.s1Text": "SwiftPM fetches <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> (pinned to commit <code>3ff826a</code>) automatically during build.",
+    "inst.s1Text": "SwiftPM fetches <a href=\"https://github.com/BradleyFarquharson/cohere-metal\" target=\"_blank\" rel=\"noopener noreferrer\"><code>cohere-metal</code></a> (pinned to commit <code>6a63cfa</code>) automatically during build.",
     "inst.s2Title": "Export the model once",
     "inst.s2Text": "Python is only used here to write weights to <code>~/.cache/cohere-metal/nano</code>. The app doesn't depend on it at runtime.",
     "inst.s3Title": "Build, sign and install on Mac",
