@@ -70,25 +70,6 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
-      # The first boot of a fresh simulator takes longer than the build, so it starts before anything else.
-      - name: Start booting an iPhone simulator
-        shell: bash
-        run: |
-          set -euo pipefail
-          simulator=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          for runtime, devices in json.load(sys.stdin)["devices"].items():
-              if ".iOS-" not in runtime or int(runtime.split(".iOS-")[1].split("-")[0]) < 26:
-                  continue
-              for device in devices:
-                  if device["name"].startswith("iPhone"):
-                      print(device["udid"])
-                      sys.exit(0)')
-          echo "SIMULATOR=$simulator" >> "$GITHUB_ENV"
-          if [[ -n "$simulator" ]]; then
-            nohup xcrun simctl boot "$simulator" >> "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
-          fi
-
       - name: Checkout Sussurro
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,6 +95,15 @@ jobs:
           set -euo pipefail
           # Keyboard-only tests read the extension's word lists, never speech weights.
           mkdir -p ios/BundledModel
+          destination=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if ".iOS-" not in runtime or int(runtime.split(".iOS-")[1].split("-")[0]) < 26:
+                  continue
+              for device in devices:
+                  if device["name"].startswith("iPhone"):
+                      print(device["udid"])
+                      sys.exit(0)')
           args=(
             -project ios/SussurroIOS.xcodeproj
             -scheme SussurroIOS
@@ -124,11 +114,11 @@ jobs:
             DEBUG_INFORMATION_FORMAT=dwarf
             ONLY_ACTIVE_ARCH=YES
           )
-          if [[ -z "$SIMULATOR" ]]; then
+          if [[ -z "$destination" ]]; then
             echo "::warning::No iOS 26+ iPhone simulator. Compiling UIKit tests only."
             xcodebuild build-for-testing "${args[@]}" -destination 'generic/platform=iOS Simulator'
           else
-            xcodebuild test "${args[@]}" -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            xcodebuild test "${args[@]}" -destination "platform=iOS Simulator,id=$destination" \
               -parallel-testing-enabled NO -only-testing:SussurroIOSTests/KeyboardControllerTests -resultBundlePath "$RUNNER_TEMP/keyboard.xcresult"
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/keyboard.xcresult" |
               python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r["passedTests"] > 0 and r["failedTests"] == 0 else 1)'
