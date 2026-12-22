@@ -695,11 +695,11 @@ struct CompanionAndSyncTests {
         #expect(await client5.configuredRecord == recordA)
 
         // Case 6: Switching to .localOnly immediately disables routing & clears client; switching back restores it.
-        _ = controller5.setPreference(.localOnly)
+        controller5.setPreference(.localOnly)
         #expect(!controller5.canRoute())
         await controller5.waitForSync()
         #expect(await client5.configuredRecord == nil)
-        _ = controller5.setPreference(.auto)
+        controller5.setPreference(.auto)
         await controller5.waitForSync()
         #expect(controller5.canRoute())
         #expect(await client5.configuredRecord == recordA)
@@ -754,9 +754,9 @@ struct CompanionAndSyncTests {
         #expect(await client7.configuredRecord == recordC)
 
         // Case 8: Rapid synchronous .localOnly -> .auto -> .localOnly settles with client == nil & routing disabled.
-        _ = controller7.setPreference(.localOnly)
-        _ = controller7.setPreference(.auto)
-        _ = controller7.setPreference(.localOnly)
+        controller7.setPreference(.localOnly)
+        controller7.setPreference(.auto)
+        controller7.setPreference(.localOnly)
         #expect(!controller7.canRoute())
         await controller7.waitForSync()
         #expect(controller7.syncedRecord == nil)
