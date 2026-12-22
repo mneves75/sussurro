@@ -361,6 +361,9 @@ struct CompanionAndSyncTests {
         let decodedHealth = try JSONDecoder().decode(CompanionHealthResponse.self, from: healthData)
         #expect(decodedHealth.engineReady)
 
+        // The pairing routes exist only on the encrypted server.
+        #expect(await Self.rawStatusLine(port: port, request: "GET /health HTTP/1.1\r\n\r\n").hasPrefix("HTTP/1.1 404"))
+
         // 2. Cross-origin browser request must be rejected with 403 Forbidden
         var csrfReq = URLRequest(url: healthURL)
         csrfReq.setValue("https://attacker.example", forHTTPHeaderField: "Origin")
@@ -488,60 +491,47 @@ struct CompanionAndSyncTests {
 
     @Test func companionRefusesLargeBodiesBeforeAuthorizationWithoutBufferingThem() async throws {
         let server = CompanionServer(engine: StubCompanionEngine(), serverName: "TestMac")
-        // Raw sockets need the listener without TLS. Both listeners share these limits.
-        let port = try await server.start(port: 0, localOpenAIAPIEnabled: true)
+        let port = try await server.start(port: 0, localhostOnly: true)
         defer { Task { await server.stop() } }
         await server.authorizeBearerToken("paired-token")
 
         // Only headers are sent: an unpaired peer announcing a 10 MiB body is refused at once, not after buffering it.
         let unpaired = "POST /transcribe-bin HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10485760\r\n\r\n"
-        #expect(await Self.rawStatusLine(port: port, request: unpaired).hasPrefix("HTTP/1.1 401"))
+        #expect(await Self.rawStatusLine(port: port, request: unpaired, encrypted: true).hasPrefix("HTTP/1.1 401"))
         let wrongToken = "POST /transcribe HTTP/1.1\r\nAuthorization: Bearer nope\r\nContent-Length: 10485760\r\n\r\n"
-        #expect(await Self.rawStatusLine(port: port, request: wrongToken).hasPrefix("HTTP/1.1 401"))
+        #expect(await Self.rawStatusLine(port: port, request: wrongToken, encrypted: true).hasPrefix("HTTP/1.1 401"))
         // A small unauthenticated body is still read and routed (pairing needs it).
         let pair = "POST /pair HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"
-        #expect(await Self.rawStatusLine(port: port, request: pair).hasPrefix("HTTP/1.1 400"))
+        #expect(await Self.rawStatusLine(port: port, request: pair, encrypted: true).hasPrefix("HTTP/1.1 400"))
         // A paired peer may still announce a large body: the server keeps waiting for it instead of refusing.
         let paired = "POST /transcribe-bin HTTP/1.1\r\nAuthorization: Bearer paired-token\r\nContent-Length: 10485760\r\n\r\n"
-        #expect(await Self.rawStatusLine(port: port, request: paired, receiveTimeoutMs: 150) == "no response")
+        #expect(await Self.rawStatusLine(port: port, request: paired, encrypted: true, receiveTimeoutMs: 500) == "no response")
     }
 
-    private static func rawStatusLine(port: UInt16, request: String, receiveTimeoutMs: Int = 5_000) async -> String {
-        // The server also uses Swift concurrency. Never occupy its executor waiting for a reply.
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: blockingStatusLine(
-                    port: port, request: request, receiveTimeoutMs: receiveTimeoutMs
-                ))
-            }
-        }
-    }
-
-    private static func blockingStatusLine(port: UInt16, request: String, receiveTimeoutMs: Int) -> String {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return "socket failed" }
-        defer { close(fd) }
-        var timeout = timeval(
-            tv_sec: receiveTimeoutMs / 1_000,
-            tv_usec: __darwin_suseconds_t((receiveTimeoutMs % 1_000) * 1_000)
+    /// Sends the text as it is and returns the start of the reply, or "no response" when the server waits for more.
+    private static func rawStatusLine(
+        port: UInt16, request: String, encrypted: Bool = false, receiveTimeoutMs: Int = 5_000
+    ) async -> String {
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, _, complete in complete(true) }, .global())
+        let connection = NWConnection(
+            host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: encrypted ? NWParameters(tls: tls) : .tcp
         )
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = port.bigEndian
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let connected = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        let timeout = Task {
+            try await Task.sleep(for: .milliseconds(receiveTimeoutMs))
+            connection.forceCancel()
+        }
+        defer {
+            timeout.cancel()
+            connection.cancel()
+        }
+        connection.start(queue: .global())
+        connection.send(content: Data(request.utf8), completion: .idempotent)
+        return await withCheckedContinuation { continuation in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 512) { data, _, _, _ in
+                continuation.resume(returning: data.map { String(decoding: $0, as: UTF8.self) } ?? "no response")
             }
         }
-        guard connected == 0 else { return "connect failed" }
-        let bytes = Array(request.utf8)
-        _ = bytes.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) }
-        var buffer = [UInt8](repeating: 0, count: 512)
-        let n = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
-        guard n > 0 else { return "no response" }
-        return String(decoding: buffer[0..<n], as: UTF8.self)
     }
 
     @MainActor @Test func companionSessionControllerGuardsSaveFailureRoutingWindowAndConcurrentUnpair() async throws {

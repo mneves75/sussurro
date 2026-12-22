@@ -322,6 +322,10 @@ public actor CompanionServer {
 
     private func routeRequest(_ req: HTTPRequest, isLoopbackPeer: Bool, isPrimarySession: Bool) async -> (Int, String, String, Data) {
         let pathOnly = req.path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? req.path
+        // Each server answers only its own routes, so nothing of the Companion is ever served without encryption.
+        guard pathOnly.hasPrefix("/v1/") == localOpenAIAPIEnabled else {
+            return (404, "Not Found", "application/json", Self.jsonError("not_found"))
+        }
 
         switch (req.method, pathOnly) {
         case ("GET", "/health"):
@@ -412,9 +416,6 @@ public actor CompanionServer {
             }
 
         case ("GET", "/v1/health"):
-            guard localOpenAIAPIEnabled else {
-                return (404, "Not Found", "application/json", Self.jsonError("not_found"))
-            }
             if let rejection = authorizeOpenAIRoute(req, isLoopbackPeer: isLoopbackPeer) {
                 return rejection
             }
@@ -424,9 +425,6 @@ public actor CompanionServer {
             return (200, "OK", "application/json", data)
 
         case ("POST", "/v1/audio/transcriptions"):
-            guard localOpenAIAPIEnabled else {
-                return (404, "Not Found", "application/json", Self.jsonError("not_found"))
-            }
             if let rejection = authorizeOpenAIRoute(req, isLoopbackPeer: isLoopbackPeer) {
                 return rejection
             }
