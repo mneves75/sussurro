@@ -172,7 +172,15 @@ final class AppModel {
         self.onboardingCompleted = prefs.onboardingCompleted
             || UserDefaults.standard.bool(forKey: "sussurro.ios.onboardingCompleted")
 
-        let loadedCompanion = keychainStore.load()
+        let loadedCompanion: CompanionPairingRecord?
+        do {
+            loadedCompanion = try keychainStore.loadForHost()
+        } catch {
+            loadedCompanion = nil
+            self.statusText = self.uiLanguage.resolvedIsPortuguese
+                ? "Não foi possível remover o pareamento antigo. O envio ao Mac está desativado."
+                : "Could not remove the old pairing. Sending to the Mac is disabled."
+        }
         self.pairedCompanion = loadedCompanion
         let initialClientRecord = (prefs.hasConfirmedCompanionConsent && initialCompanionPref != .localOnly)
             ? loadedCompanion

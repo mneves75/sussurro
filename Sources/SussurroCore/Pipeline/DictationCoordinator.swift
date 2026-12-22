@@ -105,6 +105,8 @@ public final class DictationCoordinator {
     private let pttMonitor = ModifierPTTMonitor()
     private let companionServer: CompanionServer
     private let localAPIServer: CompanionServer
+    private var companionRevision = 0
+    private var localAPIRevision = 0
     private let cloudSyncActor = SussurroCloudSyncActor()
     private let correctionMonitor = PostPasteCorrectionMonitor()
     private let liveAFMRefiner = FoundationModelsLiveRefiner()
@@ -1410,36 +1412,47 @@ public final class DictationCoordinator {
     }
 
     private func applyCompanionServerSettings() async {
+        companionRevision &+= 1
+        let revision = companionRevision
+        companionPairingJSON = ""
+        let port: UInt16
         if settings.companionServerEnabled {
-            companionListeningPort = (try? await companionServer.start(port: settings.companionServerPort)) ?? 0
+            port = (try? await companionServer.start(port: settings.companionServerPort)) ?? 0
         } else {
             await companionServer.stop()
-            companionListeningPort = 0
+            port = 0
         }
-        companionServerRunning = companionListeningPort > 0
-        companionPairingJSON = ""
+        guard revision == companionRevision else { return }
+        companionListeningPort = port
+        companionServerRunning = port > 0
         await regenerateCompanionPairingPayload()
     }
 
     private func applyLocalAPISettings() async {
+        localAPIRevision &+= 1
+        let revision = localAPIRevision
+        let port: UInt16
         if settings.localOpenAIAPIEnabled {
-            localOpenAIAPIListeningPort = (try? await localAPIServer.start(
+            port = (try? await localAPIServer.start(
                 port: settings.localOpenAIAPIPort, localOpenAIAPIEnabled: true
             )) ?? 0
         } else {
             await localAPIServer.stop()
-            localOpenAIAPIListeningPort = 0
+            port = 0
         }
-        localOpenAIAPIRunning = localOpenAIAPIListeningPort > 0
+        guard revision == localAPIRevision else { return }
+        localOpenAIAPIListeningPort = port
+        localOpenAIAPIRunning = port > 0
     }
 
     public func regenerateCompanionPairingPayload() async {
-        guard companionServerRunning else { return }
-        let host = Host.current().name ?? "localhost"
+        guard companionServerRunning, settings.companionServerEnabled else { return }
+        let revision = companionRevision
         let payload = await companionServer.issuePairingPayload(
-            host: host,
+            host: Host.current().name ?? "localhost",
             tailscaleHost: settings.companionTailscaleHost
         )
+        guard revision == companionRevision else { return }
         companionPairingJSON = payload?.encodedJSONString() ?? ""
     }
 

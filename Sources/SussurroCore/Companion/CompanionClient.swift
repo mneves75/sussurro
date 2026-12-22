@@ -327,6 +327,7 @@ public actor CompanionClient: TranscriptionEngine {
                 replyTimeoutSeconds: replyTimeoutSeconds
             )
         } catch let firstError {
+            try Task.checkCancellation()
             try ensureEpoch(expectedEpoch, matches: record)
             // `replyTimeout` means the Mac connected and went silent, so another route would only repeat the wait.
             if firstError as? CompanionClientError != .replyTimeout,
@@ -360,12 +361,8 @@ public actor CompanionClient: TranscriptionEngine {
         expectedEpoch: UInt64,
         replyTimeoutSeconds: TimeInterval
     ) async throws -> (Int, Data) {
-        let replyTimedOut = Mutex(false)
-        func checkStillWanted() throws {
-            guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
-            guard !replyTimedOut.withLock({ $0 }) else { throw CompanionClientError.replyTimeout }
-        }
-        try checkStillWanted()
+        try Task.checkCancellation()
+        guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
         guard !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw CompanionClientError.invalidEndpoint
         }
@@ -373,6 +370,7 @@ public actor CompanionClient: TranscriptionEngine {
         let expectedPin = pinnedCertSHA256.lowercased()
         let pinMismatch = Mutex(false)
         let tlsOpts = NWProtocolTLS.Options()
+        sec_protocol_options_set_min_tls_protocol_version(tlsOpts.securityProtocolOptions, .TLSv13)
         sec_protocol_options_set_verify_block(tlsOpts.securityProtocolOptions, { _, trust, complete in
             let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()
             guard let chain = SecTrustCopyCertificateChain(secTrust) as? [SecCertificate],
@@ -402,6 +400,34 @@ public actor CompanionClient: TranscriptionEngine {
             }
         }
 
+        var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nAccept: \(CompanionBinaryResponseCodec.contentType), application/json\r\nAccept-Encoding: lzfse\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+        if let bearerToken {
+            header += "Authorization: Bearer \(bearerToken)\r\n"
+        }
+        header += "\r\n"
+        var packet = Data(header.utf8)
+        packet.append(body)
+
+        let responseData = try await withTaskCancellationHandler {
+            try await exchange(packet, on: connection, expectedEpoch: expectedEpoch,
+                               pinMismatch: { pinMismatch.withLock { $0 } }, replyTimeoutSeconds: replyTimeoutSeconds)
+        } onCancel: {
+            connection.forceCancel()
+        }
+        return try Self.parseResponse(responseData)
+    }
+
+    private func exchange(
+        _ packet: Data, on connection: NWConnection, expectedEpoch: UInt64,
+        pinMismatch: @escaping @Sendable () -> Bool, replyTimeoutSeconds: TimeInterval
+    ) async throws -> Data {
+        let replyTimedOut = Mutex(false)
+        func checkStillWanted() throws {
+            try Task.checkCancellation()
+            guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
+            guard !replyTimedOut.withLock({ $0 }) else { throw CompanionClientError.replyTimeout }
+        }
+        try checkStillWanted()
         let settled = Mutex(false)
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -418,7 +444,7 @@ public actor CompanionClient: TranscriptionEngine {
                         settle(.success(()))
                     case .failed, .waiting:
                         // After refusing the certificate, the connection waits for another network instead of failing.
-                        if pinMismatch.withLock({ $0 }) {
+                        if pinMismatch() {
                             settle(.failure(CompanionClientError.certificatePinMismatch))
                         } else if case let .failed(error) = state {
                             settle(.failure(error))
@@ -447,14 +473,6 @@ public actor CompanionClient: TranscriptionEngine {
             connection.forceCancel()
         }
         defer { watchdog.cancel() }
-
-        var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nAccept: \(CompanionBinaryResponseCodec.contentType), application/json\r\nAccept-Encoding: lzfse\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
-        if let bearerToken {
-            header += "Authorization: Bearer \(bearerToken)\r\n"
-        }
-        header += "\r\n"
-        var packet = Data(header.utf8)
-        packet.append(body)
 
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -508,6 +526,10 @@ public actor CompanionClient: TranscriptionEngine {
 
         try checkStillWanted()
 
+        return responseData
+    }
+
+    private static func parseResponse(_ responseData: Data) throws -> (Int, Data) {
         guard let sep = responseData.range(of: Data("\r\n\r\n".utf8)) else {
             throw CompanionClientError.httpError(0, "Malformed HTTP response")
         }
@@ -645,8 +667,13 @@ public final class CompanionSessionController {
     public func setPreference(_ newPreference: CompanionEnginePreference) -> Task<Void, Never>? {
         guard preference != newPreference else { return nil }
         preference = newPreference
+        let cancelPairing = newPreference == .localOnly && activePairingGeneration != nil
+        if cancelPairing {
+            generation &+= 1
+            activePairingGeneration = nil
+        }
         let target = activeClientRecord
-        if pendingTargetRecord == target && syncedRecord == target {
+        if !cancelPairing && pendingTargetRecord == target && syncedRecord == target {
             onStateChange?()
             return nil
         }

@@ -57,7 +57,7 @@ public actor CompanionServer {
     }
 
     public var isRunning: Bool {
-        listener != nil
+        listener != nil && activePort != 0
     }
 
     public var listeningPort: UInt16 {
@@ -69,7 +69,7 @@ public actor CompanionServer {
         host: String = "127.0.0.1",
         tailscaleHost: String? = nil
     ) -> CompanionPairingPayload? {
-        guard let tls, isRunning else { return nil }
+        guard let tls, isRunning, !localOpenAIAPIEnabled else { return nil }
         let secret = CompanionAuth.generateSecretToken()
         pendingPairingToken = secret
         sessionMachine.apply(.issuePairingToken)
@@ -130,58 +130,42 @@ public actor CompanionServer {
             newListener.service = NWListener.Service(name: serverName, type: CompanionAuth.bonjourServiceType)
         }
 
+        // Register before suspension so a simultaneous stop also cancels a pending bind.
+        listener = newListener
+        defer {
+            if listener === newListener && activePort == 0 { stop() }
+        }
         let resumed = Mutex(false)
         let readyPort: UInt16 = try await withCheckedThrowingContinuation { continuation in
-            newListener.stateUpdateHandler = { state in
+            newListener.stateUpdateHandler = { [weak newListener] state in
+                let result: Result<UInt16, CompanionServerError>
                 switch state {
                 case .ready:
-                    let shouldResume = resumed.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if shouldResume {
-                        let resolved = newListener.port?.rawValue ?? port
-                        continuation.resume(returning: resolved)
-                    }
+                    guard let port = newListener?.port else { return }
+                    result = .success(port.rawValue)
                 case let .failed(error):
-                    let shouldResume = resumed.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if shouldResume {
-                        continuation.resume(throwing: CompanionServerError.failedToStart(error.localizedDescription))
-                    }
+                    result = .failure(.failedToStart(error.localizedDescription))
                 case .cancelled:
-                    let shouldResume = resumed.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if shouldResume {
-                        continuation.resume(throwing: CompanionServerError.failedToStart("Listener cancelled"))
-                    }
+                    result = .failure(.failedToStart("Listener cancelled"))
                 default:
-                    break
+                    return
+                }
+                if !resumed.withLock({ flag in defer { flag = true }; return flag }) {
+                    continuation.resume(with: result)
                 }
             }
-
-            newListener.newConnectionHandler = { [weak self] connection in
-                guard let self else {
+            newListener.newConnectionHandler = { [weak self, weak newListener] connection in
+                guard let self, let newListener else {
                     connection.cancel()
                     return
                 }
-                Task {
-                    await self.handleConnection(connection)
-                }
+                Task { await self.handleConnection(connection, from: newListener) }
             }
-
             newListener.start(queue: queue)
         }
 
-        self.listener = newListener
-        self.activePort = readyPort
+        guard listener === newListener else { throw CancellationError() }
+        activePort = readyPort
         return readyPort
     }
 
@@ -197,6 +181,7 @@ public actor CompanionServer {
     public func stop() {
         listener?.cancel()
         listener = nil
+        for connection in openConnections.values { connection.forceCancel() }
         activePort = 0
         localOpenAIAPIEnabled = false
         revokePairingToken()
@@ -207,14 +192,14 @@ public actor CompanionServer {
     static let maxAuthenticatedBodyBytes = 64 * 1024 * 1024
     /// Bounds aggregate buffering: at most this many requests are being received or served at once.
     static let maxConcurrentConnections = 8
-    private var openConnections = 0
+    private var openConnections: [ObjectIdentifier: NWConnection] = [:]
 
-    private func handleConnection(_ connection: NWConnection) {
-        guard openConnections < Self.maxConcurrentConnections else {
+    private func handleConnection(_ connection: NWConnection, from source: NWListener) {
+        guard listener === source, openConnections.count < Self.maxConcurrentConnections else {
             connection.cancel()
             return
         }
-        openConnections += 1
+        openConnections[ObjectIdentifier(connection)] = connection
         let isPrimarySession = (sessionMachine.connPhase == .idle)
         if isPrimarySession {
             sessionMachine.apply(.acceptConnection)
@@ -244,7 +229,7 @@ public actor CompanionServer {
             defer {
                 watchdog.cancel()
                 connection.cancel()
-                self.openConnections -= 1
+                self.openConnections.removeValue(forKey: ObjectIdentifier(connection))
                 if isPrimarySession {
                     self.sessionMachine.apply(.rejectOrCloseConnection)
                 } else {
@@ -255,6 +240,7 @@ public actor CompanionServer {
             do {
                 let request = try await Self.receiveHTTPRequest(on: connection, bodyLimit: bodyLimit)
                 watchdog.cancel()
+                guard listener === source else { return }
                 if isPrimarySession {
                     let isAuth = bodyLimit(request.path, request.headers) == Self.maxAuthenticatedBodyBytes
                     let exceedsUnauthCap = isAuth && (request.body.count > Self.maxUnauthenticatedBodyBytes)
@@ -262,6 +248,7 @@ public actor CompanionServer {
                     assert(self.sessionMachine.holdsAllInvariants)
                 }
                 let response = await routeRequest(request, isLoopbackPeer: isLoopbackPeer, isPrimarySession: isPrimarySession)
+                guard listener === source else { return }
                 prepareSendResponse(isPrimarySession: isPrimarySession)
                 // A peer that stops reading must not pin the connection: bound delivery separately.
                 let sendWatchdog = Task {

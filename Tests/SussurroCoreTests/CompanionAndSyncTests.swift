@@ -159,15 +159,44 @@ struct CompanionAndSyncTests {
         ))
     }
 
+    @Test func restartingAsLocalAPIClosesCompanionSessions() async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let engine = GatedCompanionEngine(
+            onStart: { started.continuation.yield() },
+            waitRelease: { for await _ in release.stream { break } }
+        )
+        let server = CompanionServer(engine: engine, serverName: "TestMac")
+        try await server.start(localhostOnly: true)
+        defer { Task { await server.stop() } }
+        let code = try #require(await server.issuePairingPayload())
+        let client = CompanionClient(record: nil)
+        _ = try await client.pair(payload: code, clientDeviceName: "TestiPhone")
+        let request = Task {
+            try await client.transcribe(samples: [0.5], language: .pt, mode: .clean,
+                                        timestamps: false, quantization: .int4, encoder: .gpu)
+        }
+        try await Self.withTimeout(seconds: 3) {
+            for await _ in started.stream { return }
+        }
+        try await server.start(localOpenAIAPIEnabled: true)
+        #expect(await server.issuePairingPayload() == nil)
+        release.continuation.finish()
+        await #expect(throws: (any Error).self) { _ = try await request.value }
+    }
+
     /// The connection watchdog bounds only request *receipt*; a transcription slower than that window must
     /// still be answered instead of the connection being cancelled mid-inference.
     @Test func companionWatchdogDoesNotKillSlowTranscription() async throws {
-        let engine = StubCompanionEngine(delay: .milliseconds(1_200))
-        let server = CompanionServer(engine: engine, serverName: "TestMac", requestReceiveTimeout: .milliseconds(40))
+        // Receipt includes the TLS handshake. Give a busy CI runner time for it, then exceed the entire
+        // receipt window inside the engine so a watchdog that stays armed still fails the test.
+        let engine = StubCompanionEngine(delay: .seconds(3))
+        let server = CompanionServer(engine: engine, serverName: "TestMac", requestReceiveTimeout: .seconds(2))
         _ = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
         defer { Task { await server.stop() } }
         let payload = try #require(await server.issuePairingPayload(host: "127.0.0.1"))
-        let client = CompanionClient(record: nil, timeoutSeconds: 1.0)
+        let client = CompanionClient(record: nil, timeoutSeconds: 5.0)
         _ = try await client.pair(payload: payload, clientDeviceName: "TestiPhone")
 
         let result = try await client.transcribe(
@@ -517,19 +546,30 @@ struct CompanionAndSyncTests {
         let connection = NWConnection(
             host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: encrypted ? NWParameters(tls: tls) : .tcp
         )
-        let timeout = Task {
-            try await Task.sleep(for: .milliseconds(receiveTimeoutMs))
+        let sendTimeout = Task {
+            try await Task.sleep(for: .seconds(5))
             connection.forceCancel()
         }
-        defer {
-            timeout.cancel()
-            connection.cancel()
-        }
+        defer { connection.cancel() }
         connection.start(queue: .global())
-        connection.send(content: Data(request.utf8), completion: .idempotent)
+        let sent = await withCheckedContinuation { continuation in
+            connection.send(content: Data(request.utf8), completion: .contentProcessed { error in
+                continuation.resume(returning: error == nil)
+            })
+        }
+        sendTimeout.cancel()
+        guard sent else { return "send failed" }
+        let expired = Mutex(false)
+        let timeout = Task {
+            try await Task.sleep(for: .milliseconds(receiveTimeoutMs))
+            expired.withLock { $0 = true }
+            connection.forceCancel()
+        }
+        defer { timeout.cancel() }
         return await withCheckedContinuation { continuation in
             connection.receive(minimumIncompleteLength: 1, maximumLength: 512) { data, _, _, _ in
-                continuation.resume(returning: data.map { String(decoding: $0, as: UTF8.self) } ?? "no response")
+                let result = data.map { String(decoding: $0, as: UTF8.self) }
+                continuation.resume(returning: result ?? (expired.withLock { $0 } ? "no response" : "closed"))
             }
         }
     }
@@ -989,6 +1029,42 @@ struct CompanionAndSyncTests {
         }
     }
 
+    @MainActor @Test func choosingLocalOnlyCancelsPendingPairing() async throws {
+        let mac = try await SilentMac()
+        defer { mac.stop() }
+        let client = CompanionClient(record: nil, timeoutSeconds: 5)
+        let controller = CompanionSessionController(
+            client: client, initialRecord: nil, hasConfirmedConsent: false,
+            saveRecord: { _ in Issue.record("Cancelled pairing was persisted") }, deleteRecord: {}
+        )
+        let pending = Task { await controller.pair(payload: mac.code, clientDeviceName: "TestiPhone") }
+        let connection = try await Self.withTimeout(seconds: 3) {
+            for await connection in mac.waiting { return connection }
+            throw CompanionClientError.timeout
+        }
+        defer { connection.cancel() }
+        controller.setPreference(.localOnly)
+        let cancelled = try await Self.withTimeout(seconds: 2) { await pending.value == nil }
+        #expect(cancelled)
+    }
+
+    @Test(arguments: [UnansweredRequest.transcribe, .pairDuringTLSHandshake])
+    func cancellingPreviewOrHandshakeStopsTheRequest(_ request: UnansweredRequest) async throws {
+        let mac = try await SilentMac(completesTLS: request != .pairDuringTLSHandshake)
+        defer { mac.stop() }
+        let client = CompanionClient(record: Self.record(for: mac), timeoutSeconds: 5)
+        let pending = Task { try await Self.perform(request, on: mac, from: client) }
+        let connection = try await Self.withTimeout(seconds: 3) {
+            for await connection in mac.waiting { return connection }
+            throw CompanionClientError.timeout
+        }
+        defer { connection.cancel() }
+        pending.cancel()
+        try await Self.withTimeout(seconds: 2) {
+            await #expect(throws: CancellationError.self) { try await pending.value }
+        }
+    }
+
     /// A Mac that takes the request and goes silent must not hold a dictation, nor get the audio again over Tailscale.
     @Test(arguments: [UnansweredRequest.transcribe, .pair])
     func companionClientGivesUpOnASilentMac(_ request: UnansweredRequest) async throws {
@@ -1056,15 +1132,22 @@ struct CompanionAndSyncTests {
     }
 
     /// The consent alert promises that only this Mac's certificate is accepted, so a code without one must not reach it.
-    @Test func pairingCodeNeedsACompleteFingerprint() {
+    @Test func pairingCodeNeedsACompleteFingerprint() throws {
         func code(_ fingerprint: String?) -> String {
             let field = fingerprint.map { #""certSHA256":"\#($0)","# } ?? ""
             return #"{\#(field)"deviceName":"Mac","host":"mac.local","pairingToken":"once","port":8420}"#
         }
         let valid = String(repeating: "0aF9", count: 16)
+        func stored(_ fingerprint: String) throws -> CompanionPairingRecord? {
+            let record = CompanionPairingRecord(host: "mac.local", port: 8420, certSHA256: fingerprint,
+                                                bearerToken: "example", serverName: "Mac")
+            return CompanionKeychainStore.validRecord(in: try JSONEncoder().encode(record))
+        }
+        #expect(try stored(valid)?.certSHA256 == valid)
         #expect(CompanionPairingPayload.decode(from: code(valid))?.certSHA256 == valid)
         for fingerprint in [nil, "", String(valid.dropLast()), valid + "0", "g" + valid.dropFirst()] {
             #expect(CompanionPairingPayload.decode(from: code(fingerprint)) == nil)
+            if let fingerprint { #expect(try stored(fingerprint) == nil) }
         }
     }
 }
