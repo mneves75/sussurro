@@ -411,7 +411,17 @@ public enum OfflineITNFormatter: Sendable {
     private static func hasScale(_ phrase: String) -> Bool { splitTokens(phrase.lowercased()).contains(where: isScale) }
 
     /// Exactly one number, with or without a decimal part: false for "one hundred and two hundred".
-    static func isOneNumber(_ words: [String]) -> Bool {
+    static func isOneNumber(_ words: [String], after prefix: String?, before next: String?) -> Bool {
+        if prefix == "between", words.contains("and") {
+            let tokens = splitTokens(words.joined(separator: " "))
+            guard numberRanges(in: tokens, afterBetween: true).count == 1 else { return false }
+        }
+        // In "at seven, actually eight thirty", the replacement inherits the time preposition.
+        if let prefix, words.count > 1, !timeFollowBlocklist.contains(next ?? "") {
+            let phrase = ([prefix] + words).joined(separator: " ")
+            let full = NSRange(phrase.startIndex..., in: phrase)
+            if prepTimeHMRE.firstMatch(in: phrase, range: full)?.range == full { return true }
+        }
         let parts = words.split(separator: "point", omittingEmptySubsequences: false)
         return parts.allSatisfy { part in
             !part.isEmpty && (part.count == 1 && part.contains { $0.contains(where: \.isNumber) }

@@ -128,7 +128,11 @@ struct SpokenCorrectionGuard {
                 && numbers.contains { cue.range.upperBound <= $0.lowerBound && isOneClause(cue.range.upperBound..<$0.lowerBound) }
         }
         return !isChained && isSigned(old) == isSigned(new)
-            && [old, new].allSatisfy { OfflineITNFormatter.isOneNumber(Array(unsigned($0))) }
+            && [old, new].allSatisfy {
+                OfflineITNFormatter.isOneNumber(
+                    Array(unsigned($0)), after: keys[safe: old.lowerBound - 1], before: keys[safe: $0.upperBound]
+                )
+            }
     }
 
     private func isSigned(_ number: Range<Int>) -> Bool { Self.signs.contains(keys[number.lowerBound]) }
@@ -179,7 +183,12 @@ struct SpokenCorrectionGuard {
         if keys[span.lowerBound] != next, keys[..<span.lowerBound].suffix(4).contains(next) {
             return false  // "at the front [door, wait,] the back door" leaves half of what was taken back
         }
-        guard let number = lost.first else { return true }
+        guard let number = lost.first else {
+            // The edit may start inside a name: "New [York, no,] Los Angeles".
+            let first = span.lowerBound
+            return first == 0 || endsPhrase(first - 1)
+                || words[first - 1].first?.isUppercase != true || words[first].first?.isUppercase != true
+        }
         return lost.count == 1 && span.lowerBound <= number.lowerBound && number.upperBound <= cue.range.lowerBound
             && numbers.first { $0.lowerBound >= span.upperBound }.map {
                 $0.lowerBound - span.upperBound <= 4 && isOneClearCorrection(from: number, to: $0)

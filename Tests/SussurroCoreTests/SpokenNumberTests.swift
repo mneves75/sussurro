@@ -34,8 +34,15 @@ struct SpokenNumberTests {
         #expect(Self.finalText(spoken.split(separator: " ").map(String.init), labels) == expected)
     }
 
-    /// Deleting only these words once lost an addend, moved a minus sign to another amount or stopped halfway through a chain.
-    @Test(arguments: [
+    /// Ranges, names, signs and times can change meaning when the editor deletes only part of a phrase.
+    private static let corrections: [(String, [Int], String)] = [
+        ("We need between two hundred and ten, no, three hundred tickets.", [7],
+         "We need between 200 and 10, no, 300 tickets."),
+        ("We need between two hundred and ten, no, three hundred tickets.", [3, 4, 5, 6, 7],
+         "We need between 200 and 10, no, 300 tickets."),
+        ("Send it to New York, no, Los Angeles.", [4, 5], "Send it to New York, no, Los Angeles."),
+        ("Meet me at seven, actually eight thirty.", [4], "Meet me at 8:30."),
+        ("We need seven, actually eight thirty people.", [3], "We need seven, actually eight thirty people."),
         ("Add one hundred and two hundred, no, three hundred.", [6], "Add 100 and 200, no, 300."),
         ("Add one hundred and two hundred, no, three hundred.", [1, 2, 3, 4, 5, 6], "Add 100 and 200, no, 300."),
         ("The balance is minus fifty, no, sixty dollars.", [5], "The balance is minus 50, no, $60."),
@@ -44,8 +51,10 @@ struct SpokenNumberTests {
         ("Meet me at three, no, four, no, five.", [4, 6], "Meet me at 3, no, four, no, five."),
         ("Meet me at three, no, four, no, five.", [3, 4], "Meet me at 3, no, four, no, five."),
         ("Meet me at three, no, four. No, wait for me.", [3, 4], "Meet me at 4. No, wait for me."),
-    ])
-    func uncertainCorrectionsKeepEveryWord(spoken: String, deleted: [Int], expected: String) {
+    ]
+
+    @Test(arguments: corrections)
+    func correctionsKeepCompletePhrases(spoken: String, deleted: [Int], expected: String) {
         let words = spoken.split(separator: " ").map(String.init)
         #expect(Self.finalText(words, words.indices.map { deleted.contains($0) ? 0 : 1 }) == expected)
     }
