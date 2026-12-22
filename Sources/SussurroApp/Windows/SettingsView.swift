@@ -402,7 +402,11 @@ private struct EngineSettingsTab: View {
                             || (coordinator.settings.quantization != .int4 && coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
                     )
 
-                if !coordinator.modelFolderStatus.supportsBeamSearch {
+                if !coordinator.modelFolderStatus.supportsBeamSearch && coordinator.modelFolderStatus.bundleKind == .compact3Bit {
+                    Text("Micro-beam search needs a compact model with a Q4 or trellis-coded decoder.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if !coordinator.modelFolderStatus.supportsBeamSearch {
                     Text("Micro-beam search is not available with the Core ML runtime.")
                         .font(.caption)
                         .foregroundStyle(.secondary)

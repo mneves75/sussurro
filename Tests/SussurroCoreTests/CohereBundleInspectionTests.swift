@@ -92,6 +92,20 @@ struct CohereBundleInspectionTests {
         #expect(status.supportsDecoderPrecisionSelection == false)
     }
 
+    /// cohere-metal 6a63cfa refuses beam search unless the decoder embedding is Q4 or trellis-coded.
+    @Test(arguments: [("q4_g32", true), ("tr3_g64", true), ("nf4_g64", false), ("nf3_g64", false), (nil, false)] as [(String?, Bool)])
+    func compactBeamSearchFollowsDecoderFormat(dtype: String?, expected: Bool) throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let manifest = dtype.map { #"{"tensors":{"dec.embed":{"dtype":"\#($0)"}}}"# } ?? "{}"
+        try touch(dir.appendingPathComponent("compact.json"), data: Data(manifest.utf8))
+        try touch(dir.appendingPathComponent("weights.compact.bin"), data: Data([0x00]))
+        try touch(dir.appendingPathComponent("vocab.json"), data: Data("[]".utf8))
+
+        #expect(CohereMetalActor.inspectModelFolder(dir).supportsBeamSearch == expected)
+    }
+
     @Test func inspectsFull215BBundleWithoutAlignmentOrANE() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

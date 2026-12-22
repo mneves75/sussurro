@@ -150,6 +150,9 @@ public actor CohereMetalActor: TranscriptionEngine {
         if isCompactCandidate {
             let required = ["compact.json", "weights.compact.bin", "vocab.json"]
             let missing = required.filter { !fm.fileExists(atPath: resolvedFolder.appendingPathComponent($0).path) }
+            let embed = (try? Data(contentsOf: compactJSON))
+                .flatMap { try? JSONDecoder().decode(IndexMetadata.self, from: $0) }?
+                .tensors?["dec.embed"]?.dtype
             return ModelFolderStatus(
                 folderURL: resolvedFolder,
                 hasRequiredWeights: missing.isEmpty,
@@ -157,7 +160,8 @@ public actor CohereMetalActor: TranscriptionEngine {
                 missingFiles: missing,
                 hasWordTimestamps: false,
                 bundleKind: .compact3Bit,
-                hasPreQuantizedDecoder: true
+                hasPreQuantizedDecoder: true,
+                compactDecoderFormat: embed
             )
         }
 
@@ -496,7 +500,7 @@ public actor CohereMetalActor: TranscriptionEngine {
 
         switch loaded {
         case let .compact(compactEngine):
-            if beamSearchEnabled {
+            if beamSearchEnabled && cachedRuntimeInfo?.supportsBeamSearch == true {
                 let beam = try compactEngine.transcribeBeam(samples, mode: cohereMode, language: language.rawValue)
                 let timing = TimingMetrics(
                     audioSeconds: audioSeconds,
@@ -592,10 +596,10 @@ public actor CohereMetalActor: TranscriptionEngine {
                 self.cachedRuntimeInfo = LoadedEngineInfo(
                     bundleKind: .compact3Bit,
                     encoderWeights: "3-bit",
-                    decoderPrecisionLabel: "Q4",
+                    decoderPrecisionLabel: check.compactDecoderLabel,
                     gpuProfile: CohereMetal.GPUProfile.detect(device: compact.device).profile.rawValue,
                     hasWordTimestamps: false,
-                    supportsBeamSearch: true
+                    supportsBeamSearch: check.supportsBeamSearch
                 )
                 self.currentStatus = .ready(quantization: .int4, encoder: .gpu)
                 return loaded

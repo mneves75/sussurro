@@ -6,7 +6,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.9.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 24). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#090---2026-12-19).
+> **Sussurro v0.9.1** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 25). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#091---2026-12-22).
 
 ## Find your way around
 
@@ -18,6 +18,10 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 - **Bilingual typing.** In **Keyboard → Typing and suggestions**, **Both** checks the iOS Brazilian Portuguese and US English dictionaries by default. Dictation language breaks ties. Choosing one language gives it priority while protecting valid words from the other. Tap a suggested contraction if you meant “I’ll” instead of “ill”.
 - **Swipe to type.** In a normal text field, slide through the letters of a word and lift. Try “hello” and “coração”. The keyboard adds a space between words. Tap an alternative on the strip or press Backspace immediately to remove the last swipe. Short slides still correct a tap. Use taps for adjacent keys, names or words outside the [offline indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes). You can turn swiping off separately from autocorrect. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.
 - **Optional next word.** Enable autocorrect and **Suggest with Apple Intelligence** on a supported device. After two or more words and a space, pause briefly. Tap the suggestion to insert it. Standard dictionary suggestions remain available when the model is unavailable.
+
+## What changed in 0.9.1
+
+The demo films now download up to 59% fewer bytes. Browsers that decode AV1 smoothly get AV1 copies, and the rest get H.264 files that are 20% smaller. If an AV1 film fails, playback continues in H.264 from the same point. `cohere-metal` moves to `6a63cfa`, and the Swift gate runs on Swift Build. CI skips the native jobs for prose-only changes and reuses iOS compile results. See the [web report](docs/web-benchmarks.md).
 
 ## What changed in 0.9.0
 
@@ -75,14 +79,14 @@ The host gives a fresh keyboard request priority over recovery. If the host is a
 ## Requirements & Setup
 
 1. **macOS 26+** on Apple Silicon + **Xcode 27+ with Swift 6.4** (tested on macOS 27.3, Apple M5 Pro, Xcode 27.3 / Swift 6.4.4).
-2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `3ff826a9d4ffd43a42632aed550627dab60c6408` automatically — no sibling checkout needed to build) and either export the Cohere Transcribe 2.0 Nano weights to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`, install the optional Apple Neural Engine Core ML v2 bundle from [`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml) (`519 MB`, 5/15/35 s windows + 10 ms word timestamps) via `./Scripts/fetch_cohere_coreml.sh`, or install the optional English-only [`FeanorLabs/Kirinki-110M`](https://huggingface.co/FeanorLabs/Kirinki-110M) bundle (`74.15 MB` ZIP, pre-compiled `.mlmodelc` + Edit-14M + OfflineITN) via `./Scripts/fetch_kirinki_coreml.sh`.
+2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `6a63cfa0d53b4153ec0430e861e3fc058f007e48` automatically — no sibling checkout needed to build) and either export the Cohere Transcribe 2.0 Nano weights to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`, install the optional Apple Neural Engine Core ML v2 bundle from [`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml) (`519 MB`, 5/15/35 s windows + 10 ms word timestamps) via `./Scripts/fetch_cohere_coreml.sh`, or install the optional English-only [`FeanorLabs/Kirinki-110M`](https://huggingface.co/FeanorLabs/Kirinki-110M) bundle (`74.15 MB` ZIP, pre-compiled `.mlmodelc` + Edit-14M + OfflineITN) via `./Scripts/fetch_kirinki_coreml.sh`.
 3. Build, sign with Developer ID, and install into `/Applications/Sussurro.app`:
 
 ```sh
 INSTALL_APPS=1 ./Scripts/package_app.sh release
 ```
 
-If SDK cache validation stalls in SwiftPM, run `swift test --build-system native` and prefix the packaging command with `SWIFTPM_BUILD_SYSTEM=native`. The script queries the selected backend for the binary and resource bundle paths.
+`./init.sh` and CI use SwiftPM's default Swift Build. The deprecated native backend (`swift test --build-system native`, or `SWIFTPM_BUILD_SYSTEM=native` for packaging) cannot find the FoundationModels macro plugin on Xcode 27.2. Use it only on a toolchain where it still builds. The packaging script queries the selected backend for the binary and resource bundle paths.
 
 For iOS, open the generated project, select your development team and a paired device, then run the SussurroIOS scheme. See [iOS architecture](docs/ios-architecture.md) for keyboard, model and App Group requirements.
 

@@ -105,16 +105,8 @@ struct IOSCaptureHandoffTests {
         #expect(!KeyboardBridgeStore.isDeliverable(snap, at: t0 + 31.0))
     }
 
-    @Test func cohereCoreMLPromptTokensCoverAllSupportedLanguages() {
-        for lang in SupportedLanguage.allCases {
-            let clean = CohereCoreMLActor.promptTokens(for: lang, mode: .clean)
-            let verbatim = CohereCoreMLActor.promptTokens(for: lang, mode: .verbatim)
-            #expect(clean.count == 6)
-            #expect(verbatim.count == 6)
-            #expect(clean[4] == 222)
-            #expect(verbatim[4] == 221)
-            #expect(clean[5] == verbatim[5])
-        }
+    /// Pins the model vocabulary; prompt shape is covered by MultilingualParityTests.
+    @Test func cohereCoreMLLanguageTokensMatchTheModelVocabulary() {
         #expect(CohereCoreMLActor.languageTokenID(for: .pt) == 149)
         #expect(CohereCoreMLActor.languageTokenID(for: .en) == 62)
         #expect(CohereCoreMLActor.languageTokenID(for: .auto) == 21)

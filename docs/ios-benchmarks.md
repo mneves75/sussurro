@@ -1,5 +1,17 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.9.1 (build 25) cohere-metal 6a63cfa and Swift Build
+
+| Check | Result |
+| --- | --- |
+| `./init.sh check` on Swift Build | 207/207 tests in 32 suites, 1.222 s test time |
+| Clean build with tests / rebuild after touching every source / no-op | 22 s / 10.4 s / 1.0 s |
+| `CohereMetalIntegrationTests` (real `nano` weights, `cohere-metal 6a63cfa`) | 5/5, including beam search on pt-BR |
+| Release-mode SRB2 round trip test / fuzzy vocabulary pass / glide decode | 28 ms / 1.7 ms / 18 µs |
+| Everystate 0.4.13 | 14 models, 4,579 distinct states, conformance tests pass |
+
+Companion payload sizes are unchanged from 0.9.0 (`SRB2` 44,165 B for 10 s of synthetic speech, `SRBR+LZFSE` 306 B). The Core ML and Kirinki archive tests skipped because the archives are absent on this host. This host also has no iOS Simulator runtime, so the UIKit keyboard suite ran only in CI.
+
 ## 0.9.0 (build 24) Kirinki-110M, SRBR codec, formal specs & fast gate
 
 Measured December 19, 2026 on macOS 27.3 (M5 Pro, Swift 6.4.4, Xcode 27.3, `everystate 0.4.13`). These results measure individual workloads honestly; they do **not** claim a global 100× app speedup or 50% source reduction.
@@ -92,7 +104,7 @@ For paired local runs, use the same exported FP16 weights, installed Core ML mod
 
 ~~~sh
 ./init.sh check
-swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --no-parallel
+swift test --force-resolved-versions --disable-index-store -debug-info-format none --no-parallel
 ~~~
 
 The [partial cache hit on ae6d108](https://github.com/mneves75/sussurro/actions/runs/49367588981) took 56 seconds including a 15.77 second Swift build. A repeat of the full local suite with the archive enabled passed in 177.73 seconds wall time under concurrent load, including 151.84 seconds installing the archive. The fast check with the archive enabled took 156.45 seconds. These deliberately include a prerequisite omitted in the paired timings.

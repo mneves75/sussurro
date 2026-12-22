@@ -4,6 +4,42 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-22
+
+Source build 25.
+
+### Changed
+
+- Updated `BradleyFarquharson/cohere-metal` from `3ff826a` to `6a63cfa`. It adds 2- and 3-bit trellis-coded compact weights with a bounds-checked loader. Real-weight `CohereMetalIntegrationTests` passed 5/5, including beam search.
+- `./init.sh` and CI use SwiftPM's default Swift Build. The deprecated native backend cannot find the FoundationModels macro plugin on Xcode 27.2.
+- The landing page plays AV1 copies of the four demo films when the browser reports smooth AV1 decoding. Chrome fetched 11,545,330 B after input instead of 28,134,115 B (−59.0%). The AV1 files scored VMAF 96.0–96.9 against the previous films. The H.264 files every other browser gets shrank 20.1% at VMAF 96.3–97.5. `Scripts/encode_films.sh` rebuilds both sets.
+- The social card is a 65,747 B JPEG instead of a 281,111 B PNG.
+
+### Fixed
+
+- `./Scripts/package_app.sh release` still required the old cohere-metal revision, so it stopped before compiling. The guard now expects `6a63cfa`, and a test fails if `Package.swift`, `Package.resolved` and the guard disagree.
+- cohere-metal `6a63cfa` refuses beam search for compact bundles whose decoder embedding is not Q4 or trellis-coded. Sussurro now reads that format from `compact.json`. It no longer offers beam search for NF3/NF4 bundles, which would otherwise fail every dictation while the setting was on. Settings explains why, and the runtime label shows the real decoder format instead of always Q4.
+- If an AV1 film fails, the page switches to H.264 at the same position and keeps the error panel hidden. The panel still appears when H.264 also fails. Playback resumes only if the viewer was playing. The saved position applies only to the same film.
+- The web replay waited 75 ms past the demo's 450 ms settle timer, so 7 of 16 concurrent scenarios read it too early. It now waits up to 500 ms more and fails beyond that.
+
+### CI
+
+- Changes that touch only `docs/`, `plans/`, `Reviews/`, Markdown or `LICENSE` skip both native jobs.
+- The iOS keyboard job enables Xcode compilation caching and falls back to any earlier keyboard cache after a version bump. A warm run hit 22 of 23 cacheable compile tasks and finished the build in about 49 s instead of about 6 minutes.
+- The Swift job finished in 51–52 s with a warm Swift Build cache instead of 2 min 34 s.
+
+### Tests
+
+- Removed a duplicated iOS memory-sample test and reduced a prompt-token test to the vocabulary IDs no other test pins.
+
+### Verification
+
+- `./init.sh check`: 207/207 tests in 32 suites in 1.222 s, 14 TLA+ models with 4,579 distinct states, zero `@unchecked Sendable`.
+- `./init.sh check-models`: `CohereMetalIntegrationTests` 5/5 against real weights. The Core ML and Kirinki archive tests skipped because the archives are absent on this host.
+- Web replay: 16 scenarios at 375, 390, 768 and 1440 px in both locales and themes, zero layout shifts. Initial wire bytes rose from 46,047 to 46,539 B (+1.1%) for the fallback code. Back-to-back median LCP was 1,472 ms at `0370a0b` and 1,300 ms on this build.
+- Release gate (fresh-context cross-model review): the first round blocked on the packaging pin. It also reported upstream risks in cohere-metal `6a63cfa`. `checkTrellis` uses unchecked offset arithmetic and does not match tensor shapes to the model config. A malformed local bundle could trap or read out of bounds on the GPU, but no remote delivery path was found. `tools/trellis.py` loads a temporary dylib and `build_tiny.sh` downloads archives without digests, but neither runs during a SwiftPM build. All three are accepted for 0.9.1 and left for upstream, because compact Metal bundles come only from local folders. Revisit this before distributing compact models remotely. The second round passed on the fixes.
+- Not verified here: iOS Simulator tests (no simulator runtime on this host; CI runs the UIKit keyboard suite), Safari and Firefox AV1 playback, physical devices, and an App Store or TestFlight build.
+
 ## [0.9.0] - 2026-12-19
 
 Source build 24.

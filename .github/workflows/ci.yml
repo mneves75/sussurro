@@ -1,10 +1,13 @@
 name: Swift CI
 
+# Pages, plans and prose never reach the Swift or iOS builds.
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**', 'plans/**', 'Reviews/**', '**/*.md', 'LICENSE']
   pull_request:
     branches: [main]
+    paths-ignore: ['docs/**', 'plans/**', 'Reviews/**', '**/*.md', 'LICENSE']
 
 permissions:
   contents: read
@@ -31,13 +34,13 @@ jobs:
             Scripts
             Resources
 
-      - name: Cache SwiftPM native build artifacts
+      - name: Cache Swift Build artifacts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: swiftnative-27-v3-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
+          key: swiftbuild-27-v4-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
           restore-keys: |
-            swiftnative-27-v3-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
+            swiftbuild-27-v4-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
 
       - name: Install verified Everystate from the build cache or release
         run: |
@@ -78,9 +81,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/keyboard-build
-          key: ios-kbd-27-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved', 'ios/project.yml', 'Sources/SussurroCore/**/*.swift', 'ios/**/*.swift') }}
+          key: ios-kbd-27-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved', 'ios/project.yml', 'Sources/SussurroCore/**/*.swift', 'ios/**/*.swift') }}
+          # A version bump edits project.yml; the compilation cache still reuses unchanged sources.
           restore-keys: |
-            ios-kbd-27-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved', 'ios/project.yml') }}-
+            ios-kbd-27-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved', 'ios/project.yml') }}-
+            ios-kbd-27-v2-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Exercise the UIKit keyboard on an available iPhone simulator
         shell: bash
@@ -102,6 +107,8 @@ jobs:
             -scheme SussurroIOS
             -derivedDataPath "$RUNNER_TEMP/keyboard-build"
             COMPILER_INDEX_STORE_ENABLE=NO
+            # Content-addressed results survive the fresh checkout's new timestamps.
+            COMPILATION_CACHE_ENABLE_CACHING=YES
             DEBUG_INFORMATION_FORMAT=dwarf
             ONLY_ACTIVE_ARCH=YES
           )
