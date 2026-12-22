@@ -208,8 +208,8 @@ public enum L10n {
     }
     public static func labsDiagnosticsSubtitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Assinatura, isolamento de voz e telemetria de GPU/ANE"
-            : "Signature, voice isolation & GPU/ANE telemetry"
+            ? "Assinatura, isolamento de voz e teste local de GPU/ANE"
+            : "Signature, voice isolation & local GPU/ANE test"
     }
     public static func interfaceLanguageLabel(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Idioma do app" : "App Language"
