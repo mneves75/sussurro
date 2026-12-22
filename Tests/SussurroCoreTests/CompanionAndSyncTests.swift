@@ -948,10 +948,13 @@ struct CompanionAndSyncTests {
         defer { close(listener.fd) }
 
         let acceptedFD = AsyncStream<Int32>.makeStream()
-        let acceptTask = Task.detached { () -> Int32 in
+        // Both calls block, and the client needs Swift's executor to send its request.
+        DispatchQueue.global(qos: .userInitiated).async {
             let connFD = accept(listener.fd, nil, nil)
+            // The first byte proves the client is waiting: for the reply, or for the TLS handshake.
+            var firstByte: UInt8 = 0
+            _ = recv(connFD, &firstByte, 1, 0)
             acceptedFD.continuation.yield(connFD)
-            return connFD
         }
 
         let record = CompanionPairingRecord(
@@ -1003,6 +1006,5 @@ struct CompanionAndSyncTests {
                 _ = try await requestTask.value
             }
         }
-        _ = await acceptTask.value
     }
 }
