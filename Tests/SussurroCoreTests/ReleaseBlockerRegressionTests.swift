@@ -84,4 +84,17 @@ struct ReleaseBlockerRegressionTests {
         #expect(!yml.contains("CFBundleShortVersionString: \"1.0.0\""))
         #expect(!yml.contains("CFBundleVersion: \"1\""))
     }
+
+    /// 0.9.1 bumped cohere-metal in SwiftPM but not in the release guard, so `package_app.sh release` refused to build.
+    @Test func cohereMetalPinMatchesAcrossPackageAndReleaseGuard() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func pins(_ path: String) throws -> Set<String> {
+            let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+            return Set(text.matches(of: /\b[0-9a-f]{40}\b/).map { String($0.output) })
+        }
+        let guardPins = try pins("Scripts/package_app.sh")
+        #expect(guardPins.count == 1)
+        #expect(try pins("Package.swift") == guardPins)
+        #expect(try pins("Package.resolved") == guardPins)
+    }
 }
