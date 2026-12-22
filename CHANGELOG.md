@@ -4,6 +4,22 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.3] - 2026-12-22
+
+Source build 27 (App Store iOS version `1.0`, build `27`).
+
+### Changed
+
+- Call the memory and hardware figures in **Labs & Diagnostics** readings for this device only. They were labeled "telemetry", although nothing is sent.
+
+### Fixed
+
+- Show **Cancel** next to **Allow & Confirm** before pairing with a Mac. iOS 26 hides the cancel button of a confirmation dialog, so the only visible choice was to allow. An alert now shows both, for new pairings and for pairings kept from an earlier build.
+
+### Tests
+
+- Require an alert with both buttons for pairing consent. The check failed on the previous view.
+
 ## [0.9.2] - 2026-12-22
 
 Source build 26 (App Store iOS version `1.0`, build `26`).
