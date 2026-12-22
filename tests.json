@@ -5,9 +5,9 @@
   "status": "release verification",
   "checks": {
     "swift": {
-      "passed": 230,
+      "passed": 231,
       "suites": 34,
-      "seconds": 3.585,
+      "seconds": 3.473,
       "buildSystem": "swiftbuild"
     },
     "modelIntegration": {
@@ -15,7 +15,7 @@
       "cohereCoreMLPassed": 2,
       "kirinkiPassed": 3,
       "optionalSkipped": 0,
-      "seconds": 54.406
+      "seconds": 4.813
     },
     "iosSimulator": {
       "source": "8df20d3",
@@ -27,7 +27,7 @@
     },
     "kirinkiIntegration": {
       "measuredOnBuild": 29,
-      "firstEncoderMs": { "unprepared": 403.16, "prepared": 28.47 },
+      "firstEncoderMs": { "unprepared": 419.87, "prepared": 47.17 },
       "passed": 3,
       "realWeights": true,
       "correctionsApplied": "40/48"
@@ -36,15 +36,14 @@
       "scenarios": 16,
       "layoutShifts": 0,
       "recentInputShifts": 0,
-      "medianInitialResponseBytes": 46682,
-      "medianLcpMs": 1414
+      "medianInitialResponseBytes": 46766,
+      "medianLcpMs": 1506
     },
     "spokenNumbers": {
-      "measuredOnBuild": 28,
-      "generatedCorrections": 4256,
-      "wrongBefore": 2084,
-      "wrongAfter": 0,
-      "randomLabelSets": 120000
+      "source": "b1f71dd",
+      "ambiguousOperandsPreserved": true,
+      "positiveAndNegativeSignsPreserved": true,
+      "clockCorrection": "8:30"
     },
     "specs": {
       "passed": 15,

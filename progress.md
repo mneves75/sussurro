@@ -4,12 +4,11 @@ Companion now verifies the Mac’s certificate over TLS 1.3. Update both apps an
 
 - Only the newest unused pairing code works. Choosing local processing cancels a pending pairing. The loopback API stays separate when either service restarts.
 - Recovery keeps the source until the clip is saved. The simulator test passed with an isolated inbox and failed at the expected assertion when oversized copies were deliberately kept.
-- At `5d3c2fe`, 230 tests passed in 34 suites and 15 models covered 5,042 states. All ten live integration checks passed, including Kirinki, Cohere Metal, Cohere Core ML and archive installation. The iOS run on `8df20d3` passed 32 tests across three suites with the speech-weight benchmark excluded. The physical microphone and memory pressure remain unverified.
+- At `b1f71dd`, 231 tests passed in 34 suites and 15 models covered 5,042 states. All ten live integration checks passed, including Kirinki, Cohere Metal, Cohere Core ML and archive installation. The iOS run on `8df20d3` passed 32 tests across three suites with the speech-weight benchmark excluded. The physical microphone and memory pressure remain unverified.
 - Review reproduced a lost interval, a partial name, a rejected time correction, a missing clip reference after keyboard termination, stale clip publication after deletion and a missed concurrent pairing transition. The regression cases pass. The simulator job now covers the host and recovery. Removed a mock-only launch call check (cognitive complexity 2). The live router test measures the first encoder pass.
 - The final browser replay recorded no layout shifts in 16 scenarios, including recent input.
-- Edit-14M labels are now a proposal. A spoken correction ends as the replacement alone or as everything that was said. The build 28 study found 2,084 wrong numbers in 4,256 generated corrections before the change and none after. The build 29 replay applied 40 of 48 corrections and kept the other eight intact.
-- On transcribed conversations the cleanup drops fewer intended words (1.97% → 1.83%) and leaves in slightly more unwanted ones (4.46% → 4.83%).
-- Kirinki is ready before the first English dictation on the Mac.
+- Edit-14M applied 40 of the 48 fixture corrections and left eight intact. The merged fixtures caught a positive sign being dropped and a real model check exposed a Mac GPU reported as the Neural Engine. Both now pass.
+- The Mac retries failed preparation. Its first encoder pass measured 47.17 ms with launch preparation and 419.87 ms without it. This comparison excludes the preparation itself. A hook that exits with unread input no longer replaces the original text.
 - Unpairing a Mac keeps the routing choice, so pairing again works. The pairing controller now has its own model and trace check.
 - The capture handoff model follows the shipped storage instead of a test-only copy.
 - The 306 B reply size reported for 0.9.0 came from a sample of repeated words. For 208 words of ordinary text it is 2,175 B.

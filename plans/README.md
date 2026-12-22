@@ -32,4 +32,6 @@ The three changes can be verified independently. Keep the local API port configu
 
 ## Build 29 integration review
 
+[English dictation and launch](007-english-dictation.md) covers ambiguous amounts, warm-up retries and the keyboard ledger. Its final fixtures were integrated in `b1f71dd`.
+
 [Interrupted recovery, corrections and concurrent pairing](010-integrated-replay.md) records the independent checks added after plans 007–009. Implemented and verified at `5d3c2fe`.

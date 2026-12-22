@@ -2,47 +2,31 @@
 
 ## 0.10.0 (build 29) spoken numbers, first dictation and reply size
 
-The engine measurements below were collected on the build 28 candidate before integration, December 22, 2026 on an M5 Pro with macOS 27.4 (26D5036g), Swift 6.4.4 and Xcode 27.3. The evaluation scripts are not in the repository. `spokenCorrectionsEndAsTheReplacementOrAsSpoken` replays 48 corrections with the published weights, and `SpokenNumberTests` checks the rule with random labels.
+On December 22, 2026, the integrated source at `b1f71dd` passed 231 tests in 34 suites and all ten live model tests on this Mac. The earlier generated-sentence experiments predate the final changes. Their aggregate scores do not measure this revision.
 
-### Spoken corrections (Edit-14M labels, then the guard and the formatter)
+### Spoken corrections
 
-The published Edit-14M weights often keep the word a speaker took back, or delete part of the new one. `SpokenCorrectionGuard` now treats the labels as a proposal. Each correction ends as the replacement alone or as everything that was spoken.
+A proposed edit could turn “Add one hundred and two hundred, no, three hundred” into “Add 300.” The guard now preserves ambiguous operands, signs and chained corrections. With the published Edit-14M weights, 40 of 48 corrections were applied and eight were kept as spoken. A name, range, price and clock can each need different context. Run `swift test --filter 'SpokenNumberTests|KirinkiAndFormalTests'` to check these cases, randomized labels and the long-input cost check.
 
-| Generated sentences, labels from the real model | 0.9.0–0.9.3 | 0.10.0 |
-| --- | ---: | ---: |
-| 4,256 number corrections: corrected / as spoken / **wrong number** | 37.1% / 14.0% / **49.0%** | 82.4% / 17.6% / **0** |
-| 1,820 numbers with no correction: wrong number | 7 | 0 |
-| 990 other corrections: corrected / as spoken / damaged | 158 / 244 / 588 | 474 / 516 / 0 |
-| 6,402 formatted numbers: wrong | 1,131 (17.7%) | 0 |
+### First English dictation on Mac
 
-| Conversation transcripts (DisfluencySpeech, Apache 2.0), before → after | 4,500 sentences | 500 held-out sentences |
-| --- | ---: | ---: |
-| Intended words missing | 1.97% → 1.83% | 2.12% → 2.02% |
-| Unwanted words left in, per intended word | 4.46% → 4.83% | 4.83% → 5.26% |
-| Number words lost | 13 → 1 | 1 → 0 |
+At launch and recording start the coordinator asks the router to prepare the engine for the current language. Kirinki runs a silent prediction and, when installed, the optional editor. It reuses the prepared model until unload or replacement. Failed preparation remains retryable. A recording stopped immediately can still wait for this work.
 
-The extra words left in are mostly "I mean". In 120,000 random label sets, every number came out intact or corrected. The guard takes 0.06 ms per utterance. The formatter takes 0.35 ms per sentence (0.17 before) and 376 ms for 5,888 words (720 before).
+`./init.sh check-models` exercises the launch path, then times the first encoder pass against a fresh unprepared router. This excludes preparation, microphone capture, decoding and paste. The earlier 58–184 ms observations were from a quiet development Mac. They are not a launch-to-paste guarantee. The keyboard does not perform this warm-up. Real device memory and microphone behavior remain unverified.
 
-### First English dictation on the Mac
-
-Core ML compiles a model on its first prediction, not when it loads. The warm-up now runs one silent pass at launch and at each recording start.
-
-| | Without the pass | With it |
-| --- | ---: | ---: |
-| First dictation, quiet Mac | 1.3–2.0 s | 58–184 ms |
-| First encoder pass, Mac under heavy load, three runs | 8.5 / 13.7 / 12.5 s | 35 / 143 / 370 ms |
-
-The iPhone app and keyboard do not run this pass yet, because its memory cost in the keyboard has to be measured on a device first.
+With the real launch path through `DictationCoordinator`, the first encoder pass took 47.17 ms after preparation versus 419.87 ms without it in one run. The Mac status check now verifies GPU selection. The earlier, router-only comparison at `5d3c2fe` measured 28.47 ms and 403.16 ms.
 
 ### Companion reply size for ordinary text
 
-A synthetic macOS voice read an ordinary Portuguese text in 86 seconds, and the real Cohere model transcribed it with word times (208 words):
+| Fixture | Earlier encoding | Current encoding | Body reduction |
+| --- | ---: | ---: | ---: |
+| Ten-second synthetic signal | SRB1 98,967 B | SRB2 44,165 B | 55.4% |
+| Bundled pt-BR recording | SRB1 134,258 B | SRB2 86,214 B | 35.8% |
+| Portuguese text with generated word times | JSON + LZFSE 8,856 B | SRBR + LZFSE 2,210 B | 75.0% |
 
-| JSON | JSON+LZFSE | SRBR | SRBR+LZFSE | Audio sent (`SRB2`) |
-| ---: | ---: | ---: | ---: | ---: |
-| 19,522 B | 8,191 B | 3,044 B | **2,175 B** (−73% vs JSON+LZFSE) | 1,568,469 B |
+These are codec comparisons from `HillclimbBaselineTests` on the same inputs. Compressed JSON sizes vary a little with key order. All four encodings already existed in 0.9.3.
 
-The 306 B reported for 0.9.0 came from a sample that repeated the same few words.
+An earlier, separate 208-word recording produced 8,191 B and 2,175 B replies. With the same 1,568,469 B audio request, total body size fell from 1,576,660 B to 1,570,644 B (0.38%). The old 306 B example used repeated words with uniform timing. None of these body measurements counts HTTP headers, retries or previews. A 50% reduction in total app traffic has not been established.
 
 ### Models
 
@@ -50,7 +34,7 @@ Everystate 0.4.13 checked 15 models with 5,042 distinct states. `CompanionRoutin
 
 ### Companion and shared audio
 
-At `5d3c2fe` (build 29), `./init.sh check` passed 230 tests across 34 suites. The real-weight check ran all ten integration tests, including the Swift archive installer. The Kirinki encoder’s first pass took 403.16 ms without preparation and 28.47 ms with preparation on this Mac (one comparison, Xcode 27.2). Of 48 spoken corrections, 40 were applied and eight were preserved. The test for “at seven, actually eight thirty” now passes with the published Edit-14M weights. The routing replay includes 12 generated traces. A loopback check with a matching certificate rejected a TLS 1.2-only server. The control with TLS 1.2 explicitly enabled on both sides succeeded, as did the normal TLS 1.3 exchange.
+The handoff trace now reads expiring jobs from the keyboard’s own ledger. The negative control rejects a replayed recording request. The routing replay includes 12 generated traces. A loopback check with a matching certificate rejected a TLS 1.2-only server. The control with TLS 1.2 explicitly enabled on both sides succeeded, as did the normal TLS 1.3 exchange.
 
 In the [isolated iPhone simulation](https://github.com/mneves75/sussurro/actions/runs/51151468623) based on `8df20d3`, 32 tests passed without the optional live-weight benchmark. Removing the oversized-file cleanup in a separate run made `sharedInboxDropsOnlyFilesOverTheLimit` fail because the synthetic copy remained. This check uses an isolated directory. It does not exercise a physical microphone.
 

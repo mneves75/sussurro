@@ -17,6 +17,8 @@ Source build 29.
 
 - **Cancellation and timeouts.** Choosing local processing cancels a pending pairing. Cancelling a preview closes its connection. A silent Mac can no longer stall pairing or transcription indefinitely. The app reports certificate and Keychain errors.
 - **Shared audio.** Exactly two hours of audio now fits the limit. The app explains the 512 MB and two-hour limits, keeps empty or unreadable files for retry and waits until the clip is saved before removing a recovery copy. It can restore a missing clip without duplicating its transcript.
+- **Mac transcription hooks.** The app keeps the original transcript if a hook closes its input early or fails to deliver a complete result.
+- **Website.** The dictation demo checks whether it is still visible before announcing a paste. The install instructions in both languages match the locked dependency.
 - **Temporary exports.** Changing formats replaces the previous export. Leaving the transcript or relaunching the app removes leftover copies.
 - **Numbers in English dictation with Kirinki.** In Clean mode, 0.9.0 to 0.9.3 could write a wrong number when you corrected yourself. "Five hundred fifty, wait five hundred sixty dollars" became "$55,560", and "twenty five, actually thirty five seconds" became "2035 seconds". A correction now keeps only the new wording, or everything as you said it, and two numbers never run together. If you dictated amounts, dates or quantities in English with Kirinki, compare them with the recording. Verbatim mode, other languages and the Cohere and Apple engines were not affected.
 - **Pairing a Mac again.** In 0.9.2 and 0.9.3, unpairing also switched the iPhone or iPad to local recognition only, without saying so, and a new pairing was then never used. Unpairing now keeps your routing choice, and nothing is sent without your consent. If you unpaired with one of those versions, choose **Auto** again in **Privacy & Sync**, under **Inference Routing**.
@@ -26,8 +28,8 @@ Source build 29.
 
 ### Changed
 
-- **First English dictation on the Mac.** With Kirinki, the first dictation after launch waited 1.3 to 2.0 s while Core ML compiled the model. The app now does this in the background at launch and when a recording starts, and the first dictation took 58 to 184 ms. iPhone and iPad are unchanged until this can be measured on a device.
-- **English cleanup is more careful.** On 4,500 sentences of transcribed conversation, for every 1,000 words people meant to say, it now drops 18 (was 20) and leaves in 48 they did not (was 45), mostly "I mean".
+- **First English dictation on the Mac.** Kirinki prepares the model at launch and recording start, reuses a successful warm-up and retries a failed one. Its status now identifies the Mac GPU correctly. A very short recording can still finish before preparation does.
+- **English cleanup.** The editor preserves ambiguous signs, operands and correction chains. It can leave extra words in the result. See the [measurements and limits](docs/ios-benchmarks.md).
 
 ### Models and tests
 

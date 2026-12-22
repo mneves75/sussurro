@@ -2,7 +2,9 @@
 
 ## 0.10.0 (build 29) bilingual release link
 
-On December 22, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` tested both locales and themes at four widths. The first translation wrapped the release link onto a second line in Portuguese. Shortening both labels kept the link on one line. All 16 scenarios passed with zero layout shifts, including zero shifts after recent input. Both films loaded on request in every scenario. After adding a content security policy, setting the referrer policy and correcting the dependency revision in both languages, the final replay measured a median initial HTTP response size of 46,682 B and a median largest contentful paint of 1,414 ms. The earlier replay measured 46,578 B and 1,496 ms. These are single runs on a shared host.
+On December 22, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` tested both locales and themes at four widths. The first translation wrapped the release link onto a second line in Portuguese. Shortening both labels kept the link on one line. All 16 scenarios passed with zero layout shifts, including zero shifts after recent input. Both films loaded on request in every scenario. After adding a content security policy, setting the referrer policy and correcting the dependency revision in both languages, the replay measured 46,682 B and 1,414 ms for median initial responses and largest contentful paint.
+
+A delayed visibility update could let the timer announce a paste after scrolling away. The demo now uses the last observer entry and checks its position again when the timer fires. The harness compares both installation instructions with the locked Swift revision. The final build 29 replay measured 46,766 B and 1,506 ms with no shifts in all 16 scenarios. These are single runs on a shared host. The new check and policy have a small byte cost.
 
 ## 0.9.1 (build 25) AV1 films and JPEG social card
 
