@@ -53,13 +53,20 @@ struct HillclimbBaselineTests {
         #expect(ptDecodedV2.1 == ptDecodedV1.1)
         #expect(ptV2.count <= ptV1.count)
 
-        // Response LZFSE compression measurement on a 200-word timestamped payload.
-        let words = (0..<200).map { TimedWord(text: "palavra\($0 % 25)", start: Double($0) * 0.25, end: Double($0) * 0.25 + 0.2) }
+        // Response size for about 200 words of ordinary speech with uneven timing. A few repeated words on a regular clock
+        // compress to a fraction of this.
+        var rng = SplitMix64(seed: 7)
+        var clock = 0.0
+        let words = Self.dictation.split(separator: " ").map { word in
+            let start = clock + Double(rng.nextInt(30)) / 100
+            clock = start + 0.08 + Double(word.count * 4 + rng.nextInt(20)) / 100
+            return TimedWord(text: String(word), start: start, end: clock)
+        }
         let resp = CompanionTranscribeResponse(
             result: TranscriptionResult(
                 text: words.map(\.text).joined(separator: " "),
                 words: words,
-                timing: TimingMetrics(audioSeconds: 50, melMs: 2, encoderMs: 12, decoderMs: 8, alignMs: 2, totalMs: 24, tokenCount: 220)
+                timing: TimingMetrics(audioSeconds: clock, melMs: 2, encoderMs: 12, decoderMs: 8, alignMs: 2, totalMs: 24, tokenCount: 320)
             ),
             serverName: "Sussurro Mac"
         )
@@ -75,6 +82,20 @@ struct HillclimbBaselineTests {
 
         print("[HILLCLIMB] companion_json_bytes=\(json.count) companion_srb1_bytes=\(v1.count) companion_srb2_bytes=\(v2.count) pt_srb1_bytes=\(ptV1.count) pt_srb2_bytes=\(ptV2.count) resp_json_bytes=\(rawResp.count) resp_lzfse_bytes=\(compResp.count) resp_srbr_bytes=\(srbrResp.count) resp_srbr_lzfse_bytes=\(srbrComp.count)")
     }
+
+    private static let dictation = """
+    Bom dia, pessoal. Queria dividir com vocês o que combinamos na reunião de ontem e o que ainda falta decidir. Primeiro, a \
+    entrega da nova versão continua marcada para quinta-feira, mas só vamos publicar depois que a equipe de testes terminar a \
+    última rodada. Se aparecer algum problema grave, a gente adia para a semana seguinte e avisa os clientes com antecedência. \
+    Segundo, o relatório de custos ficou pronto e mostra uma queda de doze por cento em relação ao mês passado, principalmente \
+    porque desligamos os servidores que ninguém usava mais. Ainda precisamos revisar os contratos antigos, porque dois deles \
+    renovam sozinhos em janeiro. Terceiro, a equipe pediu ajuda para organizar o treinamento das pessoas que chegam no começo \
+    do ano. Eu posso cuidar da primeira manhã, mas alguém precisa preparar os exemplos e conferir se todos os computadores \
+    estão configurados. Por fim, lembrem que na sexta o escritório fecha mais cedo por causa do feriado. Quem tiver alguma \
+    dúvida pode responder por aqui mesmo ou me ligar depois do almoço. Vou mandar a lista completa de tarefas até o fim do \
+    dia, com o nome de cada responsável e o prazo combinado. Obrigado pelo esforço de todos nas últimas semanas, o resultado \
+    ficou muito melhor do que eu esperava.
+    """
 
     @Test func fuzzyVocabularyMatcherAndGlideDecoderLatency() {
         let clock = ContinuousClock()

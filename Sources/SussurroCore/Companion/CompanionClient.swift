@@ -562,8 +562,9 @@ public actor CompanionClient: TranscriptionEngine {
     }
 }
 
-/// Serializes pairing transitions, consent revocation, and actor reconfiguration so remote
-/// routing is disabled whenever the Keychain/consent record differs from `CompanionClient`.
+/// Keeps `CompanionClient` set to the Mac the user is paired with and agreed to use. All of that can change faster than the
+/// client is reconfigured, so routing closes on every change and opens again when the newest configuration has finished.
+/// `Specs/CompanionRouting.tla` is the model, and its tests replay this class against it.
 @MainActor
 public final class CompanionSessionController {
     public let client: CompanionClient
@@ -572,21 +573,21 @@ public final class CompanionSessionController {
     private let pairAction: @Sendable (CompanionPairingPayload, String, Bool) async throws -> CompanionPairingRecord
 
     public private(set) var pairedRecord: CompanionPairingRecord?
+    /// The Mac the client is known to be set to.
     public private(set) var syncedRecord: CompanionPairingRecord?
     public private(set) var hasConfirmedConsent: Bool
     public private(set) var preference: CompanionEnginePreference
+    /// Runs after every step, including a configuration that a newer one already replaced.
     public var onStateChange: (@MainActor () -> Void)?
-    private var generation = 0
-    private var activePairingGeneration: Int?
-    private var pendingTargetRecord: CompanionPairingRecord?
-    private var syncEpoch = 0
+    private var isPairing = false
+    /// The newest pairing, confirmation or unpairing. An older one still under way must not change anything.
+    private var newestOperation = 0
+    private var newestSync = 0
     private var syncTask: Task<Void, Never>?
 
-    private var activeClientRecord: CompanionPairingRecord? {
-        guard hasConfirmedConsent, preference != .localOnly, activePairingGeneration == nil else {
-            return nil
-        }
-        return pairedRecord
+    /// The Mac the client should be set to now.
+    private var wantedRecord: CompanionPairingRecord? {
+        hasConfirmedConsent && preference != .localOnly && !isPairing ? pairedRecord : nil
     }
 
     public init(
@@ -601,9 +602,6 @@ public final class CompanionSessionController {
         self.client = client
         self.pairedRecord = initialRecord
         self.preference = initialPreference
-        let initialActive = (hasConfirmedConsent && initialPreference != .localOnly) ? initialRecord : nil
-        self.syncedRecord = initialActive
-        self.pendingTargetRecord = initialActive
         self.hasConfirmedConsent = hasConfirmedConsent
         self.saveRecord = saveRecord
         self.deleteRecord = deleteRecord
@@ -615,95 +613,70 @@ public final class CompanionSessionController {
                 configureOnSuccess: false
             )
         }
+        syncedRecord = wantedRecord
     }
 
     public func canRoute(preference overridePreference: CompanionEnginePreference? = nil) -> Bool {
-        let effective = overridePreference ?? preference
-        guard effective != .localOnly,
-              let active = activeClientRecord,
-              syncedRecord == active
-        else {
-            return false
-        }
-        return true
+        guard overridePreference != .localOnly, let wantedRecord else { return false }
+        return syncedRecord == wantedRecord
     }
 
+    /// Configurations finish in order, and each one cuts the client's open connections.
     @discardableResult
-    private func enqueueClientSync(targetRecord: CompanionPairingRecord?) -> Task<Void, Never> {
-        syncEpoch &+= 1
-        pendingTargetRecord = targetRecord
-        let mySyncEpoch = syncEpoch
-        let previousTask = syncTask
+    private func syncClient() -> Task<Void, Never> {
+        syncedRecord = nil
+        newestSync &+= 1
+        let sync = newestSync, target = wantedRecord, previous = syncTask
         let task = Task { @MainActor [weak self, client] in
-            _ = await previousTask?.result
-            await client.configure(with: targetRecord)
-            guard let self, mySyncEpoch == self.syncEpoch else { return }
-            self.syncedRecord = targetRecord
-            self.onStateChange?()
+            await previous?.value
+            await client.configure(with: target)
+            guard let self else { return }
+            if sync == newestSync { syncedRecord = target }
+            onStateChange?()
         }
         syncTask = task
         return task
     }
 
-    @discardableResult
-    public func setPreference(_ newPreference: CompanionEnginePreference) -> Task<Void, Never>? {
-        guard preference != newPreference else { return nil }
+    public func setPreference(_ newPreference: CompanionEnginePreference) {
+        guard preference != newPreference else { return }
+        let previouslyWanted = wantedRecord
         preference = newPreference
-        let target = activeClientRecord
-        if pendingTargetRecord == target && syncedRecord == target {
-            onStateChange?()
-            return nil
-        }
-        syncedRecord = nil
+        if wantedRecord != previouslyWanted { syncClient() }
         onStateChange?()
-        return enqueueClientSync(targetRecord: target)
     }
 
+    /// Returns nil when a newer pairing, confirmation or unpairing took over.
     public func pair(
         payload: CompanionPairingPayload,
         clientDeviceName: String,
         useTLS: Bool,
         onBeforeConfigure: (@MainActor () -> Void)? = nil
     ) async -> Result<CompanionPairingRecord, Error>? {
-        generation &+= 1
-        let myGeneration = generation
-        activePairingGeneration = myGeneration
-        func clearPairingOwnership() {
-            if activePairingGeneration == myGeneration {
-                activePairingGeneration = nil
-            }
-        }
-        defer { clearPairingOwnership() }
-
-        syncedRecord = nil
+        newestOperation &+= 1
+        let operation = newestOperation
+        isPairing = true
+        let oldMacLeft = syncClient()
         onStateChange?()
-        let suspendTask = enqueueClientSync(targetRecord: nil)
-        await suspendTask.value
-        guard myGeneration == generation else { return nil }
+        await oldMacLeft.value
+        guard operation == newestOperation else { return nil }
 
         do {
             let record = try await pairAction(payload, clientDeviceName, useTLS)
-            guard myGeneration == generation else { return nil }
+            guard operation == newestOperation else { return nil }
             try saveRecord(record)
-            clearPairingOwnership()
-            syncedRecord = nil
+            isPairing = false
             pairedRecord = record
             hasConfirmedConsent = true
             onBeforeConfigure?()
-            guard myGeneration == generation else { return nil }
-            let task = enqueueClientSync(targetRecord: activeClientRecord)
-            await task.value
-            guard myGeneration == generation else { return nil }
-            return .success(record)
+            guard operation == newestOperation else { return nil }
+            await syncClient().value
+            return operation == newestOperation ? .success(record) : nil
         } catch {
-            clearPairingOwnership()
-            guard myGeneration == generation else { return nil }
-            if let restoreTarget = activeClientRecord {
-                let restoreTask = enqueueClientSync(targetRecord: restoreTarget)
-                await restoreTask.value
-            }
-            guard myGeneration == generation else { return nil }
-            return .failure(error)
+            guard operation == newestOperation else { return nil }
+            isPairing = false
+            if wantedRecord != nil { await syncClient().value }
+            return operation == newestOperation ? .failure(error) : nil
         }
     }
 
@@ -711,36 +684,29 @@ public final class CompanionSessionController {
         onBeforeConfigure: (@MainActor () -> Void)? = nil
     ) async -> Bool {
         guard pairedRecord != nil else { return false }
-        generation &+= 1
-        activePairingGeneration = nil
-        let myGeneration = generation
+        newestOperation &+= 1
+        let operation = newestOperation
+        isPairing = false
         syncedRecord = nil
         hasConfirmedConsent = true
         onBeforeConfigure?()
-        guard myGeneration == generation else { return false }
-        let task = enqueueClientSync(targetRecord: activeClientRecord)
-        await task.value
-        return myGeneration == generation
+        guard operation == newestOperation else { return false }
+        await syncClient().value
+        return operation == newestOperation
     }
 
+    /// Nothing is sent without consent, so the routing preference stays as the user left it. Returns false when the Keychain
+    /// kept the pairing.
     @discardableResult
     public func unpair() -> Bool {
-        generation &+= 1
-        activePairingGeneration = nil
-        syncedRecord = nil
+        newestOperation &+= 1
+        isPairing = false
         hasConfirmedConsent = false
-        preference = .localOnly
-        do {
-            try deleteRecord()
-            pairedRecord = nil
-            enqueueClientSync(targetRecord: nil)
-            onStateChange?()
-            return true
-        } catch {
-            enqueueClientSync(targetRecord: nil)
-            onStateChange?()
-            return false
-        }
+        let deleted = (try? deleteRecord()) != nil
+        if deleted { pairedRecord = nil }
+        syncClient()
+        onStateChange?()
+        return deleted
     }
 
     public func waitForSync() async {

@@ -17,7 +17,7 @@ struct SplitMix64 {
     mutating func nextInt(_ upper: Int) -> Int { Int(next() % UInt64(upper)) }
 }
 
-func traceConformanceExitStatus<Step: Encodable>(_ trace: [Step], specName: String) throws -> Int32 {
+func traceConformanceExitStatus<Step: Encodable>(_ trace: [Step], specName: String, options: [String] = []) throws -> Int32 {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let spec = root.appendingPathComponent("Specs/\(specName).tla")
@@ -35,13 +35,13 @@ func traceConformanceExitStatus<Step: Encodable>(_ trace: [Step], specName: Stri
 
     // Use the same executable as the model check, and let failures print directly to the test log.
     let checker = try Process.run(URL(fileURLWithPath: "/usr/bin/env"),
-                                  arguments: ["everystate", "conform", "-trace", file.path, spec.path])
+                                  arguments: ["everystate", "conform"] + options + ["-trace", file.path, spec.path])
     checker.waitUntilExit()
     return checker.terminationStatus
 }
 
-func checkTraceConformance<Step: Encodable>(_ trace: [Step], specName: String) throws {
-    let status = try traceConformanceExitStatus(trace, specName: specName)
+func checkTraceConformance<Step: Encodable>(_ trace: [Step], specName: String, options: [String] = []) throws {
+    let status = try traceConformanceExitStatus(trace, specName: specName, options: options)
     #expect(status == 0, "everystate conform failed for \(specName)")
 }
 

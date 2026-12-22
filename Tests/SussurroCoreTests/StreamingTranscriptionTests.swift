@@ -6,6 +6,11 @@ struct StreamingTranscriptionTests {
     private actor SlowMockEngine: TranscriptionEngine {
         var didStartStreaming = false
         var didObserveCancel = false
+        var preparedLanguages: [SupportedLanguage] = []
+
+        func prepare(for language: SupportedLanguage, quantization: QuantizationMode, encoder: EncoderPreference) async {
+            preparedLanguages.append(language)
+        }
 
         func status() async -> EngineStatus {
             .ready(quantization: .int4, encoder: .gpu)
@@ -98,6 +103,15 @@ struct StreamingTranscriptionTests {
         let silent = [Float](repeating: 0.0002, count: 16_000)
         #expect(AudioChunker.isSilent(silent[...]))
         #expect(!AudioChunker.isSilent(samples[0..<16_000]))
+    }
+
+    /// English can run on Kirinki while another model is selected, so launch has to ready that engine too.
+    @MainActor @Test func launchReadiesTheEngineForTheChosenLanguage() async {
+        var settings = AppSettings()
+        settings.language = .en
+        let engine = SlowMockEngine()
+        await DictationCoordinator(engine: engine, settings: settings).warmUpEngine()
+        #expect(await engine.preparedLanguages == [.en])
     }
 
     @Test @MainActor func coordinatorCancelTranscriptionAbortsInFlightJobCleanly() async throws {

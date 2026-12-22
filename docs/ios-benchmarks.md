@@ -1,5 +1,53 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.9.4 (build 28) spoken numbers, first dictation and reply size
+
+Measured December 22, 2026 on an M5 Pro with macOS 27.4 (26D5036g), Swift 6.4.4 and Xcode 27.3. The evaluation scripts are not in the repository. `spokenCorrectionsEndAsTheReplacementOrAsSpoken` replays 48 corrections with the published weights, and `SpokenNumberTests` checks the rule with random labels.
+
+### Spoken corrections (Edit-14M labels, then the guard and the formatter)
+
+The published Edit-14M weights often keep the word a speaker took back, or delete part of the new one. `SpokenCorrectionGuard` now treats the labels as a proposal. Each correction ends as the replacement alone or as everything that was spoken.
+
+| Generated sentences, labels from the real model | 0.9.0–0.9.3 | 0.9.4 |
+| --- | ---: | ---: |
+| 4,256 number corrections: corrected / as spoken / **wrong number** | 37.1% / 14.0% / **49.0%** | 82.4% / 17.6% / **0** |
+| 1,820 numbers with no correction: wrong number | 7 | 0 |
+| 990 other corrections: corrected / as spoken / damaged | 158 / 244 / 588 | 474 / 516 / 0 |
+| 6,402 formatted numbers: wrong | 1,131 (17.7%) | 0 |
+
+| Conversation transcripts (DisfluencySpeech, Apache 2.0), before → after | 4,500 sentences | 500 held-out sentences |
+| --- | ---: | ---: |
+| Intended words missing | 1.97% → 1.83% | 2.12% → 2.02% |
+| Unwanted words left in, per intended word | 4.46% → 4.83% | 4.83% → 5.26% |
+| Number words lost | 13 → 1 | 1 → 0 |
+
+The extra words left in are mostly "I mean". In 120,000 random label sets, every number came out intact or corrected. The guard takes 0.06 ms per utterance. The formatter takes 0.35 ms per sentence (0.17 before) and 376 ms for 5,888 words (720 before).
+
+### First English dictation on the Mac
+
+Core ML compiles a model on its first prediction, not when it loads. The warm-up now runs one silent pass at launch and at each recording start.
+
+| | Without the pass | With it |
+| --- | ---: | ---: |
+| First dictation, quiet Mac | 1.3–2.0 s | 58–184 ms |
+| First encoder pass, Mac under heavy load, three runs | 8.5 / 13.7 / 12.5 s | 35 / 143 / 370 ms |
+
+The iPhone app and keyboard do not run this pass yet, because its memory cost in the keyboard has to be measured on a device first.
+
+### Companion reply size for ordinary text
+
+A synthetic macOS voice read an ordinary Portuguese text in 86 seconds, and the real Cohere model transcribed it with word times (208 words):
+
+| JSON | JSON+LZFSE | SRBR | SRBR+LZFSE | Audio sent (`SRB2`) |
+| ---: | ---: | ---: | ---: | ---: |
+| 19,522 B | 8,191 B | 3,044 B | **2,175 B** (−73% vs JSON+LZFSE) | 1,568,469 B |
+
+The 306 B reported for 0.9.0 came from a sample that repeated the same few words.
+
+### Models
+
+Everystate 0.4.13 checked 15 models with 5,047 distinct states. `CompanionRouting` is new (447 states). Nine deliberate defects in it were all caught, including the preference reset from 0.9.2. `IOSCaptureHandoff` has 168 states and now follows the shipped App Group storage. Four deliberate defects were all caught.
+
 ## 0.9.1 (build 25) cohere-metal 6a63cfa and Swift Build
 
 | Check | Result |
@@ -10,7 +58,7 @@
 | Release-mode SRB2 round trip test / fuzzy vocabulary pass / glide decode | 28 ms / 1.7 ms / 18 µs |
 | Everystate 0.4.13 | 14 models, 4,579 distinct states, conformance tests pass |
 
-Companion payload sizes are unchanged from 0.9.0 (`SRB2` 44,165 B for 10 s of synthetic speech, `SRBR+LZFSE` 306 B). The Core ML and Kirinki archive tests skipped because the archives are absent on this host. This host also has no iOS Simulator runtime, so the UIKit keyboard suite ran only in CI.
+Companion payload sizes are unchanged from 0.9.0 (`SRB2` 44,165 B for 10 s of synthetic speech; see 0.9.4 for the corrected reply size). The Core ML and Kirinki archive tests skipped because the archives are absent on this host. This host also has no iOS Simulator runtime, so the UIKit keyboard suite ran only in CI.
 
 ## 0.9.0 (build 24) Kirinki-110M, SRBR codec, formal specs & fast gate
 
@@ -27,7 +75,7 @@ Measured December 19, 2026 on macOS 27.3 (M5 Pro, Swift 6.4.4, Xcode 27.3, `ever
 ¹ `113.3 ms` includes the first-time `KirinkiEdit.mlmodelc` load inside `edit()`. Summing steady-state phases (`14.5 + 29.0 + 4.06 = 47.6 ms`, ~109× RT). On macOS 27.3, running `Kirinki` `Preprocessor.mlmodelc` on `.cpuAndNeuralEngine` returned 0 tokens (all blank); switching macOS to `.cpuAndGPU` (`Decoder`/`JointDecision` `.cpuOnly`) resolved it, and iOS retains `.cpuAndNeuralEngine` with a one-shot blank-frame fallback to `.cpuOnly`. Steady-state `KirinkiEditActor` calls measured `1.99–3.38 ms`:
 - `"Um, meet me at seven, actually eight thirty on v four point two."` → `"meet me at 8:30 on v4.2."` (`2.18 ms`)
 - `"Q four budget review. Marketing is at sixty two percent."` → `"Q4 budget review. Marketing is at 62%."` (`1.99 ms`)
-- `"This started in build four point two wait, no, four point three."` → `"This started in build 4.4 point three."` (`3.38 ms` — known Edit/ITN edge case where `"two wait, no,"` is deleted leaving `"four four point three"`).
+- `"This started in build four point two wait, no, four point three."` → `"This started in build 4.4 point three."` (`3.38 ms`; the labels deleted `"two wait, no,"`, which left `"four four point three"`. Fixed in 0.9.4).
 
 macOS `phys_footprint` rose `22.78 → 59.72 MB` on Kirinki load (`292.63 MB` after GPU infer in the shared test process; GPU Metal buffers count toward `phys_footprint` on macOS, while ANE offload `773.03 → 1039.66 MB` also shared the process with `CohereCoreMLIntegrationTests`). Physical iPhone Jetsam RAM (`27.3 MB` vendor-reported on A17 Pro) remains unverified on hardware. `CohereCoreMLIntegrationTests` also passed `pt_br` (`276.4 ms`, 13 words), `en_us` (`263.4 ms`, 12 words), and `code_switch` (`273.9 ms`, 16 words). `CohereMetalIntegrationTests` was skipped because `~/.cache/cohere-metal/nano/weights.bin` is absent on this host.
 
@@ -35,7 +83,7 @@ macOS `phys_footprint` rose `22.78 → 59.72 MB` on Kirinki load (`292.63 MB` af
 
 | Metric | Baseline (`0.8.2`) | `0.9.0` (build 24) | Delta |
 | --- | ---: | ---: | ---: |
-| 200-word Companion response (`JSON` / `JSON+LZFSE` / `SRBR` / `SRBR+LZFSE`) | 19,829 / 6,191 B | 19,829 / 6,162 / 4,312 / **306 B** | **−95.0%** vs `JSON+LZFSE` (**−98.5%** vs JSON) |
+| 200-word Companion response with repeated words, corrected in 0.9.4 (`JSON` / `JSON+LZFSE` / `SRBR` / `SRBR+LZFSE`) | 19,829 / 6,191 B | 19,829 / 6,162 / 4,312 / **306 B** | **−95.0%** vs `JSON+LZFSE` (**−98.5%** vs JSON) |
 | Synthetic 10 s audio (`JSON` / `SRB1` / `SRB2`) | 856,851 / 98,967 / 44,165 B | 856,851 / 98,967 / 44,165 B | −55.4% vs `SRB1` |
 | `pt_br_sample.wav` (`SRB1` / `SRB2`) | 134,258 / 86,214 B | 134,258 / 86,214 B | −35.8% vs `SRB1` |
 | Fast gate `./init.sh check` (debug) | 56.934 s (incl. integration) | **0.995 s** (205 tests, 32 suites) | Integration split to `check-models` (`1.775 s`) |
