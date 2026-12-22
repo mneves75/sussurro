@@ -63,7 +63,8 @@ public struct CompanionPairingPayload: Codable, Equatable, Sendable {
     }
 }
 
-/// A saved pairing without `certSHA256`, from a version that did not require encryption, fails to decode and counts as unpaired.
+/// A saved pairing without `certSHA256`, from a version that did not require encryption, fails to decode.
+/// `CompanionKeychainStore.load()` then removes it.
 public struct CompanionPairingRecord: Codable, Equatable, Sendable {
     public let host: String
     public let port: UInt16
@@ -1522,7 +1523,10 @@ public struct CompanionKeychainStore: Sendable {
         guard status == errSecSuccess, let data = item as? Data else {
             return nil
         }
-        return try? JSONDecoder().decode(CompanionPairingRecord.self, from: data)
+        if let record = try? JSONDecoder().decode(CompanionPairingRecord.self, from: data) { return record }
+        // The app counts as unpaired from here on and would offer no way to remove the old credential.
+        try? delete()
+        return nil
     }
 
     public func delete() throws {
