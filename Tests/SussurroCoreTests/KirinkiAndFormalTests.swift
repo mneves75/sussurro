@@ -226,6 +226,23 @@ struct KirinkiAndFormalTests {
             ("Email john at example dot com.", "Email john@example.com."),
             ("Look at that one or two times.", "Look at that one or two times."),
             ("Please check one of the items.", "Please check one of the items."),
+            // Two numbers stay two numbers.
+            ("between two hundred and three hundred people", "between 200 and 300 people"),
+            ("between one thousand and two thousand dollars", "between $1,000 and $2,000"),
+            ("Between twenty and thirty percent.", "Between 20 and 30%."),
+            ("Between three point five and four point five percent.", "Between 3.5 and 4.5%."),
+            ("One hundred thousand and two hundred thousand.", "100,000 and 200,000."),
+            ("nineteen eighty four and twenty twenty five", "1984 and 2025"),
+            ("five hundred to six hundred milliseconds", "500 to 600 milliseconds"),
+            // One number stays one number.
+            ("Step one hundred and two.", "Step 102."),
+            ("room two oh one", "room 201"),
+            ("v two point one point three", "v2.1.3"),
+            // Quantities and ordinary words are not numbers.
+            ("We spent a few thousand dollars.", "We spent a few thousand dollars."),
+            ("Half a million and three quarters.", "Half a million and three quarters."),
+            ("You may first want to check.", "You may first want to check."),
+            ("Ten four, good buddy.", "Ten four, good buddy."),
         ]
         for (input, expected) in cases {
             let formatted = OfflineITNFormatter.format(input)
@@ -391,14 +408,14 @@ struct KirinkiAndFormalTests {
         let small = tok.encodeWords(["hello"], seqLen: 1)
         #expect(small.inputIDs.isEmpty && small.attentionMask.isEmpty && small.wordFirstPos == [-1])
 
-        // SEC-04: OfflineITNFormatter preserves phrase on both multiplication and exact Int64 addition overflow.
+        // SEC-04: scales only fall within one number, so no phrase can overflow Int64. Longer runs are several numbers.
         let overflowMul = "one hundred hundred hundred hundred hundred hundred hundred hundred hundred hundred hundred dollars."
         #expect(OfflineITNFormatter.format(overflowMul) == overflowMul)
-        // Exact prefix = 9,223,372,036,854,775,800 (all multiplications fit Int64); +8/+10/+20 hit lines 365/369/373.
-        let exactPrefix = "nine hundred twenty two hundred thirty three hundred seventy two hundred three hundred sixty eight hundred fifty four hundred seventy seven hundred fifty eight hundred"
-        for suffix in ["eight", "ten", "twenty"] {
-            let phrase = "\(exactPrefix) \(suffix) dollars."
-            #expect(OfflineITNFormatter.format(phrase) == phrase)
+        let nines = "nine hundred ninety nine"
+        #expect(OfflineITNFormatter.format("\(nines) billion \(nines) million \(nines) thousand \(nines) dollars.") == "$999,999,999,999.")
+        let nineNumbers = "nine hundred twenty two hundred thirty three hundred seventy two hundred three hundred sixty eight hundred fifty four hundred seventy seven hundred fifty eight hundred"
+        for (suffix, last) in [("eight", "$5,808"), ("ten", "$5,810"), ("twenty", "$5,820")] {
+            #expect(OfflineITNFormatter.format("\(nineNumbers) \(suffix) dollars.") == "900 2200 3300 7200 300 6800 5400 7700 \(last).")
         }
 
         // SEC-05 & SEC-06: dynamic dispatch of setPreferKirinkiForEnglish & removal exclusion on SussurroEngineRouter.

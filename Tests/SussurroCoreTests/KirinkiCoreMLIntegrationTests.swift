@@ -52,6 +52,36 @@ struct KirinkiCoreMLIntegrationTests {
         await router.unload()
     }
 
+    /// The published weights often keep the word a speaker took back, so check the final text and not the labels.
+    @Test(.enabled(if: Self.hasKirinki))
+    func spokenCorrectionsEndAsTheReplacementOrAsSpoken() async throws {
+        let installed = try #require(KirinkiCoreMLModelStore.installed(requiresMarker: false))
+        let editor = KirinkiEditActor(
+            modelURL: try #require(installed.editModel), vocabURL: try #require(installed.editVocab), configURL: installed.editConfig
+        )
+        let cleaned = try await editor.edit("Um, meet me at seven, actually eight thirty on v four point two.").text
+        #expect(cleaned == "Meet me at 8:30 on v4.2.")
+
+        func plain(_ text: String) -> String { text.lowercased().filter { $0 != "," && $0 != "?" } }
+        var corrected = 0, total = 0
+        for (old, new) in [("four point two", "four point three"), ("twenty five", "thirty five"),
+                           ("five hundred fifty", "five hundred sixty"), ("two thousand five hundred", "three thousand five hundred")] {
+            for cue in [", no,", " wait, no,", ", sorry,", ", I mean,", " scratch that,", ", actually"] {
+                for (head, tail) in [("This started in build", "."), ("We need", " people for the event.")] {
+                    let spoken = "\(head) \(old)\(cue) \(new)\(tail)"
+                    let out = plain(try await editor.edit(spoken).text)
+                    let isCorrected = out == plain(OfflineITNFormatter.format("\(head) \(new)\(tail)"))
+                    #expect(isCorrected || out == plain(OfflineITNFormatter.format(spoken)), "\"\(spoken)\" became \"\(out)\"")
+                    corrected += isCorrected ? 1 : 0
+                    total += 1
+                }
+            }
+        }
+        #expect(corrected * 2 > total, "only \(corrected) of \(total) corrections were applied")
+        print("[KIRINKI-EDIT] \(corrected) of \(total) corrections applied, the rest left as spoken")
+        await editor.unload()
+    }
+
     @Test(.enabled(if: Self.hasKirinki))
     func kirinkiTranscribesEnglishCleansDisfluenciesAndMeasuresRAM() async throws {
         let installed = try #require(KirinkiCoreMLModelStore.installed(requiresMarker: false))
@@ -122,22 +152,6 @@ struct KirinkiCoreMLIntegrationTests {
                 quantization: .int4,
                 encoder: .neuralEngine
             )
-        }
-
-        // Direct Kirinki-Edit-14M + OfflineITN disfluency cleanup verification.
-        if let editURL = installed.editModel, let editVocabURL = installed.editVocab {
-            let editor = KirinkiEditActor(modelURL: editURL, vocabURL: editVocabURL, configURL: installed.editConfig)
-            let samples = [
-                "Um, meet me at seven, actually eight thirty on v four point two.",
-                "This started in build four point two wait, no, four point three.",
-                "Q four budget review. Marketing is at sixty two percent.",
-            ]
-            for input in samples {
-                let (out, editMs) = try await editor.edit(input, applyITN: true)
-                print(String(format: "[KIRINKI-EDIT] %.2fms | \"%@\" -> \"%@\"", editMs, input, out))
-                #expect(!out.isEmpty)
-            }
-            await editor.unload()
         }
 
         await actor.unload()
