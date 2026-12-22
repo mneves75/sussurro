@@ -3,6 +3,8 @@ import SussurroCore
 import SwiftUI
 
 struct TranscriptDetailIOSView: View {
+    static let exportDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("Export", isDirectory: true)
+
     let entry: HistoryEntry
     let model: AppModel
 
@@ -101,11 +103,13 @@ struct TranscriptDetailIOSView: View {
         .task {
             words = await model.loadWords(for: entry.id)
             await prepareAudioPlayer()
+            guard !Task.isCancelled else { return }
             rebuildExportFile()
         }
         .onDisappear {
             playbackTimer?.cancel()
             player?.stop()
+            removeExportFile()
         }
     }
 
@@ -209,7 +213,14 @@ struct TranscriptDetailIOSView: View {
         }
     }
 
+    /// The file holds the transcript, so it must not outlive this screen or the history entry.
+    private func removeExportFile() {
+        if let exportURL { try? FileManager.default.removeItem(at: exportURL) }
+        exportURL = nil
+    }
+
     private func rebuildExportFile() {
+        removeExportFile()
         let content: String
         switch exportFormat {
         case .txt:
@@ -236,14 +247,14 @@ struct TranscriptDetailIOSView: View {
             )
             content = SubtitleFormatter.formatJSON(entry: fullEntry)
         }
-        let tempURL = FileManager.default.temporaryDirectory
+        let fileURL = Self.exportDirectory
             .appendingPathComponent("sussurro-\(entry.id.uuidString).\(exportFormat.fileExtension)")
         do {
-            try Data(content.utf8).write(to: tempURL, options: .atomic)
-            exportURL = tempURL
+            try FileManager.default.createDirectory(at: Self.exportDirectory, withIntermediateDirectories: true)
+            try Data(content.utf8).write(to: fileURL, options: .atomic)
+            exportURL = fileURL
             exportFailed = false
         } catch {
-            exportURL = nil
             exportFailed = true
         }
     }

@@ -204,6 +204,8 @@ final class AppModel {
             self?.syncCompanionObservableState()
         }
 
+        // An export outlives its screen only when the app was closed with that screen open.
+        try? FileManager.default.removeItem(at: TranscriptDetailIOSView.exportDirectory)
         refreshSetupStatus()
     }
 
@@ -836,6 +838,13 @@ final class AppModel {
                 handoffBanner = fileURL.lastPathComponent
             } catch {
                 handoffBanner = "\(fileURL.lastPathComponent): \(error.localizedDescription)"
+                switch error {
+                case AudioDecodeError.fileTooLarge, AudioDecodeError.audioTooLong:
+                    // Trying again can't help. The original is still in the app it was shared from.
+                    try? FileManager.default.removeItem(at: fileURL)
+                default:
+                    break
+                }
             }
         }
     }
