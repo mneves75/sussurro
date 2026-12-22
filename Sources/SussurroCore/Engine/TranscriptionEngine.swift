@@ -76,6 +76,8 @@ public struct ModelFolderStatus: Equatable, Sendable {
     public let hasWordTimestamps: Bool
     public let bundleKind: ModelBundleKind
     public let hasPreQuantizedDecoder: Bool
+    /// False when the decoder's format has no beam kernel (compact NF3/NF4 embeddings).
+    public let decoderSupportsBeam: Bool
 
     public var supportsNeuralEngine: Bool {
         hasNeuralEngineEncoder && bundleKind != .full215B && bundleKind != .compact3Bit && bundleKind != .coreMLNano && bundleKind != .kirinki110M
@@ -86,7 +88,7 @@ public struct ModelFolderStatus: Equatable, Sendable {
     }
 
     public var supportsBeamSearch: Bool {
-        bundleKind != .coreMLNano && bundleKind != .kirinki110M
+        decoderSupportsBeam && bundleKind != .coreMLNano && bundleKind != .kirinki110M
     }
 
     public init(
@@ -96,7 +98,8 @@ public struct ModelFolderStatus: Equatable, Sendable {
         missingFiles: [String],
         hasWordTimestamps: Bool = true,
         bundleKind: ModelBundleKind = .standardFP16,
-        hasPreQuantizedDecoder: Bool = false
+        hasPreQuantizedDecoder: Bool = false,
+        decoderSupportsBeam: Bool = true
     ) {
         self.folderURL = folderURL
         self.hasRequiredWeights = hasRequiredWeights
@@ -105,6 +108,7 @@ public struct ModelFolderStatus: Equatable, Sendable {
         self.hasWordTimestamps = hasWordTimestamps
         self.bundleKind = bundleKind
         self.hasPreQuantizedDecoder = hasPreQuantizedDecoder
+        self.decoderSupportsBeam = decoderSupportsBeam
     }
 }
 

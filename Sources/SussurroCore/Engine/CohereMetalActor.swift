@@ -150,6 +150,10 @@ public actor CohereMetalActor: TranscriptionEngine {
         if isCompactCandidate {
             let required = ["compact.json", "weights.compact.bin", "vocab.json"]
             let missing = required.filter { !fm.fileExists(atPath: resolvedFolder.appendingPathComponent($0).path) }
+            // cohere-metal's beam kernel reads only a Q4 or trellis-coded decoder embedding.
+            let embed = (try? Data(contentsOf: compactJSON))
+                .flatMap { try? JSONDecoder().decode(IndexMetadata.self, from: $0) }?
+                .tensors?["dec.embed"]?.dtype ?? ""
             return ModelFolderStatus(
                 folderURL: resolvedFolder,
                 hasRequiredWeights: missing.isEmpty,
@@ -157,7 +161,8 @@ public actor CohereMetalActor: TranscriptionEngine {
                 missingFiles: missing,
                 hasWordTimestamps: false,
                 bundleKind: .compact3Bit,
-                hasPreQuantizedDecoder: true
+                hasPreQuantizedDecoder: true,
+                decoderSupportsBeam: embed == "q4_g32" || embed.hasPrefix("tr")
             )
         }
 
@@ -496,7 +501,7 @@ public actor CohereMetalActor: TranscriptionEngine {
 
         switch loaded {
         case let .compact(compactEngine):
-            if beamSearchEnabled {
+            if beamSearchEnabled && cachedRuntimeInfo?.supportsBeamSearch == true {
                 let beam = try compactEngine.transcribeBeam(samples, mode: cohereMode, language: language.rawValue)
                 let timing = TimingMetrics(
                     audioSeconds: audioSeconds,
@@ -595,7 +600,7 @@ public actor CohereMetalActor: TranscriptionEngine {
                     decoderPrecisionLabel: "Q4",
                     gpuProfile: CohereMetal.GPUProfile.detect(device: compact.device).profile.rawValue,
                     hasWordTimestamps: false,
-                    supportsBeamSearch: true
+                    supportsBeamSearch: check.supportsBeamSearch
                 )
                 self.currentStatus = .ready(quantization: .int4, encoder: .gpu)
                 return loaded
