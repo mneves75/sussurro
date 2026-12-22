@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.9.4 (build 28) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
+**Status:** v0.10.0 (build 29, iOS 1.0 beta) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -51,7 +51,7 @@ Context can resolve an ambiguous word. For example, Space changes `meu pais` to 
 
 The default `automatic` preference keeps pt_BR and en_US active. Dictation language orders results. The explicit Portuguese and English choices change priority. [UITextChecker](https://developer.apple.com/documentation/uikit/uitextchecker) supplies spelling, guesses and completions. The [supplementary lexicon](https://developer.apple.com/documentation/uikit/uilexicon) helps preserve user vocabulary. Apple Intelligence is independent and optional.
 
-The full keyboard loads the two bundled word lists asynchronously, even with swipe typing off. When the lists finish loading, the controller refreshes the active prefix against the current field, including after memory pressure. It does not wait for another keystroke. The lists supplement system guesses. The keyboard checks explicit replacements, protected terms, contextual cues and both system dictionaries before asking for a bundled candidate. When iOS accepts every probe, the engine ignores that dictionary. Common accents and a few short transpositions also work before the lists load. For “saude”, a standalone word or a noun cue such as “minha” favors “saúde”. In “que a saude” and “que ele saude”, the accent requires a tap. A standalone imperative remains ambiguous.
+The full keyboard loads both spelling indexes and both suggestion lists asynchronously, even with swipe typing off. When the lists finish loading, the controller refreshes the active prefix against the current field, including after memory pressure. It does not wait for another keystroke. The lists supplement system guesses. The keyboard checks explicit replacements, protected terms, contextual cues and both system dictionaries before asking for a bundled candidate. When iOS accepts every probe, the engine ignores that dictionary. Common accents and a few short transpositions also work before the lists load. For “saude”, a standalone word or a noun cue such as “minha” favors “saúde”. In “que a saude” and “que ele saude”, the accent requires a tap. A standalone imperative remains ambiguous.
 
 For lowercase Latin input without accents (5–18 ASCII letters after lowercasing), the extension examines only the two matching first/last-letter buckets. A literal or tied best match yields no bundled candidate. Unique matches can restore diacritics, swap adjacent letters or repair a doubled letter. Broader single edits require at least seven letters on both sides. The existing distance scorer compares this candidate with system guesses. The subtitle lists contain names and spelling variants, so their contents alone cannot prove spelling. See the [data sources](../THIRD_PARTY_NOTICES.md#glide-word-indexes).
 

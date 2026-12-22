@@ -2,6 +2,8 @@
 
 The iOS 1.0 beta adds 804 offline completions. Regenerating the swipe dictionaries preserved every existing bucket prefix and added 84 missing terms. The expanded Swift dictionary checks produced 68 failed assertions before the changes and zero after. Use [the bilingual keyboard replay](AGENTS.md#keyboard-dictionary) for priority, accent and literal-word checks. Physical typing and swipe accuracy need a phone.
 
+The [beta replay](docs/ios-benchmarks.md#0100-build-29-offline-bilingual-typing) passed 30 iOS tests. The first Swift run returned a malformed HTTP response in the Companion watchdog test during two simultaneous builds. The isolated check passed and a complete repeat after compilation passed 222 tests and all 15 models.
+
 ## Sussurro 0.9.4 (build 28) · 2026-12-22
 
 Kirinki Clean mode preserves ambiguous amounts and correction chains. Mac preparation starts in the background. The first recording may still wait. A post-transcription script that stops reading early now leaves the original text intact.

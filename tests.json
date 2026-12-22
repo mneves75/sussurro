@@ -1,4 +1,37 @@
 {
+  "version": "0.10.0",
+  "build": 29,
+  "originBaseline": "8669230",
+  "status": "iOS beta verification",
+  "checks": {
+    "swift": {
+      "commit": "b14c53d",
+      "passed": 222,
+      "suites": 34,
+      "seconds": 5.399,
+      "firstRunFailed": "Companion watchdog received an incomplete HTTP response during concurrent builds",
+      "isolatedRerunPassed": true
+    },
+    "iosSimulator": {
+      "passed": 30,
+      "skipped": 0,
+      "seconds": 15.866,
+      "keyboardPNGs": 39,
+      "rejectedZeroTestRun": true
+    },
+    "specs": { "passed": 15, "distinctStates": 5047, "checker": "0.4.13" },
+    "offlineDictionary": {
+      "failedAssertionsBefore": 68,
+      "failedAssertionsAfter": 0,
+      "prefixPriorityRegression": "transcri with en_US first",
+      "ptBR": { "suggestions": 416, "indexed": 30046 },
+      "enUS": { "suggestions": 388, "indexed": 30038 },
+      "oldBucketOrderPreserved": true,
+      "reproducible": true
+    }
+  },
+  "unverified": ["Physical keyboard swipe accuracy and memory pressure"],
+  "previous": {
   "version": "0.9.4",
   "build": 28,
   "originBaseline": "f991a00",
@@ -317,4 +350,5 @@
       }
     }
   }
+}
 }

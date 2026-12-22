@@ -1,5 +1,13 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.10.0 (build 29) offline bilingual typing
+
+The two UTF-8 suggestion lists total 7,855 bytes. They contain 416 Brazilian Portuguese and 388 US English terms. Regeneration produced identical SHA-256 hashes twice. Every original first/last-key bucket retained its original ordering, followed by 46 new words across the Portuguese buckets and 38 across the English ones. The resulting indexes have 30,046 and 30,038 unique words respectively. These are vocabulary counts. Accuracy and latency on a physical keyboard remain unmeasured.
+
+On December 22, 2026, the new Swift examples produced 68 assertion failures with the previous behavior. The 16 focused Swift tests then passed. A separate UIKit replay caught `transcri` offering Portuguese first under English priority. The final run passed all 30 iOS tests in two suites in 15.866 seconds on an iPhone 18 Pro simulator. The unavailable-dictionary case reads the extension bundle, checks both language orders, preserves `Transcriç` and rejects automatic commitment of completions. Review the 39 keyboard captures for key positions, appearance changes and emoji rows.
+
+Run the entire `KeyboardControllerTests` class using the [repository checks](../AGENTS.md#keyboard-dictionary). In this replay a method filter without parentheses selected zero tests. The result count check rejected that run and accepted the complete suite.
+
 ## 0.9.4 (build 28) spoken numbers, first dictation and reply size
 
 On December 22, 2026 we ran the checked-in Swift fixtures on an M5 Pro with Swift 6.4.4 and Xcode 27.3. Development experiments with generated sentences and conversation transcripts preceded the final changes. Their aggregate scores do not measure this candidate.
