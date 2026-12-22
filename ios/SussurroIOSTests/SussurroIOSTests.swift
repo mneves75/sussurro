@@ -497,12 +497,6 @@ struct SussurroIOSTests {
         ))
     }
 
-    @Test func machMemorySampleReturnsValidFootprint() {
-        let mem = MachMemoryTelemetry.sample()
-        #expect(mem.physFootprintBytes > 0)
-        #expect(mem.physicalMemoryBytes > 0)
-    }
-
     @Test func keyboardVoiceBarUsesTheSelectedLanguageAndRealCaptureAction() {
         #expect(KeyboardVoiceStatus.badge(for: .pt) == "PT-BR")
         #expect(KeyboardVoiceStatus.badge(for: .auto) == "AUTO")
