@@ -93,6 +93,8 @@ public actor CompanionClient: TranscriptionEngine {
         useTLS: Bool = false,
         configureOnSuccess: Bool = true
     ) async throws -> CompanionPairingRecord {
+        // Unpairing or starting another pairing calls `configure(with:)`, which must also stop this request.
+        let expectedEpoch = configEpoch
         let pairReq = CompanionPairRequest(
             pairingToken: payload.pairingToken,
             clientDeviceName: clientDeviceName
@@ -106,7 +108,8 @@ public actor CompanionClient: TranscriptionEngine {
             bearerToken: nil,
             pinnedCertSHA256: payload.certSHA256,
             useTLS: useTLS,
-            body: body
+            body: body,
+            expectedEpoch: expectedEpoch
         )
         if code == 401 { throw CompanionClientError.unauthorized }
         guard code == 200 else {

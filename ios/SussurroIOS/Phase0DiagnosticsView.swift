@@ -55,7 +55,7 @@ struct Phase0DiagnosticsView: View {
                 )
             }
 
-            Section(l.resolvedIsPortuguese ? "Telemetria Mach VM e Hardware" : "Mach VM & Device Telemetry") {
+            Section(l.resolvedIsPortuguese ? "Leituras de memória e hardware (só neste aparelho)" : "Memory & Hardware Readings (This Device Only)") {
                 SettingsSummary(
                     symbol: "memorychip",
                     title: MTLCreateSystemDefaultDevice()?.name ?? "GPU",
@@ -69,7 +69,7 @@ struct Phase0DiagnosticsView: View {
                     .monospacedDigit()
                 LabeledContent("Neural Engine", value: CohereCoreMLActor.hasNeuralEngine ? "Available" : "Unavailable")
                 LabeledContent("Apple Intelligence", value: FoundationModelsPolisher.availability().label)
-                Button(l.resolvedIsPortuguese ? "Atualizar Telemetria" : "Refresh Telemetry") {
+                Button(l.resolvedIsPortuguese ? "Atualizar leituras" : "Refresh Readings") {
                     memory = MachMemoryTelemetry.sample()
                 }
                 .frame(minHeight: 44)

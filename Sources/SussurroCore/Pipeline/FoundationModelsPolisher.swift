@@ -56,11 +56,11 @@ public enum FoundationModelsPolisher {
     }
 
     private static let delimiterTagRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"<\s*(/?)\s*(transcript|context)\b([^>]*)>"#,
+        pattern: #"<(\s*/?\s*(?:transcript|context|prompt)\b)"#,
         options: [.caseInsensitive]
     )
 
-    /// Escapes any `<transcript>` or `<context>` delimiter variants (including whitespace or attributes) inside untrusted speech or context.
+    /// Escapes the opening of every `<transcript>`, `<context>` or `<prompt>` tag (closing, spaced, with attributes, doubled or unfinished) inside untrusted speech or context.
     public static func wrapUntrustedTranscript(_ raw: String) -> String {
         wrapUntrusted(raw, tag: "transcript")
     }
@@ -73,7 +73,7 @@ public enum FoundationModelsPolisher {
         let escaped: String
         if let delimiterTagRegex {
             let fullRange = NSRange(location: 0, length: (raw as NSString).length)
-            escaped = delimiterTagRegex.stringByReplacingMatches(in: raw, options: [], range: fullRange, withTemplate: "<\\\\$1$2$3>")
+            escaped = delimiterTagRegex.stringByReplacingMatches(in: raw, options: [], range: fullRange, withTemplate: "<\\\\$1")
         } else {
             escaped = raw
         }
