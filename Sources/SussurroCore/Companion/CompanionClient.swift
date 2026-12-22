@@ -14,16 +14,28 @@ public enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
     case timeout
     case replyTimeout
 
-    public var errorDescription: String? {
+    public var errorDescription: String? { localizedDescription(portuguese: false) }
+
+    public func localizedDescription(portuguese: Bool) -> String {
         switch self {
-        case .notConfigured: "Mac Companion is not paired."
-        case .invalidEndpoint: "Invalid Mac Companion host or port."
-        case .certificatePinMismatch: "The Mac's certificate is not the one in this pairing. If you reopened Sussurro on the Mac, pair again."
-        case .unauthorized: "Mac Companion rejected bearer token (re-pair required)."
-        case let .httpError(code, body): "Mac Companion error HTTP \(code): \(body)"
-        case .emptyAudio: "No audio samples to send to Mac Companion."
-        case .timeout: "Mac Companion did not respond in time."
-        case .replyTimeout: "Mac Companion connected but did not reply in time."
+        case .notConfigured:
+            portuguese ? "Nenhum Mac pareado." : "Mac Companion is not paired."
+        case .invalidEndpoint:
+            portuguese ? "Endereço ou porta do Mac inválidos." : "Invalid Mac Companion host or port."
+        case .certificatePinMismatch:
+            portuguese
+                ? "O certificado do Mac não é o deste pareamento. Se você reabriu o Sussurro no Mac, pareie de novo."
+                : "The Mac's certificate is not the one in this pairing. If you reopened Sussurro on the Mac, pair again."
+        case .unauthorized:
+            portuguese ? "O Mac recusou este pareamento. Pareie de novo." : "The Mac refused this pairing. Pair again."
+        case let .httpError(code, body):
+            portuguese ? "Erro HTTP \(code) do Mac: \(body)" : "Mac Companion error HTTP \(code): \(body)"
+        case .emptyAudio:
+            portuguese ? "Não há áudio para enviar ao Mac." : "No audio samples to send to Mac Companion."
+        case .timeout:
+            portuguese ? "O Mac não respondeu a tempo." : "Mac Companion did not respond in time."
+        case .replyTimeout:
+            portuguese ? "O Mac se conectou, mas não respondeu a tempo." : "Mac Companion connected but did not reply in time."
         }
     }
 }

@@ -196,6 +196,14 @@ public enum L10n {
         }
         return "Once confirmed, Sussurro shares this device name when pairing and can send dictation audio, live dictation previews, recovered keyboard recordings, and imported or shared audio files (with language and mode) to your Mac at \(endpoint). The connection is encrypted and accepts only that Mac's certificate. No data is sent to third-party AI services."
     }
+    public static func fileOverLimit(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Arquivo grande ou longo demais" : "File too large or too long"
+    }
+    public static func fileLimits(_ l: AppUILanguage) -> String {
+        let megabytes = AudioFileDecoder.defaultMaxInputFileBytes / (1_024 * 1_024)
+        let hours = AudioFileDecoder.defaultMaxDecodedSamples / (16_000 * 3_600)
+        return l.resolvedIsPortuguese ? "O limite é \(megabytes) MB ou \(hours) horas." : "The limit is \(megabytes) MB or \(hours) hours."
+    }
     public static func labsDiagnosticsTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Laboratório e diagnósticos" : "Labs & Diagnostics"
     }

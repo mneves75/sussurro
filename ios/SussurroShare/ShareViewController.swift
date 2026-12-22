@@ -88,9 +88,8 @@ final class ShareViewController: UIViewController {
             result.text = pt ? "Arquivo salvo" : "File saved"
             result.secondaryText = pt ? "Abra o Sussurro para transcrever." : "Open Sussurro to transcribe."
         case .tooLarge:
-            let limit = AudioFileDecoder.defaultMaxInputFileBytes / (1_024 * 1_024)
-            result.text = pt ? "Arquivo grande demais" : "File too large"
-            result.secondaryText = pt ? "O limite é \(limit) MB." : "The limit is \(limit) MB."
+            result.text = L10n.fileOverLimit(language)
+            result.secondaryText = L10n.fileLimits(language)
         case .failed:
             result.text = pt ? "Falha na importação" : "Import failed"
             result.secondaryText = pt ? "Tente compartilhar um arquivo de áudio ou vídeo." : "Try sharing an audio or video file."
