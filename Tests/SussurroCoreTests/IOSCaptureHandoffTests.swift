@@ -1,12 +1,13 @@
 import CryptoKit
 import Foundation
-import SussurroCore
+@testable import SussurroCore
 import Testing
 
 struct IOSCaptureHandoffTests {
     private struct HandoffStep: Encodable {
         struct State: Encodable {
             var request: String?, transcript: String?
+            var issued: [String]?
             var recordings: [String: Int]?, insertions: [String: Int]?
         }
         var action: String?
@@ -20,8 +21,6 @@ struct IOSCaptureHandoffTests {
         let bridge: KeyboardBridgeStore, ledger: KeyboardIssuedJobLedger
         var now: TimeInterval = 1_000_000
         var recordings = ["A": 0, "B": 0, "other": 0], insertions = ["A": 0, "B": 0, "other": 0]
-        /// Jobs asked for and not taken back yet, with the time of the request.
-        var open: [String: TimeInterval] = [:]
         var trace: [HandoffStep] = []
 
         init(suites: [String]) {
@@ -37,6 +36,7 @@ struct IOSCaptureHandoffTests {
         private mutating func log(_ action: String?, _ job: String? = nil) {
             trace.append(HandoffStep(action: action, params: job.map { [$0] }, state: .init(
                 request: bridge.pendingRecordingHandoff(now: now) ?? "none", transcript: offeredJob ?? "none",
+                issued: ledger.liveJobs(at: now).keys.sorted(),
                 recordings: recordings, insertions: insertions
             )))
         }
@@ -44,7 +44,6 @@ struct IOSCaptureHandoffTests {
         mutating func ask(_ job: String) {
             bridge.issueRecordingHandoff(jobID: job, at: now)
             ledger.record(jobID: job, at: now)
-            open[job] = now
             log("Ask", job)
         }
 
@@ -71,7 +70,6 @@ struct IOSCaptureHandoffTests {
         mutating func takeText() {
             if let job = offeredJob, ledger.claim(jobID: job, now: now) {
                 insertions[job]! += 1
-                open[job] = nil
             }
             log("TakeText")
         }
@@ -79,13 +77,13 @@ struct IOSCaptureHandoffTests {
         /// The model lets one thing expire at a time, so each of these steps reports only its own change.
         mutating func wait(_ seconds: TimeInterval) {
             let before = (bridge.pendingRecordingHandoff(now: now), offeredJob)
+            let issued = Set(ledger.liveJobs(at: now).keys)
             now += seconds
             if bridge.pendingRecordingHandoff(now: now) != before.0 {
                 trace.append(HandoffStep(action: "RequestExpires", state: .init(request: "none")))
             }
             if offeredJob != before.1 { trace.append(HandoffStep(action: "TranscriptExpires", state: .init(transcript: "none"))) }
-            for (job, asked) in open where now - asked > KeyboardIssuedJobLedger.retentionSeconds {
-                open[job] = nil
+            for job in issued.subtracting(ledger.liveJobs(at: now).keys).sorted() {
                 trace.append(HandoffStep(action: "JobExpires", params: [job]))
             }
         }
