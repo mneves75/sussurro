@@ -1,22 +1,40 @@
 {
-  "version": "0.9.4",
-  "build": 28,
-  "originBaseline": "ee4b7df",
+  "version": "0.10.0",
+  "build": 29,
+  "originBaseline": "f991a00",
   "status": "release verification",
   "checks": {
     "swift": {
-      "passed": 223,
-      "suites": 35,
-      "seconds": 18.078,
-      "buildSystem": "swiftbuild",
-      "loadedMac": true
+      "passed": 231,
+      "suites": 34,
+      "seconds": 3.468,
+      "buildSystem": "swiftbuild"
+    },
+    "modelIntegration": {
+      "cohereMetalPassed": 5,
+      "optionalSkipped": 5
+    },
+    "iosSimulator": {
+      "source": "8df20d3",
+      "run": "51151468623",
+      "passed": 32,
+      "suites": 3,
+      "excluded": ["phase0DeviceTelemetryAndBenchmarks"],
+      "oversizeNegativeControl": "expected assertion failed"
     },
     "kirinkiIntegration": {
+      "measuredOnBuild": 28,
       "passed": 3,
       "realWeights": true,
       "correctionsApplied": "40/48"
     },
+    "web": {
+      "scenarios": 16,
+      "layoutShifts": 0,
+      "recentInputShifts": 0
+    },
     "spokenNumbers": {
+      "measuredOnBuild": 28,
       "generatedCorrections": 4256,
       "wrongBefore": 2084,
       "wrongAfter": 0,
@@ -24,7 +42,7 @@
     },
     "specs": {
       "passed": 15,
-      "distinctStates": 5047,
+      "distinctStates": 5042,
       "checker": "0.4.13"
     },
     "companionReplyBytes": {

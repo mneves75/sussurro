@@ -4,11 +4,20 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.9.4] - 2026-12-22
+## [0.10.0] - 2026-12-22
 
-Source build 28.
+Source build 29.
+
+### Security
+
+- **Mac Companion now requires TLS 1.3.** Update the Mac and iOS apps, then get a new code directly from your Mac. The iPhone or iPad checks the Mac’s certificate before sending credentials or audio. Only the newest unused code works. Quitting the Mac app clears its certificate and pairings.
+- **Separate local API.** The OpenAI-compatible API uses its own loopback listener on port 8421 by default. Companion uses port 8420 by default. Stopping one closes its connections without changing the other service’s routes or pairing code.
 
 ### Fixed
+
+- **Cancellation and timeouts.** Choosing local processing cancels a pending pairing. Cancelling a preview closes its connection. A silent Mac can no longer stall pairing or transcription indefinitely. The app reports certificate and Keychain errors.
+- **Shared audio.** Exactly two hours of audio now fits the limit. The app explains the 512 MB and two-hour limits, keeps empty or unreadable files for retry and waits until the clip is saved before removing a recovery copy. It can restore a missing clip without duplicating its transcript.
+- **Temporary exports.** Changing formats replaces the previous export. Leaving the transcript or relaunching the app removes leftover copies.
 
 - **Numbers in English dictation with Kirinki.** In Clean mode, 0.9.0 to 0.9.3 could write a wrong number when you corrected yourself. "Five hundred fifty, wait five hundred sixty dollars" became "$55,560", and "twenty five, actually thirty five seconds" became "2035 seconds". A correction now keeps only the new wording, or everything as you said it, and two numbers never run together. If you dictated amounts, dates or quantities in English with Kirinki, compare them with the recording. Verbatim mode, other languages and the Cohere and Apple engines were not affected.
 - **Pairing a Mac again.** In 0.9.2 and 0.9.3, unpairing also switched the iPhone or iPad to local recognition only, without saying so, and a new pairing was then never used. Unpairing now keeps your routing choice, and nothing is sent without your consent. If you unpaired with one of those versions, choose **Auto** again in **Privacy & Sync**, under **Inference Routing**.
@@ -22,13 +31,13 @@ Source build 28.
 
 ### Models and tests
 
-- `Specs/CompanionRouting.tla` is new. It covers pairing, consent, unpairing and routing, and the shipped `CompanionSessionController` is checked against it over 1,200 random steps. The controller is also shorter, at 151 lines instead of 185.
+- `Specs/CompanionRouting.tla` is new. It covers pairing, consent, unpairing and routing, and the shipped `CompanionSessionController` is checked against it over 1,200 random steps.
 - `Specs/IOSCaptureHandoff.tla` now describes the App Group storage the apps ship. It used to be compared with a Swift copy that no app code used, so that copy is gone (185 lines).
-- All 15 models pass, with 5,047 distinct states.
+- All 15 models pass, with 5,042 distinct states.
 
 ### CI
 
-- The iOS job boots its simulator before it checks out the code, so the boot and the build overlap.
+- Xcode boots the iPhone simulator during the UIKit test step. Missing simulators and runs with no passing tests fail the job. Both CI jobs have a 20-minute limit.
 
 ### Corrected measurement
 

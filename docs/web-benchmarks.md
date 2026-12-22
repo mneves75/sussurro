@@ -1,5 +1,9 @@
 # Landing page measurements
 
+## 0.10.0 (build 29) bilingual release link
+
+On December 22, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` tested both locales and themes at four widths. The first translation wrapped the release link onto a second line in Portuguese. Shortening both labels kept the link on one line. All 16 scenarios passed with zero layout shifts, including zero shifts after recent input. Both films loaded on request in every scenario. Median initial HTTP response size was 46,578 B and median largest contentful paint was 1,496 ms on this host.
+
 ## 0.9.1 (build 25) AV1 films and JPEG social card
 
 On December 21, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` replayed all 16 throttled, cache-disabled Chrome scenarios across both locales and both themes. Chrome reported smooth AV1 decoding, so the page chose the `.av1.mp4` films. The base revision `0370a0b` and this build ran back to back on the same Mac mini.

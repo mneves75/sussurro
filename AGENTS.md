@@ -42,9 +42,15 @@ Only valid PCM from the current recording may advance the local keyboard to list
 - Keep the audio log locked through the history commit. Publish shared files by renaming a finished hidden copy. Never remove recovery input on recognition or save failure.
 - Keep Automatic preview routing per recording. Test the first nonempty Mac result, missing local engines, preference changes and full final audio. Compare transmitted and received HTTP bytes separately from inference time.
 
+## Companion and recovery checks
+
+- Use synthetic pairing codes from the test Mac. Check certificate mismatch, replacement codes, cancellation during the handshake and a silent peer. Wait for the server to receive data before cancellation. A closed socket is a failure when checking that the server is waiting for a body.
+- Exercise [routing changes](plans/008-companion-cancellation.md) and [listener restarts](plans/009-companion-listeners.md) independently. Keep the HTTP API on loopback. Require TLS 1.3 and a matching certificate for Companion.
+- Use an isolated inbox for [audio recovery](plans/007-audio-recovery.md). Never scan an existing App Group in the test. Check the exact limit, a larger file, an empty file and failed clip persistence.
+
 ## Verification Gates
 - Run `./init.sh check` after code changes (`Tests/SussurroCoreTests/` fast gate skips `IntegrationTests` and covers all-format audio conversion, layout-aware paste injection, dictionary protection & auto-learning, Companion `SRB2`/`SRBR` codecs & loopback OpenAI API security, complexity > 5, TLA+ trace conformance + negative controls, and bug-regression property tests). Run `./init.sh check-models` for live-weight `KirinkiCoreMLIntegrationTests`, `CohereCoreMLIntegrationTests`, and (when `~/.cache/cohere-metal/nano/weights.bin` exists) `CohereMetalIntegrationTests`.
-- Put Everystate on `PATH` (CI caches `0.4.13` and verifies SHA-256). Run `for s in Specs/*.tla; do everystate -workers auto "$s" || exit 1; done` to check all fifteen models (`5,047` distinct states). The shared trace runner in `PropertyTestSupport.swift` also requires `everystate conform` to accept each machine's Swift trace and reject negative counterexamples.
+- Put Everystate on `PATH` (CI caches `0.4.13` and verifies SHA-256). Run `for s in Specs/*.tla; do everystate -workers auto "$s" || exit 1; done` to check all fifteen models (`5,042` distinct states). The shared trace runner in `PropertyTestSupport.swift` also requires `everystate conform` to accept each machine's Swift trace and reject negative counterexamples.
 - Confirm zero `@unchecked Sendable` (not even in comments; CI greps both trees): `rg -n '@unchecked Sendable' Sources/ ios/`.
 - iOS: `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` in `ios/project.yml` must equal `version.env` (bump both; a test enforces it). Stage the cached model with `./Scripts/stage_ios_bundled_model.sh` before `xcodegen generate --spec ios/project.yml` (no `project.pbxproj` drift), then `xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro'`.
 - Replay both locales and themes with `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working`. Include recent-input entries in the shift report.
