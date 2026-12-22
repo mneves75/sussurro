@@ -128,10 +128,11 @@ public struct CompanionSessionMachine: Sendable, Equatable {
             bodyExceedsUnauthCap = large
 
         case .consumePairingToken:
-            guard connPhase == .readingBody, pairingTokenState == .issued, issuedForToken == 0 else { break }
+            // A peer can pair while the primary request is busy. Its bearer only authorizes future requests.
+            let hasPeer = openConnections > (connPhase == .idle ? 0 : 1)
+            guard connPhase == .readingBody || hasPeer, pairingTokenState == .issued, issuedForToken == 0 else { break }
             pairingTokenState = .consumed
             issuedForToken = 1
-            authenticated = true
 
         case let .finishBodyStartInference(selectedCodec):
             guard connPhase == .readingBody, authenticated else { break }

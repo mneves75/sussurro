@@ -330,10 +330,8 @@ public actor CompanionServer {
             }
             // One-time secret: consume immediately so replay fails.
             pendingPairingToken = nil
-            if isPrimarySession {
-                sessionMachine.apply(.consumePairingToken)
-                assert(sessionMachine.holdsAllInvariants)
-            }
+            sessionMachine.apply(.consumePairingToken)
+            assert(sessionMachine.pairingTokenState == .consumed && sessionMachine.holdsAllInvariants)
             let bearer = CompanionAuth.generateSecretToken()
             issuedBearerTokens.insert(bearer)
             let resp = CompanionPairResponse(bearerToken: bearer, serverName: serverName)

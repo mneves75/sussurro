@@ -989,6 +989,13 @@ struct CompanionAndSyncTests {
             return false
         }
         #expect(sawStart)
+        // A second device can consume a code while the primary request is still inferencing.
+        let code = try #require(await server.issuePairingPayload())
+        let other = CompanionClient(record: nil, timeoutSeconds: 5)
+        _ = try await other.pair(payload: code, clientDeviceName: "Second")
+        await #expect(throws: CompanionClientError.unauthorized) {
+            _ = try await other.pair(payload: code, clientDeviceName: "Replay")
+        }
         await client.configure(with: nil)
 
         try await Self.withTimeout(seconds: 2.0) {

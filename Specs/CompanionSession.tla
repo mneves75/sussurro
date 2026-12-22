@@ -95,13 +95,12 @@ ValidateHeaders ==
                  receiveWatchdogArmed, sendWatchdogArmed, codec, tlsPinValid>>
 
 ConsumePairingToken ==
-    /\ connPhase = "readingBody"
+    /\ (connPhase = "readingBody" \/ openConnections > (IF connPhase = "idle" THEN 0 ELSE 1))
     /\ pairingTokenState = "issued"
     /\ issuedForToken = 0
     /\ pairingTokenState' = "consumed"
     /\ issuedForToken' = 1
-    /\ authenticated' = TRUE
-    /\ UNCHANGED <<openConnections, connPhase, bodyExceedsUnauthCap,
+    /\ UNCHANGED <<openConnections, connPhase, authenticated, bodyExceedsUnauthCap,
                  receiveWatchdogArmed, sendWatchdogArmed, codec, tlsPinValid>>
 
 FinishBodyStartInference ==
