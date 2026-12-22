@@ -950,6 +950,9 @@ struct CompanionAndSyncTests {
         let acceptedFD = AsyncStream<Int32>.makeStream()
         let acceptTask = Task.detached { () -> Int32 in
             let connFD = accept(listener.fd, nil, nil)
+            // The first byte proves the client is waiting: for the reply, or for the TLS handshake.
+            var firstByte: UInt8 = 0
+            _ = recv(connFD, &firstByte, 1, 0)
             acceptedFD.continuation.yield(connFD)
             return connFD
         }
