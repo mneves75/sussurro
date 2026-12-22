@@ -162,12 +162,12 @@ struct CompanionAndSyncTests {
     /// The connection watchdog bounds only request *receipt*; a transcription slower than that window must
     /// still be answered instead of the connection being cancelled mid-inference.
     @Test func companionWatchdogDoesNotKillSlowTranscription() async throws {
-        let engine = StubCompanionEngine(delay: .milliseconds(120))
+        let engine = StubCompanionEngine(delay: .milliseconds(1_200))
         let server = CompanionServer(engine: engine, serverName: "TestMac", requestReceiveTimeout: .milliseconds(40))
         _ = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
         defer { Task { await server.stop() } }
         let payload = try #require(await server.issuePairingPayload(host: "127.0.0.1"))
-        let client = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        let client = CompanionClient(record: nil, timeoutSeconds: 1.0)
         _ = try await client.pair(payload: payload, clientDeviceName: "TestiPhone")
 
         let result = try await client.transcribe(
@@ -997,6 +997,25 @@ struct CompanionAndSyncTests {
                 _ = try await requestTask.value
             }
         }
+    }
+
+    /// A Mac that takes the request and goes silent must not hold a dictation, nor get the audio again over Tailscale.
+    @Test(arguments: [UnansweredRequest.transcribe, .pair])
+    func companionClientGivesUpOnASilentMac(_ request: UnansweredRequest) async throws {
+        let mac = try await SilentMac()
+        let client = CompanionClient(record: Self.record(for: mac), timeoutSeconds: 0.5, transcriptionTimeoutSeconds: 0.5)
+        try await Self.withTimeout(seconds: 3.0) {
+            await #expect(throws: CompanionClientError.replyTimeout) {
+                try await Self.perform(request, on: mac, from: client)
+            }
+        }
+        mac.stop()
+        var attempts = 0
+        for await connection in mac.waiting {
+            attempts += 1
+            connection.cancel()
+        }
+        #expect(attempts == 1)
     }
 
     /// The Tailscale name reaches the same port, so a second attempt would show up in `SilentMac.waiting`.

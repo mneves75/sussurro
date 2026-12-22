@@ -12,6 +12,7 @@ public enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
     case httpError(Int, String)
     case emptyAudio
     case timeout
+    case replyTimeout
 
     public var errorDescription: String? {
         switch self {
@@ -22,6 +23,7 @@ public enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
         case let .httpError(code, body): "Mac Companion error HTTP \(code): \(body)"
         case .emptyAudio: "No audio samples to send to Mac Companion."
         case .timeout: "Mac Companion did not respond in time."
+        case .replyTimeout: "Mac Companion connected but did not reply in time."
         }
     }
 }
@@ -37,13 +39,18 @@ public actor CompanionClient: TranscriptionEngine {
     private var activeConnections: [UUID: NWConnection] = [:]
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionClient")
     private let timeoutSeconds: TimeInterval
+    private let transcriptionTimeoutSeconds: TimeInterval
 
+    /// `timeoutSeconds` limits the connection and each short reply. A transcription reply gets
+    /// `transcriptionTimeoutSeconds`, enough for the Mac to load its model, plus the duration of the audio.
     public init(
         record: CompanionPairingRecord? = CompanionKeychainStore().load(),
-        timeoutSeconds: TimeInterval = 12.0
+        timeoutSeconds: TimeInterval = 12.0,
+        transcriptionTimeoutSeconds: TimeInterval = 30.0
     ) {
         self.record = record
         self.timeoutSeconds = timeoutSeconds
+        self.transcriptionTimeoutSeconds = transcriptionTimeoutSeconds
     }
 
     public var configuredRecord: CompanionPairingRecord? {
@@ -107,7 +114,8 @@ public actor CompanionClient: TranscriptionEngine {
             bearerToken: nil,
             pinnedCertSHA256: payload.certSHA256,
             body: body,
-            expectedEpoch: expectedEpoch
+            expectedEpoch: expectedEpoch,
+            replyTimeoutSeconds: timeoutSeconds
         )
         if code == 401 { throw CompanionClientError.unauthorized }
         guard code == 200 else {
@@ -137,7 +145,8 @@ public actor CompanionClient: TranscriptionEngine {
             method: "GET",
             path: "/health",
             bearerToken: nil,
-            body: Data()
+            body: Data(),
+            replyTimeoutSeconds: timeoutSeconds
         )
         try ensureEpoch(expectedEpoch, matches: record)
         guard code == 200 else {
@@ -157,6 +166,7 @@ public actor CompanionClient: TranscriptionEngine {
         guard !samples.isEmpty else { throw CompanionClientError.emptyAudio }
         guard let record else { throw CompanionClientError.notConfigured }
         let expectedEpoch = configEpoch
+        let replyTimeoutSeconds = transcriptionTimeoutSeconds + Double(samples.count) / 16_000
 
         var code = 404
         var data = Data()
@@ -176,7 +186,8 @@ public actor CompanionClient: TranscriptionEngine {
                 path: "/transcribe-bin",
                 bearerToken: record.bearerToken,
                 contentType: "application/octet-stream",
-                body: binBody
+                body: binBody,
+                replyTimeoutSeconds: replyTimeoutSeconds
             )
             try ensureEpoch(expectedEpoch, matches: record)
             if code == 400 || code == 415 {
@@ -195,7 +206,8 @@ public actor CompanionClient: TranscriptionEngine {
                     path: "/transcribe-bin",
                     bearerToken: record.bearerToken,
                     contentType: "application/octet-stream",
-                    body: v1Body
+                    body: v1Body,
+                    replyTimeoutSeconds: replyTimeoutSeconds
                 )
                 try ensureEpoch(expectedEpoch, matches: record)
             }
@@ -218,7 +230,8 @@ public actor CompanionClient: TranscriptionEngine {
                 path: "/transcribe",
                 bearerToken: record.bearerToken,
                 contentType: "application/json",
-                body: jsonBody
+                body: jsonBody,
+                replyTimeoutSeconds: replyTimeoutSeconds
             )
             try ensureEpoch(expectedEpoch, matches: record)
         }
@@ -284,7 +297,8 @@ public actor CompanionClient: TranscriptionEngine {
         path: String,
         bearerToken: String?,
         contentType: String = "application/json",
-        body: Data
+        body: Data,
+        replyTimeoutSeconds: TimeInterval
     ) async throws -> (Int, Data) {
         try ensureEpoch(expectedEpoch, matches: record)
         do {
@@ -297,11 +311,14 @@ public actor CompanionClient: TranscriptionEngine {
                 pinnedCertSHA256: record.certSHA256,
                 contentType: contentType,
                 body: body,
-                expectedEpoch: expectedEpoch
+                expectedEpoch: expectedEpoch,
+                replyTimeoutSeconds: replyTimeoutSeconds
             )
         } catch let firstError {
             try ensureEpoch(expectedEpoch, matches: record)
-            if let tsHost = record.tailscaleHost, !tsHost.isEmpty, tsHost != record.host {
+            // `replyTimeout` means the Mac connected and went silent, so another route would only repeat the wait.
+            if firstError as? CompanionClientError != .replyTimeout,
+               let tsHost = record.tailscaleHost, !tsHost.isEmpty, tsHost != record.host {
                 return try await sendHTTP(
                     host: tsHost,
                     port: record.port,
@@ -311,7 +328,8 @@ public actor CompanionClient: TranscriptionEngine {
                     pinnedCertSHA256: record.certSHA256,
                     contentType: contentType,
                     body: body,
-                    expectedEpoch: expectedEpoch
+                    expectedEpoch: expectedEpoch,
+                    replyTimeoutSeconds: replyTimeoutSeconds
                 )
             }
             throw firstError
@@ -327,11 +345,15 @@ public actor CompanionClient: TranscriptionEngine {
         pinnedCertSHA256: String,
         contentType: String = "application/json",
         body: Data,
-        expectedEpoch: UInt64? = nil
+        expectedEpoch: UInt64,
+        replyTimeoutSeconds: TimeInterval
     ) async throws -> (Int, Data) {
-        if let expectedEpoch, expectedEpoch != configEpoch {
-            throw CompanionClientError.notConfigured
+        let replyTimedOut = Mutex(false)
+        func checkStillWanted() throws {
+            guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
+            guard !replyTimedOut.withLock({ $0 }) else { throw CompanionClientError.replyTimeout }
         }
+        try checkStillWanted()
         guard !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw CompanionClientError.invalidEndpoint
         }
@@ -357,11 +379,11 @@ public actor CompanionClient: TranscriptionEngine {
         }, queue)
 
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: NWParameters(tls: tlsOpts))
-        let connID: UUID? = expectedEpoch != nil ? UUID() : nil
-        if let connID { activeConnections[connID] = connection }
+        let connID = UUID()
+        activeConnections[connID] = connection
         defer {
-            if let connID { activeConnections.removeValue(forKey: connID) }
-            if let expectedEpoch, expectedEpoch != configEpoch {
+            activeConnections.removeValue(forKey: connID)
+            if expectedEpoch != configEpoch {
                 connection.forceCancel()
             } else {
                 connection.cancel()
@@ -401,15 +423,18 @@ public actor CompanionClient: TranscriptionEngine {
                 }
             }
         } catch {
-            if let expectedEpoch, expectedEpoch != configEpoch {
-                throw CompanionClientError.notConfigured
-            }
+            try checkStillWanted()
             throw error
         }
+        try checkStillWanted()
 
-        if let expectedEpoch, expectedEpoch != configEpoch {
-            throw CompanionClientError.notConfigured
+        // A Mac that takes the request and then goes silent must not hold the dictation.
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(replyTimeoutSeconds))
+            replyTimedOut.withLock { $0 = true }
+            connection.forceCancel()
         }
+        defer { watchdog.cancel() }
 
         var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nAccept: \(CompanionBinaryResponseCodec.contentType), application/json\r\nAccept-Encoding: lzfse\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
         if let bearerToken {
@@ -426,15 +451,10 @@ public actor CompanionClient: TranscriptionEngine {
                 })
             }
         } catch {
-            if let expectedEpoch, expectedEpoch != configEpoch {
-                throw CompanionClientError.notConfigured
-            }
+            try checkStillWanted()
             throw error
         }
-
-        if let expectedEpoch, expectedEpoch != configEpoch {
-            throw CompanionClientError.notConfigured
-        }
+        try checkStillWanted()
 
         var responseData = Data()
         while true {
@@ -454,17 +474,13 @@ public actor CompanionClient: TranscriptionEngine {
                     }
                 }
             } catch {
-                if let expectedEpoch, expectedEpoch != configEpoch {
-                    throw CompanionClientError.notConfigured
-                }
+                try checkStillWanted()
                 if Self.hasCompleteHTTPResponse(responseData) {
                     break
                 }
                 throw error
             }
-            if let expectedEpoch, expectedEpoch != configEpoch {
-                throw CompanionClientError.notConfigured
-            }
+            try checkStillWanted()
             if chunk.isEmpty { break }
             guard chunk.count <= Self.maxHTTPResponseBytes - responseData.count else {
                 throw CompanionClientError.httpError(413, "HTTP response exceeded maximum size")
@@ -478,9 +494,7 @@ public actor CompanionClient: TranscriptionEngine {
             }
         }
 
-        if let expectedEpoch, expectedEpoch != configEpoch {
-            throw CompanionClientError.notConfigured
-        }
+        try checkStillWanted()
 
         guard let sep = responseData.range(of: Data("\r\n\r\n".utf8)) else {
             throw CompanionClientError.httpError(0, "Malformed HTTP response")
