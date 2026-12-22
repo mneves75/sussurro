@@ -37,12 +37,17 @@ struct KirinkiCoreMLIntegrationTests {
 
     /// Core ML compiles on the first prediction. With the models only loaded, that made the first dictation about 20 times slower.
     @Test(.enabled(if: Self.hasKirinki))
-    func preparedRouterRunsTheFirstEnglishDictationAtFullSpeed() async throws {
+    @MainActor func preparedRouterRunsTheFirstEnglishDictationAtFullSpeed() async throws {
         let installed = try #require(KirinkiCoreMLModelStore.installed(requiresMarker: false))
         let samples = (0..<32_000).map { Float(sin(Double($0) * 0.05)) * 0.2 }
         func firstEncoderPass(prepared: Bool) async throws -> Double {
             let router = SussurroEngineRouter(kirinkiDirectoryURL: installed.directory, requireKirinkiMarker: false)
-            if prepared { await router.prepare(for: .en, quantization: .int4, encoder: .neuralEngine) }
+            if prepared {
+                // Exercise the launch path with a multilingual default but Kirinki for English.
+                var settings = AppSettings()
+                settings.language = .en
+                await DictationCoordinator(engine: router, settings: settings).warmUpEngine()
+            }
             let result = try await router.transcribe(
                 samples: samples, language: .en, mode: .clean, timestamps: false, quantization: .int4, encoder: .neuralEngine
             )
@@ -57,7 +62,7 @@ struct KirinkiCoreMLIntegrationTests {
     }
 
     /// The published weights often keep the word a speaker took back, so check the final text and not the labels.
-    @Test(.enabled(if: Self.hasKirinki))
+    @Test(.enabled(if: KirinkiCoreMLModelStore.installed(requiresMarker: false)?.hasEditModel == true))
     func spokenCorrectionsEndAsTheReplacementOrAsSpoken() async throws {
         let installed = try #require(KirinkiCoreMLModelStore.installed(requiresMarker: false))
         let editor = KirinkiEditActor(
@@ -104,6 +109,9 @@ struct KirinkiCoreMLIntegrationTests {
         let loadDt = clock.now - tLoad0
         let loadMs = Double(loadDt.components.seconds) * 1000.0 + Double(loadDt.components.attoseconds) / 1e15
         let afterLoad = Self.memorySnapshot()
+        #if os(macOS)
+        #expect(await actor.status() == .ready(quantization: .int4, encoder: .gpu))
+        #endif
 
         let verbatim = try await actor.transcribe(
             samples: enSamples,

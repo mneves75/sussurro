@@ -20,7 +20,7 @@ struct SpokenCorrectionGuard {
         ["no"], ["wait"], ["sorry"], ["oops"], ["rather"], ["actually"],
     ]
     private static let hesitations: Set = ["", "um", "uh", "er", "erm", "ah", "hmm", "uhm", "well"]
-    private static let signs: Set = ["minus", "negative"]
+    private static let signs: Set = ["minus", "negative", "plus", "positive"]
     private static let determiners: Set = ["this", "that", "the", "which", "each", "every", "any", "some", "no", "another", "a"]
 
     private let words: [String]

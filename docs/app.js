@@ -78,7 +78,7 @@
     "reader.note": "Every segment is timestamped. Click one to jump there, follow along word by word with 10 ms timestamps, and export to <code>.txt</code>, <code>.srt</code>, <code>.vtt</code> or <code>.json</code>.",
     "rel.title": "From iPhone to Mac",
     "rel.kbdTitle": "Swipe, type or dictate (with Kirinki for English)",
-    "rel.kbdText": "Mix Portuguese and English in a sentence. For English, optional Kirinki-110M (74 MB, ~27 MB RAM) removes fillers like “um” in 1.2 ms with Edit-14M and LLM-free ITN; other languages stay on Cohere.",
+    "rel.kbdText": "Mix Portuguese and English in a sentence. For English, optional Kirinki-110M (74 MB download) can remove fillers like “um” and format spoken numbers offline. Other languages stay on Cohere.",
     "rel.kbdDetail": "Swipe typing runs on device. Dictation requires Microphone and Full Access.",
     "rel.srbTitle": "Let your Mac transcribe",
     "rel.srbText": "With your permission, your iPhone or iPad sends audio to your Mac over an encrypted connection. After updating, copy a fresh code from your Mac and confirm the pairing.",
@@ -352,6 +352,9 @@
       releaseOwner();
       setState("transcribing", "statusRunning");
       settle = setTimeout(() => {
+        // Scrolling can move the frame offscreen before the observer delivers its next batch.
+        const rect = frame.getBoundingClientRect();
+        if (document.hidden || activePanel !== "panel-live" || rect.bottom <= 0 || rect.top >= innerHeight) return stop();
         dictated.classList.remove("is-pending");
         dictated.classList.add("is-fresh");
         setState("done", "hudPasted");
@@ -584,7 +587,7 @@
 
   document.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", () => applyLang(b.dataset.lang, true)));
   if ("IntersectionObserver" in window) {
-    new IntersectionObserver(([entry]) => { frameVisible = entry.isIntersecting; syncDemos(); }, { threshold: 0.25 }).observe(frame);
+    new IntersectionObserver((entries) => { frameVisible = entries.at(-1).isIntersecting; syncDemos(); }, { threshold: 0.25 }).observe(frame);
   } else {
     frameVisible = true;
   }

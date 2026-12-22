@@ -3,7 +3,7 @@ import Testing
 @testable import SussurroCore
 
 /// Drives the real `CompanionSessionController` and checks every step it takes against `Specs/CompanionRouting.tla`.
-@MainActor struct CompanionRoutingTests {
+struct CompanionRoutingTests {
     private struct Observation: Encodable {
         struct State: Encodable {
             var paired: String, consent: Bool, preference: String, synced: String
@@ -98,7 +98,7 @@ import Testing
         }
     }
 
-    @Test func pairingAgainAfterAnUnpairUsesTheMac() async {
+    @MainActor @Test func pairingAgainAfterAnUnpairUsesTheMac() async {
         let session = Session(paired: "A")
         #expect(session.controller.unpair())
         #expect(!session.controller.canRoute())
@@ -109,13 +109,15 @@ import Testing
 
     @Test(arguments: 1...12 as ClosedRange<UInt64>)
     func everyStepOfTheRealControllerIsInTheModel(seed: UInt64) async throws {
-        let session = Session(
+        let session = await Session(
             paired: [nil, "A", "B"][Int(seed % 3)], consent: seed % 2 == 0,
             preference: CompanionEnginePreference.allCases[Int(seed / 3 % 3)]
         )
         await session.run(steps: 100, seed: seed)
-        #expect(Set(session.trace.compactMap(\.action)).count > 4, "the run took too few kinds of steps")
-        try checkTraceConformance(session.trace, specName: "CompanionRouting", options: ["-stutter", "-noconstraints"])
+        // Only the controller needs the main actor. Waiting for Everystate there delays paste receipts.
+        let trace = await session.trace
+        #expect(Set(trace.compactMap(\.action)).count > 4, "the run took too few kinds of steps")
+        try checkTraceConformance(trace, specName: "CompanionRouting", options: ["-stutter", "-noconstraints"])
     }
 
     /// Negative control: up to 0.9.2 an unpair also switched the preference to local only.

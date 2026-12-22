@@ -81,6 +81,21 @@ struct SpokenNumberTests {
         #expect(OfflineITNFormatter.format(spoken) == expected)
     }
 
+    /// If the span could contain a second operand, a sign or an earlier correction, keep the original words.
+    @Test(arguments: [
+        ("We need five and six no seven today.", [5]),
+        ("Between twenty and thirty, no, forty dollars.", [3, 4]),
+        ("Set the temperature to negative five no six degrees.", [4, 5, 6]),
+        ("Set the temperature to positive five no six degrees.", [4, 5, 6]),
+        ("Meet me at three, no, four, no, five.", [3, 4, 5, 6]),
+    ])
+    func ambiguousCorrectionsKeepAllOperands(_ text: String, _ deleted: [Int]) {
+        let words = text.split(separator: " ").map(String.init)
+        let proposed = words.indices.map { deleted.contains($0) ? KirinkiEditCore.labelDelete : KirinkiEditCore.labelKeepIdentity }
+        let reviewed = SpokenCorrectionGuard.review(words: words, labels: proposed)
+        #expect(KirinkiEditCore.applyLabels(words: words, labels: reviewed) == text)
+    }
+
     @Test func anyLabelsKeepEachNumberOrReplaceIt() {
         var rng = SplitMix64(seed: 2026122201)
         let cues = ["no,", "wait, no,", "sorry,", "actually", "scratch that,", "I mean,", "make that", "or rather", "oops,"]

@@ -386,9 +386,10 @@ public enum OfflineITNFormatter: Sendable {
     /// The numbers named by a run of number words: "two hundred and three hundred" -> [0..<2, 3..<5].
     private static func numberRanges(in tokens: [String], afterBetween: Bool) -> [Range<Int>] {
         if parseNumber(tokens[...]) != nil {
-            // "between two hundred and nine thousand" names two, although the words also read as 209,000.
+            // "between two hundred and ten" has two endpoints even in descending order.
+            guard afterBetween else { return [0..<tokens.count] }
             let split = tokens.indices.first { i in
-                afterBetween && tokens[i] == "and" && parseNumber(tokens[..<i]) != nil && parseNumber(tokens[(i + 1)...]) != nil
+                tokens[i] == "and" && parseNumber(tokens[..<i]) != nil && parseNumber(tokens[(i + 1)...]) != nil
             }
             return split.map { [0..<$0, $0 + 1..<tokens.count] } ?? [0..<tokens.count]
         }
