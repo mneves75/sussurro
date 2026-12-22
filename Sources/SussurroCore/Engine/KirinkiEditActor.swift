@@ -151,6 +151,8 @@ public enum KirinkiEditCore: Sendable {
 
     private static let caseModes: [CaseMode] = [.asIs, .cap, .lower]
     private static let punctModes: [String] = ["orig", "", ",", ".", "?"]
+    /// Labels run through every punctuation mode for "as is", then "capital", then "lower case".
+    static let punctuationModeCount = punctModes.count
     private static let repairCuePrefix: [String] = [
         "sorry", "actually", "wait", "no", "well", "rather", "oops",
     ]
@@ -159,7 +161,7 @@ public enum KirinkiEditCore: Sendable {
     public static func decodeLabel(_ label: Int) -> (CaseMode, String) {
         guard label > labelDelete, label < numLabels else { return (.delete, "") }
         let idx = label - 1
-        return (caseModes[idx / 5], punctModes[idx % 5])
+        return (caseModes[idx / punctuationModeCount], punctModes[idx % punctuationModeCount])
     }
 
     /// Every surviving word stem is strictly derived from the corresponding input word (zero hallucination).
@@ -399,7 +401,7 @@ public actor KirinkiEditActor {
                 seqLen: seqLen,
                 deleteThreshold: tau
             )
-            let part = KirinkiEditCore.applyLabels(words: ch, labels: preds)
+            let part = KirinkiEditCore.applyLabels(words: ch, labels: SpokenCorrectionGuard.review(words: ch, labels: preds))
             if !part.isEmpty {
                 parts.append(part)
             }

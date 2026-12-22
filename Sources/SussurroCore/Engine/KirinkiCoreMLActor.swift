@@ -115,8 +115,13 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
         )
     }
 
+    /// Loads every model and runs each once on silence. Core ML compiles on the first prediction, which takes over a second on
+    /// a Mac against about 80 ms for loading, and the first dictation used to wait for it.
     public func warmUp(quantization: QuantizationMode, encoder: EncoderPreference) async throws {
+        guard preprocessor == nil || loadedComputeUnits != resolvedPreprocessorComputeUnits else { return }
         try ensureLoaded(computeUnits: resolvedPreprocessorComputeUnits)
+        _ = try decodeChunk([Float](repeating: 0, count: Self.sampleRate)[...], chunkStartSec: 0)
+        _ = try await editor?.edit("warm up", applyITN: false, computeUnits: resolvedEditComputeUnits)
     }
 
     public func keepWarm() async {}

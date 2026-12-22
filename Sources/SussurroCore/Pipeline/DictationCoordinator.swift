@@ -210,12 +210,13 @@ public final class DictationCoordinator {
         await engine.configure(variant: variant, folderURL: folderURL)
         await engine.setBeamSearchEnabled(settings.beamSearchEnabled)
         await engine.setPreferKirinkiForEnglish(settings.preferKirinkiForEnglish)
+        engineStatus = .loading
+        await prepareEngine()
         guard modelFolderStatus.hasRequiredWeights else {
             loadedEngineInfo = nil
             engineStatus = .missingModel(path: modelFolderStatus.folderURL.path)
             return
         }
-        engineStatus = .loading
         do {
             try await engine.warmUp(quantization: settings.quantization, encoder: settings.encoderPreference)
             engineStatus = await engine.status()
@@ -225,6 +226,10 @@ public final class DictationCoordinator {
             engineStatus = await engine.status()
             loadedEngineInfo = await engine.loadedEngineInfo()
         }
+    }
+
+    private func prepareEngine() async {
+        await engine.prepare(for: settings.language, quantization: settings.quantization, encoder: settings.encoderPreference)
     }
 
     public func reloadEngine() {
@@ -411,6 +416,8 @@ public final class DictationCoordinator {
             activeCaretAnchor = caretAnchor
             phase = .recording(handsFree: handsFree, startedAt: Date(), livePreview: nil)
             startKeepWarmLoop()
+            // After an idle unload or a language change the engine loads while the user speaks, not after.
+            Task { await prepareEngine() }
             if settings.livePreviewEnabled {
                 startLivePreviewLoop(handsFree: handsFree)
             }
