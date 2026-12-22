@@ -1,33 +1,44 @@
 {
   "version": "0.9.4",
   "build": 28,
-  "originBaseline": "ee4b7df",
-  "status": "release verification",
+  "originBaseline": "f991a00",
+  "status": "local verification",
   "checks": {
     "swift": {
-      "passed": 223,
-      "suites": 35,
-      "seconds": 18.078,
+      "commit": "1f98030",
+      "passed": 222,
+      "suites": 34,
+      "seconds": 16.381,
       "buildSystem": "swiftbuild",
       "loadedMac": true
     },
-    "kirinkiIntegration": {
-      "passed": 3,
-      "realWeights": true,
-      "correctionsApplied": "40/48"
+    "iosSimulator": {
+      "passed": 30,
+      "skipped": 0
     },
-    "spokenNumbers": {
-      "generatedCorrections": 4256,
-      "wrongBefore": 2084,
-      "wrongAfter": 0,
-      "randomLabelSets": 120000
+    "spokenNumbersAndFormal": {
+      "failedAssertionsBefore": 11,
+      "failedAssertionsAfter": 0,
+      "testsPassed": 20
+    },
+    "chrome": {
+      "scenarios": 16,
+      "ownershipChecks": 160,
+      "layoutShiftsIncludingRecentInput": 0,
+      "medianInitialHTTPBytes": 49425,
+      "medianLCPMs": 1140
     },
     "specs": {
       "passed": 15,
       "distinctStates": 5047,
       "checker": "0.4.13"
     },
-    "companionReplyBytes": {
+    "hillclimbFixtureBytes": {
+      "syntheticAudio": { "srb1": 98967, "srb2": 44165 },
+      "ptAudio": { "srb1": 134258, "srb2": 86214 },
+      "reply": { "jsonLZFSE": 8947, "srbrLZFSE": 2210 }
+    },
+    "historicalCompanionBodyBytes": {
       "words": 208,
       "json": 19522,
       "jsonLZFSE": 8191,
@@ -38,7 +49,9 @@
   },
   "unverified": [
     "Kirinki memory, microphone and first dictation on an iPhone",
-    "Safari/Firefox AV1 playback"
+    "Safari/Firefox AV1 playback",
+    "Pairing two physical devices",
+    "50% reduction in overall HTTP traffic"
   ],
   "previous": {
     "version": "0.9.1",

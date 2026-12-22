@@ -10,15 +10,16 @@ Source build 28.
 
 ### Fixed
 
-- **Numbers in English dictation with Kirinki.** In Clean mode, 0.9.0 to 0.9.3 could write a wrong number when you corrected yourself. "Five hundred fifty, wait five hundred sixty dollars" became "$55,560", and "twenty five, actually thirty five seconds" became "2035 seconds". A correction now keeps only the new wording, or everything as you said it, and two numbers never run together. If you dictated amounts, dates or quantities in English with Kirinki, compare them with the recording. Verbatim mode, other languages and the Cohere and Apple engines were not affected.
+- **Spoken numbers in English.** Kirinki Clean mode in 0.9.0 through 0.9.3 could turn “five hundred fifty, wait five hundred sixty dollars” into “$55,560”. It now keeps the operands of ambiguous corrections, handles descending ranges and leaves “the red one” intact in “the red one to twenty dollars”. Check important quantities against the recording.
 - **Pairing a Mac again.** In 0.9.2 and 0.9.3, unpairing also switched the iPhone or iPad to local recognition only, without saying so, and a new pairing was then never used. Unpairing now keeps your routing choice, and nothing is sent without your consent. If you unpaired with one of those versions, choose **Auto** again in **Privacy & Sync**, under **Inference Routing**.
-- **Sentence starts.** Removing a filler word at the start of an English sentence no longer leaves a lower-case first letter.
-- **Keyboard AI bar.** Text in the field can no longer pose as your request. The filter missed `<prompt>` tags and the second copy of a doubled tag.
+- **Sentence starts.** When removing a capitalized filler leaves a lowercase word with unchanged casing, restore its initial capital.
+- **Transcription hooks on Mac.** Preserve the transcript if an optional script exits before reading its input. This could previously terminate Sussurro.
+- **Website.** Cancel a pending paste demonstration when the frame scrolls out of view. Both installation guides now show the SwiftPM revision.
+- **Keyboard AI bar.** Escape embedded prompt delimiters, including repeated tags.
 
 ### Changed
 
-- **First English dictation on the Mac.** With Kirinki, the first dictation after launch waited 1.3 to 2.0 s while Core ML compiled the model. The app now does this in the background at launch and when a recording starts, and the first dictation took 58 to 184 ms. iPhone and iPad are unchanged until this can be measured on a device.
-- **English cleanup is more careful.** On 4,500 sentences of transcribed conversation, for every 1,000 words people meant to say, it now drops 18 (was 20) and leaves in 48 they did not (was 45), mostly "I mean".
+- **First English dictation on Mac.** Prepare the selected language at launch and at recording start. Kirinki runs one silent prediction per successful load and retries incomplete preparation. A recording can still wait if preparation has not finished.
 
 ### Models and tests
 
@@ -28,11 +29,12 @@ Source build 28.
 
 ### CI
 
-- The iOS job boots its simulator before it checks out the code, so the boot and the build overlap.
+- Let Xcode start the test device. Fail the job if a simulator is unavailable or the job exceeds 20 minutes.
+- Run the Companion trace checker off the main actor so paste callbacks can finish while Everystate runs.
 
 ### Corrected measurement
 
-- The 0.9.0 entry says `SRBR+LZFSE` shrinks a 200-word reply to 306 B, 95% less than JSON+LZFSE. That sample repeated the same few words. For 208 words of ordinary Portuguese, read by a synthetic voice in 86 seconds and transcribed by the real model, the reply is 2,175 B, 73% less than JSON+LZFSE (8,191 B). The audio sent to the Mac was 1,568,469 B, so the reply is a small part of the traffic either way.
+- The 306 B reply in the 0.9.0 entry used highly repetitive text. On the same 208-word recording, changing the reply encoding saved 73% of the response body but only 0.38% of the two bodies together. The audio accounted for most of the traffic. These codecs already shipped before 0.9.4.
 
 ## [0.9.3] - 2026-12-22
 

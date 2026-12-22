@@ -1,13 +1,13 @@
 # Sussurro 0.9.4 (build 28) · 2026-12-22
 
-Fixes wrong numbers in English dictation with Kirinki, which shipped in 0.9.0 to 0.9.3, and closes gaps in the state machine models. Measurements are in the [iOS and engine report](docs/ios-benchmarks.md).
+Kirinki Clean mode preserves ambiguous amounts and correction chains. Mac preparation starts in the background. The first recording may still wait. A post-transcription script that stops reading early now leaves the original text intact.
 
-- Edit-14M labels are now a proposal. A spoken correction ends as the replacement alone or as everything that was said. Of 4,256 generated number corrections, 2,084 came out wrong before and none now.
-- On transcribed conversations the cleanup drops fewer intended words (1.97% → 1.83%) and leaves in slightly more unwanted ones (4.46% → 4.83%).
-- Kirinki is ready before the first English dictation on the Mac.
-- Unpairing a Mac keeps the routing choice, so pairing again works. The pairing controller now has its own model and trace check.
-- The capture handoff model follows the shipped storage instead of a test-only copy.
-- The 306 B reply size reported for 0.9.0 came from a sample of repeated words. For 208 words of ordinary text it is 2,175 B.
+- Unpairing keeps the routing choice. A new pairing can use the Mac only with consent and a routing choice that allows it. The optional Companion still uses plaintext HTTP on the LAN.
+- The [engine report](docs/ios-benchmarks.md) separates response compression from audio traffic. No app-wide 50% reduction, 100× speedup or halving of source size was demonstrated.
+- `./init.sh check` passed 222 tests across 34 suites and 15 formal models with 5,047 distinct states. The UIKit and host suite passed all 30 tests on the simulator.
+- [Chrome replay](docs/web-benchmarks.md) passed all 16 scenarios and 160 ownership checks without layout shifts. Safari, Firefox, a physical keyboard and live pairing with a second device remain unverified.
+- The controller records its own transitions, and the keyboard ledger supplies the observed jobs. Run Everystate outside the main actor so that waiting for trace validation does not delay paste callbacks.
+
 
 # Sussurro 0.9.3 (build 27) · 2026-12-22
 

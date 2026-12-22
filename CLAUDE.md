@@ -8,4 +8,4 @@ Replay [emoji, strip and delayed vocabulary checks](docs/ios-benchmarks.md#082-b
 
 Keep all fifteen TLA+ models and Swift traces aligned. Test light → dark → light with the same keyboard open. Compare both the keys and the suggestion strip. Check [keyboard rendering and latency](docs/ios-benchmarks.md) after changing typography, touch handling or vocabulary indexing. See [verification results and limits](progress.md).
 
-Check [host work ownership and recovery](docs/ios-architecture.md#host-work-ownership) and [the slow-network replay](docs/web-benchmarks.md) before publishing a release. Keep the session deadline, per-job delivery and full final audio independent of preview routing.
+Check [host work ownership and recovery](docs/ios-architecture.md#host-work-ownership) and the [slow-network replay](docs/web-benchmarks.md) before publishing a release. Keep the session deadline, per-job delivery and full final audio independent of preview routing. Follow [the English correction and launch checks](docs/ios-benchmarks.md#094-build-28-spoken-numbers-first-dictation-and-reply-size) after editing Kirinki.

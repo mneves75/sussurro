@@ -2,51 +2,36 @@
 
 ## 0.9.4 (build 28) spoken numbers, first dictation and reply size
 
-Measured December 22, 2026 on an M5 Pro with macOS 27.4 (26D5036g), Swift 6.4.4 and Xcode 27.3. The evaluation scripts are not in the repository. `spokenCorrectionsEndAsTheReplacementOrAsSpoken` replays 48 corrections with the published weights, and `SpokenNumberTests` checks the rule with random labels.
+On December 22, 2026 we ran the checked-in Swift fixtures on an M5 Pro with Swift 6.4.4 and Xcode 27.3. Development experiments with generated sentences and conversation transcripts preceded the final changes. Their aggregate scores do not measure this candidate.
 
-### Spoken corrections (Edit-14M labels, then the guard and the formatter)
+### Spoken corrections
 
-The published Edit-14M weights often keep the word a speaker took back, or delete part of the new one. `SpokenCorrectionGuard` now treats the labels as a proposal. Each correction ends as the replacement alone or as everything that was spoken.
+With the earlier guard, “Add one hundred and two hundred, no, three hundred” became “Add 300.” Deleting the first operand changed the calculation. Clean mode now retains the sentence when a conjunction, sign or correction chain makes the scope uncertain. This can leave more hesitations in the text.
 
-| Generated sentences, labels from the real model | 0.9.0–0.9.3 | 0.9.4 |
-| --- | ---: | ---: |
-| 4,256 number corrections: corrected / as spoken / **wrong number** | 37.1% / 14.0% / **49.0%** | 82.4% / 17.6% / **0** |
-| 1,820 numbers with no correction: wrong number | 7 | 0 |
-| 990 other corrections: corrected / as spoken / damaged | 158 / 244 / 588 | 474 / 516 / 0 |
-| 6,402 formatted numbers: wrong | 1,131 (17.7%) | 0 |
+Run `swift test --filter 'SpokenNumberTests|KirinkiAndFormalTests'`. Before the last correction, seven operand checks and four formatter examples failed. All 20 tests in those suites passed afterward, including “the red one to $20”, a descending range, randomized labels and the long-input cost check. The fixtures cover specific grammar and label combinations. They cannot guarantee the transcription of arbitrary speech.
 
-| Conversation transcripts (DisfluencySpeech, Apache 2.0), before → after | 4,500 sentences | 500 held-out sentences |
-| --- | ---: | ---: |
-| Intended words missing | 1.97% → 1.83% | 2.12% → 2.02% |
-| Unwanted words left in, per intended word | 4.46% → 4.83% | 4.83% → 5.26% |
-| Number words lost | 13 → 1 | 1 → 0 |
+### First English dictation on Mac
 
-The extra words left in are mostly "I mean". In 120,000 random label sets, every number came out intact or corrected. The guard takes 0.06 ms per utterance. The formatter takes 0.35 ms per sentence (0.17 before) and 376 ms for 5,888 words (720 before).
+At launch and recording start the coordinator asks the router to prepare the engine for the current language. Kirinki runs a silent prediction and, when installed, the optional editor. It reuses the prepared model until unload or replacement. Failed preparation remains retryable. A recording stopped immediately can still wait for this work.
 
-### First English dictation on the Mac
-
-Core ML compiles a model on its first prediction, not when it loads. The warm-up now runs one silent pass at launch and at each recording start.
-
-| | Without the pass | With it |
-| --- | ---: | ---: |
-| First dictation, quiet Mac | 1.3–2.0 s | 58–184 ms |
-| First encoder pass, Mac under heavy load, three runs | 8.5 / 13.7 / 12.5 s | 35 / 143 / 370 ms |
-
-The iPhone app and keyboard do not run this pass yet, because its memory cost in the keyboard has to be measured on a device first.
+`./init.sh check-models` exercises the launch path, then times the first encoder pass against a fresh unprepared router. This excludes preparation, microphone capture, decoding and paste. The earlier 58–184 ms observations were from a quiet development Mac. They are not a launch-to-paste guarantee. The keyboard does not perform this warm-up. Real device memory and microphone behavior remain unverified.
 
 ### Companion reply size for ordinary text
 
-A synthetic macOS voice read an ordinary Portuguese text in 86 seconds, and the real Cohere model transcribed it with word times (208 words):
+| Fixture | Earlier encoding | Current encoding | Body reduction |
+| --- | ---: | ---: | ---: |
+| Ten-second synthetic signal | SRB1 98,967 B | SRB2 44,165 B | 55.4% |
+| Bundled pt-BR recording | SRB1 134,258 B | SRB2 86,214 B | 35.8% |
+| Portuguese text with generated word times | JSON + LZFSE 8,947 B | SRBR + LZFSE 2,210 B | 75.3% |
 
-| JSON | JSON+LZFSE | SRBR | SRBR+LZFSE | Audio sent (`SRB2`) |
-| ---: | ---: | ---: | ---: | ---: |
-| 19,522 B | 8,191 B | 3,044 B | **2,175 B** (−73% vs JSON+LZFSE) | 1,568,469 B |
+These are codec comparisons from `HillclimbBaselineTests` on the same inputs. Compressed JSON sizes vary a little with key order. All four encodings already existed in 0.9.3.
 
-The 306 B reported for 0.9.0 came from a sample that repeated the same few words.
+An earlier, separate 208-word recording produced 8,191 B and 2,175 B replies. With the same 1,568,469 B audio request, total body size fell from 1,576,660 B to 1,570,644 B (0.38%). The old 306 B example used repeated words with uniform timing. None of these body measurements counts HTTP headers, retries or previews. A 50% reduction in total app traffic has not been established.
 
 ### Models
 
-Everystate 0.4.13 checked 15 models with 5,047 distinct states. `CompanionRouting` is new (447 states). Nine deliberate defects in it were all caught, including the preference reset from 0.9.2. `IOSCaptureHandoff` has 168 states and now follows the shipped App Group storage. Four deliberate defects were all caught.
+Everystate 0.4.13 checked 15 bounded models and 5,047 distinct states. `CompanionRouting` covers pairing consent and routing (447 states). `IOSCaptureHandoff` covers recording and insertion (168 states). Its trace now reads the live jobs from the same ledger as the keyboard. The negative control replays a recording request twice and must be rejected.
+
 
 ## 0.9.1 (build 25) cohere-metal 6a63cfa and Swift Build
 
