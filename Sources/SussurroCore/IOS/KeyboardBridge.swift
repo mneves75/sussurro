@@ -117,7 +117,7 @@ public struct KeyboardIssuedJobLedger: Sendable {
 
     public func record(jobID: String, at now: TimeInterval = Date().timeIntervalSince1970) {
         guard let defaults, !jobID.isEmpty else { return }
-        var jobs = Self.live(defaults.dictionary(forKey: Self.storageKey) as? [String: TimeInterval] ?? [:], now: now)
+        var jobs = liveJobs(at: now)
         jobs[jobID] = now
         defaults.set(jobs, forKey: Self.storageKey)
     }
@@ -125,14 +125,15 @@ public struct KeyboardIssuedJobLedger: Sendable {
     /// True once for a job recorded within `retentionSeconds`; the job is removed so it cannot be delivered twice.
     public func claim(jobID: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
         guard let defaults else { return false }
-        var jobs = Self.live(defaults.dictionary(forKey: Self.storageKey) as? [String: TimeInterval] ?? [:], now: now)
+        var jobs = liveJobs(at: now)
         let issued = jobs.removeValue(forKey: jobID) != nil
         defaults.set(jobs, forKey: Self.storageKey)
         return issued
     }
 
-    private static func live(_ jobs: [String: TimeInterval], now: TimeInterval) -> [String: TimeInterval] {
-        jobs.filter { now - $0.value <= retentionSeconds && now - $0.value >= -60 }
+    func liveJobs(at now: TimeInterval) -> [String: TimeInterval] {
+        guard let jobs = defaults?.dictionary(forKey: Self.storageKey) as? [String: TimeInterval] else { return [:] }
+        return jobs.filter { (-60...Self.retentionSeconds).contains(now - $0.value) }
     }
 }
 

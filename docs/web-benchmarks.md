@@ -1,5 +1,11 @@
 # Landing page measurements
 
+## 0.9.4 (build 28) visibility and installation instructions
+
+On December 22, 2026, a cache-disabled Chrome replay caught an offscreen paste announcement at 1440 px in light pt-BR. A delayed IntersectionObserver notification could arrive after the completion timer. The demo now reads the last entry in a batch and checks the frame position again before announcing success.
+
+Run `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working`. The final run used one width at a time, four browsers per width, with the same throttling and assertions. Both locales, themes, film players, keyboard images, tab controls and SwiftPM revisions passed. Across 16 scenarios there were zero layout shifts, including zero with recent input. All 160 ownership checks passed. Median initial HTTP traffic was 49,425 B including request headers, with 46,629 B of responses. Median LCP was 1,140 ms. A busy host delayed one interaction to 4,792 ms, so these timings do not establish a field latency improvement.
+
 ## 0.9.1 (build 25) AV1 films and JPEG social card
 
 On December 21, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` replayed all 16 throttled, cache-disabled Chrome scenarios across both locales and both themes. Chrome reported smooth AV1 decoding, so the page chose the `.av1.mp4` films. The base revision `0370a0b` and this build ran back to back on the same Mac mini.

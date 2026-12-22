@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.9.3 (build 27) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
+**Status:** v0.9.4 (build 28) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -11,13 +11,13 @@
 
 | Target | Bundle ID | Role |
 | --- | --- | --- |
-| `SussurroCore` | SwiftPM Library | Cross-platform domain, 14 formally modeled state machines (`DictationLifecycleMachine`, `PTTStateMachine`, `IOSCaptureHandoffMachine`, `IOSHostWork`, `KeyboardInteractionMachine`, `KeyboardPlaneMachine`, `KeyboardAudioStream`, `KeyboardCaptureOwnership`, `WarmSessionMachine`, `PasteDeliveryMachine`, `AudioCaptureLifecycleMachine`, `CompanionSessionMachine`, `EngineRoutingMachine`, `ModelInstallLifecycleMachine`), `HistoryStore`, `ReplacementDictionary`, `FoundationModelsPolisher`, `SubtitleFormatter`, `CohereCoreMLActor`, `KirinkiCoreMLActor`, `KirinkiEditActor`, `OfflineITNFormatter`, `VerifiedArchiveInstaller`, `AppleSpeechActor`, `KeyboardBridge`, `CompanionBinaryResponseCodec`, `MachMemoryTelemetry` |
+| `SussurroCore` | SwiftPM Library | Cross-platform domain, 15 formally modeled state machines (`DictationLifecycleMachine`, `PTTStateMachine`, the `KeyboardBridgeStore` capture handoff, `IOSHostWork`, `KeyboardInteractionMachine`, `KeyboardPlaneMachine`, `KeyboardAudioStream`, `KeyboardCaptureOwnership`, `WarmSessionMachine`, `PasteDeliveryMachine`, `AudioCaptureLifecycleMachine`, `CompanionSessionMachine`, `CompanionSessionController`, `EngineRoutingMachine`, `ModelInstallLifecycleMachine`), `HistoryStore`, `ReplacementDictionary`, `FoundationModelsPolisher`, `SubtitleFormatter`, `CohereCoreMLActor`, `KirinkiCoreMLActor`, `KirinkiEditActor`, `OfflineITNFormatter`, `VerifiedArchiveInstaller`, `AppleSpeechActor`, `KeyboardBridge`, `CompanionBinaryResponseCodec`, `MachMemoryTelemetry` |
 | `SussurroMac` (or `#if os(macOS)` inside `SussurroCore`) | SwiftPM | macOS-only `AudioDeviceManager`, `CarbonHotKeyManager`, `ModifierPTTMonitor`, `TextInjector`, `DictationCoordinator`, and Phase 5 `CompanionServer` |
 | `SussurroIOS` | `dev.mneves.Sussurro.ios` | Host app: Liquid Glass Live Studio, History + word-synced playback, File Transcriber, Model Manager, Companion pairing, CloudKit sync, Onboarding, and Phase 0 Hardware Diagnostics |
 | `SussurroKeyboard` | `dev.mneves.Sussurro.ios.keyboard` | Custom Keyboard Extension (`UIInputViewController`): App Review 4.4.1 Full-Access-OFF QWERTY + Voice Bar, extracted `KeyboardEmojiController` + `KeyboardDictationEngine`, `WebKitKeyboardCapture`, `LoadGuard` + `os_proc_available_memory` gating |
 | `SussurroWidgets` | `dev.mneves.Sussurro.ios.widgets` | ActivityKit Live Activity + Dynamic Island recording HUD, Control Center toggle, Lock Screen widget, Action Button `AppIntents` |
 | `SussurroShare` | `dev.mneves.Sussurro.ios.share` | Share Extension accepting `public.audio` and `public.movie` (WhatsApp, Voice Memos, Files) |
-| `SussurroIOSTests` | XCTest / Swift Testing | Simulator & device tests for `KeyboardBridge`, `IOSCaptureHandoffMachine`, `IOSHostWork`, `CohereCoreMLInstaller`, `MachMemoryTelemetry`, and Full-Access-OFF typing |
+| `SussurroIOSTests` | XCTest / Swift Testing | Simulator & device tests for `KeyboardBridge`, `IOSHostWork`, `CohereCoreMLInstaller`, `MachMemoryTelemetry`, and Full-Access-OFF typing |
 
 ---
 
@@ -101,8 +101,8 @@ The share extension copies to a hidden file and renames it on completion. The ho
 One preview cursor belongs to each live recording. It ignores unchanged sample counts and copies at most the latest 240,000 samples (15 seconds at 16 kHz). In paired Automatic mode, the first nonblank Mac result enables local Cohere previews. If no local Cohere engine succeeds, the paired Mac remains the fallback. Local only never sends audio to the Mac. Final recognition uses the complete recording with no preview cursor.
 
 ### `TranscriptionEngine` Routing Matrix
-1. **Mac Companion (`MacCompanionEngine`, Phase 5):** Preferred when paired, reachable via Bonjour `_sussurro._tcp` or Tailscale, and user selects Auto/Companion. Zero keyboard RAM, ~15–30 ms Mac GPU inference + word timestamps, and `SRBR` delta-centisecond binary responses with `Content-Encoding: lzfse` (`-95.0%` vs JSON+LZFSE on a 200-word payload).
-2. **In-Keyboard English Fast Stack (`KirinkiCoreMLActor`, EN-only):** Feanor Labs `Kirinki-110M` (`lut4`/`lut6-pgc16` FastConformer-TDT, CC BY 4.0) + `Kirinki-Edit-14M` (Apache 2.0) + `OfflineITNFormatter`, pre-compiled `.mlmodelc` (`74.15 MB` ZIP, 0 s compile). Strictly rejects any `language != .en` with `KirinkiCoreMLError.unsupportedLanguage`. On iOS it targets `.cpuAndNeuralEngine` (~27 MB vendor-reported peak Jetsam footprint; physical iPhone verification pending) with a one-shot blank-frame fallback to `.cpuOnly`; on macOS it uses `.cpuAndGPU` for `Preprocessor` and `.cpuOnly` for `Decoder`/`JointDecision` to bypass the macOS 27.3 ANE blank-output bug. Separate `LoadGuard` and `KeyboardMemoryBudget.allowsKirinkiTranscription` (16 MiB headroom, <= 60 s clip).
+1. **Mac Companion.** With consent and a reachable paired Mac, Auto or Mac Companion Only can route audio to macOS. The [reply size measurement](ios-benchmarks.md#companion-reply-size-for-ordinary-text) excludes audio and HTTP headers.
+2. **In-Keyboard English Fast Stack (`KirinkiCoreMLActor`, EN-only):** Feanor Labs `Kirinki-110M` (`lut4`/`lut6-pgc16` FastConformer-TDT, CC BY 4.0) + `Kirinki-Edit-14M` (Apache 2.0) + `OfflineITNFormatter`, pre-compiled `.mlmodelc` (`74.15 MB` ZIP, with first-use initialization). Strictly rejects any `language != .en` with `KirinkiCoreMLError.unsupportedLanguage`. On iOS it targets `.cpuAndNeuralEngine` (~27 MB vendor-reported peak Jetsam footprint; physical iPhone verification pending) with a one-shot blank-frame fallback to `.cpuOnly`; on macOS it uses `.cpuAndGPU` for `Preprocessor` and `.cpuOnly` for `Decoder`/`JointDecision` to bypass the macOS 27.3 ANE blank-output bug. Separate `LoadGuard` and `KeyboardMemoryBudget.allowsKirinkiTranscription` (16 MiB headroom, <= 60 s clip).
 3. **In-Keyboard Multilingual Local ANE (`CohereCoreMLActor`, `.cpuAndNeuralEngine`):** Whisper Notes v2 Core ML `int8` conversion (`CohereEncoder` 5/15/35 s, `NanoCrossKV`, multifunction `NanoDecoderStep` `prefill` + `main`), plus lazy `NanoCTC.bf16` + `NanoBoundary` (`.cpuOnly`) loaded only when word timestamps or `align` are requested. Compiled `.mlmodelc` bundles are written **only** by `SussurroIOS` into App Group `group.dev.mneves.sussurro` (while macOS writes into `Application Support/Sussurro/Models`) behind an atomic `.complete` SHA-256 marker. Guarded by `os_proc_available_memory()` + 2-strike `LoadGuard` Jetsam circuit breaker.
 4. **Foreground Metal 4 (`CohereMetalActor`, pending Phase 0 device verdict):** `CohereMetal` (`MetalPerformancePrimitives`) in `SussurroIOS` foreground only — never in extensions or backgrounded state — providing full 10 ms word timestamps.
 5. **Zero-RAM Instant Fallback (`AppleSpeechActor`):** iOS 26 `SpeechAnalyzer` (`SpeechTranscriber` / `DictationTranscriber`) whenever Cohere/Kirinki isn't downloaded, memory is tight, or `LoadGuard` trips.
@@ -112,13 +112,14 @@ One preview cursor belongs to each live recording. It ignores unchanged sample c
 ## 3. Zero-Vanishing-Audio & Zero-Vanishing-Text
 
 - **Audio WAL.** While recording, the keyboard appends 16 kHz samples to a per-job `.f32` file in the shared container. The writer holds an exclusive lock through recognition and commit. A nonblocking recovery read skips a live owner. A failure closes the file for recovery. Cancellation and successful persistence discard the file before releasing the lock.
-- **Text Persistence First:** `HistoryStore.prepend(...)` (under the App Group history lock) commits **before** `UITextDocumentProxy.insertText(...)` or pasteboard insertion, enforced by `Specs/IOSCaptureHandoff.tla`.
+- **Text Persistence First:** `HistoryStore.prepend(...)` (under the App Group history lock) commits **before** `UITextDocumentProxy.insertText(...)` or pasteboard insertion. `Specs/IOSCaptureHandoff.tla` covers the App Group handoff: each request records at most once, and each transcript is taken at most once.
 
 ---
 
 ## 4. Zero-Trust Mac Companion & CloudKit Sync (Phases 3–5)
 
-- **Mac Companion:** Opt-in server on macOS (`CompanionServer`, off by default), advertised over Bonjour `_sussurro._tcp` + Tailscale. Pairing QR code encodes host endpoints, pinned self-signed TLS cert SHA-256 fingerprint, and a one-time pairing secret exchanged for a per-device Keychain bearer token. Never unauthenticated.
+- **Mac Companion transport.** The opt-in macOS listener defaults to off. Pairing exchanges a one-time secret for a per-device bearer token. The app calls `CompanionServer.start` without a TLS identity. On a LAN, the token, pairing secret, audio and result travel over plaintext HTTP. Use a trusted network or an encrypted tunnel. See [SECURITY.md](../SECURITY.md#companion--local-openai-api-hardening).
+- **Which Mac may be used.** `CompanionSessionController` requires consent and completed client configuration before routing. Unpairing revokes consent and preserves the routing preference. Pairing again leaves Local Only in effect if selected. `Specs/CompanionRouting.tla` checks the controller’s recorded transitions.
 - **CloudKit sync.** The optional private snapshot excludes recordings and inline word arrays. The client fetches the record, merges edits and tombstones and uploads only content changes. It creates the zone only after a missing-zone response. Invalid payloads abort the operation.
 
 ---

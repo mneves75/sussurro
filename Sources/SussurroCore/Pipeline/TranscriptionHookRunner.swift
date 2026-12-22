@@ -105,6 +105,10 @@ public enum TranscriptionHookRunner {
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
 
+        // A hook can exit without reading stdin. Return EPIPE to this writer instead of terminating the app.
+        let writeHandle = stdinPipe.fileHandleForWriting
+        guard fcntl(writeHandle.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { return inputText }
+
         let terminationSemaphore = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in
             terminationSemaphore.signal()
@@ -121,13 +125,20 @@ public enum TranscriptionHookRunner {
         defer { control.state.withLock { $0.pid = nil } }
 
         let inputData = Data(inputText.utf8)
-        let writeHandle = stdinPipe.fileHandleForWriting
+        let delivered = Mutex(false)
         let writeGroup = DispatchGroup()
         writeGroup.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            try? writeHandle.write(contentsOf: inputData)
-            try? writeHandle.close()
-            writeGroup.leave()
+            defer {
+                try? writeHandle.close()
+                writeGroup.leave()
+            }
+            do {
+                try writeHandle.write(contentsOf: inputData)
+                delivered.withLock { $0 = true }
+            } catch {
+                return
+            }
         }
 
         let stdoutStorage = Mutex(Data())
@@ -159,8 +170,9 @@ public enum TranscriptionHookRunner {
             }
         }
 
-        _ = writeGroup.wait(timeout: .now() + .milliseconds(200))
-        _ = stdoutGroup.wait(timeout: .now() + .milliseconds(500))
+        guard writeGroup.wait(timeout: .now() + .milliseconds(200)) == .success,
+              delivered.withLock({ $0 }),
+              stdoutGroup.wait(timeout: .now() + .milliseconds(500)) == .success else { return inputText }
         _ = stderrGroup.wait(timeout: .now() + .milliseconds(200))
 
         guard !control.state.withLock({ $0.cancelled }), process.terminationStatus == 0 else {

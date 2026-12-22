@@ -6,7 +6,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.9.3** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 27). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#093---2026-12-22).
+> **Sussurro v0.9.4** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 28). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#094---2026-12-22).
 
 ## Find your way around
 
@@ -18,6 +18,10 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 - **Bilingual typing.** In **Keyboard → Typing and suggestions**, **Both** checks the iOS Brazilian Portuguese and US English dictionaries by default. Dictation language breaks ties. Choosing one language gives it priority while protecting valid words from the other. Tap a suggested contraction if you meant “I’ll” instead of “ill”.
 - **Swipe to type.** In a normal text field, slide through the letters of a word and lift. Try “hello” and “coração”. The keyboard adds a space between words. Tap an alternative on the strip or press Backspace immediately to remove the last swipe. Short slides still correct a tap. Use taps for adjacent keys, names or words outside the [offline indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes). You can turn swiping off separately from autocorrect. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.
 - **Optional next word.** Enable autocorrect and **Suggest with Apple Intelligence** on a supported device. After two or more words and a space, pause briefly. Tap the suggestion to insert it. Standard dictionary suggestions remain available when the model is unavailable.
+
+## What changed in 0.9.4
+
+Kirinki’s English Clean mode now handles corrections such as “five hundred fifty, wait five hundred sixty dollars” without turning the two amounts into “$55,560”. It keeps ambiguous corrections in full. Check important amounts, dates and quantities against the recording. On Mac, Sussurro starts preparing the English engine in the background. A recording that finishes before preparation can still wait. On iPhone and iPad, unpairing keeps your routing choice. Choose **Auto** or **Mac Companion Only** to use a newly paired Mac. The optional Companion uses unencrypted HTTP on the LAN. See [transport limits](SECURITY.md#companion--local-openai-api-hardening) and the [changelog](CHANGELOG.md#094---2026-12-22).
 
 ## What changed in 0.9.3
 
@@ -33,7 +37,7 @@ The demo films now download up to 59% fewer bytes. Browsers that decode AV1 smoo
 
 ## What changed in 0.9.0
 
-Adds the optional strictly English-only **Kirinki-110M + Kirinki-Edit-14M + OfflineITN** Core ML bundle (`74.15 MB` ZIP, SHA-256 verified) alongside multilingual **Cohere Transcribe 2.0 Nano** (`cohere-metal 3ff826a`), unifies archive installation behind `VerifiedArchiveInstaller`, adds `SRBR` delta-centisecond binary Companion responses (`306 B` with LZFSE vs `6,162 B` JSON+LZFSE, −95.0%), splits `KeyboardEmojiController` and `KeyboardDictationEngine` out of `KeyboardViewController`, expands formal verification to **14 TLA+ models (`4,579` distinct states, `everystate 0.4.13`)**, splits CI into parallel `swift-core` and `ios-keyboard` jobs, and trims `5.48 MB` of dead landing-page assets (median LCP `1,282 -> 1,014 ms`, 0 layout shifts). See the [benchmarks](docs/ios-benchmarks.md) and [web report](docs/web-benchmarks.md).
+Adds the optional strictly English-only **Kirinki-110M + Kirinki-Edit-14M + OfflineITN** Core ML bundle (`74.15 MB` ZIP, SHA-256 verified) alongside multilingual **Cohere Transcribe 2.0 Nano** (`cohere-metal 3ff826a`), unifies archive installation behind `VerifiedArchiveInstaller`, adds `SRBR` delta-centisecond binary Companion responses (73% smaller than JSON+LZFSE for 208 words of ordinary text), splits `KeyboardEmojiController` and `KeyboardDictationEngine` out of `KeyboardViewController`, expands formal verification to **14 TLA+ models (`4,579` distinct states, `everystate 0.4.13`)**, splits CI into parallel `swift-core` and `ios-keyboard` jobs, and trims `5.48 MB` of dead landing-page assets (median LCP `1,282 -> 1,014 ms`, 0 layout shifts). See the [benchmarks](docs/ios-benchmarks.md) and [web report](docs/web-benchmarks.md).
 
 ## What changed in 0.8.2
 
@@ -56,10 +60,10 @@ The host gives a fresh keyboard request priority over recovery. If the host is a
 ## Highlights
 
 - **In-Process Metal Inference (`~20–35 ms`):** Links `CohereMetal` directly inside `actor CohereMetalActor`, keeping 871 MB weights mmap'd once. Calls `engine.keepWarm()` strictly while recording so M5 Pro GPU clocks stay hot without idle battery drain.
-- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff and host ownership, keyboard interaction, keyboard planes, keyboard audio, keyboard capture ownership, warm-session, paste delivery, audio capture lifecycle, companion session, engine routing, and model install lifecycle state machines are modeled in `Specs/` (14 TLA+ models, `4,579` distinct states, `1,442` trace observations), model-checked, and trace-verified (`everystate conform`) in CI.
+- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff and host ownership, keyboard interaction, keyboard planes, keyboard audio, keyboard capture ownership, warm-session, paste delivery, audio capture lifecycle, companion session, companion routing, engine routing, and model install lifecycle state machines are modeled in `Specs/` (15 TLA+ models, `5,047` distinct states), model-checked, and trace-verified (`everystate conform`) in CI.
 - **Keyboard audio.** The local meter waits for a real microphone signal. If the stream stalls, the keyboard ends capture and processes any audio it received. Warm sessions send the keyboard a level every 150 ms while recording.
 - **Recover dictation on iOS.** With Full Access enabled, tap the history icon beside the voice key to choose from five recent transcripts. The menu loads saved text on demand. Returning from a recording in the app offers Paste so you can confirm the destination. It does not collect clipboard history.
-- **Keyboard and Mac Companion.** The keyboard supports slide-to-select accents, a spacebar trackpad and three suggestion slots. Its voice bar shows the dictation language and recent levels during local and app-assisted dictation. The Mac Companion sends adaptive `SRB2` audio (Burg LPC + partitioned Rice + Long-Term Pitch + LZFSE, with `SRB1`/JSON fallback) and `SRBR` + `Content-Encoding: lzfse` responses (`856,851 B` JSON -> `98,967 B` `SRB1` -> **`44,165 B`** `SRB2`, −55.4% vs `SRB1`; 200-word response `19,829 B` JSON -> `6,162 B` JSON+LZFSE -> **`306 B`** `SRBR+LZFSE`, −95.0%).
+- **Keyboard and Mac Companion.** The keyboard supports slide-to-select accents, a spacebar trackpad and three suggestion slots. Its voice bar shows the dictation language and recent levels during local and app-assisted dictation. On a 10-second synthetic signal the existing `SRB2` codec sent 44,165 B versus 98,967 B with `SRB1`. The [benchmarks](docs/ios-benchmarks.md) distinguish request bodies, response bodies and total traffic.
 - **Tuned for `pt-BR` Out of the Box:** Defaults to Portuguese (`pt`), Clean mode, and **4-bit decoder precision (`INT4`)** for fast long-file throughput and real-time responsiveness, with 1-click switching to `INT8` (max precision), `EN`, `Auto`, or Neural Engine (`ANE`).
 - **Live Streaming Studio & Virtualized Reader:** Opens straight into the **Sussurro Studio** (`1060×680`) with chunk-by-chunk live text streaming (`AudioChunker`), real-time `%`, `× RT`, ETA, instant cancellation, and a lazy `LazyVStack` segmented transcript reader capable of scrolling 12,000+ timed words smoothly.
 - **Authentic macOS 26/27 Liquid Glass UI:** Non-activating floating `NSPanel` HUD (`GlassEffectContainer` + `.glassEffect`) over full-screen apps, `LSUIElement` menu bar popover, native sidebar Settings, and `NavigationSplitView` History.
@@ -107,7 +111,7 @@ xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destinat
 
 ---
 
-Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `./init.sh check` or `swift test`. All fourteen trace checks require it. CI caches the SHA-256 verified `0.4.13` binary. `./init.sh check` skips `IntegrationTests` for fast feedback; run `./init.sh check-models` for live Core ML (and Metal when `~/.cache/cohere-metal/nano/weights.bin` exists) integration tests.
+Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `./init.sh check` or `swift test`. All fifteen trace checks require it. CI caches the SHA-256 verified `0.4.13` binary. `./init.sh check` skips `IntegrationTests` for fast feedback; run `./init.sh check-models` for live Core ML (and Metal when `~/.cache/cohere-metal/nano/weights.bin` exists) integration tests.
 
 The UIKit CI step uses the checked-in Xcode project and a simulator-only resource directory without speech weights. It runs `KeyboardControllerTests` on an available iPhone with iOS 26 or later and rejects a run with zero passing tests. A runner without that simulator compiles the tests and emits a warning. Always stage real weights and run the full iOS scheme locally before installation.
 
@@ -120,7 +124,7 @@ Sources/
 │   ├── Companion/             # Opt-in CompanionServer + CSRF/DNS-rebinding-hardened /v1/audio/transcriptions
 │   ├── Engine/                # TranscriptionEngine, CohereMetalActor, CohereCoreML*, AppleSpeechActor, AudioFileDecoder
 │   ├── Hotkeys/               # CarbonHotKeyManager + CGEventTap ModifierPTTMonitor
-│   ├── IOS/                   # IOSCaptureHandoffMachine + KeyboardBridge
+│   ├── IOS/                   # KeyboardBridge handoff, IOSHostWork, keyboard machines
 │   ├── Injection/             # AccessibilityTimeoutGuard, UCKeyTranslate, DeliveryTargetAssessment, PasteVerifier, TextInjector
 │   ├── Models/                # Settings, AppPolishOverride, languages, history & metrics types
 │   ├── Pipeline/              # DictationCoordinator, ProtectedSpanScanner, DictationContextSnapshot, DictionaryCorrectionDetector

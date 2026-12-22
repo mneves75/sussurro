@@ -30,6 +30,9 @@ public enum OfflineITNFormatter: Sendable {
         "sixteenth": (16, "16th"), "seventeenth": (17, "17th"), "eighteenth": (18, "18th"),
         "nineteenth": (19, "19th"), "twentieth": (20, "20th"), "thirtieth": (30, "30th"),
     ]
+    /// Every word that can be part of a spoken number, except "oh", which is also an interjection.
+    static let numberWords = Set(units.keys).union(teens.keys).union(tens.keys).union(scales.keys).union(ordinalWords.keys)
+        .subtracting(["oh"])
     private static let unitNouns: Set<String> = [
         "seconds", "second", "minutes", "minute", "hours", "hour", "miles", "mile",
         "feet", "foot", "inches", "inch", "pounds", "grams", "kilograms", "meters",
@@ -70,24 +73,27 @@ public enum OfflineITNFormatter: Sendable {
     private static let hourWordPart = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
     private static let streetSuffixPart =
         "(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Court|Ct|Drive|Dr|Boulevard|Blvd|Way|Place|Pl|Parkway|Pkwy|Circle|Cir|Trail|Trl)"
+    private static let scalePart = "(?:hundred|thousand|million|billion)"
+    private static let numberWordPart =
+        "(?:zero|one|two|three|four|five|six|seven|eight|nine|"
+        + "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+        + "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)"
+    /// "a few thousand" and "half a million" are quantities, not digits, and no number starts in the middle of another.
     private static let numPhrasePart =
-        "(?:(?:a\\s+)?(?:hundred|thousand|million|billion)|"
-        + "zero|one|two|three|four|five|six|seven|eight|nine|"
-        + "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
-        + "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
-        + "(?:[\\s-]+(?:and[\\s-]+)?(?:"
-        + "zero|one|two|three|four|five|six|seven|eight|nine|"
-        + "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
-        + "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
-        + "hundred|thousand|million|billion))*"
+        "(?<!\\b(?:few|several|couple|many|some|half|quarter|point|hundred|thousand|million|billion)\\s)"
+        + "(?<!\\b\(scalePart)\\sand\\s)"
+        + "(?:a\\s+(?=\(scalePart)\\b)|(?<!\\b(?:a|of)\\s)(?<!\\d\\s)(?=\(scalePart)\\b)|(?!\(scalePart)\\b))"
+        + numRunPart
+    private static let numRunPart = "\(numberWordPart)(?:[\\s-]+(?:and[\\s-]+)?\(numberWordPart))*"
     private static let digitRunOrPairPart =
         "(?:\(digitWordPart)(?:[\\s,-]+\(digitWordPart)){2,7}|"
         + "\(tenTo99Part)[\\s-]+(?:oh\\s+\(nonzeroDigitPart)|\(tenTo99Part))|"
         + "\(nonzeroDigitPart)[\\s-]+(?:oh\\s+\(nonzeroDigitPart)|\(tenTo99Part)))"
     private static let fracPart =
-        "(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)(?:\\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))*|\(numPhrasePart))"
+        "(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)(?:\\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))*|\(numRunPart))"
+    /// Lowercase "may" and "march" are verbs: "you may first want to check".
     private static let monthPart =
-        "(?:january|february|march|april|may|june|july|august|september|october|november|december)"
+        "(?:january|february|(?-i:March)|april|(?-i:May)|june|july|august|september|october|november|december)"
     private static let ordKeysPart = ordinalWords.keys.sorted { $0.count > $1.count }.joined(separator: "|")
 
     private static let emailRE = compile(
@@ -115,17 +121,20 @@ public enum OfflineITNFormatter: Sendable {
     )
     private static let quarterRE = compile("\\b(Q)\\s+(one|two|three|four)\\b", caseInsensitive: false)
     private static let labeledSmallIntRE = compile(
-        "\\b(version|build|terminal|gate|tier|phase|step|part|chapter|room|floor)\\s+(one|two|three|four|five|six|seven|eight|nine)(?!\\s+point\\b)\\b",
+        "\\b(version|build|terminal|gate|tier|phase|step|part|chapter|room|floor)\\s+(one|two|three|four|five|six|seven|eight|nine)\\b(?![\\s-]+(?:\(numberWordPart)|oh|point)\\b)",
         caseInsensitive: true
     )
-    private static let versionDecRE = compile("\\b(v)\\s+(\(numPhrasePart))\\s+point\\s+(\(fracPart))\\b", caseInsensitive: true)
+    private static let versionDecRE = compile("\\b(v)\\s+(\(numPhrasePart))((?:\\s+point\\s+\(fracPart))+)\\b", caseInsensitive: true)
     private static let versionIntRE = compile("\\b(v)\\s+(one|two|three|four|five|six|seven|eight|nine|ten)\\b", caseInsensitive: true)
     private static let decPercentRE = compile("\\b(\(numPhrasePart))\\s+point\\s+(\(fracPart))\\s+percent\\b", caseInsensitive: true)
     private static let intPercentRE = compile("\\b(\(numPhrasePart))\\s+percent\\b", caseInsensitive: true)
     private static let dollarsCentsRE = compile("\\b(\(numPhrasePart))\\s+dollars?(?:\\s+and)?\\s+(\(numPhrasePart))\\s+cents?\\b", caseInsensitive: true)
     private static let decScaleDollarsRE = compile("\\b(\(numPhrasePart))\\s+point\\s+(\(fracPart))\\s+(thousand|million|billion)\\s+dollars?\\b", caseInsensitive: true)
-    private static let dollarsRE = compile("\\b(\(numPhrasePart))\\s+dollars?\\b", caseInsensitive: true)
-    private static let decimalRE = compile("\\b(\(numPhrasePart))\\s+point\\s+(\(fracPart))\\b", caseInsensitive: true)
+    private static let dollarsRE = compile(
+        "\\b(?:(\(numPhrasePart))((?:\(numberBoundary)\\s+and|\\s+(?:to|or))\\s+))?(\(numPhrasePart))\\s+dollars?\\b",
+        caseInsensitive: true
+    )
+    private static let decimalRE = compile("\\b(\(numPhrasePart))((?:\\s+point\\s+\(fracPart))+)\\b", caseInsensitive: true)
     private static let timeMinRE = compile("\\b(\(hourWordPart))\\s+(\(minuteWordPart))\\s*(a\\.?m\\.?|p\\.?m\\.?)\\b", caseInsensitive: true)
     private static let timeHourRE = compile("\\b(\(hourWordPart))\\s+(a\\.?m\\.?|p\\.?m\\.?)\\b", caseInsensitive: true)
     private static let prepTimeHMRE = compile("\\b(at|around|by|until|till|before|after)\\s+(\(hourWordPart))\\s+(\(minuteWordPart))\\b", caseInsensitive: true)
@@ -137,9 +146,18 @@ public enum OfflineITNFormatter: Sendable {
     private static let standaloneNumRE = compile("\\b(\(numPhrasePart))\\b", caseInsensitive: true)
     private static let slashPathRE = compile("\\b([A-Za-z][A-Za-z0-9_-]{1,24})\\s+slash\\s+(\\d{2,4}|[A-Za-z0-9_-]{2,24})\\b", caseInsensitive: true)
     private static let splitSepRE = compile("[\\s,-]+", caseInsensitive: false)
+    private static let wordRE = compile("[a-z]+", caseInsensitive: true)
+    private static let numberRunRE = compile(
+        "\\b(?:a\\s+(?=\(scalePart)\\b))?\(numberWordPart)(?:[\\s-]+(?:and[\\s-]+)?(?:a\\s+(?=\(scalePart)\\b))?\(numberWordPart))+\\b",
+        caseInsensitive: true
+    )
+    /// "nine hundred and ninety nine billion and ..." down to the last unit.
+    private static let maxNumberWords = 26
+    /// The ASCII unit separator: no pattern here matches across it, and it never leaves `format`.
+    private static let numberBoundary = "\u{1F}"
     private static let nextWordRE = compile("^([a-z]+)\\b", caseInsensitive: true)
-    private static let orToAfterRE = compile("^(?:or|to)\\s+(?:one|two|three|four|five|six|seven|eight|nine|ten)\\b", caseInsensitive: true)
-    private static let orToBeforeRE = compile("\\b(?:one|two|three|four|five|six|seven|eight|nine)\\s+(?:or|to)$", caseInsensitive: true)
+    private static let orToAfterRE = compile("^(?:or|to)\\s+(?:one|two|three|four|five|six|seven|eight|nine|ten)\\b(?![\\s-]+\(scalePart)\\b)", caseInsensitive: true)
+    private static let orToBeforeRE = compile("(?<!\(numberWordPart)[\\s-])(?<!\\band\\s)\\b(?:one|two|three|four|five|six|seven|eight|nine)\\s+(?:or|to)$", caseInsensitive: true)
 
     private static func compile(_ pattern: String, caseInsensitive: Bool) -> NSRegularExpression {
         let options: NSRegularExpression.Options = caseInsensitive ? [.caseInsensitive] : []
@@ -152,7 +170,7 @@ public enum OfflineITNFormatter: Sendable {
 
     public static func format(_ text: String) -> String {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return text }
-        var out = text
+        var out = separateNumbers(text)
 
         // 1. Emails, standalone domains/files, titles
         out = replace(out, with: emailRE) { match, ns in
@@ -214,10 +232,7 @@ public enum OfflineITNFormatter: Sendable {
 
         // 2. Version strings
         out = replace(out, with: versionDecRE) { match, ns in
-            guard let dec = parseDecimalPhrase(group(match, 2, in: ns), group(match, 3, in: ns)) else {
-                return group(match, 0, in: ns)
-            }
-            return "v\(dec)"
+            parseDottedPhrase(group(match, 2, in: ns), group(match, 3, in: ns)).map { "v\($0)" } ?? group(match, 0, in: ns)
         }
         out = replace(out, with: versionIntRE) { match, ns in
             guard let val = parseNumberWords(group(match, 2, in: ns)) else { return group(match, 0, in: ns) }
@@ -250,13 +265,19 @@ public enum OfflineITNFormatter: Sendable {
             return "$\(dec) \(group(match, 3, in: ns).lowercased())"
         }
         out = replace(out, with: dollarsRE) { match, ns in
-            guard let d = parseNumberWords(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
-            return formatCurrency(d)
+            guard let d = parseNumberWords(group(match, 3, in: ns)) else { return group(match, 0, in: ns) }
+            guard let first = optionalGroup(match, 1, in: ns) else { return formatCurrency(d) }
+            let connector = group(match, 2, in: ns)
+            // "from one to ten dollars" is a range, but "the red one to ten dollars" has just one price.
+            let context = neighbors(of: match.range, in: ns).before.split(whereSeparator: \.isWhitespace).last
+            let isRange = context == "between" || context == "from" || context == "costs" || context == "cost"
+            let lower = isRange ? parseNumberWords(first).map { formatCurrency($0) } ?? first : first
+            return lower + connector + formatCurrency(d)
         }
 
         // 5. Standalone decimals
         out = replace(out, with: decimalRE) { match, ns in
-            parseDecimalPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) ?? group(match, 0, in: ns)
+            parseDottedPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) ?? group(match, 0, in: ns)
         }
 
         // 6. Times
@@ -268,8 +289,7 @@ public enum OfflineITNFormatter: Sendable {
             return "\(parsed) \(group(match, 2, in: ns))"
         }
         out = replace(out, with: digitRun3PlusRE) { match, ns in
-            let endLoc = match.range.location + match.range.length
-            let after = ns.substring(from: endLoc).trimmingCharacters(in: .whitespaces).lowercased()
+            let after = neighbors(of: match.range, in: ns).after
             if let nextW = firstGroup(after, with: nextWordRE), scaleNextBlocklist.contains(nextW) {
                 return group(match, 0, in: ns)
             }
@@ -289,9 +309,7 @@ public enum OfflineITNFormatter: Sendable {
         out = replace(out, with: standaloneNumRE) { match, ns in
             let raw = group(match, 0, in: ns)
             let lower = raw.lowercased()
-            let range = match.range
-            let before = ns.substring(to: range.location).trimmingCharacters(in: .whitespaces).lowercased()
-            let after = ns.substring(from: range.location + range.length).trimmingCharacters(in: .whitespaces).lowercased()
+            let (before, after) = neighbors(of: match.range, in: ns)
 
             if scales[lower] != nil || ["a hundred", "a thousand", "a million", "a billion"].contains(lower) {
                 return raw
@@ -326,81 +344,115 @@ public enum OfflineITNFormatter: Sendable {
             return "\(lhs)/\(rhs)"
         }
 
-        return out
+        return out.replacingOccurrences(of: numberBoundary, with: "")
     }
 
+    /// The few words on each side of a match, never the whole text: a long dictation would then cost its length squared.
+    private static func neighbors(of range: NSRange, in ns: NSString) -> (before: String, after: String) {
+        let start = max(0, range.location - 48), end = NSMaxRange(range)
+        func words(_ range: NSRange) -> String {
+            ns.substring(with: range).trimmingCharacters(in: .whitespaces).lowercased()
+        }
+        return (words(NSRange(location: start, length: range.location - start)),
+                words(NSRange(location: end, length: min(48, ns.length - end))))
+    }
+
+    /// Marks where one spoken number ends and the next begins, so "two hundred and three hundred" stays two numbers.
+    private static func separateNumbers(_ text: String) -> String {
+        replace(text, with: numberRunRE) { match, ns in
+            let phrase = group(match, 0, in: ns) as NSString
+            let words = wordRE.matches(in: phrase as String, range: NSRange(location: 0, length: phrase.length)).map(\.range)
+            let tokens = words.map { phrase.substring(with: $0).lowercased() }
+            let numbers = numberRanges(in: tokens, afterBetween: neighbors(of: match.range, in: ns).before.hasSuffix("between"))
+            let marked = NSMutableString(string: phrase)
+            for (number, next) in zip(numbers, numbers.dropFirst()).reversed() {
+                // Side by side without "and", small numbers are a time, an ID or a year: "at two thirty".
+                let joined = number.upperBound < next.lowerBound
+                if joined || [number, next].allSatisfy({ tokens[$0].contains { scales[$0] != nil } }) {
+                    marked.insert(numberBoundary, at: NSMaxRange(words[number.upperBound - 1]))
+                }
+            }
+            return marked as String
+        }
+    }
+
+    /// The numbers named by a run of number words: "two hundred and three hundred" -> [0..<2, 3..<5].
+    private static func numberRanges(in tokens: [String], afterBetween: Bool) -> [Range<Int>] {
+        if parseNumber(tokens[...]) != nil {
+            // "between two hundred and ten" has two endpoints even in descending order.
+            guard afterBetween else { return [0..<tokens.count] }
+            let split = tokens.indices.first { i in
+                tokens[i] == "and" && parseNumber(tokens[..<i]) != nil && parseNumber(tokens[(i + 1)...]) != nil
+            }
+            return split.map { [0..<$0, $0 + 1..<tokens.count] } ?? [0..<tokens.count]
+        }
+        var ranges: [Range<Int>] = []
+        var start = 0
+        while start < tokens.count {
+            // The longest reading that leaves the next number whole: never "... and two | hundred" or "thirty | two".
+            let end = (start + 1...min(start + maxNumberWords, tokens.count)).last { end in
+                parseNumber(tokens[start..<end], hundredAfterAnd: false) != nil && (end == tokens.count
+                    || (scales[tokens[end]] == nil && (tens[tokens[end - 1]] == nil || units[tokens[end]] == nil)))
+            }
+            if let end { ranges.append(start..<end) }
+            start = end ?? start + 1
+        }
+        return ranges
+    }
+
+    static func isScale(_ word: String) -> Bool { scales[word] != nil }
+
     public static func parseNumberWords(_ phrase: String) -> Int? {
-        var tokens = splitTokens(phrase.lowercased()).filter { $0 != "and" }
-        guard !tokens.isEmpty else { return nil }
-        if tokens == ["a", "hundred"] { return 100 }
-        if tokens == ["a", "thousand"] { return 1_000 }
-        if tokens == ["a", "million"] { return 1_000_000 }
-        if tokens == ["a", "billion"] { return 1_000_000_000 }
-        if tokens[0] == "a", tokens.count >= 2, scales[tokens[1]] != nil {
-            tokens[0] = "one"
-        }
+        parseNumber(splitTokens(phrase.lowercased())[...])
+    }
 
-        // Spoken year/pair: "twenty twenty six" -> 2026
-        if tokens.count == 2 || tokens.count == 3, tokens[0] == "nineteen" || tokens[0] == "twenty",
-           let hi = teens[tokens[0]] ?? tens[tokens[0]] {
-            if tokens.count == 2, let lo = tens[tokens[1]] ?? teens[tokens[1]] {
-                return hi * 100 + lo
-            }
-            if tokens.count == 3, tokens[1] == "oh", let u = units[tokens[2]] {
-                return hi * 100 + u
-            }
-            if tokens.count == 3, let t = tens[tokens[1]], let u = units[tokens[2]], tokens[2] != "oh" {
-                return hi * 100 + t + u
-            }
-        }
-
+    /// Reads exactly one English cardinal or spoken year. Scales fall from left to right and "and" only follows a scale,
+    /// so words that hold two numbers return nil instead of a number nobody said. "two thousand and five hundred" is one
+    /// number on its own; among several, `hundredAfterAnd: false` lets that "and" start the next one.
+    private static func parseNumber(_ tokens: ArraySlice<String>, hundredAfterAnd: Bool = true) -> Int? {
+        if tokens.elementsEqual(["zero"]) { return 0 }
+        if let year = parseSpokenYear(Array(tokens)) { return year }
         var total = 0
-        var current = 0
-        var seenAny = false
-        for tok in tokens {
-            if tok == "oh" { return nil }
-            if let u = units[tok] {
-                guard current % 10 == 0 || current >= 100 else { return nil }
-                if current % 10 != 0 { return nil }
-                let (nextCurrent, addOverflow) = current.addingReportingOverflow(u)
-                guard !addOverflow else { return nil }
-                current = nextCurrent
-                seenAny = true
-            } else if let t = teens[tok] {
-                guard current % 100 == 0 else { return nil }
-                let (nextCurrent, addOverflow) = current.addingReportingOverflow(t)
-                guard !addOverflow else { return nil }
-                current = nextCurrent
-                seenAny = true
-            } else if let t = tens[tok] {
-                guard current % 100 == 0 else { return nil }
-                let (nextCurrent, addOverflow) = current.addingReportingOverflow(t)
-                guard !addOverflow else { return nil }
-                current = nextCurrent
-                seenAny = true
-            } else if tok == "hundred" {
-                let base = current == 0 ? 1 : current
-                let (nextCurrent, mulOverflow) = base.multipliedReportingOverflow(by: 100)
-                guard !mulOverflow else { return nil }
-                current = nextCurrent
-                seenAny = true
-            } else if let s = scales[tok] {
-                guard seenAny || s >= 1_000 else { return nil }
-                let base = current == 0 ? 1 : current
-                let (scaled, mulOverflow) = base.multipliedReportingOverflow(by: s)
-                guard !mulOverflow else { return nil }
-                let (nextTotal, addOverflow) = total.addingReportingOverflow(scaled)
-                guard !addOverflow else { return nil }
-                total = nextTotal
-                current = 0
-                seenAny = true
+        var group = 0            // the part below the next scale
+        var room = 100           // the next plain number must be smaller than this
+        var lastScale = Int.max
+        var afterAnd = false
+        for (i, token) in zip(tokens.indices, tokens) {
+            if let value = tens[token] ?? teens[token] ?? units[token], value > 0 {
+                guard value < room else { return nil }
+                group += value
+                room = tens[token] == nil ? 0 : 10
+            } else if token == "a", i == tokens.startIndex, tokens.count > 1 {
+                guard scales[tokens[i + 1]] != nil else { return nil }
+            } else if let scale = scales[token] {
+                if total + group == 0, i - tokens.startIndex <= 1 { group = 1 }  // "a hundred", "hundred and fifty"
+                guard group > 0, scale < lastScale else { return nil }
+                if scale == 100 {
+                    guard group < 100, hundredAfterAnd || !afterAnd else { return nil }
+                    group *= 100
+                } else {
+                    total += group * scale
+                    group = 0
+                    lastScale = scale
+                }
+                room = 100
+                afterAnd = false
+            } else if token == "and", i > tokens.startIndex, i + 1 < tokens.endIndex {
+                guard scales[tokens[i - 1]] != nil else { return nil }
+                afterAnd = true
             } else {
                 return nil
             }
         }
-        guard seenAny else { return nil }
-        let (finalTotal, overflow) = total.addingReportingOverflow(current)
-        return overflow ? nil : finalTotal
+        return total + group > 0 ? total + group : nil
+    }
+
+    /// "twenty twenty six" -> 2026, "nineteen oh five" -> 1905
+    private static func parseSpokenYear(_ tokens: [String]) -> Int? {
+        guard (2...3).contains(tokens.count), let century = ["nineteen": 1900, "twenty": 2000][tokens[0]] else { return nil }
+        if tokens.count == 2 { return (tens[tokens[1]] ?? teens[tokens[1]]).map { century + $0 } }
+        guard let unit = units[tokens[2]], unit > 0 else { return nil }
+        return tokens[1] == "oh" ? century + unit : tens[tokens[1]].map { century + $0 + unit }
     }
 
     private static func replaceTimes(_ text: String) -> String {
@@ -416,8 +468,7 @@ public enum OfflineITNFormatter: Sendable {
             return "\(h) \(mer)"
         }
         out = replace(out, with: prepTimeHMRE) { match, ns in
-            let endLoc = match.range.location + match.range.length
-            let after = ns.substring(from: endLoc).trimmingCharacters(in: .whitespaces).lowercased()
+            let after = neighbors(of: match.range, in: ns).after
             if let nextW = firstGroup(after, with: nextWordRE), timeFollowBlocklist.contains(nextW) {
                 return group(match, 0, in: ns)
             }
@@ -442,6 +493,14 @@ public enum OfflineITNFormatter: Sendable {
         }
         guard let v = parseNumberWords(phrase), (0...59).contains(v) else { return nil }
         return String(format: "%02d", v)
+    }
+
+    /// One "point" is a decimal; more make a version ("two point one point three" -> 2.1.3), read one number at a time.
+    private static func parseDottedPhrase(_ whole: String, _ rest: String) -> String? {
+        let parts = rest.lowercased().components(separatedBy: "point").dropFirst()
+        if parts.count == 1, let fraction = parts.first { return parseDecimalPhrase(whole, fraction) }
+        let numbers = ([whole] + parts).map { splitTokens($0) == ["oh"] ? 0 : parseNumberWords($0) }
+        return numbers.contains(nil) ? nil : numbers.compactMap { $0.map(String.init) }.joined(separator: ".")
     }
 
     private static func parseDecimalPhrase(_ intPart: String, _ fracPart: String) -> String? {

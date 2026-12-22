@@ -1,54 +1,123 @@
 import CryptoKit
 import Foundation
-import SussurroCore
+@testable import SussurroCore
 import Testing
 
 struct IOSCaptureHandoffTests {
-    private func assertInvariants(_ m: IOSCaptureHandoffMachine) {
-        if m.extensionState == .killed {
-            #expect(m.walPersisted)
+    private struct HandoffStep: Encodable {
+        struct State: Encodable {
+            var request: String?, transcript: String?
+            var issued: [String]?
+            var recordings: [String: Int]?, insertions: [String: Int]?
         }
-        if m.inserted {
-            #expect(m.historyPersisted)
+        var action: String?
+        var params: [String]?
+        var state = State()
+    }
+
+    /// The storage that the keyboard and the app really share, with a clock the test moves.
+    private struct HandoffRun {
+        static let jobs = ["A", "B", "other"]
+        let bridge: KeyboardBridgeStore, ledger: KeyboardIssuedJobLedger
+        var now: TimeInterval = 1_000_000
+        var recordings = ["A": 0, "B": 0, "other": 0], insertions = ["A": 0, "B": 0, "other": 0]
+        var trace: [HandoffStep] = []
+
+        init(suites: [String]) {
+            bridge = KeyboardBridgeStore(appGroupID: suites[0])
+            ledger = KeyboardIssuedJobLedger(suiteName: suites[1])
+            log(nil)
         }
-        if m.killCount >= 2 {
-            #expect(!m.cohereAllowedInKeyboard)
+
+        private var offeredJob: String? {
+            bridge.readSnapshot().flatMap { KeyboardBridgeStore.isDeliverable($0, at: now) ? $0.jobID : nil }
         }
-        if m.metalActive {
-            #expect(m.hostState == .transcribing && m.extensionState != .transcribing)
+
+        private mutating func log(_ action: String?, _ job: String? = nil) {
+            trace.append(HandoffStep(action: action, params: job.map { [$0] }, state: .init(
+                request: bridge.pendingRecordingHandoff(now: now) ?? "none", transcript: offeredJob ?? "none",
+                issued: ledger.liveJobs(at: now).keys.sorted(),
+                recordings: recordings, insertions: insertions
+            )))
         }
-        if m.extensionState == .inserting || m.hostState == .transcribing {
-            #expect(m.activeJobGeneration == m.generation)
+
+        mutating func ask(_ job: String) {
+            bridge.issueRecordingHandoff(jobID: job, at: now)
+            ledger.record(jobID: job, at: now)
+            log("Ask", job)
+        }
+
+        mutating func openURL(_ job: String) {
+            if bridge.consumeRecordingHandoff(jobID: job, now: now) { recordings[job]! += 1 }
+            log("OpenURL", job)
+        }
+
+        mutating func publish(_ job: String) {
+            bridge.writeSnapshot(KeyboardSnapshot(state: .ready, jobID: job, transcript: "texto", updatedAt: now))
+            log("Publish", job)
+        }
+
+        mutating func heartbeat() {
+            bridge.writeSnapshot(KeyboardSnapshot(state: .ready, updatedAt: now))
+            log("Heartbeat")
+        }
+
+        mutating func recordNext() {
+            bridge.writeSnapshot(KeyboardSnapshot(state: .recording, jobID: "next", updatedAt: now))
+            log("NextRecording")
+        }
+
+        mutating func takeText() {
+            if let job = offeredJob, ledger.claim(jobID: job, now: now) {
+                insertions[job]! += 1
+            }
+            log("TakeText")
+        }
+
+        /// The model lets one thing expire at a time, so each of these steps reports only its own change.
+        mutating func wait(_ seconds: TimeInterval) {
+            let before = (bridge.pendingRecordingHandoff(now: now), offeredJob)
+            let issued = Set(ledger.liveJobs(at: now).keys)
+            now += seconds
+            if bridge.pendingRecordingHandoff(now: now) != before.0 {
+                trace.append(HandoffStep(action: "RequestExpires", state: .init(request: "none")))
+            }
+            if offeredJob != before.1 { trace.append(HandoffStep(action: "TranscriptExpires", state: .init(transcript: "none"))) }
+            for job in issued.subtracting(ledger.liveJobs(at: now).keys).sorted() {
+                trace.append(HandoffStep(action: "JobExpires", params: [job]))
+            }
         }
     }
 
-    @Test func stateMachineHoldsTLAInvariantsAcrossRandomizedSequences() {
-        for seed in 1...25 as ClosedRange<UInt64> {
+    @Test func sharedStorageFollowsTheHandoffModel() throws {
+        var taken = 0
+        for seed in 1...12 as ClosedRange<UInt64> {
+            let suites = ["bridge", "ledger"].map { "dev.mneves.sussurro.test.\($0).\(UUID().uuidString)" }
+            defer { for suite in suites { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) } }
             var rng = SplitMix64(seed: seed)
-            var m = IOSCaptureHandoffMachine()
-            assertInvariants(m)
-
-            for _ in 0..<150 {
-                let currentGen = m.generation
-                let staleGen = currentGen > 0 ? currentGen &- 1 : currentGen &+ 1
-                let gen = rng.nextInt(5) == 0 ? staleGen : currentGen
-
-                switch rng.nextInt(11) {
-                case 0: _ = try? m.startExtensionRecording()
-                case 1: try? m.markJetsamKilled()
-                case 2: try? m.recoverWALInHost()
-                case 3: try? m.finishExtensionRecordingToANE(jobGeneration: gen)
-                case 4: try? m.finishExtensionTranscribeAndPersist(jobGeneration: gen)
-                case 5: try? m.insertTextFromExtension(jobGeneration: gen)
-                case 6: _ = try? m.startHostAppHop()
-                case 7: try? m.beginHostTranscription(useMetal: rng.nextInt(2) == 0)
-                case 8: try? m.finishHostPersistAndDeliver(jobGeneration: gen)
-                case 9: try? m.warmHost()
-                default: try? m.expireWarmHost()
+            var run = HandoffRun(suites: suites)
+            var toAsk = ["A", "B"]
+            for _ in 0..<60 {
+                switch rng.nextInt(12) {
+                case 0, 1: if !toAsk.isEmpty { run.ask(toAsk.removeFirst()) }
+                case 2, 3, 4: run.openURL(HandoffRun.jobs[rng.nextInt(3)])
+                case 5, 6:
+                    let ready = HandoffRun.jobs.filter { run.recordings[$0]! > 0 || $0 == "other" }
+                    run.publish(ready[rng.nextInt(ready.count)])
+                case 7: run.heartbeat()
+                case 8: run.recordNext()
+                case 9, 10: run.takeText()
+                default: run.wait([1, 2, 4, 11, 31, 901][rng.nextInt(6)])
                 }
-                assertInvariants(m)
             }
+            taken += run.insertions.values.reduce(0, +)
+            try checkTraceConformance(run.trace, specName: "IOSCaptureHandoff")
         }
+        #expect(taken > 3, "the runs hardly ever delivered a text")
+
+        // Negative control: the same request turns the microphone on twice.
+        let replayed = [1, 2].map { HandoffStep(action: "OpenURL", params: ["A"], state: .init(recordings: ["A": $0, "B": 0, "other": 0])) }
+        try checkTraceRejected([HandoffStep(), HandoffStep(action: "Ask", params: ["A"])] + replayed, specName: "IOSCaptureHandoff")
     }
 
     @Test func jetsamKillGuardTripsAfterTwoConsecutiveKills() {
@@ -174,63 +243,6 @@ struct IOSCaptureHandoffTests {
                 )
             }
         }
-    }
-
-    @Test func exportedIOSCaptureHandoffTraceConformsToTLASpec() throws {
-        struct HandoffTraceStep: Codable {
-            struct StateSnapshot: Codable {
-                let extensionState: String
-                let hostState: String
-                let walPersisted: Bool
-                let historyPersisted: Bool
-                let inserted: Bool
-                let killCount: Int
-                let cohereAllowedInKeyboard: Bool
-                let generation: Int
-                let activeJobGen: Int
-                let handoffExpired: Bool
-                let metalActive: Bool
-            }
-            let action: String?
-            let state: StateSnapshot
-        }
-
-        func snapshot(_ m: IOSCaptureHandoffMachine) -> HandoffTraceStep.StateSnapshot {
-            HandoffTraceStep.StateSnapshot(
-                extensionState: m.extensionState.rawValue,
-                hostState: m.hostState.rawValue,
-                walPersisted: m.walPersisted,
-                historyPersisted: m.historyPersisted,
-                inserted: m.inserted,
-                killCount: m.killCount,
-                cohereAllowedInKeyboard: m.cohereAllowedInKeyboard,
-                generation: Int(m.generation),
-                activeJobGen: Int(m.activeJobGeneration),
-                handoffExpired: m.handoffExpired,
-                metalActive: m.metalActive
-            )
-        }
-
-        var machine = IOSCaptureHandoffMachine()
-        var trace: [HandoffTraceStep] = [HandoffTraceStep(action: nil, state: snapshot(machine))]
-
-        func record(_ action: String, _ body: (inout IOSCaptureHandoffMachine) throws -> Void) throws {
-            try body(&machine)
-            trace.append(HandoffTraceStep(action: action, state: snapshot(machine)))
-        }
-
-        try record("StartExtensionRecording") { _ = try $0.startExtensionRecording() }
-        try record("JetsamKillExtension") { try $0.markJetsamKilled() }
-        try record("RecoverWALInHost") { try $0.recoverWALInHost() }
-        try record("HostPersistAndDeliver") { try $0.finishHostPersistAndDeliver(jobGeneration: $0.generation) }
-        try record("WarmHost") { try $0.warmHost() }
-        try record("ExpireWarmHost") { try $0.expireWarmHost() }
-        try record("StartExtensionRecording") { _ = try $0.startExtensionRecording() }
-        try record("FinishExtensionRecordingToANE") { try $0.finishExtensionRecordingToANE(jobGeneration: $0.generation) }
-        try record("FinishExtensionTranscribeAndPersist") { try $0.finishExtensionTranscribeAndPersist(jobGeneration: $0.generation) }
-        try record("InsertTextFromExtension") { try $0.insertTextFromExtension(jobGeneration: $0.generation) }
-
-        try checkTraceConformance(trace, specName: "IOSCaptureHandoff")
     }
 
     @Test func machMemoryTelemetryReportsPositiveFootprint() {

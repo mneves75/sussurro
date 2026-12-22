@@ -154,6 +154,11 @@ async function measure({ width, height, mobile, lang, theme }) {
     const initial = localRequests();
     const initialWire = wire.reduce((total, row) => total + row.encodedDataLength, 0);
     assert.equal(await evaluate("document.documentElement.lang"), lang);
+    if (revision === "working") {
+      const { pins } = JSON.parse(await readFile("Package.resolved", "utf8"));
+      const pin = pins.find(pin => pin.identity === "cohere-metal");
+      assert.equal(await evaluate(`document.querySelector('[data-i18n="inst.s1Text"] > code').textContent`), pin.state.revision.slice(0, 7));
+    }
     assert.ok(initial.every(row => !row.path.endsWith(".mp4")), "video moved to cold load");
     assert.equal(await evaluate("document.documentElement.scrollWidth"), width);
     const mark = label => evaluate("actions.push({ name: " + JSON.stringify(label) + ", at: performance.now() })");

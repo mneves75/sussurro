@@ -19,3 +19,7 @@ Plan 004 replaces the key-centre swipe fixtures as the acceptance evidence. It u
 ## After build 22
 
 [Keep the first word and the strip current](005-keyboard-reopen.md) covers dictionary loading, ambiguous accents, emoji mode and transient controls.
+
+## Build 28
+
+The owner delegated the choice of fixes. [Protect English dictation and verify the release](007-english-dictation.md) covers the three highest-priority findings from the 0.9.4 review.

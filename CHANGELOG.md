@@ -4,6 +4,38 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.4] - 2026-12-22
+
+Source build 28.
+
+### Fixed
+
+- **Spoken numbers in English.** Kirinki Clean mode in 0.9.0 through 0.9.3 could turn “five hundred fifty, wait five hundred sixty dollars” into “$55,560”. It now keeps the operands of ambiguous corrections, handles descending ranges and leaves “the red one” intact in “the red one to twenty dollars”. Check important quantities against the recording.
+- **Pairing a Mac again.** In 0.9.2 and 0.9.3, unpairing also switched the iPhone or iPad to local recognition only, without saying so, and a new pairing was then never used. Unpairing now keeps your routing choice, and nothing is sent without your consent. If you unpaired with one of those versions, choose **Auto** again in **Privacy & Sync**, under **Inference Routing**.
+- **Sentence starts.** When removing a capitalized filler leaves a lowercase word with unchanged casing, restore its initial capital.
+- **Transcription hooks on Mac.** Preserve the transcript if an optional script exits before reading its input. This could previously terminate Sussurro.
+- **Website.** Cancel a pending paste demonstration when the frame scrolls out of view. Both installation guides now show the SwiftPM revision.
+- **Keyboard AI bar.** Escape embedded prompt delimiters, including repeated tags.
+
+### Changed
+
+- **First English dictation on Mac.** Prepare the selected language at launch and at recording start. Kirinki runs one silent prediction per successful load and retries incomplete preparation. A recording can still wait if preparation has not finished.
+
+### Models and tests
+
+- `Specs/CompanionRouting.tla` is new. It covers pairing, consent, unpairing and routing, and the shipped `CompanionSessionController` is checked against it over 1,200 random steps. The controller is also shorter, at 151 lines instead of 185.
+- `Specs/IOSCaptureHandoff.tla` now describes the App Group storage the apps ship. It used to be compared with a Swift copy that no app code used, so that copy is gone (185 lines).
+- All 15 models pass, with 5,047 distinct states.
+
+### CI
+
+- Let Xcode start the test device. Fail the job if a simulator is unavailable or the job exceeds 20 minutes.
+- Run the Companion trace checker off the main actor so paste callbacks can finish while Everystate runs.
+
+### Corrected measurement
+
+- The 306 B reply in the 0.9.0 entry used highly repetitive text. On the same 208-word recording, changing the reply encoding saved 73% of the response body but only 0.38% of the two bodies together. The audio accounted for most of the traffic. These codecs already shipped before 0.9.4.
+
 ## [0.9.3] - 2026-12-22
 
 Source build 27 (App Store iOS version `1.0`, build `27`).

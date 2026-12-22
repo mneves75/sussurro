@@ -137,6 +137,8 @@ public enum UnsupportedAlignmentError: LocalizedError, Sendable {
 public protocol TranscriptionEngine: Sendable {
     func status() async -> EngineStatus
     func warmUp(quantization: QuantizationMode, encoder: EncoderPreference) async throws
+    /// Readies the engine that will transcribe `language`, which may not be the selected model. Cheap when it is ready.
+    func prepare(for language: SupportedLanguage, quantization: QuantizationMode, encoder: EncoderPreference) async
     func keepWarm() async
     func unload() async
     func setModelVariant(_ variant: ModelVariant) async
@@ -177,6 +179,9 @@ public protocol TranscriptionEngine: Sendable {
 }
 
 public extension TranscriptionEngine {
+    func prepare(for language: SupportedLanguage, quantization: QuantizationMode, encoder: EncoderPreference) async {
+        try? await warmUp(quantization: quantization, encoder: encoder)
+    }
     func setModelVariant(_ variant: ModelVariant) async {}
     func setModelFolder(_ folderURL: URL) async {}
     func configure(variant: ModelVariant, folderURL: URL) async {

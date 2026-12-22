@@ -27,7 +27,7 @@ Sussurro does **not** sell, rent, or share personal data with third-party commer
 ### Platform Scope, Retention, Deletion, and Controller Contact
 - **iPhone & iPad deletion:** Delete individual dictations in History; tap **Clear learned** in Dictation settings to delete both learned and pending keyboard words; tap **Unpair** in Privacy & Sync to revoke consent and remove Mac pairing credentials from the iOS Keychain (or see an error if Keychain removal fails while remote offload stays disabled); or delete the app to remove all local app/App Group containers (unpair first because Keychain items can outlast app deletion). iOS has no iCloud entitlement and disables iCloud sync.
 - **macOS differences:** On macOS, Sussurro supports multiple local/external model variants (`~/.cache/cohere-metal/`), optional user-configured local transcription hooks (receiving transcript text on stdin), optional private-database iCloud sync (requires an iCloud-entitled build; disabled by default), and the optional loopback HTTP server (`127.0.0.1`, disabled by default). Removing `Sussurro.app` on macOS does not automatically delete `~/Library/Application Support/Sussurro/` or external model caches, which can be removed manually from those folders.
-- **Data Controller & Privacy Contact:** `conhecendotudo.com.br` (Brasília, DF, Brazil) · Privacy inquiries: [contato@conhecendotudo.com.br](mailto:contato@conhecendotudo.com.br) · Security reports: private GitHub Security Advisories on [`mneves75/sussurro`](https://github.com/mneves75/sussurro).
+- **Data Controller & Privacy Contact:** `conhecendotudo.com.br` (Brasília, DF, Brazil) · [Privacy inquiries and security reports](mailto:contato@conhecendotudo.com.br).
 
 ## Privacy Architecture
 By default Sussurro processes speech locally. The optional Mac Companion and sync features are described below.
@@ -75,4 +75,4 @@ In Automatic mode the iOS host asks the paired Mac for the first useful preview,
 - Auto-paste verifies the frontmost application PID matches the window active when dictation began (`.copiedFocusChanged` prevents pasting into an unintended window), and preserves clipboards > 25 MB or overlapping transient pastes intact.
 
 ## Reporting a Vulnerability
-Please open a private GitHub Security Advisory on `mneves75/sussurro` or contact the repository owner directly. Do not disclose security issues in public issues.
+Email [contato@conhecendotudo.com.br](mailto:contato@conhecendotudo.com.br) with the affected version and steps to reproduce using synthetic data. Leave out credentials, recordings and personal information. Do not disclose security issues in public issues.

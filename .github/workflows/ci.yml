@@ -67,6 +67,7 @@ jobs:
 
   ios-keyboard:
     runs-on: xcode-27
+    timeout-minutes: 20
     steps:
       - name: Checkout Sussurro
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,8 +114,8 @@ jobs:
             ONLY_ACTIVE_ARCH=YES
           )
           if [[ -z "$destination" ]]; then
-            echo "::warning::No iOS 26+ iPhone simulator. Compiling UIKit tests only."
-            xcodebuild build-for-testing "${args[@]}" -destination 'generic/platform=iOS Simulator'
+            echo "::error::No iOS 26+ iPhone simulator available for UIKit tests."
+            exit 1
           else
             xcodebuild test "${args[@]}" -destination "platform=iOS Simulator,id=$destination" \
               -parallel-testing-enabled NO -only-testing:SussurroIOSTests/KeyboardControllerTests -resultBundlePath "$RUNNER_TEMP/keyboard.xcresult"

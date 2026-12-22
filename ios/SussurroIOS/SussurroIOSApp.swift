@@ -914,7 +914,6 @@ final class AppModel {
     func unpairCompanion() -> Bool {
         let deleted = companionSession.unpair()
         keyboardPrefs.companionConsentVersion = 0
-        companionPreference = .localOnly
         persistSettings()
         syncCompanionObservableState()
         return deleted

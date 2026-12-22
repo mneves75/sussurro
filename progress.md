@@ -1,3 +1,14 @@
+# Sussurro 0.9.4 (build 28) · 2026-12-22
+
+Kirinki Clean mode preserves ambiguous amounts and correction chains. Mac preparation starts in the background. The first recording may still wait. A post-transcription script that stops reading early now leaves the original text intact.
+
+- Unpairing keeps the routing choice. A new pairing can use the Mac only with consent and a routing choice that allows it. The optional Companion still uses plaintext HTTP on the LAN.
+- The [engine report](docs/ios-benchmarks.md) separates response compression from audio traffic. No app-wide 50% reduction, 100× speedup or halving of source size was demonstrated.
+- `./init.sh check` passed 222 tests across 34 suites and 15 formal models with 5,047 distinct states. The UIKit and host suite passed all 30 tests on the simulator.
+- [Chrome replay](docs/web-benchmarks.md) passed all 16 scenarios and 160 ownership checks without layout shifts. Safari, Firefox, a physical keyboard and live pairing with a second device remain unverified.
+- The controller records its own transitions, and the keyboard ledger supplies the observed jobs. Run Everystate outside the main actor so that waiting for trace validation does not delay paste callbacks.
+
+
 # Sussurro 0.9.3 (build 27) · 2026-12-22
 
 Makes the Mac pairing choice clear before iOS version `1.0` goes back to App Review.
@@ -27,7 +38,7 @@ Updates `cohere-metal` to `6a63cfa`, moves the Swift gate to Swift Build, speeds
 
 # Sussurro 0.9.0 (build 24) · 2026-12-19
 
-Integrates optional strictly English-only `FeanorLabs/Kirinki-110M` + `Kirinki-Edit-14M` + `OfflineITNFormatter` (`74.15 MB` ZIP, SHA-256 verified), updates `cohere-metal` to `3ff826a` and `everystate` to `0.4.13`, adds shared `VerifiedArchiveInstaller`, `SRBR` delta-centisecond binary Companion responses (`6,162 B` -> `306 B` with LZFSE, −95.0%), splits `KeyboardEmojiController` + `KeyboardDictationEngine` out of `KeyboardViewController`, expands formal verification to 14 TLA+ specs (`4,579` distinct states, `1,442` trace observations), splits CI into parallel `swift-core` and `ios-keyboard` jobs, and cuts landing-page median LCP `1,282 -> 1,014 ms` with 0 layout shifts (`5,481,100 B` dead assets removed). `./init.sh check` passed 205/205 tests in `0.995 s`; `./init.sh check-models` passed 3/3 Core ML integration tests in `1.775 s` (Kirinki load `85.2 ms`, warm `57.8 ms` / `89.8× RT`, steady-state Edit `1.01–2.37 ms` vs Cohere Core ML `151.4 ms` / `34.3× RT`); `SussurroIOS` passed 31/31 Simulator tests in `6.641 s`. Deploy gate: **PASS** (independent `gpt-6.3-astra` Round-3b acceptance on `b5b5208`). Remaining unverified: physical iPhone Jetsam/audio/typing run for Kirinki and `CohereMetalIntegrationTests` (Metal weights absent at `~/.cache/cohere-metal/nano`). Open PR #16 (`fix/app-review-5-1-privacy`) left untouched.
+Integrates optional strictly English-only `FeanorLabs/Kirinki-110M` + `Kirinki-Edit-14M` + `OfflineITNFormatter` (`74.15 MB` ZIP, SHA-256 verified), updates `cohere-metal` to `3ff826a` and `everystate` to `0.4.13`, adds shared `VerifiedArchiveInstaller`, `SRBR` delta-centisecond binary Companion responses (the −95.0% reported here came from repeated words; see 0.9.4), splits `KeyboardEmojiController` + `KeyboardDictationEngine` out of `KeyboardViewController`, expands formal verification to 14 TLA+ specs (`4,579` distinct states, `1,442` trace observations), splits CI into parallel `swift-core` and `ios-keyboard` jobs, and cuts landing-page median LCP `1,282 -> 1,014 ms` with 0 layout shifts (`5,481,100 B` dead assets removed). `./init.sh check` passed 205/205 tests in `0.995 s`; `./init.sh check-models` passed 3/3 Core ML integration tests in `1.775 s` (Kirinki load `85.2 ms`, warm `57.8 ms` / `89.8× RT`, steady-state Edit `1.01–2.37 ms` vs Cohere Core ML `151.4 ms` / `34.3× RT`); `SussurroIOS` passed 31/31 Simulator tests in `6.641 s`. Deploy gate: **PASS** (independent `gpt-6.3-astra` Round-3b acceptance on `b5b5208`). Remaining unverified: physical iPhone Jetsam/audio/typing run for Kirinki and `CohereMetalIntegrationTests` (Metal weights absent at `~/.cache/cohere-metal/nano`). Open PR #16 (`fix/app-review-5-1-privacy`) left untouched.
 
 ## Sussurro 0.8.2 (build 23) · 2026-12-16
 
