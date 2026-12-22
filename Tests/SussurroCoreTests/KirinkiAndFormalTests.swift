@@ -229,6 +229,12 @@ struct KirinkiAndFormalTests {
             // Two numbers stay two numbers.
             ("between two hundred and three hundred people", "between 200 and 300 people"),
             ("between one thousand and two thousand dollars", "between $1,000 and $2,000"),
+            ("We need between two hundred and ten tickets.", "We need between 200 and 10 tickets."),
+            ("Between five hundred and ten dollars.", "Between $500 and $10."),
+            ("We cut the price of the red one to twenty dollars.", "We cut the price of the red one to $20."),
+            ("I reduced the price of each one to ten dollars.", "I reduced the price of each one to $10."),
+            ("It went from one to ten dollars.", "It went from $1 to $10."),
+            ("It went from five to ten dollars.", "It went from $5 to $10."),
             ("Between twenty and thirty percent.", "Between 20 and 30%."),
             ("Between three point five and four point five percent.", "Between 3.5 and 4.5%."),
             ("One hundred thousand and two hundred thousand.", "100,000 and 200,000."),

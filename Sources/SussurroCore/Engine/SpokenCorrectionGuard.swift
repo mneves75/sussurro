@@ -51,6 +51,12 @@ struct SpokenCorrectionGuard {
         var labels = proposed
         var settled = IndexSet()
 
+        // A chain shares a replacement with the next correction. A sign or a conjunction can
+        // belong to more than one operand. Keep the entire sentence when the scope is unclear.
+        for sentence in ambiguousCorrections() {
+            for i in sentence { labels[i] = keep }
+        }
+
         // A correction between two numbers that the tagger touched: the first number and the cue go, the second stays whole.
         for cue in cues where !cue.isPause {
             guard let old = numbers.last(where: { $0.upperBound <= cue.range.lowerBound }),
@@ -89,6 +95,27 @@ struct SpokenCorrectionGuard {
         }
         moveSentenceCapitals(&labels)
         return labels
+    }
+
+    private func ambiguousCorrections() -> [Range<Int>] {
+        guard !cues.isEmpty else { return [] }
+        var protected: [Range<Int>] = []
+        var start = 0
+        for end in words.indices where Self.endsSentence(words[end]) || end == words.count - 1 {
+            let sentence = start...end
+            defer { start = end + 1 }
+            let corrections = cues.filter { sentence.contains($0.range.lowerBound) }
+            guard !corrections.isEmpty else { continue }
+            if corrections.count > 1 || numbers.contains(where: { number in
+                guard sentence.contains(number.lowerBound) else { return false }
+                let sign = keys[safe: number.lowerBound - 1] ?? ""
+                return ["minus", "negative", "plus", "positive"].contains(sign)
+                    || keys[number].contains("and")
+            }) {
+                protected.append(start..<(end + 1))
+            }
+        }
+        return protected
     }
 
     /// "Um, meet me" becomes "Meet me": the word that now opens the sentence takes the capital of the one that left.

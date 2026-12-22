@@ -266,9 +266,13 @@ public enum OfflineITNFormatter: Sendable {
         }
         out = replace(out, with: dollarsRE) { match, ns in
             guard let d = parseNumberWords(group(match, 3, in: ns)) else { return group(match, 0, in: ns) }
-            guard let low = optionalGroup(match, 1, in: ns) else { return formatCurrency(d) }
-            guard let low = parseNumberWords(low) else { return group(match, 0, in: ns) }
-            return formatCurrency(low) + group(match, 2, in: ns) + formatCurrency(d)  // "$10 to $20"
+            guard let first = optionalGroup(match, 1, in: ns) else { return formatCurrency(d) }
+            let connector = group(match, 2, in: ns)
+            // "from one to ten dollars" is a range, but "the red one to ten dollars" has just one price.
+            let context = neighbors(of: match.range, in: ns).before.split(whereSeparator: \.isWhitespace).last
+            let isRange = context == "between" || context == "from" || context == "costs" || context == "cost"
+            let lower = isRange ? parseNumberWords(first).map { formatCurrency($0) } ?? first : first
+            return lower + connector + formatCurrency(d)
         }
 
         // 5. Standalone decimals
@@ -375,11 +379,10 @@ public enum OfflineITNFormatter: Sendable {
     /// The numbers named by a run of number words: "two hundred and three hundred" -> [0..<2, 3..<5].
     private static func numberRanges(in tokens: [String], afterBetween: Bool) -> [Range<Int>] {
         if parseNumber(tokens[...]) != nil {
-            // "between two hundred and nine thousand" names two, although the words also read as 209,000.
+            // "between two hundred and ten" has two endpoints even in descending order.
+            guard afterBetween else { return [0..<tokens.count] }
             let split = tokens.indices.first { i in
-                guard afterBetween, tokens[i] == "and", let low = parseNumber(tokens[..<i]),
-                      let high = parseNumber(tokens[(i + 1)...]) else { return false }
-                return low < high
+                tokens[i] == "and" && parseNumber(tokens[..<i]) != nil && parseNumber(tokens[(i + 1)...]) != nil
             }
             return split.map { [0..<$0, $0 + 1..<tokens.count] } ?? [0..<tokens.count]
         }
