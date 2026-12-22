@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.9.4 (build 28) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
+**Status:** v0.10.0 (build 29) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -118,8 +118,11 @@ One preview cursor belongs to each live recording. It ignores unchanged sample c
 
 ## 4. Zero-Trust Mac Companion & CloudKit Sync (Phases 3–5)
 
-- **Mac Companion transport.** The opt-in macOS listener defaults to off. Pairing exchanges a one-time secret for a per-device bearer token. The app calls `CompanionServer.start` without a TLS identity. On a LAN, the token, pairing secret, audio and result travel over plaintext HTTP. Use a trusted network or an encrypted tunnel. See [SECURITY.md](../SECURITY.md#companion--local-openai-api-hardening).
-- **Which Mac may be used.** `CompanionSessionController` requires consent and completed client configuration before routing. Unpairing revokes consent and preserves the routing preference. Pairing again leaves Local Only in effect if selected. `Specs/CompanionRouting.tla` checks the controller’s recorded transitions.
+- **Mac Companion.** The Mac advertises the optional TLS 1.3 listener over Bonjour (`_sussurro._tcp`). The JSON code contains the host, optional Tailscale host, port, certificate fingerprint and single-use secret. Only the newest code works. The iPhone checks the leaf certificate against the pinned SHA-256 digest. The Mac keeps its key and bearer tokens in memory. Pair again after quitting the Mac app.
+- **Routing.** `CompanionSessionController` enables routing after consent and client synchronization. Selecting Local Only cancels a pending pairing. Unpairing revokes consent and preserves the routing choice. `Specs/CompanionRouting.tla` checks both transitions against the shipped controller.
+- **Deadlines.** Connection setup has a separate timeout. After connecting, the client allows 12 seconds for pairing or health and 30 seconds plus the audio duration for transcription. A reply timeout does not trigger another send over Tailscale. Automatic routing may then use a local engine. Mac Only reports failure.
+- **Local API.** A separate loopback HTTP listener handles only `/v1/` routes. The default ports are 8420 for Companion and 8421 for the local API. Disabling either listener closes its connections without restarting the other.
+- **Recovery.** An inbox file or unfinished keyboard recording is released after both history and audio have been committed. If a transcript already exists, the app can regenerate just its missing clip. The host removes over-limit shared files and retains unreadable ones. Live keyboard dictation still publishes the text before clip encoding finishes.
 - **CloudKit sync.** The optional private snapshot excludes recordings and inline word arrays. The client fetches the record, merges edits and tombstones and uploads only content changes. It creates the zone only after a missing-zone response. Invalid payloads abort the operation.
 
 ---

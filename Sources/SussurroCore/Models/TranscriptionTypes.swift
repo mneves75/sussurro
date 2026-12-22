@@ -396,7 +396,7 @@ public struct HistoryEntry: Codable, Hashable, Sendable, Identifiable {
     public let polishMode: PolishMode
     public let quantization: QuantizationMode
     public let sourceName: String
-    public let audioFileName: String?
+    public internal(set) var audioFileName: String?
     public let words: [TimedWord]
     public let wordCount: Int
     public let timing: TimingMetrics

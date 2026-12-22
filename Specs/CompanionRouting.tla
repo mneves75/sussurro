@@ -101,8 +101,9 @@ Unpair(deleted) ==
 SetPreference(choice) ==
     /\ preference # choice
     /\ preference' = choice
-    /\ UNCHANGED <<paired, consent, pairing>>
-    /\ IF Wanted' = Wanted THEN ClientUntouched ELSE Reconfigure
+    /\ UNCHANGED <<paired, consent>>
+    /\ pairing' = (pairing /\ choice # "localOnly")
+    /\ IF pairing' = pairing /\ Wanted' = Wanted THEN ClientUntouched ELSE Reconfigure
 
 Next ==
     \/ FinishSync

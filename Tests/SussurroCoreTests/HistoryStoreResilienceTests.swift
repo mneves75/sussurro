@@ -19,7 +19,19 @@ struct HistoryStoreResilienceTests {
         let stale = SyncSnapshot(entries: [a], updatedAt: Date())
         let saved = try await app.reconcileHistory(with: stale, maxEntries: 10)
         #expect(Set(saved.map(\.id)) == [a.id, b.id])
+        // The keyboard can be killed after saving text but before dropping the audio log.
+        let clip = app.newClipDestination(id: b.id, ext: "m4a")
+        let temp = base.appendingPathComponent("recovered.m4a")
+        try Data([1, 2, 3]).write(to: temp)
+        #expect(await app.commitClip(from: temp, entryID: b.id, fileName: clip.fileName))
+        let reloaded = await keyboard.loadEntries()
+        #expect(reloaded.first { $0.id == b.id }?.audioFileName == clip.fileName)
+        #expect(try Data(contentsOf: clip.url) == Data([1, 2, 3]))
         _ = try await app.deleteEntries(ids: [a.id], maxEntries: 10)
+        try Data([4]).write(to: temp)
+        let removed = keyboard.newClipDestination(id: a.id, ext: "m4a")
+        #expect(await !keyboard.commitClip(from: temp, entryID: a.id, fileName: removed.fileName))
+        #expect(!FileManager.default.fileExists(atPath: removed.url.path))
         #expect(await keyboard.loadEntries().map(\.id) == [b.id])
     }
 

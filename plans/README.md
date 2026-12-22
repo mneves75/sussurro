@@ -20,6 +20,18 @@ Plan 004 replaces the key-centre swipe fixtures as the acceptance evidence. It u
 
 [Keep the first word and the strip current](005-keyboard-reopen.md) covers dictionary loading, ambiguous accents, emoji mode and transient controls.
 
-## Build 28
+## Companion and recovery after build 27
 
-The owner delegated the choice of fixes. [Protect English dictation and verify the release](007-english-dictation.md) covers the three highest-priority findings from the 0.9.4 review.
+| Order | Verified risk | Status at 8df20d3 |
+| --- | --- | --- |
+| 1 | [Recovery source removed before the clip was saved](007-audio-recovery.md) | Implemented, Swift boundary checks passed |
+| 2 | [Request outliving cancellation](008-companion-cancellation.md) | Implemented, loopback checks passed |
+| 3 | [Listener surviving a stop](009-companion-listeners.md) | Implemented, restart checks passed |
+
+The three changes can be verified independently. Keep the local API port configurable. Port 8421 is the default. Increasing the client deadline alone would leave the server's short test window unchanged.
+
+## Build 29 integration review
+
+[English dictation and launch](007-english-dictation.md) covers ambiguous amounts, warm-up retries and the keyboard ledger. Its final fixtures were integrated in `b1f71dd`.
+
+[Interrupted recovery, corrections and concurrent pairing](010-integrated-replay.md) records the independent checks added after plans 007–009. Implemented and verified at `5d3c2fe`.

@@ -455,6 +455,30 @@ struct SussurroIOSTests {
         #expect(!bridge.consumeRecordingHandoff(jobID: id))
     }
 
+    /// A file over the limit is refused every time, so keeping it would only fill the phone. Any other failure keeps it.
+    @MainActor @Test func sharedInboxDropsOnlyFilesOverTheLimit() async throws {
+        let inbox = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let tooLarge = inbox.appendingPathComponent("\(UUID().uuidString)-large.m4a")
+        let unreadable = inbox.appendingPathComponent("\(UUID().uuidString)-unreadable.m4a")
+        defer { try? FileManager.default.removeItem(at: inbox) }
+        let empty = inbox.appendingPathComponent("empty.wav")
+        try Data().write(to: empty)
+        for url in [tooLarge, unreadable] { try Data("not audio".utf8).write(to: url) }
+        let sparse = try FileHandle(forWritingTo: tooLarge)
+        try sparse.truncate(atOffset: UInt64(AudioFileDecoder.defaultMaxInputFileBytes) + 1)
+        try sparse.close()
+
+        let model = AppModel()
+        model.uiLanguage = .ptBR
+        await model.processSharedFiles(in: inbox)
+        #expect(model.statusText != L10n.transcribingPill(.ptBR))
+        #expect(model.handoffBanner?.contains("Arquivo grande ou longo demais") == true)
+        #expect(FileManager.default.fileExists(atPath: empty.path))
+        #expect(!FileManager.default.fileExists(atPath: tooLarge.path))
+        #expect(FileManager.default.fileExists(atPath: unreadable.path))
+    }
+
     @Test func appGroupHandoffAndWALRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ios-wal-\(UUID().uuidString)", isDirectory: true)

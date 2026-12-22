@@ -20,6 +20,7 @@ struct SpokenCorrectionGuard {
         ["no"], ["wait"], ["sorry"], ["oops"], ["rather"], ["actually"],
     ]
     private static let hesitations: Set = ["", "um", "uh", "er", "erm", "ah", "hmm", "uhm", "well"]
+    private static let signs: Set = ["minus", "negative", "plus", "positive"]
     private static let determiners: Set = ["this", "that", "the", "which", "each", "every", "any", "some", "no", "another", "a"]
 
     private let words: [String]
@@ -51,17 +52,11 @@ struct SpokenCorrectionGuard {
         var labels = proposed
         var settled = IndexSet()
 
-        // A chain shares a replacement with the next correction. A sign or a conjunction can
-        // belong to more than one operand. Keep the entire sentence when the scope is unclear.
-        for sentence in ambiguousCorrections() {
-            for i in sentence { labels[i] = keep }
-        }
-
         // A correction between two numbers that the tagger touched: the first number and the cue go, the second stays whole.
         for cue in cues where !cue.isPause {
             guard let old = numbers.last(where: { $0.upperBound <= cue.range.lowerBound }),
                   let new = numbers.first(where: { $0.lowerBound >= cue.range.upperBound }),
-                  onlyTheNumberChanges(from: old, across: cue.range, to: new),
+                  onlyTheNumberChanges(from: old, across: cue.range, to: new), isOneClearCorrection(from: old, to: new),
                   (old.lowerBound..<new.upperBound).contains(where: { labels[$0] == delete && !isEmpty[$0] })
             else { continue }
             let start = old.lowerBound - (new.lowerBound - cue.range.upperBound)  // "at three, no, at four" keeps the first "at"
@@ -97,27 +92,6 @@ struct SpokenCorrectionGuard {
         return labels
     }
 
-    private func ambiguousCorrections() -> [Range<Int>] {
-        guard !cues.isEmpty else { return [] }
-        var protected: [Range<Int>] = []
-        var start = 0
-        for end in words.indices where Self.endsSentence(words[end]) || end == words.count - 1 {
-            let sentence = start...end
-            defer { start = end + 1 }
-            let corrections = cues.filter { sentence.contains($0.range.lowerBound) }
-            guard !corrections.isEmpty else { continue }
-            if corrections.count > 1 || numbers.contains(where: { number in
-                guard sentence.contains(number.lowerBound) else { return false }
-                let sign = keys[safe: number.lowerBound - 1] ?? ""
-                return ["minus", "negative", "plus", "positive"].contains(sign)
-                    || keys[number].contains("and")
-            }) {
-                protected.append(start..<(end + 1))
-            }
-        }
-        return protected
-    }
-
     /// "Um, meet me" becomes "Meet me": the word that now opens the sentence takes the capital of the one that left.
     private func moveSentenceCapitals(_ labels: inout [Int]) {
         var opensSentence = true, lostCapital = false
@@ -141,14 +115,39 @@ struct SpokenCorrectionGuard {
         let before = keys[cue.upperBound..<new.lowerBound]
         return keys[new.upperBound...].starts(with: after)
             && keys[..<old.lowerBound].suffix(before.count) == before
-            && !words[old.lowerBound..<cue.lowerBound].contains(where: Self.endsSentence)
+            && isOneClause(old.lowerBound..<cue.lowerBound)
+    }
+
+    /// One number replaces one number. An addend, a sign said once or a second correction could each mean something else:
+    /// "one hundred and two hundred, no, three hundred", "minus fifty, no, sixty", "three, no, four, no, five".
+    private func isOneClearCorrection(from old: Range<Int>, to new: Range<Int>) -> Bool {
+        let isChained = cues.contains { cue in
+            cue.range.upperBound <= old.lowerBound && isOneClause(cue.range.upperBound..<old.lowerBound)
+                && numbers.contains { $0.upperBound <= cue.range.lowerBound && isOneClause($0.lowerBound..<cue.range.lowerBound) }
+                || new.upperBound <= cue.range.lowerBound && isOneClause(new.lowerBound..<cue.range.lowerBound)
+                && numbers.contains { cue.range.upperBound <= $0.lowerBound && isOneClause(cue.range.upperBound..<$0.lowerBound) }
+        }
+        return !isChained && isSigned(old) == isSigned(new)
+            && [old, new].allSatisfy {
+                OfflineITNFormatter.isOneNumber(
+                    Array(unsigned($0)), after: keys[safe: old.lowerBound - 1], before: keys[safe: $0.upperBound]
+                )
+            }
+    }
+
+    private func isSigned(_ number: Range<Int>) -> Bool { Self.signs.contains(keys[number.lowerBound]) }
+
+    private func unsigned(_ number: Range<Int>) -> ArraySlice<String> { keys[number].dropFirst(isSigned(number) ? 1 : 0) }
+
+    private func isOneClause(_ range: Range<Int>) -> Bool {
+        !words[range].contains(where: Self.endsSentence)
     }
 
     /// "twenty, uh, five" is twenty five said slowly, "fifty, uh, two hundred" is two numbers.
     private func isOnePausedNumber(_ number: Range<Int>, _ next: Range<Int>) -> Bool {
         let pause = number.upperBound..<next.lowerBound
         guard !pause.isEmpty, pause.allSatisfy({ isEmpty[$0] }),
-              let joined = value(keys[number] + keys[next]), let first = value(keys[number]) else { return false }
+              let joined = value(unsigned(number) + keys[next]), let first = value(unsigned(number)) else { return false }
         return OfflineITNFormatter.isScale(keys[next.lowerBound]) || joined == first + (value(keys[next]) ?? 0)
     }
 
@@ -184,9 +183,17 @@ struct SpokenCorrectionGuard {
         if keys[span.lowerBound] != next, keys[..<span.lowerBound].suffix(4).contains(next) {
             return false  // "at the front [door, wait,] the back door" leaves half of what was taken back
         }
-        guard let number = lost.first else { return true }
+        guard let number = lost.first else {
+            // The edit may start inside a name: "New [York, no,] Los Angeles".
+            let first = span.lowerBound
+            return first == 0 || endsPhrase(first - 1)
+                || words[first - 1].first?.isUppercase != true || words[first].first?.isUppercase != true
+        }
         return lost.count == 1 && span.lowerBound <= number.lowerBound && number.upperBound <= cue.range.lowerBound
-            && numbers.contains { (0...4).contains($0.lowerBound - span.upperBound) && $0.allSatisfy { labels[$0] != KirinkiEditCore.labelDelete } }
+            && numbers.first { $0.lowerBound >= span.upperBound }.map {
+                $0.lowerBound - span.upperBound <= 4 && isOneClearCorrection(from: number, to: $0)
+                    && $0.allSatisfy { labels[$0] != KirinkiEditCore.labelDelete }
+            } == true
     }
 
     private static func endsSentence(_ word: String) -> Bool {
@@ -204,13 +211,15 @@ struct SpokenCorrectionGuard {
         var ranges: [Range<Int>] = []
         var start = 0
         while start < keys.count {
-            var end = start
-            while isNumber(end), end == start || !endsPhrase(end - 1) {
+            // "minus fifty" is one amount, sign included.
+            let first = Self.signs.contains(keys[start]) && !endsPhrase(start) && isNumber(start + 1) ? start + 1 : start
+            var end = first
+            while isNumber(end), end == first || !endsPhrase(end - 1) {
                 end += 1
                 // "point", "oh" and "and" belong to a number only between number words.
                 if ["point", "oh", "and"].contains(keys[safe: end]), !endsPhrase(end - 1), !endsPhrase(end), isNumber(end + 1) { end += 1 }
             }
-            if end > start { ranges.append(start..<end) }
+            if end > first { ranges.append(start..<end) }
             start = max(end, start + 1)
         }
         return ranges

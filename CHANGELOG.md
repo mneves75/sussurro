@@ -4,37 +4,46 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.9.4] - 2026-12-22
+## [0.10.0] - 2026-12-22
 
-Source build 28.
+Source build 29.
+
+### Security
+
+- **Mac Companion now requires TLS 1.3.** Update the Mac and iOS apps, then get a new code directly from your Mac. The iPhone or iPad checks the Mac’s certificate before sending credentials or audio. Only the newest unused code works. Quitting the Mac app clears its certificate and pairings.
+- **Separate local API.** The OpenAI-compatible API uses its own loopback listener on port 8421 by default. Companion uses port 8420 by default. Stopping one closes its connections without changing the other service’s routes or pairing code.
 
 ### Fixed
 
-- **Spoken numbers in English.** Kirinki Clean mode in 0.9.0 through 0.9.3 could turn “five hundred fifty, wait five hundred sixty dollars” into “$55,560”. It now keeps the operands of ambiguous corrections, handles descending ranges and leaves “the red one” intact in “the red one to twenty dollars”. Check important quantities against the recording.
+- **Cancellation and timeouts.** Choosing local processing cancels a pending pairing. Cancelling a preview closes its connection. A silent Mac can no longer stall pairing or transcription indefinitely. The app reports certificate and Keychain errors.
+- **Shared audio.** Exactly two hours of audio now fits the limit. The app explains the 512 MB and two-hour limits, keeps empty or unreadable files for retry and waits until the clip is saved before removing a recovery copy. It can restore a missing clip without duplicating its transcript.
+- **Mac transcription hooks.** The app keeps the original transcript if a hook closes its input early or fails to deliver a complete result.
+- **Website.** The dictation demo checks whether it is still visible before announcing a paste. The install instructions in both languages match the locked dependency.
+- **Temporary exports.** Changing formats replaces the previous export. Leaving the transcript or relaunching the app removes leftover copies.
+- **Numbers in English dictation with Kirinki.** In Clean mode, 0.9.0 to 0.9.3 could write a wrong number when you corrected yourself. "Five hundred fifty, wait five hundred sixty dollars" became "$55,560", and "twenty five, actually thirty five seconds" became "2035 seconds". A correction now keeps only the new wording, or everything as you said it, and two numbers never run together. If you dictated amounts, dates or quantities in English with Kirinki, compare them with the recording. Verbatim mode, other languages and the Cohere and Apple engines were not affected.
 - **Pairing a Mac again.** In 0.9.2 and 0.9.3, unpairing also switched the iPhone or iPad to local recognition only, without saying so, and a new pairing was then never used. Unpairing now keeps your routing choice, and nothing is sent without your consent. If you unpaired with one of those versions, choose **Auto** again in **Privacy & Sync**, under **Inference Routing**.
-- **Sentence starts.** When removing a capitalized filler leaves a lowercase word with unchanged casing, restore its initial capital.
-- **Transcription hooks on Mac.** Preserve the transcript if an optional script exits before reading its input. This could previously terminate Sussurro.
-- **Website.** Cancel a pending paste demonstration when the frame scrolls out of view. Both installation guides now show the SwiftPM revision.
-- **Keyboard AI bar.** Escape embedded prompt delimiters, including repeated tags.
+- **Corrections in context.** Clean mode keeps both endpoints of a spoken range, avoids cutting a capitalized name in half and recognizes a new time in “at seven, actually eight thirty”.
+- **Sentence starts.** Removing a filler word at the start of an English sentence no longer leaves a lower-case first letter.
+- **Keyboard AI bar.** Text in the field can no longer pose as your request. The filter missed `<prompt>` tags and the second copy of a doubled tag.
 
 ### Changed
 
-- **First English dictation on Mac.** Prepare the selected language at launch and at recording start. Kirinki runs one silent prediction per successful load and retries incomplete preparation. A recording can still wait if preparation has not finished.
+- **First English dictation on the Mac.** Kirinki prepares the model at launch and recording start, reuses a successful warm-up and retries a failed one. Its status now identifies the Mac GPU correctly. A very short recording can still finish before preparation does.
+- **English cleanup.** The editor preserves ambiguous signs, operands and correction chains. It can leave extra words in the result. See the [measurements and limits](docs/ios-benchmarks.md).
 
 ### Models and tests
 
-- `Specs/CompanionRouting.tla` is new. It covers pairing, consent, unpairing and routing, and the shipped `CompanionSessionController` is checked against it over 1,200 random steps. The controller is also shorter, at 151 lines instead of 185.
+- `Specs/CompanionRouting.tla` is new. It covers pairing, consent, unpairing and routing, and the shipped `CompanionSessionController` is checked against it over 1,200 random steps.
 - `Specs/IOSCaptureHandoff.tla` now describes the App Group storage the apps ship. It used to be compared with a Swift copy that no app code used, so that copy is gone (185 lines).
-- All 15 models pass, with 5,047 distinct states.
+- All 15 models pass, with 5,042 distinct states.
 
 ### CI
 
-- Let Xcode start the test device. Fail the job if a simulator is unavailable or the job exceeds 20 minutes.
-- Run the Companion trace checker off the main actor so paste callbacks can finish while Everystate runs.
+- Xcode boots the iPhone simulator during the test step and runs the host, keyboard and recovery suites without the device benchmark. Missing simulators and runs with no passing tests fail the job. Both CI jobs have a 20-minute limit.
 
 ### Corrected measurement
 
-- The 306 B reply in the 0.9.0 entry used highly repetitive text. On the same 208-word recording, changing the reply encoding saved 73% of the response body but only 0.38% of the two bodies together. The audio accounted for most of the traffic. These codecs already shipped before 0.9.4.
+- The 0.9.0 entry says `SRBR+LZFSE` shrinks a 200-word reply to 306 B, 95% less than JSON+LZFSE. That sample repeated the same few words. For 208 words of ordinary Portuguese, read by a synthetic voice in 86 seconds and transcribed by the real model, the reply is 2,175 B, 73% less than JSON+LZFSE (8,191 B). The audio sent to the Mac was 1,568,469 B, so the reply is a small part of the traffic either way.
 
 ## [0.9.3] - 2026-12-22
 

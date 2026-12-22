@@ -109,6 +109,9 @@ struct KirinkiCoreMLIntegrationTests {
         let loadDt = clock.now - tLoad0
         let loadMs = Double(loadDt.components.seconds) * 1000.0 + Double(loadDt.components.attoseconds) / 1e15
         let afterLoad = Self.memorySnapshot()
+        #if os(macOS)
+        #expect(await actor.status() == .ready(quantization: .int4, encoder: .gpu))
+        #endif
 
         let verbatim = try await actor.transcribe(
             samples: enSamples,

@@ -114,7 +114,7 @@ public enum OfflineITNFormatter: Sendable {
             + Array(repeating: "(\(digitWordPart))", count: 7).joined(separator: "(?:[\\s,-]+)") + "\\b",
         caseInsensitive: true
     )
-    private static let hashIDRE = compile("\\b(?:hash|pound)\\s+(\(digitRunOrPairPart)|\(numPhrasePart))\\b", caseInsensitive: true)
+    private static let hashIDRE = compile("\\b(?:hash|(?<!\\b(?:a|per|\(numberWordPart))\\s)pound)\\s+(\(digitRunOrPairPart)|\(numPhrasePart))\\b", caseInsensitive: true)
     private static let labeledIDRE = compile(
         "\\b(invoice|order|ticket|issue|case|confirmation|ext|extension|pin|port|code)\\s+(?:(number|hash|pound)\\s+)?(\(digitRunOrPairPart))\\b",
         caseInsensitive: true
@@ -130,8 +130,9 @@ public enum OfflineITNFormatter: Sendable {
     private static let intPercentRE = compile("\\b(\(numPhrasePart))\\s+percent\\b", caseInsensitive: true)
     private static let dollarsCentsRE = compile("\\b(\(numPhrasePart))\\s+dollars?(?:\\s+and)?\\s+(\(numPhrasePart))\\s+cents?\\b", caseInsensitive: true)
     private static let decScaleDollarsRE = compile("\\b(\(numPhrasePart))\\s+point\\s+(\(fracPart))\\s+(thousand|million|billion)\\s+dollars?\\b", caseInsensitive: true)
+    /// Only "from" and "between" make the first number an amount: "the red one to twenty dollars" has one amount.
     private static let dollarsRE = compile(
-        "\\b(?:(\(numPhrasePart))((?:\(numberBoundary)\\s+and|\\s+(?:to|or))\\s+))?(\(numPhrasePart))\\s+dollars?\\b",
+        "\\b(?:((?:from|between)\\s+)(\(numPhrasePart))((?:\(numberBoundary)\\s+and|\\s+(?:to|or))\\s+))?(\(numPhrasePart))\\s+dollars?\\b",
         caseInsensitive: true
     )
     private static let decimalRE = compile("\\b(\(numPhrasePart))((?:\\s+point\\s+\(fracPart))+)\\b", caseInsensitive: true)
@@ -265,14 +266,13 @@ public enum OfflineITNFormatter: Sendable {
             return "$\(dec) \(group(match, 3, in: ns).lowercased())"
         }
         out = replace(out, with: dollarsRE) { match, ns in
-            guard let d = parseNumberWords(group(match, 3, in: ns)) else { return group(match, 0, in: ns) }
-            guard let first = optionalGroup(match, 1, in: ns) else { return formatCurrency(d) }
-            let connector = group(match, 2, in: ns)
-            // "from one to ten dollars" is a range, but "the red one to ten dollars" has just one price.
-            let context = neighbors(of: match.range, in: ns).before.split(whereSeparator: \.isWhitespace).last
-            let isRange = context == "between" || context == "from" || context == "costs" || context == "cost"
-            let lower = isRange ? parseNumberWords(first).map { formatCurrency($0) } ?? first : first
-            return lower + connector + formatCurrency(d)
+            let high = group(match, 4, in: ns)
+            guard let highValue = parseNumberWords(high) else { return group(match, 0, in: ns) }
+            guard let low = optionalGroup(match, 2, in: ns) else { return formatCurrency(highValue) }
+            // "between two and three hundred dollars" may start at $2 or at $200, so "two" stays as spoken.
+            let isClear = hasScale(low) || !hasScale(high)
+            let lowText = isClear ? parseNumberWords(low).map { formatCurrency($0) } : nil
+            return group(match, 1, in: ns) + (lowText ?? low) + group(match, 3, in: ns) + formatCurrency(highValue)
         }
 
         // 5. Standalone decimals
@@ -302,7 +302,10 @@ public enum OfflineITNFormatter: Sendable {
             return "\(group(match, 1, in: ns)) \(ord)"
         }
         out = replace(out, with: compoundOrdRE) { match, ns in
-            parseOrdinal(group(match, 0, in: ns)) ?? group(match, 0, in: ns)
+            // "a thirty second break" is a length of time.
+            let isDuration = group(match, 2, in: ns).lowercased() == "second"
+                && neighbors(of: match.range, in: ns).before.split(separator: " ").last == "a"
+            return isDuration ? group(match, 0, in: ns) : parseOrdinal(group(match, 0, in: ns)) ?? group(match, 0, in: ns)
         }
 
         // 8. Standalone numbers >= 10, years, and 2..9 before explicit units
@@ -321,14 +324,18 @@ public enum OfflineITNFormatter: Sendable {
                 return raw
             }
             guard let val = parseNumberWords(raw) else { return raw }
+            let nextWord = firstGroup(after, with: nextWordRE)
             if val >= 10 {
-                let tokenCount = splitTokens(lower).count
+                let tokens = splitTokens(lower), tokenCount = tokens.count
+                if parseSpokenYear(tokens) != nil, nextWord == "year" || nextWord == "years" {
+                    return raw  // "twenty ten year olds"
+                }
                 if (1900...2099).contains(val), tokenCount == 2 || tokenCount == 3 {
                     return String(val)
                 }
                 return formatInt(val)
             }
-            if (2...9).contains(val), let nextW = firstGroup(after, with: nextWordRE), unitNouns.contains(nextW) {
+            if (2...9).contains(val), let nextWord, unitNouns.contains(nextWord) {
                 return String(val)
             }
             return raw
@@ -401,6 +408,28 @@ public enum OfflineITNFormatter: Sendable {
     }
 
     static func isScale(_ word: String) -> Bool { scales[word] != nil }
+
+    private static func hasScale(_ phrase: String) -> Bool { splitTokens(phrase.lowercased()).contains(where: isScale) }
+
+    /// Exactly one number, with or without a decimal part: false for "one hundred and two hundred".
+    static func isOneNumber(_ words: [String], after prefix: String?, before next: String?) -> Bool {
+        if prefix == "between", words.contains("and") {
+            let tokens = splitTokens(words.joined(separator: " "))
+            guard numberRanges(in: tokens, afterBetween: true).count == 1 else { return false }
+        }
+        // In "at seven, actually eight thirty", the replacement inherits the time preposition.
+        if let prefix, words.count > 1, !timeFollowBlocklist.contains(next ?? "") {
+            let phrase = ([prefix] + words).joined(separator: " ")
+            let full = NSRange(phrase.startIndex..., in: phrase)
+            if prepTimeHMRE.firstMatch(in: phrase, range: full)?.range == full { return true }
+        }
+        let parts = words.split(separator: "point", omittingEmptySubsequences: false)
+        return parts.allSatisfy { part in
+            !part.isEmpty && (part.count == 1 && part.contains { $0.contains(where: \.isNumber) }
+                || part.allSatisfy { units[$0] != nil } && (part.count == 1 || parts.count > 1)
+                || parseNumberWords(part.joined(separator: " ")) != nil)
+        }
+    }
 
     public static func parseNumberWords(_ phrase: String) -> Int? {
         parseNumber(splitTokens(phrase.lowercased())[...])

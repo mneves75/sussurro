@@ -1,44 +1,56 @@
 {
-  "version": "0.9.4",
-  "build": 28,
+  "version": "0.10.0",
+  "build": 29,
   "originBaseline": "f991a00",
-  "status": "local verification",
+  "status": "release verification",
   "checks": {
     "swift": {
-      "commit": "1f98030",
-      "passed": 222,
+      "passed": 231,
       "suites": 34,
-      "seconds": 16.381,
-      "buildSystem": "swiftbuild",
-      "loadedMac": true
+      "seconds": 3.473,
+      "buildSystem": "swiftbuild"
+    },
+    "modelIntegration": {
+      "cohereMetalPassed": 5,
+      "cohereCoreMLPassed": 2,
+      "kirinkiPassed": 3,
+      "optionalSkipped": 0,
+      "seconds": 4.813
     },
     "iosSimulator": {
-      "passed": 30,
-      "skipped": 0
+      "source": "8df20d3",
+      "run": "51151468623",
+      "passed": 32,
+      "suites": 3,
+      "excluded": ["phase0DeviceTelemetryAndBenchmarks"],
+      "oversizeNegativeControl": "expected assertion failed"
     },
-    "spokenNumbersAndFormal": {
-      "failedAssertionsBefore": 11,
-      "failedAssertionsAfter": 0,
-      "testsPassed": 20
+    "kirinkiIntegration": {
+      "measuredOnBuild": 29,
+      "firstEncoderMs": { "unprepared": 419.87, "prepared": 47.17 },
+      "passed": 3,
+      "realWeights": true,
+      "correctionsApplied": "40/48"
     },
-    "chrome": {
+    "web": {
       "scenarios": 16,
-      "ownershipChecks": 160,
-      "layoutShiftsIncludingRecentInput": 0,
-      "medianInitialHTTPBytes": 49425,
-      "medianLCPMs": 1140
+      "layoutShifts": 0,
+      "recentInputShifts": 0,
+      "medianInitialResponseBytes": 46766,
+      "medianLcpMs": 1506
+    },
+    "spokenNumbers": {
+      "source": "b1f71dd",
+      "ambiguousOperandsPreserved": true,
+      "positiveAndNegativeSignsPreserved": true,
+      "clockCorrection": "8:30"
     },
     "specs": {
       "passed": 15,
-      "distinctStates": 5047,
+      "distinctStates": 5042,
       "checker": "0.4.13"
     },
-    "hillclimbFixtureBytes": {
-      "syntheticAudio": { "srb1": 98967, "srb2": 44165 },
-      "ptAudio": { "srb1": 134258, "srb2": 86214 },
-      "reply": { "jsonLZFSE": 8947, "srbrLZFSE": 2210 }
-    },
-    "historicalCompanionBodyBytes": {
+    "companionReplyBytes": {
       "words": 208,
       "json": 19522,
       "jsonLZFSE": 8191,
@@ -49,9 +61,7 @@
   },
   "unverified": [
     "Kirinki memory, microphone and first dictation on an iPhone",
-    "Safari/Firefox AV1 playback",
-    "Pairing two physical devices",
-    "50% reduction in overall HTTP traffic"
+    "Safari/Firefox AV1 playback"
   ],
   "previous": {
     "version": "0.9.1",
