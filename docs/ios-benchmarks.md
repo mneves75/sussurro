@@ -4,7 +4,7 @@
 
 | Check | Result |
 | --- | --- |
-| `./init.sh check` on Swift Build | 205/205 tests in 32 suites, 1.219 s test time |
+| `./init.sh check` on Swift Build | 207/207 tests in 32 suites, 1.222 s test time |
 | Clean build with tests / rebuild after touching every source / no-op | 22 s / 10.4 s / 1.0 s |
 | `CohereMetalIntegrationTests` (real `nano` weights, `cohere-metal 6a63cfa`) | 5/5, including beam search on pt-BR |
 | Release-mode SRB2 round trip test / fuzzy vocabulary pass / glide decode | 28 ms / 1.7 ms / 18 µs |

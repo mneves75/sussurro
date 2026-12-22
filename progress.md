@@ -2,11 +2,12 @@
 
 Updates `cohere-metal` to `6a63cfa`, moves the Swift gate to Swift Build, speeds up CI and cuts demo-film bytes. Plan and triage: [plan 006](plans/006-deps-ci-bytes-0.9.1.md).
 
-- `./init.sh check` passed 205/205 tests in 1.219 s. Everystate 0.4.13 checked 14 models and 4,579 distinct states, and all conformance tests passed. Real-weight `CohereMetalIntegrationTests` passed 5/5. The Core ML and Kirinki archive tests skipped because the archives are absent on this host.
-- In Chrome the page fetched 59.0% fewer bytes after input with AV1 films (VMAF 96.0–96.9). The H.264 fallbacks are 20.1% smaller. All 16 replay scenarios had zero layout shifts. Initial wire bytes rose 0.9%.
+- `./init.sh check` passed 207/207 tests in 1.222 s. Everystate 0.4.13 checked 14 models and 4,579 distinct states, and all conformance tests passed. Real-weight `CohereMetalIntegrationTests` passed 5/5. The Core ML and Kirinki archive tests skipped because the archives are absent on this host.
+- In Chrome the page fetched 59.0% fewer bytes after input with AV1 films (VMAF 96.0–96.9). The H.264 fallbacks are 20.1% smaller. All 16 replay scenarios had zero layout shifts. Initial wire bytes rose 1.1%.
 - On the runner, the Swift job took 51–52 s with a warm cache instead of 2 min 34 s. The iOS build hit 22 of 23 compile-cache tasks and built in about 49 s instead of about 6 minutes. Prose-only changes skip both jobs.
 - Release-mode numbers are already small: the SRB2 round-trip test takes 28 ms, a fuzzy vocabulary pass 1.7 ms and a glide decode 18 µs. The 1.2 s test in the debug suite is build-mode cost, so the codecs were left alone.
 - Not met or not verified: 100× speed and halving the source (no proven dead code was found), iOS Simulator tests on this host (no simulator runtime; CI runs the UIKit keyboard suite), Safari and Firefox AV1 playback, physical devices, and an App Store or TestFlight upload (this host has no signing identity and no App Store Connect key).
+- The release gate's first round blocked: `package_app.sh release` still expected the old cohere-metal pin. The guard is fixed and a test pins all three files together. The ad-hoc release package now builds, signs and verifies. Compact NF3/NF4 bundles no longer offer beam search, which the new cohere-metal rejects. The AV1 fallback now keeps a paused film paused and drops a saved position when the viewer switches films. Chrome confirmed both. The upstream bounds-checking and tooling notes are recorded in the CHANGELOG as accepted risks.
 - One CI run failed three `TextInjector` auto-submit tests on a cold runner. The rerun and every later run passed. The cause is unconfirmed.
 
 # Sussurro 0.9.0 (build 24) · 2026-12-19

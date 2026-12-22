@@ -5,9 +5,9 @@
   "status": "release verification",
   "checks": {
     "swift": {
-      "passed": 205,
+      "passed": 207,
       "suites": 32,
-      "seconds": 1.219,
+      "seconds": 1.222,
       "buildSystem": "swiftbuild"
     },
     "cohereMetalIntegration": {
@@ -33,7 +33,7 @@
       "scenarios": 16,
       "observedShifts": 0,
       "recentInputShifts": 0,
-      "initialWire": 46469,
+      "initialWire": 46539,
       "afterInputBytes": 11545330,
       "afterInputBytesBefore": 28134115,
       "maxSettleLateMs": 50

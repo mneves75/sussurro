@@ -7,7 +7,7 @@ On December 21, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.
 | Per scenario | 0.9.0 (`0370a0b`) | 0.9.1 (build 25) | Delta |
 | --- | ---: | ---: | ---: |
 | Bytes fetched after input (both films, en-US) | 28,134,115 B | 11,545,330 B | −59.0% |
-| Initial HTTP wire response bytes | 46,047 B | 46,469 B | +422 B (+0.9%) |
+| Initial HTTP wire response bytes | 46,047 B | 46,539 B | +492 B (+1.1%) |
 | Median largest contentful paint (back to back) | 1,472 ms | 1,300 ms | run-to-run noise |
 | Layout shift events across 16 runs | 0 | 0 | 0 |
 | Events flagged as recent input | 0 | 0 | 0 |
