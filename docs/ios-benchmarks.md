@@ -92,7 +92,7 @@ For paired local runs, use the same exported FP16 weights, installed Core ML mod
 
 ~~~sh
 ./init.sh check
-swift test --build-system native --force-resolved-versions --disable-index-store -debug-info-format none --no-parallel
+swift test --force-resolved-versions --disable-index-store -debug-info-format none --no-parallel
 ~~~
 
 The [partial cache hit on ae6d108](https://github.com/mneves75/sussurro/actions/runs/49367588981) took 56 seconds including a 15.77 second Swift build. A repeat of the full local suite with the archive enabled passed in 177.73 seconds wall time under concurrent load, including 151.84 seconds installing the archive. The fast check with the archive enabled took 156.45 seconds. These deliberately include a prerequisite omitted in the paired timings.

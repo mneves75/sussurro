@@ -31,13 +31,13 @@ jobs:
             Scripts
             Resources
 
-      - name: Cache SwiftPM native build artifacts
+      - name: Cache Swift Build artifacts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: swiftnative-27-v3-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
+          key: swiftbuild-27-v4-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
           restore-keys: |
-            swiftnative-27-v3-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
+            swiftbuild-27-v4-${{ runner.os }}-${{ runner.arch }}-${{ env.EVERYSTATE_VERSION }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
 
       - name: Install verified Everystate from the build cache or release
         run: |
