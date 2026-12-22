@@ -177,7 +177,7 @@ final class AppModel {
             loadedCompanion = try keychainStore.loadForHost()
         } catch {
             loadedCompanion = nil
-            self.statusText = self.uiLanguage.resolvedIsPortuguese
+            self.statusText = (AppUILanguage(rawValue: prefs.uiLanguageCode) ?? .system).resolvedIsPortuguese
                 ? "Não foi possível remover o pareamento antigo. O envio ao Mac está desativado."
                 : "Could not remove the old pairing. Sending to the Mac is disabled."
         }
@@ -601,8 +601,10 @@ final class AppModel {
         do {
             let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url)
             await transcribeAndSave(samples: samples, sourceName: url.lastPathComponent, keyboardJobID: nil)
+        } catch AudioDecodeError.fileTooLarge, AudioDecodeError.audioTooLong {
+            statusText = fileLimitMessage
         } catch {
-            statusText = error.localizedDescription
+            statusText = localizedMessage(error)
         }
     }
 
@@ -613,8 +615,9 @@ final class AppModel {
         keyboardJobID: String?,
         overrideLanguage: SupportedLanguage? = nil,
         overrideMode: TranscriptMode? = nil,
-        entryID: UUID = UUID()
+        recoveryID: UUID? = nil
     ) async -> Bool {
+        let entryID = recoveryID ?? UUID()
         let lang = overrideLanguage ?? selectedLanguage
         let mode = overrideMode ?? selectedMode
         lastTranscript = ""
@@ -661,17 +664,29 @@ final class AppModel {
             }
             statusText = L10n.doneLatency(uiLanguage, ms: result.timing.totalMs)
 
-            let tempClipURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("sussurro-tmp-\(entryID.uuidString).m4a")
-            Task { [historyStore] in
-                try? await AudioCaptureEngine.writeCompressedClipAsync(samples: samples, to: tempClipURL)
-                _ = await historyStore.commitClip(from: tempClipURL, entryID: entryID, fileName: clipDest.fileName)
-            }
+            // Recovery callers remove their only audio copy on success. Live dictation can publish immediately.
+            if recoveryID != nil { return await saveClip(samples, for: entry) }
+            Task { await saveClip(samples, for: entry) }
             return true
         } catch {
             statusText = localizedMessage(error)
             return false
         }
+    }
+
+    private func saveClip(_ samples: [Float], for entry: HistoryEntry) async -> Bool {
+        guard let fileName = entry.audioFileName else { return false }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("sussurro-tmp-\(UUID()).m4a")
+        do {
+            try await AudioCaptureEngine.writeCompressedClipAsync(samples: samples, to: temp)
+            if await historyStore.commitClip(from: temp, entryID: entry.id, fileName: fileName) { return true }
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+        }
+        statusText = uiLanguage.resolvedIsPortuguese
+            ? "Transcrição salva. Não foi possível salvar o áudio."
+            : "Transcript saved. Could not save the audio."
+        return false
     }
 
     func formattedTranscript(_ text: String, language: SupportedLanguage) async -> String? {
@@ -804,13 +819,9 @@ final class AppModel {
         defer { finishWork() }
         for jobID in wal.pendingJobIDs() {
             let id = UUID(uuidString: jobID) ?? UUID()
-            if history.contains(where: { $0.id == id }) {
-                wal.discard(jobID: jobID)
-                continue
-            }
             guard !failedRecoveryJobs.contains(jobID),
                   let samples = try? await wal.recoverySamples(jobID: jobID), !samples.isEmpty else { continue }
-            if await transcribeAndSave(samples: samples, sourceName: "WAL Recovery", keyboardJobID: nil, entryID: id) {
+            if await recover(samples, id: id, sourceName: "WAL Recovery") {
                 wal.discard(jobID: jobID)
             } else {
                 // Keep the audio for the next launch. Never re-run inference on each activation.
@@ -822,7 +833,22 @@ final class AppModel {
         ) else {
             return
         }
-        let inbox = container.appendingPathComponent("Inbox", isDirectory: true)
+        await processSharedFiles(in: container.appendingPathComponent("Inbox", isDirectory: true))
+    }
+
+    private var fileLimitMessage: String {
+        "\(L10n.fileOverLimit(uiLanguage)). \(L10n.fileLimits(uiLanguage))"
+    }
+
+    private func recover(_ samples: [Float], id: UUID, sourceName: String) async -> Bool {
+        if let entry = history.first(where: { $0.id == id }) {
+            if await historyStore.clipURL(for: entry.audioFileName) != nil { return true }
+            return await saveClip(samples, for: entry)
+        }
+        return await transcribeAndSave(samples: samples, sourceName: sourceName, keyboardJobID: nil, recoveryID: id)
+    }
+
+    func processSharedFiles(in inbox: URL) async {
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: inbox,
             includingPropertiesForKeys: [.isRegularFileKey],
@@ -831,27 +857,29 @@ final class AppModel {
             return
         }
 
+        var refused = false
         for fileURL in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             do {
                 guard try fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
                 let id = UUID(uuidString: String(fileURL.lastPathComponent.prefix(36))) ?? UUID()
-                if !history.contains(where: { $0.id == id }) {
-                    statusText = L10n.transcribingPill(uiLanguage)
-                    let samples = try await AudioFileDecoder.decode16kMonoFloat(url: fileURL)
-                    guard await transcribeAndSave(
-                        samples: samples, sourceName: fileURL.lastPathComponent, keyboardJobID: nil, entryID: id
-                    ) else { continue }
+                if let existing = history.first(where: { $0.id == id }),
+                   await historyStore.clipURL(for: existing.audioFileName) != nil {
+                    try FileManager.default.removeItem(at: fileURL)
+                    continue
                 }
+                let samples = try await AudioFileDecoder.decode16kMonoFloat(url: fileURL)
+                guard await recover(samples, id: id, sourceName: fileURL.lastPathComponent) else { continue }
                 try FileManager.default.removeItem(at: fileURL)
                 handoffBanner = fileURL.lastPathComponent
             } catch AudioDecodeError.fileTooLarge, AudioDecodeError.audioTooLong {
                 // Trying again can't help. The original is still in the app it was shared from.
                 try? FileManager.default.removeItem(at: fileURL)
-                handoffBanner = "\(L10n.fileOverLimit(uiLanguage)). \(L10n.fileLimits(uiLanguage))"
+                refused = true
             } catch {
-                handoffBanner = "\(fileURL.lastPathComponent): \(error.localizedDescription)"
+                handoffBanner = "\(fileURL.lastPathComponent): \(localizedMessage(error))"
             }
         }
+        if refused { handoffBanner = fileLimitMessage }
     }
 
     func loadWords(for entryID: UUID) async -> [TimedWord] {
