@@ -1,176 +1,91 @@
-------------------------- MODULE IOSCaptureHandoff -------------------------
+---- MODULE IOSCaptureHandoff ----
+\* The keyboard asks the app to record and gets the text back through storage both processes share.
+\* `KeyboardBridgeStore` holds one request and one transcript, `KeyboardIssuedJobLedger` the jobs of this keyboard.
+\* Any app can open the recording URL, and the app also records for itself.
+
 EXTENDS Naturals
 
-CONSTANTS MaxGeneration, MaxKills
-
 VARIABLES
-    extensionState,         \* "idle" | "recording" | "killed" | "transcribing" | "inserting"
-    hostState,              \* "inactive" | "warm" | "recording" | "transcribing"
-    walPersisted,           \* BOOLEAN: audio WAL flushed in App Group during recording
-    historyPersisted,       \* BOOLEAN: transcript saved in App Group HistoryStore
-    inserted,               \* BOOLEAN: text inserted via proxy or pasteboard
-    killCount,              \* 0..MaxKills
-    cohereAllowedInKeyboard,\* BOOLEAN
-    generation,             \* 0..MaxGeneration
-    activeJobGen,           \* 0..MaxGeneration
-    handoffExpired,         \* BOOLEAN
-    metalActive             \* BOOLEAN: Metal 4 GPU active
+    request,     \* the job the app may still record: one at a time, for 10 s
+    transcript,  \* the job whose text the keyboard may still take: one at a time, for 30 s
+    issued,      \* jobs this keyboard asked for and has not taken back: each for 15 min
+    asked,       \* every job this keyboard has asked for
+    recordings,  \* how often a request turned the microphone on, per job
+    insertions   \* how often the keyboard took the text, per job
 
-vars == <<extensionState, hostState, walPersisted, historyPersisted, inserted,
-          killCount, cohereAllowedInKeyboard, generation, activeJobGen,
-          handoffExpired, metalActive>>
+vars == <<request, transcript, issued, asked, recordings, insertions>>
 
-ExtensionStates == {"idle", "recording", "killed", "transcribing", "inserting"}
-HostStates == {"inactive", "warm", "recording", "transcribing"}
+None == "none"
+Asked == {"A", "B"}
+Jobs == Asked \cup {"other"}  \* a dictation made in the app, or an ID that another app made up
 
 TypeOK ==
-    /\ extensionState \in ExtensionStates
-    /\ hostState \in HostStates
-    /\ walPersisted \in BOOLEAN
-    /\ historyPersisted \in BOOLEAN
-    /\ inserted \in BOOLEAN
-    /\ killCount \in 0..MaxKills
-    /\ cohereAllowedInKeyboard \in BOOLEAN
-    /\ generation \in 0..MaxGeneration
-    /\ activeJobGen \in 0..MaxGeneration
-    /\ handoffExpired \in BOOLEAN
-    /\ metalActive \in BOOLEAN
-
-ZeroVanishingAudio ==
-    extensionState = "killed" => walPersisted
-
-ZeroVanishingText ==
-    inserted => historyPersisted
-
-KillGuardTrips ==
-    killCount >= 2 => ~cohereAllowedInKeyboard
-
-NoMetalInBackgroundOrExtension ==
-    metalActive => (hostState = "transcribing" /\ extensionState # "transcribing")
-
-StaleGenerationRejected ==
-    (extensionState = "inserting" \/ hostState = "transcribing") => activeJobGen = generation
+    /\ request \in Asked \cup {None}
+    /\ transcript \in Jobs \cup {None}
+    /\ asked \subseteq Asked
+    /\ issued \subseteq asked
+    /\ recordings \in [Jobs -> 0..2]
+    /\ insertions \in [Jobs -> 0..2]
 
 Init ==
-    /\ extensionState = "idle"
-    /\ hostState = "inactive"
-    /\ walPersisted = FALSE
-    /\ historyPersisted = FALSE
-    /\ inserted = FALSE
-    /\ killCount = 0
-    /\ cohereAllowedInKeyboard = TRUE
-    /\ generation = 0
-    /\ activeJobGen = 0
-    /\ handoffExpired = FALSE
-    /\ metalActive = FALSE
+    /\ request = None
+    /\ transcript = None
+    /\ issued = {}
+    /\ asked = {}
+    /\ recordings = [job \in Jobs |-> 0]
+    /\ insertions = [job \in Jobs |-> 0]
 
-StartExtensionRecording ==
-    /\ extensionState = "idle"
-    /\ hostState \in {"inactive", "warm"}
-    /\ generation < MaxGeneration
-    /\ extensionState' = "recording"
-    /\ walPersisted' = TRUE
-    /\ historyPersisted' = FALSE
-    /\ inserted' = FALSE
-    /\ generation' = generation + 1
-    /\ activeJobGen' = generation + 1
-    /\ handoffExpired' = FALSE
-    /\ UNCHANGED <<hostState, killCount, cohereAllowedInKeyboard, metalActive>>
+\* A new request replaces one that the app has not used.
+Ask(job) ==
+    /\ job \in Asked \ asked
+    /\ request' = job
+    /\ issued' = issued \cup {job}
+    /\ asked' = asked \cup {job}
+    /\ UNCHANGED <<transcript, recordings, insertions>>
 
-JetsamKillExtension ==
-    /\ extensionState \in {"recording", "transcribing"}
-    /\ extensionState' = "killed"
-    /\ killCount' = IF killCount < MaxKills THEN killCount + 1 ELSE killCount
-    /\ cohereAllowedInKeyboard' = IF (killCount + 1) >= 2 THEN FALSE ELSE cohereAllowedInKeyboard
-    /\ metalActive' = FALSE
-    /\ UNCHANGED <<hostState, walPersisted, historyPersisted, inserted, generation, activeJobGen, handoffExpired>>
+OpenURL(job) ==
+    /\ IF request = job
+       THEN request' = None /\ recordings' = [recordings EXCEPT ![job] = @ + 1]
+       ELSE UNCHANGED <<request, recordings>>
+    /\ UNCHANGED <<transcript, issued, asked, insertions>>
 
-RecoverWALInHost ==
-    /\ extensionState = "killed"
-    /\ walPersisted
-    /\ hostState \in {"inactive", "warm"}
-    /\ hostState' = "transcribing"
-    /\ extensionState' = "idle"
-    /\ metalActive' = TRUE
-    /\ UNCHANGED <<walPersisted, historyPersisted, inserted, killCount, cohereAllowedInKeyboard, generation, activeJobGen, handoffExpired>>
+Publish(job) ==
+    /\ recordings[job] > 0 \/ job = "other"
+    /\ transcript' = job
+    /\ UNCHANGED <<request, issued, asked, recordings, insertions>>
 
-FinishExtensionRecordingToANE ==
-    /\ extensionState = "recording"
-    /\ cohereAllowedInKeyboard
-    /\ extensionState' = "transcribing"
-    /\ metalActive' = FALSE
-    /\ UNCHANGED <<hostState, walPersisted, historyPersisted, inserted, killCount, cohereAllowedInKeyboard, generation, activeJobGen, handoffExpired>>
+\* A warm session keeps reporting that it is ready. That must not hide a transcript the keyboard has not seen.
+Heartbeat == UNCHANGED vars
 
-FinishExtensionTranscribeAndPersist ==
-    /\ extensionState = "transcribing"
-    /\ activeJobGen = generation
-    /\ extensionState' = "inserting"
-    /\ historyPersisted' = TRUE
-    /\ UNCHANGED <<hostState, walPersisted, inserted, killCount, cohereAllowedInKeyboard, generation, activeJobGen, handoffExpired, metalActive>>
+NextRecording ==
+    /\ transcript' = None
+    /\ UNCHANGED <<request, issued, asked, recordings, insertions>>
 
-InsertTextFromExtension ==
-    /\ extensionState = "inserting"
-    /\ historyPersisted
-    /\ activeJobGen = generation
-    /\ inserted' = TRUE
-    /\ extensionState' = "idle"
-    /\ UNCHANGED <<hostState, walPersisted, historyPersisted, killCount, cohereAllowedInKeyboard, generation, activeJobGen, handoffExpired, metalActive>>
+TakeText ==
+    /\ IF transcript \in issued
+       THEN issued' = issued \ {transcript} /\ insertions' = [insertions EXCEPT ![transcript] = @ + 1]
+       ELSE UNCHANGED <<issued, insertions>>
+    /\ UNCHANGED <<request, transcript, asked, recordings>>
 
-StartHostAppHop ==
-    /\ extensionState = "idle"
-    /\ hostState \in {"inactive", "warm"}
-    /\ generation < MaxGeneration
-    /\ hostState' = "recording"
-    /\ walPersisted' = TRUE
-    /\ historyPersisted' = FALSE
-    /\ inserted' = FALSE
-    /\ generation' = generation + 1
-    /\ activeJobGen' = generation + 1
-    /\ handoffExpired' = FALSE
-    /\ metalActive' = FALSE
-    /\ UNCHANGED <<extensionState, killCount, cohereAllowedInKeyboard>>
-
-HostTranscribe ==
-    /\ hostState = "recording"
-    /\ hostState' = "transcribing"
-    /\ metalActive' = TRUE
-    /\ UNCHANGED <<extensionState, walPersisted, historyPersisted, inserted, killCount, cohereAllowedInKeyboard, generation, activeJobGen, handoffExpired>>
-
-HostPersistAndDeliver ==
-    /\ hostState = "transcribing"
-    /\ activeJobGen = generation
-    /\ historyPersisted' = TRUE
-    /\ hostState' = "inactive"
-    /\ metalActive' = FALSE
-    /\ UNCHANGED <<extensionState, walPersisted, inserted, killCount, cohereAllowedInKeyboard, generation, activeJobGen, handoffExpired>>
-
-ExpireWarmHost ==
-    /\ hostState = "warm"
-    /\ hostState' = "inactive"
-    /\ handoffExpired' = TRUE
-    /\ metalActive' = FALSE
-    /\ UNCHANGED <<extensionState, walPersisted, historyPersisted, inserted, killCount, cohereAllowedInKeyboard, generation, activeJobGen>>
-
-WarmHost ==
-    /\ hostState = "inactive"
-    /\ extensionState = "idle"
-    /\ hostState' = "warm"
-    /\ metalActive' = FALSE
-    /\ UNCHANGED <<extensionState, walPersisted, historyPersisted, inserted, killCount, cohereAllowedInKeyboard, generation, activeJobGen, handoffExpired>>
+RequestExpires == request # None /\ request' = None /\ UNCHANGED <<transcript, issued, asked, recordings, insertions>>
+TranscriptExpires == transcript # None /\ transcript' = None /\ UNCHANGED <<request, issued, asked, recordings, insertions>>
+JobExpires(job) == job \in issued /\ issued' = issued \ {job} /\ UNCHANGED <<request, transcript, asked, recordings, insertions>>
 
 Next ==
-    \/ StartExtensionRecording
-    \/ JetsamKillExtension
-    \/ RecoverWALInHost
-    \/ FinishExtensionRecordingToANE
-    \/ FinishExtensionTranscribeAndPersist
-    \/ InsertTextFromExtension
-    \/ StartHostAppHop
-    \/ HostTranscribe
-    \/ HostPersistAndDeliver
-    \/ ExpireWarmHost
-    \/ WarmHost
+    \/ \E job \in Asked : Ask(job) \/ JobExpires(job)
+    \/ \E job \in Jobs : OpenURL(job) \/ Publish(job)
+    \/ Heartbeat
+    \/ NextRecording
+    \/ TakeText
+    \/ RequestExpires
+    \/ TranscriptExpires
 
 Spec == Init /\ [][Next]_vars
 
-=============================================================================
+\* The microphone turns on only for a job this keyboard asked for, and once.
+RecordsOncePerRequest == \A job \in Jobs : recordings[job] <= IF job \in asked THEN 1 ELSE 0
+
+\* The keyboard takes a text only for a job it asked for and the app recorded, and once.
+TakesEachTextOnce == \A job \in Jobs : insertions[job] <= recordings[job]
+
+====
