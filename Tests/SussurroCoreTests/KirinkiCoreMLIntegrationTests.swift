@@ -39,17 +39,21 @@ struct KirinkiCoreMLIntegrationTests {
     @Test(.enabled(if: Self.hasKirinki))
     func preparedRouterRunsTheFirstEnglishDictationAtFullSpeed() async throws {
         let installed = try #require(KirinkiCoreMLModelStore.installed(requiresMarker: false))
-        let router = SussurroEngineRouter(kirinkiDirectoryURL: installed.directory, requireKirinkiMarker: false)
-        await router.prepare(for: .en, quantization: .int4, encoder: .neuralEngine)
         let samples = (0..<32_000).map { Float(sin(Double($0) * 0.05)) * 0.2 }
-        var encoderMs: [Double] = []
-        for _ in 0..<3 {
-            encoderMs.append(try await router.transcribe(
+        func firstEncoderPass(prepared: Bool) async throws -> Double {
+            let router = SussurroEngineRouter(kirinkiDirectoryURL: installed.directory, requireKirinkiMarker: false)
+            if prepared { await router.prepare(for: .en, quantization: .int4, encoder: .neuralEngine) }
+            let result = try await router.transcribe(
                 samples: samples, language: .en, mode: .clean, timestamps: false, quantization: .int4, encoder: .neuralEngine
-            ).timing.encoderMs)
+            )
+            await router.unload()
+            return result.timing.encoderMs
         }
-        #expect(encoderMs[0] < 10 * max(encoderMs[1], encoderMs[2]), "encoder took \(encoderMs) ms")
-        await router.unload()
+        // The prepared router goes first, so nothing the other one compiled can help it. Both share the machine's load.
+        let prepared = try await firstEncoderPass(prepared: true)
+        let unprepared = try await firstEncoderPass(prepared: false)
+        #expect(prepared * 3 < unprepared, "first pass: \(prepared) ms prepared, \(unprepared) ms unprepared")
+        print("[KIRINKI-WARM] first encoder pass \(prepared) ms prepared, \(unprepared) ms unprepared")
     }
 
     /// The published weights often keep the word a speaker took back, so check the final text and not the labels.
