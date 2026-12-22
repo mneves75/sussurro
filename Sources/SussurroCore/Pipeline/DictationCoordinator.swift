@@ -168,10 +168,11 @@ public final class DictationCoordinator {
         refreshPermissions()
         configureTriggers()
 
-        if settings.companionServerEnabled || settings.localOpenAIAPIEnabled {
-            Task { [weak self] in
-                await self?.applyCompanionSettings()
-            }
+        if settings.companionServerEnabled {
+            Task { [weak self] in await self?.applyCompanionServerSettings() }
+        }
+        if settings.localOpenAIAPIEnabled {
+            Task { [weak self] in await self?.applyLocalAPISettings() }
         }
 
         historyLoadTask = Task { [weak self] in
@@ -1399,17 +1400,16 @@ public final class DictationCoordinator {
             modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: new.modelVariant)
             reloadEngine()
         }
-        if old.companionServerEnabled != new.companionServerEnabled ||
-            old.companionServerPort != new.companionServerPort ||
-            old.localOpenAIAPIEnabled != new.localOpenAIAPIEnabled ||
-            old.localOpenAIAPIPort != new.localOpenAIAPIPort {
-            Task { [weak self] in
-                await self?.applyCompanionSettings()
-            }
+        // Restarting the Companion cancels a pairing code that was already copied, so the API must not cause it.
+        if old.companionServerEnabled != new.companionServerEnabled || old.companionServerPort != new.companionServerPort {
+            Task { [weak self] in await self?.applyCompanionServerSettings() }
+        }
+        if old.localOpenAIAPIEnabled != new.localOpenAIAPIEnabled || old.localOpenAIAPIPort != new.localOpenAIAPIPort {
+            Task { [weak self] in await self?.applyLocalAPISettings() }
         }
     }
 
-    public func applyCompanionSettings() async {
+    private func applyCompanionServerSettings() async {
         if settings.companionServerEnabled {
             companionListeningPort = (try? await companionServer.start(port: settings.companionServerPort)) ?? 0
         } else {
@@ -1419,7 +1419,9 @@ public final class DictationCoordinator {
         companionServerRunning = companionListeningPort > 0
         companionPairingJSON = ""
         await regenerateCompanionPairingPayload()
+    }
 
+    private func applyLocalAPISettings() async {
         if settings.localOpenAIAPIEnabled {
             localOpenAIAPIListeningPort = (try? await localAPIServer.start(
                 port: settings.localOpenAIAPIPort, localOpenAIAPIEnabled: true
