@@ -138,6 +138,7 @@
 
 /* Begin PBXFileReference section */
 		002FBAD4877285702FF6BC9D /* SussurroWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SussurroWidgets.entitlements; sourceTree = "<group>"; };
+		0E46D6E70CE303D12AFF5E97 /* sussurro */ = {isa = PBXFileReference; lastKnownFileType = folder; name = sussurro; path = ..; sourceTree = SOURCE_ROOT; };
 		0F92307FA8AC411BD5A10FAC /* SussurroWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = SussurroWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		1712BB62894A33329498696C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		1B8989D3F4CE1D74F4A1319D /* SussurroKeyboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SussurroKeyboard.entitlements; sourceTree = "<group>"; };
@@ -156,7 +157,6 @@
 		4DD7A0B5BE2FB1C6E922369E /* SussurroKeyboardLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyboardLayout.swift; sourceTree = "<group>"; };
 		4E31154938CD479250D20AD0 /* SussurroActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroActivityAttributes.swift; sourceTree = "<group>"; };
 		527A88145B4FF35AE10AA705 /* VoiceSignal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceSignal.swift; path = ../../Sources/SussurroApp/Shared/VoiceSignal.swift; sourceTree = "<group>"; };
-		53012881E66BB5CEE6353021 /* t3-0e01604f-aa575361d5ba4811 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "t3-0e01604f-aa575361d5ba4811"; path = ..; sourceTree = SOURCE_ROOT; };
 		554BBF6972FE1B9FC87DBC82 /* SussurroKeyboardPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyboardPalette.swift; sourceTree = "<group>"; };
 		55BDCB8B20738DAA2152152E /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		5B3A0A17FC5987B7269736BD /* CompanionSettingsIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionSettingsIOSView.swift; sourceTree = "<group>"; };
@@ -334,7 +334,7 @@
 		C25A21D0D6662F4ABB2F99CA /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				53012881E66BB5CEE6353021 /* t3-0e01604f-aa575361d5ba4811 */,
+				0E46D6E70CE303D12AFF5E97 /* sussurro */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -798,7 +798,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 26;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -818,7 +818,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.9.1;
+				MARKETING_VERSION = 0.9.2;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1009,7 +1009,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 26;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -1023,7 +1023,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.9.1;
+				MARKETING_VERSION = 0.9.2;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

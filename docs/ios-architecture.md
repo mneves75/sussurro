@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.9.1 (build 25) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Live Activities and sharing
+**Status:** v0.9.2 (build 26) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`

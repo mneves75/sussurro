@@ -33,6 +33,8 @@ public actor CompanionClient: TranscriptionEngine {
     private static let maxHTTPResponseBytes = CompanionBinaryCodec.maxHTTPCompressedPayloadBytes + 64 * 1024
 
     private var record: CompanionPairingRecord?
+    private var configEpoch: UInt64 = 0
+    private var activeConnections: [UUID: NWConnection] = [:]
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionClient")
     private let timeoutSeconds: TimeInterval
 
@@ -44,8 +46,24 @@ public actor CompanionClient: TranscriptionEngine {
         self.timeoutSeconds = timeoutSeconds
     }
 
+    public var configuredRecord: CompanionPairingRecord? {
+        record
+    }
+
     public func configure(with record: CompanionPairingRecord?) {
+        configEpoch &+= 1
         self.record = record
+        let toCancel = Array(activeConnections.values)
+        activeConnections.removeAll()
+        for connection in toCancel {
+            connection.forceCancel()
+        }
+    }
+
+    private func ensureEpoch(_ expectedEpoch: UInt64, matches expectedRecord: CompanionPairingRecord) throws {
+        guard configEpoch == expectedEpoch, record == expectedRecord else {
+            throw CompanionClientError.notConfigured
+        }
     }
 
     public func status() async -> EngineStatus {
@@ -72,7 +90,8 @@ public actor CompanionClient: TranscriptionEngine {
     public func pair(
         payload: CompanionPairingPayload,
         clientDeviceName: String,
-        useTLS: Bool = false
+        useTLS: Bool = false,
+        configureOnSuccess: Bool = true
     ) async throws -> CompanionPairingRecord {
         let pairReq = CompanionPairRequest(
             pairingToken: payload.pairingToken,
@@ -103,19 +122,24 @@ public actor CompanionClient: TranscriptionEngine {
             serverName: resp.serverName,
             useTLS: useTLS
         )
-        self.record = paired
+        if configureOnSuccess {
+            configure(with: paired)
+        }
         return paired
     }
 
     public func healthCheck() async throws -> CompanionHealthResponse {
         guard let record else { throw CompanionClientError.notConfigured }
+        let expectedEpoch = configEpoch
         let (code, data) = try await sendWithTailscaleFallback(
             record: record,
+            expectedEpoch: expectedEpoch,
             method: "GET",
             path: "/health",
             bearerToken: nil,
             body: Data()
         )
+        try ensureEpoch(expectedEpoch, matches: record)
         guard code == 200 else {
             throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
         }
@@ -132,6 +156,7 @@ public actor CompanionClient: TranscriptionEngine {
     ) async throws -> TranscriptionResult {
         guard !samples.isEmpty else { throw CompanionClientError.emptyAudio }
         guard let record else { throw CompanionClientError.notConfigured }
+        let expectedEpoch = configEpoch
 
         var code = 404
         var data = Data()
@@ -146,12 +171,14 @@ public actor CompanionClient: TranscriptionEngine {
             )
             (code, data) = try await sendWithTailscaleFallback(
                 record: record,
+                expectedEpoch: expectedEpoch,
                 method: "POST",
                 path: "/transcribe-bin",
                 bearerToken: record.bearerToken,
                 contentType: "application/octet-stream",
                 body: binBody
             )
+            try ensureEpoch(expectedEpoch, matches: record)
             if code == 400 || code == 415 {
                 let v1Body = try CompanionBinaryCodec.encodeLegacyV1(
                     samples: samples,
@@ -163,15 +190,18 @@ public actor CompanionClient: TranscriptionEngine {
                 )
                 (code, data) = try await sendWithTailscaleFallback(
                     record: record,
+                    expectedEpoch: expectedEpoch,
                     method: "POST",
                     path: "/transcribe-bin",
                     bearerToken: record.bearerToken,
                     contentType: "application/octet-stream",
                     body: v1Body
                 )
+                try ensureEpoch(expectedEpoch, matches: record)
             }
         }
         if code == 404 {
+            try ensureEpoch(expectedEpoch, matches: record)
             let req = CompanionTranscribeRequest(
                 samples: samples,
                 language: language,
@@ -183,21 +213,25 @@ public actor CompanionClient: TranscriptionEngine {
             let jsonBody = try JSONEncoder().encode(req)
             (code, data) = try await sendWithTailscaleFallback(
                 record: record,
+                expectedEpoch: expectedEpoch,
                 method: "POST",
                 path: "/transcribe",
                 bearerToken: record.bearerToken,
                 contentType: "application/json",
                 body: jsonBody
             )
+            try ensureEpoch(expectedEpoch, matches: record)
         }
         if code == 401 { throw CompanionClientError.unauthorized }
         guard code == 200 else {
             throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
         }
         if let binResp = CompanionBinaryResponseCodec.decode(data) {
+            try ensureEpoch(expectedEpoch, matches: record)
             return binResp.result
         }
         let resp = try JSONDecoder().decode(CompanionTranscribeResponse.self, from: data)
+        try ensureEpoch(expectedEpoch, matches: record)
         return resp.result
     }
 
@@ -245,12 +279,14 @@ public actor CompanionClient: TranscriptionEngine {
 
     private func sendWithTailscaleFallback(
         record: CompanionPairingRecord,
+        expectedEpoch: UInt64,
         method: String,
         path: String,
         bearerToken: String?,
         contentType: String = "application/json",
         body: Data
     ) async throws -> (Int, Data) {
+        try ensureEpoch(expectedEpoch, matches: record)
         do {
             return try await sendHTTP(
                 host: record.host,
@@ -261,9 +297,11 @@ public actor CompanionClient: TranscriptionEngine {
                 pinnedCertSHA256: record.certSHA256,
                 useTLS: record.useTLS,
                 contentType: contentType,
-                body: body
+                body: body,
+                expectedEpoch: expectedEpoch
             )
         } catch let firstError {
+            try ensureEpoch(expectedEpoch, matches: record)
             if let tsHost = record.tailscaleHost, !tsHost.isEmpty, tsHost != record.host {
                 return try await sendHTTP(
                     host: tsHost,
@@ -274,7 +312,8 @@ public actor CompanionClient: TranscriptionEngine {
                     pinnedCertSHA256: record.certSHA256,
                     useTLS: record.useTLS,
                     contentType: contentType,
-                    body: body
+                    body: body,
+                    expectedEpoch: expectedEpoch
                 )
             }
             throw firstError
@@ -290,8 +329,12 @@ public actor CompanionClient: TranscriptionEngine {
         pinnedCertSHA256: String?,
         useTLS: Bool,
         contentType: String = "application/json",
-        body: Data
+        body: Data,
+        expectedEpoch: UInt64? = nil
     ) async throws -> (Int, Data) {
+        if let expectedEpoch, expectedEpoch != configEpoch {
+            throw CompanionClientError.notConfigured
+        }
         guard !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw CompanionClientError.invalidEndpoint
         }
@@ -323,55 +366,75 @@ public actor CompanionClient: TranscriptionEngine {
         }
 
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
-        defer { connection.cancel() }
+        let connID: UUID? = expectedEpoch != nil ? UUID() : nil
+        if let connID { activeConnections[connID] = connection }
+        defer {
+            if let connID { activeConnections.removeValue(forKey: connID) }
+            if let expectedEpoch, expectedEpoch != configEpoch {
+                connection.forceCancel()
+            } else {
+                connection.cancel()
+            }
+        }
 
         let connected = Mutex(false)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    let win = connected.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if win { continuation.resume() }
-                case let .failed(error):
-                    let win = connected.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if win {
-                        if pinMismatch.withLock({ $0 }) {
-                            continuation.resume(throwing: CompanionClientError.certificatePinMismatch)
-                        } else {
-                            continuation.resume(throwing: error)
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        let win = connected.withLock { flag -> Bool in
+                            guard !flag else { return false }
+                            flag = true
+                            return true
                         }
+                        if win { continuation.resume() }
+                    case let .failed(error):
+                        let win = connected.withLock { flag -> Bool in
+                            guard !flag else { return false }
+                            flag = true
+                            return true
+                        }
+                        if win {
+                            if pinMismatch.withLock({ $0 }) {
+                                continuation.resume(throwing: CompanionClientError.certificatePinMismatch)
+                            } else {
+                                continuation.resume(throwing: error)
+                            }
+                        }
+                    case .cancelled:
+                        let win = connected.withLock { flag -> Bool in
+                            guard !flag else { return false }
+                            flag = true
+                            return true
+                        }
+                        if win { continuation.resume(throwing: CompanionClientError.timeout) }
+                    default:
+                        break
                     }
-                case .cancelled:
-                    let win = connected.withLock { flag -> Bool in
+                }
+                connection.start(queue: queue)
+                queue.asyncAfter(deadline: .now() + timeoutSeconds) {
+                    let timedOut = connected.withLock { flag -> Bool in
                         guard !flag else { return false }
                         flag = true
                         return true
                     }
-                    if win { continuation.resume(throwing: CompanionClientError.timeout) }
-                default:
-                    break
+                    if timedOut {
+                        connection.cancel()
+                        continuation.resume(throwing: CompanionClientError.timeout)
+                    }
                 }
             }
-            connection.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + timeoutSeconds) {
-                let timedOut = connected.withLock { flag -> Bool in
-                    guard !flag else { return false }
-                    flag = true
-                    return true
-                }
-                if timedOut {
-                    connection.cancel()
-                    continuation.resume(throwing: CompanionClientError.timeout)
-                }
+        } catch {
+            if let expectedEpoch, expectedEpoch != configEpoch {
+                throw CompanionClientError.notConfigured
             }
+            throw error
+        }
+
+        if let expectedEpoch, expectedEpoch != configEpoch {
+            throw CompanionClientError.notConfigured
         }
 
         var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nAccept: \(CompanionBinaryResponseCodec.contentType), application/json\r\nAccept-Encoding: lzfse\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
@@ -382,10 +445,21 @@ public actor CompanionClient: TranscriptionEngine {
         var packet = Data(header.utf8)
         packet.append(body)
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: packet, completion: .contentProcessed { error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-            })
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                connection.send(content: packet, completion: .contentProcessed { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                })
+            }
+        } catch {
+            if let expectedEpoch, expectedEpoch != configEpoch {
+                throw CompanionClientError.notConfigured
+            }
+            throw error
+        }
+
+        if let expectedEpoch, expectedEpoch != configEpoch {
+            throw CompanionClientError.notConfigured
         }
 
         var responseData = Data()
@@ -406,10 +480,16 @@ public actor CompanionClient: TranscriptionEngine {
                     }
                 }
             } catch {
+                if let expectedEpoch, expectedEpoch != configEpoch {
+                    throw CompanionClientError.notConfigured
+                }
                 if Self.hasCompleteHTTPResponse(responseData) {
                     break
                 }
                 throw error
+            }
+            if let expectedEpoch, expectedEpoch != configEpoch {
+                throw CompanionClientError.notConfigured
             }
             if chunk.isEmpty { break }
             guard chunk.count <= Self.maxHTTPResponseBytes - responseData.count else {
@@ -422,6 +502,10 @@ public actor CompanionClient: TranscriptionEngine {
             if Self.hasCompleteHTTPResponse(responseData) {
                 break
             }
+        }
+
+        if let expectedEpoch, expectedEpoch != configEpoch {
+            throw CompanionClientError.notConfigured
         }
 
         guard let sep = responseData.range(of: Data("\r\n\r\n".utf8)) else {
@@ -472,5 +556,191 @@ public actor CompanionClient: TranscriptionEngine {
         let info = responseBodyLength(in: data)
         guard let expectedLen = info.declaredLength else { return false }
         return info.receivedLength >= expectedLen
+    }
+}
+
+/// Serializes pairing transitions, consent revocation, and actor reconfiguration so remote
+/// routing is disabled whenever the Keychain/consent record differs from `CompanionClient`.
+@MainActor
+public final class CompanionSessionController {
+    public let client: CompanionClient
+    private let saveRecord: @MainActor (CompanionPairingRecord) throws -> Void
+    private let deleteRecord: @MainActor () throws -> Void
+    private let pairAction: @Sendable (CompanionPairingPayload, String, Bool) async throws -> CompanionPairingRecord
+
+    public private(set) var pairedRecord: CompanionPairingRecord?
+    public private(set) var syncedRecord: CompanionPairingRecord?
+    public private(set) var hasConfirmedConsent: Bool
+    public private(set) var preference: CompanionEnginePreference
+    public var onStateChange: (@MainActor () -> Void)?
+    private var generation = 0
+    private var activePairingGeneration: Int?
+    private var pendingTargetRecord: CompanionPairingRecord?
+    private var syncEpoch = 0
+    private var syncTask: Task<Void, Never>?
+
+    private var activeClientRecord: CompanionPairingRecord? {
+        guard hasConfirmedConsent, preference != .localOnly, activePairingGeneration == nil else {
+            return nil
+        }
+        return pairedRecord
+    }
+
+    public init(
+        client: CompanionClient,
+        initialRecord: CompanionPairingRecord?,
+        hasConfirmedConsent: Bool,
+        initialPreference: CompanionEnginePreference = .auto,
+        saveRecord: @escaping @MainActor (CompanionPairingRecord) throws -> Void,
+        deleteRecord: @escaping @MainActor () throws -> Void,
+        pairAction: (@Sendable (CompanionPairingPayload, String, Bool) async throws -> CompanionPairingRecord)? = nil
+    ) {
+        self.client = client
+        self.pairedRecord = initialRecord
+        self.preference = initialPreference
+        let initialActive = (hasConfirmedConsent && initialPreference != .localOnly) ? initialRecord : nil
+        self.syncedRecord = initialActive
+        self.pendingTargetRecord = initialActive
+        self.hasConfirmedConsent = hasConfirmedConsent
+        self.saveRecord = saveRecord
+        self.deleteRecord = deleteRecord
+        self.pairAction = pairAction ?? { [client] payload, deviceName, useTLS in
+            try await client.pair(
+                payload: payload,
+                clientDeviceName: deviceName,
+                useTLS: useTLS,
+                configureOnSuccess: false
+            )
+        }
+    }
+
+    public func canRoute(preference overridePreference: CompanionEnginePreference? = nil) -> Bool {
+        let effective = overridePreference ?? preference
+        guard effective != .localOnly,
+              let active = activeClientRecord,
+              syncedRecord == active
+        else {
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    private func enqueueClientSync(targetRecord: CompanionPairingRecord?) -> Task<Void, Never> {
+        syncEpoch &+= 1
+        pendingTargetRecord = targetRecord
+        let mySyncEpoch = syncEpoch
+        let previousTask = syncTask
+        let task = Task { @MainActor [weak self, client] in
+            _ = await previousTask?.result
+            await client.configure(with: targetRecord)
+            guard let self, mySyncEpoch == self.syncEpoch else { return }
+            self.syncedRecord = targetRecord
+            self.onStateChange?()
+        }
+        syncTask = task
+        return task
+    }
+
+    @discardableResult
+    public func setPreference(_ newPreference: CompanionEnginePreference) -> Task<Void, Never>? {
+        guard preference != newPreference else { return nil }
+        preference = newPreference
+        let target = activeClientRecord
+        if pendingTargetRecord == target && syncedRecord == target {
+            onStateChange?()
+            return nil
+        }
+        syncedRecord = nil
+        onStateChange?()
+        return enqueueClientSync(targetRecord: target)
+    }
+
+    public func pair(
+        payload: CompanionPairingPayload,
+        clientDeviceName: String,
+        useTLS: Bool,
+        onBeforeConfigure: (@MainActor () -> Void)? = nil
+    ) async -> Result<CompanionPairingRecord, Error>? {
+        generation &+= 1
+        let myGeneration = generation
+        activePairingGeneration = myGeneration
+        func clearPairingOwnership() {
+            if activePairingGeneration == myGeneration {
+                activePairingGeneration = nil
+            }
+        }
+        defer { clearPairingOwnership() }
+
+        syncedRecord = nil
+        onStateChange?()
+        let suspendTask = enqueueClientSync(targetRecord: nil)
+        await suspendTask.value
+        guard myGeneration == generation else { return nil }
+
+        do {
+            let record = try await pairAction(payload, clientDeviceName, useTLS)
+            guard myGeneration == generation else { return nil }
+            try saveRecord(record)
+            clearPairingOwnership()
+            syncedRecord = nil
+            pairedRecord = record
+            hasConfirmedConsent = true
+            onBeforeConfigure?()
+            guard myGeneration == generation else { return nil }
+            let task = enqueueClientSync(targetRecord: activeClientRecord)
+            await task.value
+            guard myGeneration == generation else { return nil }
+            return .success(record)
+        } catch {
+            clearPairingOwnership()
+            guard myGeneration == generation else { return nil }
+            if let restoreTarget = activeClientRecord {
+                let restoreTask = enqueueClientSync(targetRecord: restoreTarget)
+                await restoreTask.value
+            }
+            guard myGeneration == generation else { return nil }
+            return .failure(error)
+        }
+    }
+
+    public func confirmExisting(
+        onBeforeConfigure: (@MainActor () -> Void)? = nil
+    ) async -> Bool {
+        guard pairedRecord != nil else { return false }
+        generation &+= 1
+        activePairingGeneration = nil
+        let myGeneration = generation
+        syncedRecord = nil
+        hasConfirmedConsent = true
+        onBeforeConfigure?()
+        guard myGeneration == generation else { return false }
+        let task = enqueueClientSync(targetRecord: activeClientRecord)
+        await task.value
+        return myGeneration == generation
+    }
+
+    @discardableResult
+    public func unpair() -> Bool {
+        generation &+= 1
+        activePairingGeneration = nil
+        syncedRecord = nil
+        hasConfirmedConsent = false
+        preference = .localOnly
+        do {
+            try deleteRecord()
+            pairedRecord = nil
+            enqueueClientSync(targetRecord: nil)
+            onStateChange?()
+            return true
+        } catch {
+            enqueueClientSync(targetRecord: nil)
+            onStateChange?()
+            return false
+        }
+    }
+
+    public func waitForSync() async {
+        await syncTask?.value
     }
 }

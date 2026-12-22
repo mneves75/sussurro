@@ -4,6 +4,26 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.2] - 2026-12-22
+
+Source build 26 (App Store iOS version `1.0`, build `26`).
+
+### Changed
+
+- Add a dedicated **Privacy Policy** section to `SECURITY.md` explicitly covering iPhone, iPad, and macOS data handling, zero third-party AI data sharing, local open-weight Cohere Transcribe 2.0 Nano and optional English-only Kirinki-110M execution, one-way SHA-256 verified Core ML downloads, Apple `SpeechAnalyzer` system fallback, optional Mac Companion disclosure, macOS-only loopback API/iCloud scope, data deletion, and controller contact details.
+- Expose in-app Privacy Policy links in Onboarding, About Sussurro, and Privacy & Sync settings, clarify on-device/offline model labels across Dictation, Keyboard, and Model Manager (including Kirinki-110M), add `NSPrivacyAccessedAPICategoryFileTimestamp` (`C617.1`) to `PrivacyInfo.xcprivacy`, and update host and keyboard `NSMicrophoneUsageDescription` strings for manual Dictate, Auto Start, and optional Warm Keyboard Session.
+- Require explicit versioned consent (`companionConsentVersion`) and a pre-pairing confirmation dialog before pairing or reactivating upgraded Mac Companion credentials.
+
+### Fixed
+
+- Serialize Companion pairing, confirmation, unpair, and `.localOnly` transitions in `CompanionSessionController` with `configEpoch` checks, `NWConnection.forceCancel()`, and atomic `SecItemUpdate` Keychain writes (`SecItemAdd` only on `errSecItemNotFound`), blocking in-flight uploads, Tailscale fallbacks, and stale UI status overwrites (including `SRBR` binary responses).
+- Keep `LearnedWordsStore.reload(prunePersisted: false)` read-only in the host app to prevent cross-process `UserDefaults` races while preserving "Clear learned" availability when expired pending bytes remain on disk; `KeyboardViewController` runs persisted pruning on appear.
+
+### Tests
+
+- Prune duplicate `learnedWordsPendingDataEnablesClearAndClearAllRemovesBothKeys` and standalone `companionPairWithoutConfigurePreservesExistingRecord` (folding staged pairing check into `companionLoopbackPairingAuthAndTranscriptionRoundTrip`); simplify `privacyPolicyAndInAppDisclosuresCoverNoThirdPartyAI` to standing policy/manifest/dialog contracts (including `Kirinki-110M`).
+- Add `defer` stream cleanup across `CompanionAndSyncTests` concurrency cases, non-blocking `Mutex`-backed `withTimeout`, and regression checks for legacy preference decoding, expired-only pending word cleanup, `forceCancel()` silent-socket abort, overlapping pairing ownership, and `.localOnly` oscillation.
+
 ## [0.9.1] - 2026-12-22
 
 Source build 25.

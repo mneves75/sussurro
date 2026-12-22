@@ -32,6 +32,7 @@ public final class LearnedWordsStore {
     private var words: [String] = []
     private var lowerSet: Set<String> = []
     private var pending: [String: PendingWord] = [:]
+    private var hasPersistedPendingBytes = false
 
     public init(suiteName: String? = CohereCoreMLModelStore.appGroupIdentifier) {
         self.suiteName = suiteName
@@ -45,11 +46,12 @@ public final class LearnedWordsStore {
         return .standard
     }
 
-    public func reload() {
+    public func reload(prunePersisted: Bool = false) {
         guard let defaults else {
             words = []
             lowerSet = []
             pending = [:]
+            hasPersistedPendingBytes = false
             return
         }
         if let stored = defaults.stringArray(forKey: Self.defaultsKey) {
@@ -62,12 +64,23 @@ public final class LearnedWordsStore {
         if let data = defaults.data(forKey: Self.pendingKey),
            let decoded = try? JSONDecoder().decode([String: PendingWord].self, from: data) {
             pending = decoded
+            prunePendingIfNeeded()
+            if prunePersisted, pending != decoded {
+                if pending.isEmpty {
+                    defaults.removeObject(forKey: Self.pendingKey)
+                } else if let encoded = try? JSONEncoder().encode(pending) {
+                    defaults.set(encoded, forKey: Self.pendingKey)
+                }
+            }
         } else {
             pending = [:]
         }
+        hasPersistedPendingBytes = defaults.object(forKey: Self.pendingKey) != nil
     }
 
     public var count: Int { words.count }
+    public var pendingCount: Int { pending.count }
+    public var hasStoredData: Bool { !words.isEmpty || !pending.isEmpty || hasPersistedPendingBytes }
 
     public func allWords() -> [String] {
         words
@@ -158,6 +171,7 @@ public final class LearnedWordsStore {
         words.removeAll()
         lowerSet.removeAll()
         pending.removeAll()
+        hasPersistedPendingBytes = false
         if let defaults {
             defaults.removeObject(forKey: Self.defaultsKey)
             defaults.removeObject(forKey: Self.pendingKey)
@@ -206,8 +220,12 @@ public final class LearnedWordsStore {
     private func save() {
         guard let defaults else { return }
         defaults.set(words, forKey: Self.defaultsKey)
-        if let encoded = try? JSONEncoder().encode(pending) {
+        if pending.isEmpty {
+            defaults.removeObject(forKey: Self.pendingKey)
+            hasPersistedPendingBytes = false
+        } else if let encoded = try? JSONEncoder().encode(pending) {
             defaults.set(encoded, forKey: Self.pendingKey)
+            hasPersistedPendingBytes = true
         }
     }
 

@@ -62,7 +62,16 @@ final class AppModel {
     var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
     var personalVocabulary: [String] = []
     var learnedWordsCount: Int = 0
+    var pendingLearnedWordsCount: Int = 0
+    var hasStoredLearnedWords: Bool = false
     var pairedCompanion: CompanionPairingRecord?
+    var needsCompanionConsentConfirmation: Bool {
+        pairedCompanion != nil && !keyboardPrefs.hasConfirmedCompanionConsent
+    }
+    var canUsePairedCompanion: Bool {
+        _ = companionSyncRevision
+        return companionSession.canRoute(preference: companionPreference)
+    }
 
     var onboardingCompleted: Bool = false
     var micGranted: Bool = false
@@ -106,6 +115,7 @@ final class AppModel {
     private var failedRecoveryJobs = Set<String>()
     private let keychainStore = CompanionKeychainStore()
     private let companionClient: CompanionClient
+    private let companionSession: CompanionSessionController
     private let metalActor: CohereMetalActor
     private let coreMLActor = CohereCoreMLActor()
     private let kirinkiActor = KirinkiCoreMLActor()
@@ -124,6 +134,7 @@ final class AppModel {
     private var warmMachine = WarmSessionMachine()
     private var lastProcessedCommandID: String?
     private var setupPollTask: Task<Void, Never>?
+    private var companionSyncRevision = 0
 
     var missingSetupCount: Int {
         var count = 0
@@ -150,11 +161,33 @@ final class AppModel {
                 .appendingPathComponent("Sussurro", isDirectory: true)
         }
         self.historyStore = HistoryStore(baseDirectory: root)
+        let defaults = bridge.sharedDefaults ?? .standard
+        let prefs = IOSKeyboardPreferences.load(from: defaults)
+        self.keyboardPrefs = prefs
+        self.formatting = prefs.formatting
+        self.warmDuration = prefs.warmDuration
+        self.uiLanguage = AppUILanguage(rawValue: prefs.uiLanguageCode) ?? .system
+        let initialCompanionPref = CompanionEnginePreference(rawValue: prefs.companionPreferenceRaw) ?? .auto
+        self.companionPreference = initialCompanionPref
+        self.onboardingCompleted = prefs.onboardingCompleted
+            || UserDefaults.standard.bool(forKey: "sussurro.ios.onboardingCompleted")
+
         let loadedCompanion = keychainStore.load()
         self.pairedCompanion = loadedCompanion
-        self.companionClient = CompanionClient(record: loadedCompanion)
+        let initialClientRecord = (prefs.hasConfirmedCompanionConsent && initialCompanionPref != .localOnly)
+            ? loadedCompanion
+            : nil
+        let client = CompanionClient(record: initialClientRecord)
+        self.companionClient = client
+        self.companionSession = CompanionSessionController(
+            client: client,
+            initialRecord: loadedCompanion,
+            hasConfirmedConsent: prefs.hasConfirmedCompanionConsent,
+            initialPreference: initialCompanionPref,
+            saveRecord: { [keychainStore] in try keychainStore.save($0) },
+            deleteRecord: { [keychainStore] in try keychainStore.delete() }
+        )
 
-        let defaults = bridge.sharedDefaults ?? .standard
         let savedSettings = AppSettings.load(from: defaults)
         self.selectedLanguage = savedSettings.language
         self.selectedMode = savedSettings.transcriptMode
@@ -164,15 +197,12 @@ final class AppModel {
         self.replacementRules = savedSettings.replacementRules
         self.personalVocabulary = savedSettings.personalVocabulary
         self.learnedWordsCount = learnedWordsStore.count
+        self.pendingLearnedWordsCount = learnedWordsStore.pendingCount
+        self.hasStoredLearnedWords = learnedWordsStore.hasStoredData
 
-        let prefs = IOSKeyboardPreferences.load(from: defaults)
-        self.keyboardPrefs = prefs
-        self.formatting = prefs.formatting
-        self.warmDuration = prefs.warmDuration
-        self.uiLanguage = AppUILanguage(rawValue: prefs.uiLanguageCode) ?? .system
-        self.companionPreference = CompanionEnginePreference(rawValue: prefs.companionPreferenceRaw) ?? .auto
-        self.onboardingCompleted = prefs.onboardingCompleted
-            || UserDefaults.standard.bool(forKey: "sussurro.ios.onboardingCompleted")
+        self.companionSession.onStateChange = { [weak self] in
+            self?.syncCompanionObservableState()
+        }
 
         refreshSetupStatus()
     }
@@ -281,6 +311,8 @@ final class AppModel {
 
         learnedWordsStore.reload()
         learnedWordsCount = learnedWordsStore.count
+        pendingLearnedWordsCount = learnedWordsStore.pendingCount
+        hasStoredLearnedWords = learnedWordsStore.hasStoredData
         coreMLInstalled = CohereCoreMLModelStore.installed() != nil
         kirinkiInstalled = KirinkiCoreMLModelStore.installed() != nil
 
@@ -660,9 +692,9 @@ final class AppModel {
         }
 
         let localPreview = preview?.prefersLocalCohere(
-            preference: companionPreference, paired: pairedCompanion != nil
+            preference: companionPreference, paired: canUsePairedCompanion
         ) == true
-        if !localPreview, companionPreference != .localOnly, pairedCompanion != nil {
+        if !localPreview, canUsePairedCompanion {
             do {
                 let result = try await transcribeOnMac()
                 preview?.receivedCompanionText(result.text)
@@ -740,7 +772,7 @@ final class AppModel {
 
         if localPreview {
             try Task.checkCancellation()
-            guard companionPreference != .localOnly, pairedCompanion != nil else {
+            guard canUsePairedCompanion else {
                 throw CompanionClientError.notConfigured
             }
             return try await transcribeOnMac()
@@ -828,31 +860,71 @@ final class AppModel {
         }
     }
 
-    func pairCompanion(jsonPayload: String) async -> String {
+    private func syncCompanionObservableState() {
+        pairedCompanion = companionSession.pairedRecord
+        companionSyncRevision &+= 1
+    }
+
+    func setCompanionPreference(_ preference: CompanionEnginePreference) {
+        companionPreference = preference
+        persistSettings()
+        companionSession.setPreference(preference)
+        syncCompanionObservableState()
+    }
+
+    func pairCompanion(jsonPayload: String) async -> String? {
         guard let payload = CompanionPairingPayload.decode(from: jsonPayload) else {
             return "JSON inválido / Invalid JSON"
         }
-        do {
-            let record = try await companionClient.pair(
-                payload: payload,
-                clientDeviceName: ProcessInfo.processInfo.hostName,
-                useTLS: payload.certSHA256 != nil
-            )
-            try keychainStore.save(record)
-            pairedCompanion = record
+        let result = await companionSession.pair(
+            payload: payload,
+            clientDeviceName: ProcessInfo.processInfo.hostName,
+            useTLS: payload.certSHA256 != nil,
+            onBeforeConfigure: { [weak self] in
+                guard let self else { return }
+                self.keyboardPrefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
+                self.persistSettings()
+                self.syncCompanionObservableState()
+            }
+        )
+        syncCompanionObservableState()
+        switch result {
+        case let .success(record):
             return record.serverName
-        } catch {
+        case let .failure(error):
             return error.localizedDescription
+        case nil:
+            return nil
         }
     }
 
-    func unpairCompanion() {
-        try? keychainStore.delete()
-        pairedCompanion = nil
-        Task { await companionClient.configure(with: nil) }
+    @discardableResult
+    func confirmExistingCompanionPairing() async -> Bool {
+        let confirmed = await companionSession.confirmExisting { [weak self] in
+            guard let self else { return }
+            self.keyboardPrefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
+            self.persistSettings()
+            self.syncCompanionObservableState()
+        }
+        syncCompanionObservableState()
+        return confirmed
+    }
+
+    @discardableResult
+    func unpairCompanion() -> Bool {
+        let deleted = companionSession.unpair()
+        keyboardPrefs.companionConsentVersion = 0
+        companionPreference = .localOnly
+        persistSettings()
+        syncCompanionObservableState()
+        return deleted
     }
 
     func pingCompanion() async -> String {
+        await companionSession.waitForSync()
+        guard companionSession.syncedRecord != nil, companionSession.hasConfirmedConsent else {
+            return CompanionClientError.notConfigured.localizedDescription
+        }
         do {
             let health = try await companionClient.healthCheck()
             return "\(health.serverName): \(health.status)"
@@ -930,6 +1002,8 @@ final class AppModel {
     func clearLearnedWords() {
         learnedWordsStore.clearAll()
         learnedWordsCount = 0
+        pendingLearnedWordsCount = 0
+        hasStoredLearnedWords = false
         bridge.postDarwinNotification(KeyboardBridgeStore.presenceChangedNotification)
     }
 

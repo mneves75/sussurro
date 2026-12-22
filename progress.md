@@ -1,3 +1,7 @@
+# Sussurro 0.9.2 (build 26) · 2026-12-22
+
+Resolves Apple App Store Review Guidelines 5.1.1(i) & 5.1.2(i) on top of `v0.9.1` (`ff27d13`), including optional **Kirinki-110M** disclosures, in-app Privacy Policy links, `PrivacyInfo.xcprivacy` `FileTimestamp` (`C617.1`), versioned Mac Companion consent, `CompanionSessionController` + `configEpoch` + `NWConnection.forceCancel()` (including `SRBR` responses), atomic `SecItemUpdate` Keychain writes, cross-process-safe `LearnedWordsStore.reload(prunePersisted:)`, and `cccc`/`mneves-prune-tests` cleanup.
+
 # Sussurro 0.9.1 (build 25) · 2026-12-22
 
 Updates `cohere-metal` to `6a63cfa`, moves the Swift gate to Swift Build, speeds up CI and cuts demo-film bytes. Plan and triage: [plan 006](plans/006-deps-ci-bytes-0.9.1.md).

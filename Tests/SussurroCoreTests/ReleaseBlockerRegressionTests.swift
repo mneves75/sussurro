@@ -11,7 +11,13 @@ struct ReleaseBlockerRegressionTests {
         let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
         let manifest = try #require(plist as? [String: Any])
         let categories = try #require(manifest["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
-        for (category, reason) in [("SystemBootTime", "35F9.1"), ("ActiveKeyboards", "3EC4.1")] {
+        for (category, reason) in [
+            ("UserDefaults", "CA92.1"),
+            ("UserDefaults", "1C8F.1"),
+            ("SystemBootTime", "35F9.1"),
+            ("ActiveKeyboards", "3EC4.1"),
+            ("FileTimestamp", "C617.1"),
+        ] {
             let item = try #require(categories.first {
                 $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategory" + category
             })
@@ -96,5 +102,178 @@ struct ReleaseBlockerRegressionTests {
         #expect(guardPins.count == 1)
         #expect(try pins("Package.swift") == guardPins)
         #expect(try pins("Package.resolved") == guardPins)
+    }
+
+    /// Guideline 5.1.1(i) & 5.1.2(i): privacy policy, in-app links, pre-pairing disclosure, and zero third-party AI sharing.
+    @Test func privacyPolicyAndInAppDisclosuresCoverNoThirdPartyAI() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+
+        let security = try String(contentsOf: root.appendingPathComponent("SECURITY.md"), encoding: .utf8)
+        let privacySectionRange = try #require(security.range(of: "## Privacy Policy (iPhone, iPad, and macOS)"))
+        let archSectionRange = try #require(security.range(of: "## Privacy Architecture"))
+        #expect(privacySectionRange.lowerBound < archSectionRange.lowerBound)
+
+        let requiredPolicyPhrases = [
+            "third-party cloud AI service",
+            "Cohere Cloud API",
+            "OpenAI API",
+            "Cohere Transcribe 2.0 Nano",
+            "Kirinki-110M",
+            "open-weight",
+            "on-device",
+            "Warm Keyboard Session",
+            "HTTPS GET",
+            "AssetInventory.downloadAndInstall()",
+            "unpaired by default",
+            "127.0.0.1",
+            "contato@conhecendotudo.com.br",
+        ]
+        for phrase in requiredPolicyPhrases {
+            #expect(security.localizedCaseInsensitiveContains(phrase), "SECURITY.md missing expected disclosure: \(phrase)")
+        }
+
+        let l10n = try String(contentsOf: root.appendingPathComponent("ios/Shared/SussurroL10n.swift"), encoding: .utf8)
+        #expect(l10n.contains("https://github.com/mneves75/sussurro/blob/main/SECURITY.md"))
+        #expect(!security.contains("Automatic-mode"))
+        #expect(!l10n.contains("Automatic-mode"))
+        #expect(!l10n.contains("pré-visualizações em modo Automático"))
+
+        for relPath in [
+            "ios/SussurroIOS/AboutIOSView.swift",
+            "ios/SussurroIOS/CompanionSettingsIOSView.swift",
+            "ios/SussurroIOS/OnboardingIOSView.swift",
+        ] {
+            let source = try String(contentsOf: root.appendingPathComponent(relPath), encoding: .utf8)
+            #expect(source.contains("L10n.privacyPolicyURL"), "\(relPath) must expose an in-app Privacy Policy link")
+        }
+
+        let companionSettings = try String(
+            contentsOf: root.appendingPathComponent("ios/SussurroIOS/CompanionSettingsIOSView.swift"),
+            encoding: .utf8
+        )
+        let requiresPairingConsentDialog =
+            companionSettings.contains(".confirmationDialog(")
+            && companionSettings.contains("L10n.companionPairConfirmTitle(l)")
+            && companionSettings.contains("L10n.companionPairConfirmAction(l)")
+            && companionSettings.contains("L10n.companionPairConfirmMessage(")
+            && companionSettings.contains("model.pairCompanion(")
+            && companionSettings.contains("model.confirmExistingCompanionPairing(")
+        #expect(requiresPairingConsentDialog, "CompanionSettingsIOSView must require the dedicated confirmation dialog before pairing or re-confirming a Mac")
+
+        let privacyData = try Data(contentsOf: root.appendingPathComponent("ios/Shared/PrivacyInfo.xcprivacy"))
+        let plist = try PropertyListSerialization.propertyList(from: privacyData, format: nil)
+        let manifest = try #require(plist as? [String: Any])
+        #expect((manifest["NSPrivacyTracking"] as? Bool) == false)
+        let collected = try #require(manifest["NSPrivacyCollectedDataTypes"] as? [Any])
+        #expect(collected.isEmpty)
+    }
+
+    @Test func legacyKeyboardPreferencesDecodeRequiresCompanionConsentReconfirmation() throws {
+        let suite = "sussurro.tests.consent.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Legacy payload from 0.7.0 (20) before `companionConsentVersionStorage` existed keeps prior choices without auto-consenting.
+        var baseline = IOSKeyboardPreferences()
+        baseline.theme = .black
+        baseline.companionPreferenceRaw = "auto"
+        baseline.onboardingCompleted = true
+        let encoded = try JSONEncoder().encode(baseline)
+        var obj = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        obj.removeValue(forKey: "companionConsentVersionStorage")
+        let legacyData = try JSONSerialization.data(withJSONObject: obj)
+        defaults.set(legacyData, forKey: IOSKeyboardPreferences.storageKey)
+
+        let decoded = IOSKeyboardPreferences.load(from: defaults)
+        #expect(decoded.theme == .black)
+        #expect(decoded.onboardingCompleted == true)
+        #expect(decoded.companionConsentVersion == 0)
+        #expect(!decoded.hasConfirmedCompanionConsent)
+
+        var confirmed = decoded
+        confirmed.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
+        confirmed.save(to: defaults)
+
+        let reloaded = IOSKeyboardPreferences.load(from: defaults)
+        #expect(reloaded.hasConfirmedCompanionConsent)
+        #expect(reloaded.theme == .black)
+
+        var revoked = reloaded
+        revoked.companionConsentVersion = 0
+        revoked.save(to: defaults)
+        #expect(!IOSKeyboardPreferences.load(from: defaults).hasConfirmedCompanionConsent)
+    }
+
+    @MainActor @Test func learnedWordsReloadPrunesExpiredPendingEntries() throws {
+        let suite = "sussurro.tests.learned.expired.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let currentDay = Int(Date().timeIntervalSince1970 / 86_400)
+        let mixed: [String: LearnedWordsStore.PendingWord] = [
+            "staleword": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: 1, lastSessionID: 1),
+            "freshword": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: currentDay, lastSessionID: 2),
+        ]
+        let mixedData = try JSONEncoder().encode(mixed)
+        defaults.set(mixedData, forKey: LearnedWordsStore.pendingKey)
+
+        // Read-only observer reload() prunes expired items in memory without writing UserDefaults cross-process.
+        let store = LearnedWordsStore(suiteName: suite)
+        #expect(store.pendingCount == 1)
+        #expect(store.hasStoredData == true)
+        #expect(defaults.data(forKey: LearnedWordsStore.pendingKey) == mixedData)
+
+        // Keyboard extension reload(prunePersisted: true) updates UserDefaults safely.
+        store.reload(prunePersisted: true)
+        let updatedData = try #require(defaults.data(forKey: LearnedWordsStore.pendingKey))
+        let decodedUpdated = try JSONDecoder().decode([String: LearnedWordsStore.PendingWord].self, from: updatedData)
+        #expect(decodedUpdated["staleword"] == nil)
+        #expect(decodedUpdated["freshword"] != nil)
+
+        let onlyExpired: [String: LearnedWordsStore.PendingWord] = [
+            "expiredonly": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: 1, lastSessionID: 3),
+        ]
+        defaults.set(try JSONEncoder().encode(onlyExpired), forKey: LearnedWordsStore.pendingKey)
+        store.reload(prunePersisted: false)
+        #expect(store.pendingCount == 0)
+        #expect(store.hasStoredData == true)
+        #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) != nil)
+
+        store.clearAll()
+        #expect(store.hasStoredData == false)
+        #expect(defaults.object(forKey: LearnedWordsStore.defaultsKey) == nil)
+        #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) == nil)
+
+        defaults.set(try JSONEncoder().encode(onlyExpired), forKey: LearnedWordsStore.pendingKey)
+        store.reload(prunePersisted: true)
+        #expect(store.pendingCount == 0)
+        #expect(store.hasStoredData == false)
+        #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) == nil)
+    }
+
+    @Test func iosSourceTargetsContainNoThirdPartyAIEndpoints() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let forbiddenHosts = [
+            "api.openai.com",
+            "api.cohere.com",
+            "api.cohere.ai",
+            "api.anthropic.com",
+            "generativelanguage.googleapis.com",
+        ]
+        let fm = FileManager.default
+        for relDir in ["Sources/SussurroCore", "ios"] {
+            let base = root.appendingPathComponent(relDir, isDirectory: true)
+            let enumerator = fm.enumerator(at: base, includingPropertiesForKeys: [.isRegularFileKey])
+            while let fileURL = enumerator?.nextObject() as? URL {
+                guard fileURL.pathExtension == "swift",
+                      !fileURL.path.contains("/SussurroIOSTests/") else { continue }
+                let contents = try String(contentsOf: fileURL, encoding: .utf8)
+                for host in forbiddenHosts {
+                    #expect(!contents.localizedCaseInsensitiveContains(host), "Unexpected third-party AI host \(host) in \(fileURL.path)")
+                }
+            }
+        }
     }
 }

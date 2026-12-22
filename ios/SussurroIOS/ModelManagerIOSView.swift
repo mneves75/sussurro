@@ -45,6 +45,12 @@ struct ModelManagerIOSView: View {
                         ? (l.resolvedIsPortuguese ? "Sim" : "Yes")
                         : (l.resolvedIsPortuguese ? "Não" : "No")
                 )
+            } footer: {
+                Text(
+                    l.resolvedIsPortuguese
+                        ? "Modelo de pesos abertos (Apache 2.0) executado 100% offline na GPU do aparelho. Nenhum áudio ou texto é enviado à Cohere ou a qualquer serviço de IA na nuvem."
+                        : "Open-weight model (Apache 2.0) running 100% offline on-device GPU. No audio or text is ever sent to Cohere or any cloud AI service."
+                )
             }
 
             Section {
@@ -122,6 +128,12 @@ struct ModelManagerIOSView: View {
                 }
             } header: {
                 Text(l.resolvedIsPortuguese ? "Cohere Core ML (Teclado no Neural Engine)" : "Cohere Core ML (Keyboard on ANE)")
+            } footer: {
+                Text(
+                    l.resolvedIsPortuguese
+                        ? "Baixar busca apenas pesos estáticos somente leitura (verificados via SHA-256) do Hugging Face ou da URL HTTPS informada; nenhum áudio, transcrição ou dado pessoal é enviado."
+                        : "Downloading fetches only read-only static model weights (SHA-256 verified) from Hugging Face or your HTTPS URL; no audio, transcripts, or personal data are uploaded."
+                )
             }
 
             Section {
@@ -180,12 +192,20 @@ struct ModelManagerIOSView: View {
                 }
             } header: {
                 Text(l.resolvedIsPortuguese ? "Kirinki-110M (Inglês rápido no teclado)" : "Kirinki-110M (Fast English Keyboard)")
+            } footer: {
+                Text(
+                    l.resolvedIsPortuguese
+                        ? "Baixar busca apenas o pacote Core ML estático em inglês (~74 MB, verificado via SHA-256) do Hugging Face ou .zip local; roda localmente no Neural Engine sem enviar áudio ou texto."
+                        : "Downloading fetches only the static English Core ML bundle (~74 MB, SHA-256 verified) from Hugging Face or a local .zip; runs locally on the Neural Engine with no audio or text uploaded."
+                )
             }
 
             Section("Apple SpeechAnalyzer (iOS 26+)") {
                 LabeledContent(
                     "Fallback",
-                    value: l.resolvedIsPortuguese ? "Pronto (RAM mínima na extensão)" : "Ready (Zero extra extension RAM)"
+                    value: l.resolvedIsPortuguese
+                        ? "Integrado ao iOS (pode baixar pacote de idioma da Apple)"
+                        : "System fallback (may download Apple language assets)"
                 )
             }
 

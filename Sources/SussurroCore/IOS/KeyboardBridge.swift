@@ -618,6 +618,16 @@ public struct IOSKeyboardPreferences: Codable, Equatable, Sendable {
     public var warmDuration: WarmSessionDuration = .off
     public var voiceIsolation: Bool = true
     public var companionPreferenceRaw: String = "auto"
+    // Bumped when pairing disclosure scope expands so upgraded installs re-confirm before remote audio offload.
+    private var companionConsentVersionStorage: Int?
+    public static let currentCompanionConsentVersion = 1
+    public var companionConsentVersion: Int {
+        get { companionConsentVersionStorage ?? 0 }
+        set { companionConsentVersionStorage = newValue > 0 ? newValue : nil }
+    }
+    public var hasConfirmedCompanionConsent: Bool {
+        companionConsentVersion >= Self.currentCompanionConsentVersion
+    }
     public var onboardingCompleted: Bool = false
 
     public init() {}

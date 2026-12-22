@@ -1,5 +1,6 @@
 import Foundation
 @testable import SussurroCore
+import Synchronization
 import Testing
 
 struct CompanionAndSyncTests {
@@ -107,6 +108,31 @@ struct CompanionAndSyncTests {
         #expect(result.text == "Transcrito 4 samples em pt")
         #expect(result.words.count == 1)
         #expect(await engine.calls == 1)
+
+        // 5. Deferring configuration leaves both nil and previously configured clients untouched until explicitly applied.
+        let stagedPayload = await server.issuePairingPayload(host: "127.0.0.1")
+        let stagedClient = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        _ = try await stagedClient.pair(
+            payload: stagedPayload,
+            clientDeviceName: "TestiPhone",
+            useTLS: false,
+            configureOnSuccess: false
+        )
+        #expect(await stagedClient.configuredRecord == nil)
+        await #expect(throws: CompanionClientError.notConfigured) {
+            _ = try await stagedClient.healthCheck()
+        }
+
+        let existingPayload = await server.issuePairingPayload(host: "127.0.0.1")
+        let existingClient = CompanionClient(record: pairedRecord, timeoutSeconds: 5.0)
+        let deferredRecord = try await existingClient.pair(
+            payload: existingPayload,
+            clientDeviceName: "TestiPhone",
+            useTLS: false,
+            configureOnSuccess: false
+        )
+        #expect(deferredRecord.serverName == "TestMac")
+        #expect(await existingClient.configuredRecord == pairedRecord)
     }
 
     /// The connection watchdog bounds only request *receipt*; a transcription slower than that window must
@@ -491,5 +517,469 @@ struct CompanionAndSyncTests {
         let n = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
         guard n > 0 else { return "no response" }
         return String(decoding: buffer[0..<n], as: UTF8.self)
+    }
+
+    @MainActor @Test func companionSessionControllerGuardsSaveFailureRoutingWindowAndConcurrentUnpair() async throws {
+        let recordA = CompanionPairingRecord(
+            host: "10.0.0.1",
+            port: 7443,
+            bearerToken: "token-a",
+            serverName: "MacA",
+            useTLS: false
+        )
+        let recordB = CompanionPairingRecord(
+            host: "10.0.0.2",
+            port: 7443,
+            bearerToken: "token-b",
+            serverName: "MacB",
+            useTLS: false
+        )
+        let recordC = CompanionPairingRecord(
+            host: "10.0.0.3",
+            port: 7443,
+            bearerToken: "token-c",
+            serverName: "MacC",
+            useTLS: false
+        )
+        let payload = CompanionPairingPayload(host: "10.0.0.2", port: 7443, pairingToken: "pair-tok", deviceName: "MacB")
+        enum TestError: Error { case keychainFailed }
+
+        // Case 1: Keychain save failure preserves existing Mac A everywhere.
+        let client1 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
+        let controller1 = CompanionSessionController(
+            client: client1,
+            initialRecord: recordA,
+            hasConfirmedConsent: true,
+            saveRecord: { _ in throw TestError.keychainFailed },
+            deleteRecord: {},
+            pairAction: { _, _, _ in recordB }
+        )
+        let res1 = await controller1.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        guard case .failure = res1 else {
+            Issue.record("Expected failure when Keychain save throws")
+            return
+        }
+        #expect(controller1.pairedRecord == recordA)
+        #expect(controller1.syncedRecord == recordA)
+        #expect(controller1.canRoute(preference: .auto))
+        #expect(await client1.configuredRecord == recordA)
+
+        // Case 2: Routing is disabled while actor reconfigures A -> B, then resumes cleanly on B.
+        var savedCount = 0
+        let client2 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
+        let controller2 = CompanionSessionController(
+            client: client2,
+            initialRecord: recordA,
+            hasConfirmedConsent: true,
+            saveRecord: { _ in savedCount += 1 },
+            deleteRecord: {},
+            pairAction: { _, _, _ in recordB }
+        )
+        var configuredAfterPair: CompanionPairingRecord?
+        var autoAllowedDuringTransition = true
+        var companionOnlyAllowedDuringTransition = true
+        var syncedDuringTransition: CompanionPairingRecord?
+        var pairedDuringTransition: CompanionPairingRecord?
+        let res2 = await controller2.pair(
+            payload: payload,
+            clientDeviceName: "TestiPhone",
+            useTLS: false,
+            onBeforeConfigure: {
+                autoAllowedDuringTransition = controller2.canRoute(preference: .auto)
+                companionOnlyAllowedDuringTransition = controller2.canRoute(preference: .companionOnly)
+                syncedDuringTransition = controller2.syncedRecord
+                pairedDuringTransition = controller2.pairedRecord
+            }
+        )
+        configuredAfterPair = await client2.configuredRecord
+        guard case let .success(paired2) = res2 else {
+            Issue.record("Expected successful pairing to Mac B")
+            return
+        }
+        #expect(savedCount == 1)
+        #expect(paired2 == recordB)
+        #expect(pairedDuringTransition == recordB)
+        #expect(syncedDuringTransition == nil)
+        #expect(!autoAllowedDuringTransition)
+        #expect(!companionOnlyAllowedDuringTransition)
+        #expect(controller2.syncedRecord == recordB)
+        #expect(controller2.canRoute(preference: .auto))
+        #expect(configuredAfterPair == recordB)
+
+        // Case 3: Unpairing during in-flight /pair suppresses save, stale status, and actor config.
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let started = AsyncStream<Void>.makeStream()
+        var savedAfterUnpair = false
+        let client3 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
+        let controller3 = CompanionSessionController(
+            client: client3,
+            initialRecord: recordA,
+            hasConfirmedConsent: true,
+            saveRecord: { _ in savedAfterUnpair = true },
+            deleteRecord: {},
+            pairAction: { _, _, _ in
+                started.continuation.yield()
+                for await _ in gate.stream { break }
+                return recordC
+            }
+        )
+        let pairTask = Task {
+            await controller3.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        }
+        for await _ in started.stream { break }
+        #expect(controller3.unpair())
+        gate.continuation.finish()
+        let res3 = await pairTask.value
+        #expect(res3 == nil)
+        #expect(!savedAfterUnpair)
+        #expect(controller3.pairedRecord == nil)
+        #expect(controller3.syncedRecord == nil)
+        #expect(!controller3.hasConfirmedConsent)
+        #expect(!controller3.canRoute(preference: .auto))
+        await controller3.waitForSync()
+        #expect(await client3.configuredRecord == nil)
+
+        // Case 4: Unpairing during existing-pairing confirmation keeps actor & routing nil.
+        let client4 = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        let controller4 = CompanionSessionController(
+            client: client4,
+            initialRecord: recordA,
+            hasConfirmedConsent: false,
+            saveRecord: { _ in },
+            deleteRecord: {}
+        )
+        #expect(!controller4.canRoute(preference: .auto))
+        let confirmed4 = await controller4.confirmExisting {
+            _ = controller4.unpair()
+        }
+        #expect(!confirmed4)
+        #expect(controller4.pairedRecord == nil)
+        #expect(controller4.syncedRecord == nil)
+        #expect(!controller4.canRoute(preference: .auto))
+        await controller4.waitForSync()
+        #expect(await client4.configuredRecord == nil)
+
+        // Case 5: Re-pairing A -> B suspends Mac A during /pair handshake and restores A on failure.
+        let started5 = AsyncStream<Void>.makeStream()
+        let gate5 = AsyncStream<Void>.makeStream()
+        defer { gate5.continuation.finish() }
+        let client5 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
+        let controller5 = CompanionSessionController(
+            client: client5,
+            initialRecord: recordA,
+            hasConfirmedConsent: true,
+            initialPreference: .auto,
+            saveRecord: { _ in },
+            deleteRecord: {},
+            pairAction: { _, _, _ in
+                started5.continuation.yield()
+                for await _ in gate5.stream { break }
+                throw TestError.keychainFailed
+            }
+        )
+        let pairTask5 = Task {
+            await controller5.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        }
+        for await _ in started5.stream { break }
+        #expect(!controller5.canRoute())
+        #expect(await client5.configuredRecord == nil)
+        gate5.continuation.finish()
+        let res5 = await pairTask5.value
+        guard case .failure = res5 else {
+            Issue.record("Expected failure in Case 5")
+            return
+        }
+        #expect(controller5.canRoute())
+        #expect(controller5.syncedRecord == recordA)
+        #expect(await client5.configuredRecord == recordA)
+
+        // Case 6: Switching to .localOnly immediately disables routing & clears client; switching back restores it.
+        _ = controller5.setPreference(.localOnly)
+        #expect(!controller5.canRoute())
+        await controller5.waitForSync()
+        #expect(await client5.configuredRecord == nil)
+        _ = controller5.setPreference(.auto)
+        await controller5.waitForSync()
+        #expect(controller5.canRoute())
+        #expect(await client5.configuredRecord == recordA)
+
+        // Case 7: Overlapping pair(B) -> pair(C) where C finishes first leaves C active & routable; stale B exit cannot disturb C.
+        let startedB7 = AsyncStream<Void>.makeStream()
+        let gateB7 = AsyncStream<Void>.makeStream()
+        defer { gateB7.continuation.finish() }
+        let attemptedCount = Mutex(0)
+        let client7 = CompanionClient(record: recordA, timeoutSeconds: 5.0)
+        let controller7 = CompanionSessionController(
+            client: client7,
+            initialRecord: recordA,
+            hasConfirmedConsent: true,
+            initialPreference: .auto,
+            saveRecord: { _ in },
+            deleteRecord: {},
+            pairAction: { _, _, _ in
+                let idx = attemptedCount.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if idx == 1 {
+                    startedB7.continuation.yield()
+                    for await _ in gateB7.stream { break }
+                    return recordB
+                }
+                return recordC
+            }
+        )
+        let taskB7 = Task {
+            await controller7.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        }
+        for await _ in startedB7.stream { break }
+        let resC7 = await controller7.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        guard case let .success(pairedC7) = resC7 else {
+            Issue.record("Expected C to pair cleanly while stale B awaited")
+            return
+        }
+        #expect(pairedC7 == recordC)
+        #expect(controller7.pairedRecord == recordC)
+        #expect(controller7.syncedRecord == recordC)
+        #expect(controller7.canRoute())
+        #expect(await client7.configuredRecord == recordC)
+        gateB7.continuation.finish()
+        let resB7 = await taskB7.value
+        #expect(resB7 == nil)
+        #expect(controller7.pairedRecord == recordC)
+        #expect(controller7.syncedRecord == recordC)
+        #expect(controller7.canRoute())
+        await controller7.waitForSync()
+        #expect(await client7.configuredRecord == recordC)
+
+        // Case 8: Rapid synchronous .localOnly -> .auto -> .localOnly settles with client == nil & routing disabled.
+        _ = controller7.setPreference(.localOnly)
+        _ = controller7.setPreference(.auto)
+        _ = controller7.setPreference(.localOnly)
+        #expect(!controller7.canRoute())
+        await controller7.waitForSync()
+        #expect(controller7.syncedRecord == nil)
+        #expect(!controller7.canRoute())
+        #expect(await client7.configuredRecord == nil)
+    }
+
+    private actor GatedCompanionEngine: TranscriptionEngine {
+        var callCount = 0
+        private let onStart: @Sendable () -> Void
+        private let waitRelease: @Sendable () async -> Void
+
+        init(
+            onStart: @escaping @Sendable () -> Void,
+            waitRelease: @escaping @Sendable () async -> Void
+        ) {
+            self.onStart = onStart
+            self.waitRelease = waitRelease
+        }
+
+        func status() async -> EngineStatus { .ready(quantization: .int4, encoder: .gpu) }
+        func warmUp(quantization: QuantizationMode, encoder: EncoderPreference) async throws {}
+        func keepWarm() async {}
+        func unload() async {}
+
+        func transcribe(
+            samples: [Float],
+            language: SupportedLanguage,
+            mode: TranscriptMode,
+            timestamps: Bool,
+            quantization: QuantizationMode,
+            encoder: EncoderPreference
+        ) async throws -> TranscriptionResult {
+            callCount += 1
+            onStart()
+            await waitRelease()
+            return TranscriptionResult(
+                text: "Done",
+                words: [],
+                timing: TimingMetrics(audioSeconds: 0.1, melMs: 1, encoderMs: 1, decoderMs: 1, alignMs: 1, totalMs: 4, tokenCount: 1)
+            )
+        }
+
+        func transcribeFile(
+            url: URL,
+            language: SupportedLanguage,
+            mode: TranscriptMode,
+            timestamps: Bool,
+            quantization: QuantizationMode,
+            encoder: EncoderPreference
+        ) async throws -> TranscriptionResult {
+            try await transcribe(samples: [0.1], language: language, mode: mode, timestamps: timestamps, quantization: quantization, encoder: encoder)
+        }
+    }
+
+    private struct TimedOutError: Error {}
+
+    @discardableResult
+    private static func withTimeout<T: Sendable>(
+        seconds: TimeInterval,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let settled = Mutex(false)
+        let sleepTaskBox = Mutex<Task<Void, Never>?>(nil)
+        return try await withCheckedThrowingContinuation { continuation in
+            let workTask = Task {
+                do {
+                    let value = try await operation()
+                    if settled.withLock({ guard !$0 else { return false }; $0 = true; return true }) {
+                        sleepTaskBox.withLock { $0?.cancel() }
+                        continuation.resume(returning: value)
+                    }
+                } catch {
+                    if settled.withLock({ guard !$0 else { return false }; $0 = true; return true }) {
+                        sleepTaskBox.withLock { $0?.cancel() }
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+            let sleepTask = Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                if settled.withLock({ guard !$0 else { return false }; $0 = true; return true }) {
+                    workTask.cancel()
+                    continuation.resume(throwing: TimedOutError())
+                }
+            }
+            sleepTaskBox.withLock { $0 = sleepTask }
+        }
+    }
+
+    private static func bindSilentIPv4Listener() -> (fd: Int32, port: UInt16)? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0, listen(fd, 4) == 0 else {
+            close(fd)
+            return nil
+        }
+        var boundAddr = sockaddr_in()
+        var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let gotName = withUnsafeMutablePointer(to: &boundAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &addrLen)
+            }
+        }
+        guard gotName == 0 else {
+            close(fd)
+            return nil
+        }
+        return (fd, UInt16(bigEndian: boundAddr.sin_port))
+    }
+
+    @Test func companionClientAbortsInFlightTranscribeAndSkipsTailscaleFallbackOnReconfigure() async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let gatedEngine = GatedCompanionEngine(
+            onStart: { started.continuation.yield() },
+            waitRelease: {
+                for await _ in release.stream { break }
+            }
+        )
+        let server = CompanionServer(engine: gatedEngine, serverName: "SlowMac")
+        let port = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        defer { Task { await server.stop() } }
+        #expect(port > 0)
+
+        let payload = await server.issuePairingPayload(host: "127.0.0.1")
+        let client = CompanionClient(record: nil, timeoutSeconds: 10.0)
+        let paired = try await client.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        // Use distinct host vs tailscaleHost so Tailscale fallback is reachable if not blocked by configEpoch.
+        let recordWithFallback = CompanionPairingRecord(
+            host: paired.host,
+            port: paired.port,
+            tailscaleHost: "localhost",
+            certSHA256: paired.certSHA256,
+            bearerToken: paired.bearerToken,
+            serverName: paired.serverName,
+            useTLS: false
+        )
+        await client.configure(with: recordWithFallback)
+
+        let transcribeTask = Task {
+            try await client.transcribe(
+                samples: [0.1, 0.2],
+                language: .en,
+                mode: .clean,
+                timestamps: false,
+                quantization: .int4,
+                encoder: .gpu
+            )
+        }
+        let sawStart = try await Self.withTimeout(seconds: 2.0) {
+            for await _ in started.stream { return true }
+            return false
+        }
+        #expect(sawStart)
+        await client.configure(with: nil)
+
+        try await Self.withTimeout(seconds: 2.0) {
+            await #expect(throws: CompanionClientError.notConfigured) {
+                _ = try await transcribeTask.value
+            }
+        }
+        release.continuation.finish()
+        #expect(await gatedEngine.callCount == 1)
+    }
+
+    @Test func companionClientForceCancelsSilentSocketBeforeResponseAndSkipsTailscaleFallback() async throws {
+        let listener = try #require(Self.bindSilentIPv4Listener())
+        defer { close(listener.fd) }
+
+        let acceptedFD = AsyncStream<Int32>.makeStream()
+        let acceptTask = Task.detached { () -> Int32 in
+            let connFD = accept(listener.fd, nil, nil)
+            acceptedFD.continuation.yield(connFD)
+            return connFD
+        }
+
+        let record = CompanionPairingRecord(
+            host: "127.0.0.1",
+            port: listener.port,
+            tailscaleHost: "localhost",
+            bearerToken: "tok",
+            serverName: "SilentMac",
+            useTLS: false
+        )
+        let client = CompanionClient(record: record, timeoutSeconds: 15.0)
+        let transcribeTask = Task {
+            try await client.transcribe(
+                samples: [0.1, 0.2],
+                language: .en,
+                mode: .clean,
+                timestamps: false,
+                quantization: .int4,
+                encoder: .gpu
+            )
+        }
+
+        let clientConn = try await Self.withTimeout(seconds: 2.0) {
+            for await fd in acceptedFD.stream { return fd }
+            return Int32(-1)
+        }
+        #expect(clientConn >= 0)
+        defer { if clientConn >= 0 { close(clientConn) } }
+
+        // forceCancel() must abort within well under the 15s timeout without falling back to tailscaleHost.
+        await client.configure(with: nil)
+        try await Self.withTimeout(seconds: 2.0) {
+            await #expect(throws: CompanionClientError.notConfigured) {
+                _ = try await transcribeTask.value
+            }
+        }
+        _ = await acceptTask.value
     }
 }
