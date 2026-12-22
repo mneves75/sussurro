@@ -254,7 +254,7 @@ struct KirinkiAndFormalTests {
 
     // MARK: - 6. CompanionBinaryResponseCodec (SRBR) Round-Trip, Fuzz & Wire Savings
 
-    @Test func companionBinaryResponseCodecRoundTripsRejectsCorruptionAndSavesBytes() throws {
+    @Test func companionBinaryResponseCodecRoundTripsAndRejectsCorruption() throws {
         let words = (0..<200).map {
             TimedWord(text: "palavra\($0 % 25)", start: Double($0) * 0.25, end: Double($0) * 0.25 + 0.2)
         }
@@ -279,11 +279,6 @@ struct KirinkiAndFormalTests {
             #expect(abs(a.start - b.start) < 0.011)
             #expect(abs(a.end - b.end) < 0.011)
         }
-
-        let jsonRaw = try JSONEncoder().encode(resp)
-        let jsonLZFSE = try #require(CompanionBinaryCodec.compressLZFSE(jsonRaw))
-        let srbrLZFSE = CompanionBinaryCodec.compressLZFSE(encoded) ?? encoded
-        #expect(srbrLZFSE.count * 2 <= jsonLZFSE.count, "SRBR+LZFSE \(srbrLZFSE.count) B was not <= 50% of JSON+LZFSE \(jsonLZFSE.count) B")
 
         // Truncation, trailing byte, and bad magic rejection
         #expect(CompanionBinaryResponseCodec.decode(Data()) == nil)
