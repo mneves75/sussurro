@@ -34,7 +34,8 @@ case "$cmd" in
     done
 
     echo "==> Running fast native unit test suite..."
-    "${swift_test[@]}" --skip IntegrationTests
+    # Avoid running unrelated tests during the two-second main-actor paste checks.
+    "${swift_test[@]}" --no-parallel --skip IntegrationTests
     ;;
   check-models)
     echo "==> Running live-weight model integration tests..."
