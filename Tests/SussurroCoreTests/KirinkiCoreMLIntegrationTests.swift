@@ -35,6 +35,23 @@ struct KirinkiCoreMLIntegrationTests {
         )
     }
 
+    /// Core ML compiles on the first prediction. With the models only loaded, that made the first dictation about 20 times slower.
+    @Test(.enabled(if: Self.hasKirinki))
+    func preparedRouterRunsTheFirstEnglishDictationAtFullSpeed() async throws {
+        let installed = try #require(KirinkiCoreMLModelStore.installed(requiresMarker: false))
+        let router = SussurroEngineRouter(kirinkiDirectoryURL: installed.directory, requireKirinkiMarker: false)
+        await router.prepare(for: .en, quantization: .int4, encoder: .neuralEngine)
+        let samples = (0..<32_000).map { Float(sin(Double($0) * 0.05)) * 0.2 }
+        var encoderMs: [Double] = []
+        for _ in 0..<3 {
+            encoderMs.append(try await router.transcribe(
+                samples: samples, language: .en, mode: .clean, timestamps: false, quantization: .int4, encoder: .neuralEngine
+            ).timing.encoderMs)
+        }
+        #expect(encoderMs[0] < 10 * max(encoderMs[1], encoderMs[2]), "encoder took \(encoderMs) ms")
+        await router.unload()
+    }
+
     @Test(.enabled(if: Self.hasKirinki))
     func kirinkiTranscribesEnglishCleansDisfluenciesAndMeasuresRAM() async throws {
         let installed = try #require(KirinkiCoreMLModelStore.installed(requiresMarker: false))

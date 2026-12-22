@@ -253,6 +253,16 @@ public actor SussurroEngineRouter: TranscriptionEngine {
         try await activeEngine.warmUp(quantization: quantization, encoder: encoder)
     }
 
+    /// Holds the same slot and routing claim as a transcription, so a model being removed is never loaded again.
+    public func prepare(for language: SupportedLanguage, quantization: QuantizationMode, encoder: EncoderPreference) async {
+        await acquireExclusiveSlot()
+        defer { releaseExclusiveSlot() }
+        let (_, target) = engineFor(language: language)
+        guard routing.apply(.beginInfer(lang: Self.inferLang(language))) else { return }
+        defer { _ = routing.apply(.endInfer) }
+        try? await target.warmUp(quantization: quantization, encoder: encoder)
+    }
+
     public func keepWarm() async {
         await activeEngine.keepWarm()
     }
