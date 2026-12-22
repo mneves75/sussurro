@@ -24,7 +24,8 @@ public struct CompanionPairingPayload: Codable, Equatable, Sendable {
     public let host: String
     public let port: UInt16
     public let tailscaleHost: String?
-    public let certSHA256: String?
+    /// SHA-256 fingerprint of the only certificate the iPhone accepts from this Mac.
+    public let certSHA256: String
     public let pairingToken: String
     public let deviceName: String
 
@@ -32,7 +33,7 @@ public struct CompanionPairingPayload: Codable, Equatable, Sendable {
         host: String,
         port: UInt16,
         tailscaleHost: String? = nil,
-        certSHA256: String? = nil,
+        certSHA256: String,
         pairingToken: String,
         deviceName: String
     ) {
@@ -51,32 +52,35 @@ public struct CompanionPairingPayload: Codable, Equatable, Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Refuses a code without a complete fingerprint, such as one from a Mac that does not encrypt the connection yet.
     public static func decode(from jsonString: String) -> CompanionPairingPayload? {
-        guard let data = jsonString.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8) else {
+        let data = Data(jsonString.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+        guard let payload = try? JSONDecoder().decode(CompanionPairingPayload.self, from: data),
+              payload.certSHA256.wholeMatch(of: /[0-9a-fA-F]{64}/) != nil else {
             return nil
         }
-        return try? JSONDecoder().decode(CompanionPairingPayload.self, from: data)
+        return payload
     }
 }
 
+/// A saved pairing without `certSHA256`, from a version that did not require encryption, fails to decode.
+/// `CompanionKeychainStore.load()` then removes it.
 public struct CompanionPairingRecord: Codable, Equatable, Sendable {
     public let host: String
     public let port: UInt16
     public let tailscaleHost: String?
-    public let certSHA256: String?
+    public let certSHA256: String
     public let bearerToken: String
     public let serverName: String
-    public let useTLS: Bool
     public let pairedAt: Date
 
     public init(
         host: String,
         port: UInt16,
         tailscaleHost: String? = nil,
-        certSHA256: String? = nil,
+        certSHA256: String,
         bearerToken: String,
         serverName: String,
-        useTLS: Bool,
         pairedAt: Date = Date()
     ) {
         self.host = host
@@ -85,7 +89,6 @@ public struct CompanionPairingRecord: Codable, Equatable, Sendable {
         self.certSHA256 = certSHA256
         self.bearerToken = bearerToken
         self.serverName = serverName
-        self.useTLS = useTLS
         self.pairedAt = pairedAt
     }
 }
@@ -1520,7 +1523,10 @@ public struct CompanionKeychainStore: Sendable {
         guard status == errSecSuccess, let data = item as? Data else {
             return nil
         }
-        return try? JSONDecoder().decode(CompanionPairingRecord.self, from: data)
+        if let record = try? JSONDecoder().decode(CompanionPairingRecord.self, from: data) { return record }
+        // The app counts as unpaired from here on and would offer no way to remove the old credential.
+        try? delete()
+        return nil
     }
 
     public func delete() throws {

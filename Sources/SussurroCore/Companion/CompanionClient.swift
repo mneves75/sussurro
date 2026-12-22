@@ -12,22 +12,36 @@ public enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
     case httpError(Int, String)
     case emptyAudio
     case timeout
+    case replyTimeout
 
-    public var errorDescription: String? {
+    public var errorDescription: String? { localizedDescription(portuguese: false) }
+
+    public func localizedDescription(portuguese: Bool) -> String {
         switch self {
-        case .notConfigured: "Mac Companion is not paired."
-        case .invalidEndpoint: "Invalid Mac Companion host or port."
-        case .certificatePinMismatch: "Mac Companion TLS certificate fingerprint did not match the paired QR pin."
-        case .unauthorized: "Mac Companion rejected bearer token (re-pair required)."
-        case let .httpError(code, body): "Mac Companion error HTTP \(code): \(body)"
-        case .emptyAudio: "No audio samples to send to Mac Companion."
-        case .timeout: "Mac Companion did not respond in time."
+        case .notConfigured:
+            portuguese ? "Nenhum Mac pareado." : "Mac Companion is not paired."
+        case .invalidEndpoint:
+            portuguese ? "Endereço ou porta do Mac inválidos." : "Invalid Mac Companion host or port."
+        case .certificatePinMismatch:
+            portuguese
+                ? "O certificado do Mac não é o deste pareamento. Se você reabriu o Sussurro no Mac, pareie de novo."
+                : "The Mac's certificate is not the one in this pairing. If you reopened Sussurro on the Mac, pair again."
+        case .unauthorized:
+            portuguese ? "O Mac recusou este pareamento. Pareie de novo." : "The Mac refused this pairing. Pair again."
+        case let .httpError(code, body):
+            portuguese ? "Erro HTTP \(code) do Mac: \(body)" : "Mac Companion error HTTP \(code): \(body)"
+        case .emptyAudio:
+            portuguese ? "Não há áudio para enviar ao Mac." : "No audio samples to send to Mac Companion."
+        case .timeout:
+            portuguese ? "O Mac não respondeu a tempo." : "Mac Companion did not respond in time."
+        case .replyTimeout:
+            portuguese ? "O Mac se conectou, mas não respondeu a tempo." : "Mac Companion connected but did not reply in time."
         }
     }
 }
 
 /// Cross-platform Zero-Trust Mac Companion client conforming to `TranscriptionEngine`.
-/// Supports Bonjour `_sussurro._tcp` discovery, optional SHA-256 leaf cert pinning over TLS,
+/// Supports Bonjour `_sussurro._tcp` discovery, TLS that accepts only the certificate in the pairing code,
 /// and direct Tailscale/LAN host fallback using strict actor isolation.
 public actor CompanionClient: TranscriptionEngine {
     private static let maxHTTPResponseBytes = CompanionBinaryCodec.maxHTTPCompressedPayloadBytes + 64 * 1024
@@ -37,13 +51,18 @@ public actor CompanionClient: TranscriptionEngine {
     private var activeConnections: [UUID: NWConnection] = [:]
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionClient")
     private let timeoutSeconds: TimeInterval
+    private let transcriptionTimeoutSeconds: TimeInterval
 
+    /// `timeoutSeconds` limits the connection and each short reply. A transcription reply gets
+    /// `transcriptionTimeoutSeconds`, enough for the Mac to load its model, plus the duration of the audio.
     public init(
         record: CompanionPairingRecord? = CompanionKeychainStore().load(),
-        timeoutSeconds: TimeInterval = 12.0
+        timeoutSeconds: TimeInterval = 12.0,
+        transcriptionTimeoutSeconds: TimeInterval = 30.0
     ) {
         self.record = record
         self.timeoutSeconds = timeoutSeconds
+        self.transcriptionTimeoutSeconds = transcriptionTimeoutSeconds
     }
 
     public var configuredRecord: CompanionPairingRecord? {
@@ -90,7 +109,6 @@ public actor CompanionClient: TranscriptionEngine {
     public func pair(
         payload: CompanionPairingPayload,
         clientDeviceName: String,
-        useTLS: Bool = false,
         configureOnSuccess: Bool = true
     ) async throws -> CompanionPairingRecord {
         // Unpairing or starting another pairing calls `configure(with:)`, which must also stop this request.
@@ -107,9 +125,9 @@ public actor CompanionClient: TranscriptionEngine {
             path: "/pair",
             bearerToken: nil,
             pinnedCertSHA256: payload.certSHA256,
-            useTLS: useTLS,
             body: body,
-            expectedEpoch: expectedEpoch
+            expectedEpoch: expectedEpoch,
+            replyTimeoutSeconds: timeoutSeconds
         )
         if code == 401 { throw CompanionClientError.unauthorized }
         guard code == 200 else {
@@ -122,8 +140,7 @@ public actor CompanionClient: TranscriptionEngine {
             tailscaleHost: payload.tailscaleHost,
             certSHA256: payload.certSHA256,
             bearerToken: resp.bearerToken,
-            serverName: resp.serverName,
-            useTLS: useTLS
+            serverName: resp.serverName
         )
         if configureOnSuccess {
             configure(with: paired)
@@ -140,7 +157,8 @@ public actor CompanionClient: TranscriptionEngine {
             method: "GET",
             path: "/health",
             bearerToken: nil,
-            body: Data()
+            body: Data(),
+            replyTimeoutSeconds: timeoutSeconds
         )
         try ensureEpoch(expectedEpoch, matches: record)
         guard code == 200 else {
@@ -160,6 +178,7 @@ public actor CompanionClient: TranscriptionEngine {
         guard !samples.isEmpty else { throw CompanionClientError.emptyAudio }
         guard let record else { throw CompanionClientError.notConfigured }
         let expectedEpoch = configEpoch
+        let replyTimeoutSeconds = transcriptionTimeoutSeconds + Double(samples.count) / 16_000
 
         var code = 404
         var data = Data()
@@ -179,7 +198,8 @@ public actor CompanionClient: TranscriptionEngine {
                 path: "/transcribe-bin",
                 bearerToken: record.bearerToken,
                 contentType: "application/octet-stream",
-                body: binBody
+                body: binBody,
+                replyTimeoutSeconds: replyTimeoutSeconds
             )
             try ensureEpoch(expectedEpoch, matches: record)
             if code == 400 || code == 415 {
@@ -198,7 +218,8 @@ public actor CompanionClient: TranscriptionEngine {
                     path: "/transcribe-bin",
                     bearerToken: record.bearerToken,
                     contentType: "application/octet-stream",
-                    body: v1Body
+                    body: v1Body,
+                    replyTimeoutSeconds: replyTimeoutSeconds
                 )
                 try ensureEpoch(expectedEpoch, matches: record)
             }
@@ -221,7 +242,8 @@ public actor CompanionClient: TranscriptionEngine {
                 path: "/transcribe",
                 bearerToken: record.bearerToken,
                 contentType: "application/json",
-                body: jsonBody
+                body: jsonBody,
+                replyTimeoutSeconds: replyTimeoutSeconds
             )
             try ensureEpoch(expectedEpoch, matches: record)
         }
@@ -287,7 +309,8 @@ public actor CompanionClient: TranscriptionEngine {
         path: String,
         bearerToken: String?,
         contentType: String = "application/json",
-        body: Data
+        body: Data,
+        replyTimeoutSeconds: TimeInterval
     ) async throws -> (Int, Data) {
         try ensureEpoch(expectedEpoch, matches: record)
         do {
@@ -298,14 +321,16 @@ public actor CompanionClient: TranscriptionEngine {
                 path: path,
                 bearerToken: bearerToken,
                 pinnedCertSHA256: record.certSHA256,
-                useTLS: record.useTLS,
                 contentType: contentType,
                 body: body,
-                expectedEpoch: expectedEpoch
+                expectedEpoch: expectedEpoch,
+                replyTimeoutSeconds: replyTimeoutSeconds
             )
         } catch let firstError {
             try ensureEpoch(expectedEpoch, matches: record)
-            if let tsHost = record.tailscaleHost, !tsHost.isEmpty, tsHost != record.host {
+            // `replyTimeout` means the Mac connected and went silent, so another route would only repeat the wait.
+            if firstError as? CompanionClientError != .replyTimeout,
+               let tsHost = record.tailscaleHost, !tsHost.isEmpty, tsHost != record.host {
                 return try await sendHTTP(
                     host: tsHost,
                     port: record.port,
@@ -313,10 +338,10 @@ public actor CompanionClient: TranscriptionEngine {
                     path: path,
                     bearerToken: bearerToken,
                     pinnedCertSHA256: record.certSHA256,
-                    useTLS: record.useTLS,
                     contentType: contentType,
                     body: body,
-                    expectedEpoch: expectedEpoch
+                    expectedEpoch: expectedEpoch,
+                    replyTimeoutSeconds: replyTimeoutSeconds
                 )
             }
             throw firstError
@@ -329,116 +354,99 @@ public actor CompanionClient: TranscriptionEngine {
         method: String,
         path: String,
         bearerToken: String?,
-        pinnedCertSHA256: String?,
-        useTLS: Bool,
+        pinnedCertSHA256: String,
         contentType: String = "application/json",
         body: Data,
-        expectedEpoch: UInt64? = nil
+        expectedEpoch: UInt64,
+        replyTimeoutSeconds: TimeInterval
     ) async throws -> (Int, Data) {
-        if let expectedEpoch, expectedEpoch != configEpoch {
-            throw CompanionClientError.notConfigured
+        let replyTimedOut = Mutex(false)
+        func checkStillWanted() throws {
+            guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
+            guard !replyTimedOut.withLock({ $0 }) else { throw CompanionClientError.replyTimeout }
         }
+        try checkStillWanted()
         guard !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw CompanionClientError.invalidEndpoint
         }
-        let params: NWParameters
+        // The pin replaces the system's trust check, so even a certificate from a public authority is refused.
+        let expectedPin = pinnedCertSHA256.lowercased()
         let pinMismatch = Mutex(false)
-        if useTLS {
-            let tlsOpts = NWProtocolTLS.Options()
-            if let expectedPin = pinnedCertSHA256?.lowercased(), !expectedPin.isEmpty {
-                sec_protocol_options_set_verify_block(tlsOpts.securityProtocolOptions, { _, trust, complete in
-                    let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()
-                    guard let chain = SecTrustCopyCertificateChain(secTrust) as? [SecCertificate],
-                          let leaf = chain.first else {
-                        pinMismatch.withLock { $0 = true }
-                        complete(false)
-                        return
-                    }
-                    let der = SecCertificateCopyData(leaf) as Data
-                    let actual = CompanionAuth.sha256Hex(of: der)
-                    let ok = CompanionAuth.constantTimeEquals(actual, expectedPin)
-                    if !ok {
-                        pinMismatch.withLock { $0 = true }
-                    }
-                    complete(ok)
-                }, queue)
+        let tlsOpts = NWProtocolTLS.Options()
+        sec_protocol_options_set_verify_block(tlsOpts.securityProtocolOptions, { _, trust, complete in
+            let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()
+            guard let chain = SecTrustCopyCertificateChain(secTrust) as? [SecCertificate],
+                  let leaf = chain.first else {
+                pinMismatch.withLock { $0 = true }
+                complete(false)
+                return
             }
-            params = NWParameters(tls: tlsOpts, tcp: NWProtocolTCP.Options())
-        } else {
-            params = NWParameters.tcp
-        }
+            let der = SecCertificateCopyData(leaf) as Data
+            let actual = CompanionAuth.sha256Hex(of: der)
+            let ok = CompanionAuth.constantTimeEquals(actual, expectedPin)
+            if !ok {
+                pinMismatch.withLock { $0 = true }
+            }
+            complete(ok)
+        }, queue)
 
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
-        let connID: UUID? = expectedEpoch != nil ? UUID() : nil
-        if let connID { activeConnections[connID] = connection }
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: NWParameters(tls: tlsOpts))
+        let connID = UUID()
+        activeConnections[connID] = connection
         defer {
-            if let connID { activeConnections.removeValue(forKey: connID) }
-            if let expectedEpoch, expectedEpoch != configEpoch {
+            activeConnections.removeValue(forKey: connID)
+            if expectedEpoch != configEpoch {
                 connection.forceCancel()
             } else {
                 connection.cancel()
             }
         }
 
-        let connected = Mutex(false)
+        let settled = Mutex(false)
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let settle: @Sendable (Result<Void, Error>) -> Void = { result in
+                    let isFirst = settled.withLock { flag -> Bool in
+                        defer { flag = true }
+                        return !flag
+                    }
+                    if isFirst { continuation.resume(with: result) }
+                }
                 connection.stateUpdateHandler = { state in
                     switch state {
                     case .ready:
-                        let win = connected.withLock { flag -> Bool in
-                            guard !flag else { return false }
-                            flag = true
-                            return true
-                        }
-                        if win { continuation.resume() }
-                    case let .failed(error):
-                        let win = connected.withLock { flag -> Bool in
-                            guard !flag else { return false }
-                            flag = true
-                            return true
-                        }
-                        if win {
-                            if pinMismatch.withLock({ $0 }) {
-                                continuation.resume(throwing: CompanionClientError.certificatePinMismatch)
-                            } else {
-                                continuation.resume(throwing: error)
-                            }
+                        settle(.success(()))
+                    case .failed, .waiting:
+                        // After refusing the certificate, the connection waits for another network instead of failing.
+                        if pinMismatch.withLock({ $0 }) {
+                            settle(.failure(CompanionClientError.certificatePinMismatch))
+                        } else if case let .failed(error) = state {
+                            settle(.failure(error))
                         }
                     case .cancelled:
-                        let win = connected.withLock { flag -> Bool in
-                            guard !flag else { return false }
-                            flag = true
-                            return true
-                        }
-                        if win { continuation.resume(throwing: CompanionClientError.timeout) }
+                        settle(.failure(CompanionClientError.timeout))
                     default:
                         break
                     }
                 }
                 connection.start(queue: queue)
                 queue.asyncAfter(deadline: .now() + timeoutSeconds) {
-                    let timedOut = connected.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if timedOut {
-                        connection.cancel()
-                        continuation.resume(throwing: CompanionClientError.timeout)
-                    }
+                    settle(.failure(CompanionClientError.timeout))
                 }
             }
         } catch {
-            if let expectedEpoch, expectedEpoch != configEpoch {
-                throw CompanionClientError.notConfigured
-            }
+            try checkStillWanted()
             throw error
         }
+        try checkStillWanted()
 
-        if let expectedEpoch, expectedEpoch != configEpoch {
-            throw CompanionClientError.notConfigured
+        // A Mac that takes the request and then goes silent must not hold the dictation.
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(replyTimeoutSeconds))
+            replyTimedOut.withLock { $0 = true }
+            connection.forceCancel()
         }
+        defer { watchdog.cancel() }
 
         var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nAccept: \(CompanionBinaryResponseCodec.contentType), application/json\r\nAccept-Encoding: lzfse\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
         if let bearerToken {
@@ -455,15 +463,10 @@ public actor CompanionClient: TranscriptionEngine {
                 })
             }
         } catch {
-            if let expectedEpoch, expectedEpoch != configEpoch {
-                throw CompanionClientError.notConfigured
-            }
+            try checkStillWanted()
             throw error
         }
-
-        if let expectedEpoch, expectedEpoch != configEpoch {
-            throw CompanionClientError.notConfigured
-        }
+        try checkStillWanted()
 
         var responseData = Data()
         while true {
@@ -483,17 +486,13 @@ public actor CompanionClient: TranscriptionEngine {
                     }
                 }
             } catch {
-                if let expectedEpoch, expectedEpoch != configEpoch {
-                    throw CompanionClientError.notConfigured
-                }
+                try checkStillWanted()
                 if Self.hasCompleteHTTPResponse(responseData) {
                     break
                 }
                 throw error
             }
-            if let expectedEpoch, expectedEpoch != configEpoch {
-                throw CompanionClientError.notConfigured
-            }
+            try checkStillWanted()
             if chunk.isEmpty { break }
             guard chunk.count <= Self.maxHTTPResponseBytes - responseData.count else {
                 throw CompanionClientError.httpError(413, "HTTP response exceeded maximum size")
@@ -507,9 +506,7 @@ public actor CompanionClient: TranscriptionEngine {
             }
         }
 
-        if let expectedEpoch, expectedEpoch != configEpoch {
-            throw CompanionClientError.notConfigured
-        }
+        try checkStillWanted()
 
         guard let sep = responseData.range(of: Data("\r\n\r\n".utf8)) else {
             throw CompanionClientError.httpError(0, "Malformed HTTP response")
@@ -570,7 +567,7 @@ public final class CompanionSessionController {
     public let client: CompanionClient
     private let saveRecord: @MainActor (CompanionPairingRecord) throws -> Void
     private let deleteRecord: @MainActor () throws -> Void
-    private let pairAction: @Sendable (CompanionPairingPayload, String, Bool) async throws -> CompanionPairingRecord
+    private let pairAction: @Sendable (CompanionPairingPayload, String) async throws -> CompanionPairingRecord
 
     public private(set) var pairedRecord: CompanionPairingRecord?
     /// The Mac the client is known to be set to.
@@ -597,7 +594,7 @@ public final class CompanionSessionController {
         initialPreference: CompanionEnginePreference = .auto,
         saveRecord: @escaping @MainActor (CompanionPairingRecord) throws -> Void,
         deleteRecord: @escaping @MainActor () throws -> Void,
-        pairAction: (@Sendable (CompanionPairingPayload, String, Bool) async throws -> CompanionPairingRecord)? = nil
+        pairAction: (@Sendable (CompanionPairingPayload, String) async throws -> CompanionPairingRecord)? = nil
     ) {
         self.client = client
         self.pairedRecord = initialRecord
@@ -605,11 +602,10 @@ public final class CompanionSessionController {
         self.hasConfirmedConsent = hasConfirmedConsent
         self.saveRecord = saveRecord
         self.deleteRecord = deleteRecord
-        self.pairAction = pairAction ?? { [client] payload, deviceName, useTLS in
+        self.pairAction = pairAction ?? { [client] payload, deviceName in
             try await client.pair(
                 payload: payload,
                 clientDeviceName: deviceName,
-                useTLS: useTLS,
                 configureOnSuccess: false
             )
         }
@@ -650,7 +646,6 @@ public final class CompanionSessionController {
     public func pair(
         payload: CompanionPairingPayload,
         clientDeviceName: String,
-        useTLS: Bool,
         onBeforeConfigure: (@MainActor () -> Void)? = nil
     ) async -> Result<CompanionPairingRecord, Error>? {
         newestOperation &+= 1
@@ -662,7 +657,7 @@ public final class CompanionSessionController {
         guard operation == newestOperation else { return nil }
 
         do {
-            let record = try await pairAction(payload, clientDeviceName, useTLS)
+            let record = try await pairAction(payload, clientDeviceName)
             guard operation == newestOperation else { return nil }
             try saveRecord(record)
             isPairing = false

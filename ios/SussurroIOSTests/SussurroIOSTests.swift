@@ -455,6 +455,26 @@ struct SussurroIOSTests {
         #expect(!bridge.consumeRecordingHandoff(jobID: id))
     }
 
+    /// A file over the limit is refused every time, so keeping it would only fill the phone. Any other failure keeps it.
+    @MainActor @Test func sharedInboxDropsOnlyFilesOverTheLimit() async throws {
+        let container = try #require(FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: CohereCoreMLModelStore.appGroupIdentifier
+        ))
+        let inbox = container.appendingPathComponent("Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let tooLarge = inbox.appendingPathComponent("\(UUID().uuidString)-large.m4a")
+        let unreadable = inbox.appendingPathComponent("\(UUID().uuidString)-unreadable.m4a")
+        defer { for url in [tooLarge, unreadable] { try? FileManager.default.removeItem(at: url) } }
+        for url in [tooLarge, unreadable] { try Data("not audio".utf8).write(to: url) }
+        let sparse = try FileHandle(forWritingTo: tooLarge)
+        try sparse.truncate(atOffset: UInt64(AudioFileDecoder.defaultMaxInputFileBytes) + 1)
+        try sparse.close()
+
+        await AppModel().processSharedInbox()
+        #expect(!FileManager.default.fileExists(atPath: tooLarge.path))
+        #expect(FileManager.default.fileExists(atPath: unreadable.path))
+    }
+
     @Test func appGroupHandoffAndWALRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ios-wal-\(UUID().uuidString)", isDirectory: true)

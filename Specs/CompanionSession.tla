@@ -57,12 +57,20 @@ ToggleTLSPin ==
                  authenticated, bodyExceedsUnauthCap, receiveWatchdogArmed,
                  sendWatchdogArmed, codec>>
 
+\* A new code replaces one that is still waiting, so at most one is ever valid.
 IssuePairingToken ==
-    /\ pairingTokenState \in {"none", "consumed"}
     /\ pairingTokenState' = "issued"
     /\ issuedForToken' = 0
     /\ UNCHANGED <<openConnections, connPhase, authenticated, bodyExceedsUnauthCap,
                  receiveWatchdogArmed, sendWatchdogArmed, codec, tlsPinValid>>
+
+\* Stopping the server cancels a code that nobody used.
+RevokePairingToken ==
+    /\ pairingTokenState = "issued"
+    /\ pairingTokenState' = "none"
+    /\ UNCHANGED <<issuedForToken, openConnections, connPhase, authenticated,
+                 bodyExceedsUnauthCap, receiveWatchdogArmed, sendWatchdogArmed,
+                 codec, tlsPinValid>>
 
 AcceptConnection ==
     /\ connPhase = "idle"
@@ -151,6 +159,7 @@ PeerLeaveConcurrent ==
 Next ==
     \/ ToggleTLSPin
     \/ IssuePairingToken
+    \/ RevokePairingToken
     \/ AcceptConnection
     \/ ValidateHeaders
     \/ ConsumePairingToken

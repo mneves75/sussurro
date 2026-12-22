@@ -1,4 +1,5 @@
 import Foundation
+import Network
 @testable import SussurroCore
 import Synchronization
 import Testing
@@ -58,11 +59,11 @@ struct CompanionAndSyncTests {
         defer { Task { await server.stop() } }
         #expect(port > 0)
 
-        let payload = await server.issuePairingPayload(host: "127.0.0.1")
+        let payload = try #require(await server.issuePairingPayload(host: "127.0.0.1"))
         let client = CompanionClient(record: nil, timeoutSeconds: 5.0)
 
         // 1. Health check works once paired or configured
-        let pairedRecord = try await client.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        let pairedRecord = try await client.pair(payload: payload, clientDeviceName: "TestiPhone")
         #expect(!pairedRecord.bearerToken.isEmpty)
         #expect(pairedRecord.serverName == "TestMac")
 
@@ -73,16 +74,16 @@ struct CompanionAndSyncTests {
         // 2. Replaying the same one-time pairing token must fail with 401 Unauthorized
         let attackerClient = CompanionClient(record: nil, timeoutSeconds: 5.0)
         await #expect(throws: CompanionClientError.unauthorized) {
-            _ = try await attackerClient.pair(payload: payload, clientDeviceName: "Attacker", useTLS: false)
+            _ = try await attackerClient.pair(payload: payload, clientDeviceName: "Attacker")
         }
 
         // 3. Invalid bearer token on /transcribe must fail with 401 Unauthorized
         let badRecord = CompanionPairingRecord(
             host: "127.0.0.1",
             port: port,
+            certSHA256: payload.certSHA256,
             bearerToken: "invalid-token",
-            serverName: "TestMac",
-            useTLS: false
+            serverName: "TestMac"
         )
         let badClient = CompanionClient(record: badRecord, timeoutSeconds: 5.0)
         await #expect(throws: CompanionClientError.unauthorized) {
@@ -110,12 +111,11 @@ struct CompanionAndSyncTests {
         #expect(await engine.calls == 1)
 
         // 5. Deferring configuration leaves both nil and previously configured clients untouched until explicitly applied.
-        let stagedPayload = await server.issuePairingPayload(host: "127.0.0.1")
+        let stagedPayload = try #require(await server.issuePairingPayload(host: "127.0.0.1"))
         let stagedClient = CompanionClient(record: nil, timeoutSeconds: 5.0)
         _ = try await stagedClient.pair(
             payload: stagedPayload,
             clientDeviceName: "TestiPhone",
-            useTLS: false,
             configureOnSuccess: false
         )
         #expect(await stagedClient.configuredRecord == nil)
@@ -123,28 +123,52 @@ struct CompanionAndSyncTests {
             _ = try await stagedClient.healthCheck()
         }
 
-        let existingPayload = await server.issuePairingPayload(host: "127.0.0.1")
+        let existingPayload = try #require(await server.issuePairingPayload(host: "127.0.0.1"))
         let existingClient = CompanionClient(record: pairedRecord, timeoutSeconds: 5.0)
         let deferredRecord = try await existingClient.pair(
             payload: existingPayload,
             clientDeviceName: "TestiPhone",
-            useTLS: false,
             configureOnSuccess: false
         )
         #expect(deferredRecord.serverName == "TestMac")
         #expect(await existingClient.configuredRecord == pairedRecord)
     }
 
+    /// An older code may still be in a screenshot or a synced clipboard, so only the newest one pairs.
+    @Test func companionPairsOnlyWithTheNewestCode() async throws {
+        let server = CompanionServer(engine: StubCompanionEngine(), serverName: "TestMac")
+        _ = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        defer { Task { await server.stop() } }
+        let client = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        func expectRefusal(of code: CompanionPairingPayload) async {
+            await #expect(throws: CompanionClientError.unauthorized) {
+                _ = try await client.pair(payload: code, clientDeviceName: "TestiPhone")
+            }
+        }
+
+        let replaced = try #require(await server.issuePairingPayload(host: "127.0.0.1"))
+        let newest = try #require(await server.issuePairingPayload(host: "127.0.0.1"))
+        await expectRefusal(of: replaced)
+        _ = try await client.pair(payload: newest, clientDeviceName: "TestiPhone")
+
+        let unused = try #require(await server.issuePairingPayload(host: "127.0.0.1"))
+        let port = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        await expectRefusal(of: CompanionPairingPayload(
+            host: unused.host, port: port, certSHA256: unused.certSHA256,
+            pairingToken: unused.pairingToken, deviceName: unused.deviceName
+        ))
+    }
+
     /// The connection watchdog bounds only request *receipt*; a transcription slower than that window must
     /// still be answered instead of the connection being cancelled mid-inference.
     @Test func companionWatchdogDoesNotKillSlowTranscription() async throws {
-        let engine = StubCompanionEngine(delay: .milliseconds(120))
+        let engine = StubCompanionEngine(delay: .milliseconds(1_200))
         let server = CompanionServer(engine: engine, serverName: "TestMac", requestReceiveTimeout: .milliseconds(40))
         _ = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
         defer { Task { await server.stop() } }
-        let payload = await server.issuePairingPayload(host: "127.0.0.1")
-        let client = CompanionClient(record: nil, timeoutSeconds: 5.0)
-        _ = try await client.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        let payload = try #require(await server.issuePairingPayload(host: "127.0.0.1"))
+        let client = CompanionClient(record: nil, timeoutSeconds: 1.0)
+        _ = try await client.pair(payload: payload, clientDeviceName: "TestiPhone")
 
         let result = try await client.transcribe(
             samples: [0.1, -0.2, 0.3],
@@ -337,6 +361,9 @@ struct CompanionAndSyncTests {
         let decodedHealth = try JSONDecoder().decode(CompanionHealthResponse.self, from: healthData)
         #expect(decodedHealth.engineReady)
 
+        // The pairing routes exist only on the encrypted server.
+        #expect(await Self.rawStatusLine(port: port, request: "GET /health HTTP/1.1\r\n\r\n").hasPrefix("HTTP/1.1 404"))
+
         // 2. Cross-origin browser request must be rejected with 403 Forbidden
         var csrfReq = URLRequest(url: healthURL)
         csrfReq.setValue("https://attacker.example", forHTTPHeaderField: "Origin")
@@ -464,84 +491,72 @@ struct CompanionAndSyncTests {
 
     @Test func companionRefusesLargeBodiesBeforeAuthorizationWithoutBufferingThem() async throws {
         let server = CompanionServer(engine: StubCompanionEngine(), serverName: "TestMac")
-        let port = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        let port = try await server.start(port: 0, localhostOnly: true)
         defer { Task { await server.stop() } }
         await server.authorizeBearerToken("paired-token")
 
         // Only headers are sent: an unpaired peer announcing a 10 MiB body is refused at once, not after buffering it.
         let unpaired = "POST /transcribe-bin HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10485760\r\n\r\n"
-        #expect(await Self.rawStatusLine(port: port, request: unpaired).hasPrefix("HTTP/1.1 401"))
+        #expect(await Self.rawStatusLine(port: port, request: unpaired, encrypted: true).hasPrefix("HTTP/1.1 401"))
         let wrongToken = "POST /transcribe HTTP/1.1\r\nAuthorization: Bearer nope\r\nContent-Length: 10485760\r\n\r\n"
-        #expect(await Self.rawStatusLine(port: port, request: wrongToken).hasPrefix("HTTP/1.1 401"))
+        #expect(await Self.rawStatusLine(port: port, request: wrongToken, encrypted: true).hasPrefix("HTTP/1.1 401"))
         // A small unauthenticated body is still read and routed (pairing needs it).
         let pair = "POST /pair HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"
-        #expect(await Self.rawStatusLine(port: port, request: pair).hasPrefix("HTTP/1.1 400"))
+        #expect(await Self.rawStatusLine(port: port, request: pair, encrypted: true).hasPrefix("HTTP/1.1 400"))
         // A paired peer may still announce a large body: the server keeps waiting for it instead of refusing.
         let paired = "POST /transcribe-bin HTTP/1.1\r\nAuthorization: Bearer paired-token\r\nContent-Length: 10485760\r\n\r\n"
-        #expect(await Self.rawStatusLine(port: port, request: paired, receiveTimeoutMs: 150) == "no response")
+        #expect(await Self.rawStatusLine(port: port, request: paired, encrypted: true, receiveTimeoutMs: 500) == "no response")
     }
 
-    private static func rawStatusLine(port: UInt16, request: String, receiveTimeoutMs: Int = 5_000) async -> String {
-        // The server also uses Swift concurrency. Never occupy its executor waiting for a reply.
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: blockingStatusLine(
-                    port: port, request: request, receiveTimeoutMs: receiveTimeoutMs
-                ))
-            }
-        }
-    }
-
-    private static func blockingStatusLine(port: UInt16, request: String, receiveTimeoutMs: Int) -> String {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return "socket failed" }
-        defer { close(fd) }
-        var timeout = timeval(
-            tv_sec: receiveTimeoutMs / 1_000,
-            tv_usec: __darwin_suseconds_t((receiveTimeoutMs % 1_000) * 1_000)
+    /// Sends the text as it is and returns the start of the reply, or "no response" when the server waits for more.
+    private static func rawStatusLine(
+        port: UInt16, request: String, encrypted: Bool = false, receiveTimeoutMs: Int = 5_000
+    ) async -> String {
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, _, complete in complete(true) }, .global())
+        let connection = NWConnection(
+            host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: encrypted ? NWParameters(tls: tls) : .tcp
         )
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = port.bigEndian
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let connected = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        let timeout = Task {
+            try await Task.sleep(for: .milliseconds(receiveTimeoutMs))
+            connection.forceCancel()
+        }
+        defer {
+            timeout.cancel()
+            connection.cancel()
+        }
+        connection.start(queue: .global())
+        connection.send(content: Data(request.utf8), completion: .idempotent)
+        return await withCheckedContinuation { continuation in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 512) { data, _, _, _ in
+                continuation.resume(returning: data.map { String(decoding: $0, as: UTF8.self) } ?? "no response")
             }
         }
-        guard connected == 0 else { return "connect failed" }
-        let bytes = Array(request.utf8)
-        _ = bytes.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) }
-        var buffer = [UInt8](repeating: 0, count: 512)
-        let n = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
-        guard n > 0 else { return "no response" }
-        return String(decoding: buffer[0..<n], as: UTF8.self)
     }
 
     @MainActor @Test func companionSessionControllerGuardsSaveFailureRoutingWindowAndConcurrentUnpair() async throws {
         let recordA = CompanionPairingRecord(
             host: "10.0.0.1",
             port: 7443,
+            certSHA256: "pin-a",
             bearerToken: "token-a",
-            serverName: "MacA",
-            useTLS: false
+            serverName: "MacA"
         )
         let recordB = CompanionPairingRecord(
             host: "10.0.0.2",
             port: 7443,
+            certSHA256: "pin-b",
             bearerToken: "token-b",
-            serverName: "MacB",
-            useTLS: false
+            serverName: "MacB"
         )
         let recordC = CompanionPairingRecord(
             host: "10.0.0.3",
             port: 7443,
+            certSHA256: "pin-c",
             bearerToken: "token-c",
-            serverName: "MacC",
-            useTLS: false
+            serverName: "MacC"
         )
-        let payload = CompanionPairingPayload(host: "10.0.0.2", port: 7443, pairingToken: "pair-tok", deviceName: "MacB")
+        let payload = CompanionPairingPayload(host: "10.0.0.2", port: 7443, certSHA256: "pin-b", pairingToken: "pair-tok", deviceName: "MacB")
         enum TestError: Error { case keychainFailed }
 
         // Case 1: Keychain save failure preserves existing Mac A everywhere.
@@ -552,9 +567,9 @@ struct CompanionAndSyncTests {
             hasConfirmedConsent: true,
             saveRecord: { _ in throw TestError.keychainFailed },
             deleteRecord: {},
-            pairAction: { _, _, _ in recordB }
+            pairAction: { _, _ in recordB }
         )
-        let res1 = await controller1.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        let res1 = await controller1.pair(payload: payload, clientDeviceName: "TestiPhone")
         guard case .failure = res1 else {
             Issue.record("Expected failure when Keychain save throws")
             return
@@ -573,7 +588,7 @@ struct CompanionAndSyncTests {
             hasConfirmedConsent: true,
             saveRecord: { _ in savedCount += 1 },
             deleteRecord: {},
-            pairAction: { _, _, _ in recordB }
+            pairAction: { _, _ in recordB }
         )
         var configuredAfterPair: CompanionPairingRecord?
         var autoAllowedDuringTransition = true
@@ -583,7 +598,6 @@ struct CompanionAndSyncTests {
         let res2 = await controller2.pair(
             payload: payload,
             clientDeviceName: "TestiPhone",
-            useTLS: false,
             onBeforeConfigure: {
                 autoAllowedDuringTransition = controller2.canRoute(preference: .auto)
                 companionOnlyAllowedDuringTransition = controller2.canRoute(preference: .companionOnly)
@@ -618,14 +632,14 @@ struct CompanionAndSyncTests {
             hasConfirmedConsent: true,
             saveRecord: { _ in savedAfterUnpair = true },
             deleteRecord: {},
-            pairAction: { _, _, _ in
+            pairAction: { _, _ in
                 started.continuation.yield()
                 for await _ in gate.stream { break }
                 return recordC
             }
         )
         let pairTask = Task {
-            await controller3.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+            await controller3.pair(payload: payload, clientDeviceName: "TestiPhone")
         }
         for await _ in started.stream { break }
         #expect(controller3.unpair())
@@ -672,14 +686,14 @@ struct CompanionAndSyncTests {
             initialPreference: .auto,
             saveRecord: { _ in },
             deleteRecord: {},
-            pairAction: { _, _, _ in
+            pairAction: { _, _ in
                 started5.continuation.yield()
                 for await _ in gate5.stream { break }
                 throw TestError.keychainFailed
             }
         )
         let pairTask5 = Task {
-            await controller5.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+            await controller5.pair(payload: payload, clientDeviceName: "TestiPhone")
         }
         for await _ in started5.stream { break }
         #expect(!controller5.canRoute())
@@ -717,7 +731,7 @@ struct CompanionAndSyncTests {
             initialPreference: .auto,
             saveRecord: { _ in },
             deleteRecord: {},
-            pairAction: { _, _, _ in
+            pairAction: { _, _ in
                 let idx = attemptedCount.withLock { count -> Int in
                     count += 1
                     return count
@@ -731,10 +745,10 @@ struct CompanionAndSyncTests {
             }
         )
         let taskB7 = Task {
-            await controller7.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+            await controller7.pair(payload: payload, clientDeviceName: "TestiPhone")
         }
         for await _ in startedB7.stream { break }
-        let resC7 = await controller7.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        let resC7 = await controller7.pair(payload: payload, clientDeviceName: "TestiPhone")
         guard case let .success(pairedC7) = resC7 else {
             Issue.record("Expected C to pair cleanly while stale B awaited")
             return
@@ -847,36 +861,48 @@ struct CompanionAndSyncTests {
         }
     }
 
-    private static func bindSilentIPv4Listener() -> (fd: Int32, port: UInt16)? {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return nil }
-        var yes: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+    /// Accepts connections like a Mac, but never answers.
+    private struct SilentMac {
+        let code: CompanionPairingPayload
+        /// Connections that already sent something: the request, or the start of TLS when this Mac does not complete it.
+        let waiting: AsyncStream<NWConnection>
+        private let continuation: AsyncStream<NWConnection>.Continuation
+        private let listener: NWListener
+
+        init(completesTLS: Bool = true) async throws {
+            let tls = try CompanionTLSCredentials()
+            let options = NWProtocolTLS.Options()
+            sec_protocol_options_set_local_identity(options.securityProtocolOptions, try tls.makeIdentity())
+            let parameters = completesTLS ? NWParameters(tls: options) : .tcp
+            parameters.requiredInterfaceType = .loopback
+            let listener = try NWListener(using: parameters)
+            let queue = DispatchQueue(label: "silent-mac")
+            let (waiting, continuation) = AsyncStream<NWConnection>.makeStream()
+            listener.newConnectionHandler = { connection in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in
+                    continuation.yield(connection)
+                }
+                connection.start(queue: queue)
             }
-        }
-        guard bound == 0, listen(fd, 4) == 0 else {
-            close(fd)
-            return nil
-        }
-        var boundAddr = sockaddr_in()
-        var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let gotName = withUnsafeMutablePointer(to: &boundAddr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                getsockname(fd, $0, &addrLen)
+            let port = await withCheckedContinuation { ready in
+                listener.stateUpdateHandler = { state in
+                    if case .ready = state { ready.resume(returning: listener.port?.rawValue ?? 0) }
+                }
+                listener.start(queue: queue)
             }
+            code = CompanionPairingPayload(
+                host: "127.0.0.1", port: port, certSHA256: tls.certSHA256, pairingToken: "once", deviceName: "SilentMac"
+            )
+            self.waiting = waiting
+            self.continuation = continuation
+            self.listener = listener
         }
-        guard gotName == 0 else {
-            close(fd)
-            return nil
+
+        /// Also ends `waiting`, after the connections it already holds.
+        func stop() {
+            listener.cancel()
+            continuation.finish()
         }
-        return (fd, UInt16(bigEndian: boundAddr.sin_port))
     }
 
     @Test func companionClientAbortsInFlightTranscribeAndSkipsTailscaleFallbackOnReconfigure() async throws {
@@ -894,9 +920,9 @@ struct CompanionAndSyncTests {
         defer { Task { await server.stop() } }
         #expect(port > 0)
 
-        let payload = await server.issuePairingPayload(host: "127.0.0.1")
+        let payload = try #require(await server.issuePairingPayload(host: "127.0.0.1"))
         let client = CompanionClient(record: nil, timeoutSeconds: 10.0)
-        let paired = try await client.pair(payload: payload, clientDeviceName: "TestiPhone", useTLS: false)
+        let paired = try await client.pair(payload: payload, clientDeviceName: "TestiPhone")
         // Use distinct host vs tailscaleHost so Tailscale fallback is reachable if not blocked by configEpoch.
         let recordWithFallback = CompanionPairingRecord(
             host: paired.host,
@@ -904,8 +930,7 @@ struct CompanionAndSyncTests {
             tailscaleHost: "localhost",
             certSHA256: paired.certSHA256,
             bearerToken: paired.bearerToken,
-            serverName: paired.serverName,
-            useTLS: false
+            serverName: paired.serverName
         )
         await client.configure(with: recordWithFallback)
 
@@ -935,69 +960,25 @@ struct CompanionAndSyncTests {
         #expect(await gatedEngine.callCount == 1)
     }
 
-    enum SilentSocketRequest: CaseIterable {
+    enum UnansweredRequest: CaseIterable {
         case transcribe, pair, pairDuringTLSHandshake
     }
 
     /// Unpairing must stop every request in flight, including a pairing that has not finished connecting.
-    @Test(arguments: SilentSocketRequest.allCases)
+    @Test(arguments: UnansweredRequest.allCases)
     func companionClientForceCancelsSilentSocketBeforeResponseAndSkipsTailscaleFallback(
-        _ request: SilentSocketRequest
+        _ request: UnansweredRequest
     ) async throws {
-        let listener = try #require(Self.bindSilentIPv4Listener())
-        defer { close(listener.fd) }
+        let mac = try await SilentMac(completesTLS: request != .pairDuringTLSHandshake)
+        defer { mac.stop() }
+        let client = CompanionClient(record: Self.record(for: mac), timeoutSeconds: 15.0)
+        let requestTask = Task { try await Self.perform(request, on: mac, from: client) }
 
-        let acceptedFD = AsyncStream<Int32>.makeStream()
-        // Both calls block, and the client needs Swift's executor to send its request.
-        DispatchQueue.global(qos: .userInitiated).async {
-            let connFD = accept(listener.fd, nil, nil)
-            // The first byte proves the client is waiting: for the reply, or for the TLS handshake.
-            var firstByte: UInt8 = 0
-            _ = recv(connFD, &firstByte, 1, 0)
-            acceptedFD.continuation.yield(connFD)
+        let connection = try await Self.withTimeout(seconds: 2.0) {
+            for await connection in mac.waiting { return connection }
+            throw CompanionClientError.timeout
         }
-
-        let record = CompanionPairingRecord(
-            host: "127.0.0.1",
-            port: listener.port,
-            tailscaleHost: "localhost",
-            bearerToken: "tok",
-            serverName: "SilentMac",
-            useTLS: false
-        )
-        let client = CompanionClient(record: record, timeoutSeconds: 15.0)
-        let requestTask = Task {
-            switch request {
-            case .transcribe:
-                _ = try await client.transcribe(
-                    samples: [0.1, 0.2],
-                    language: .en,
-                    mode: .clean,
-                    timestamps: false,
-                    quantization: .int4,
-                    encoder: .gpu
-                )
-            case .pair, .pairDuringTLSHandshake:
-                _ = try await client.pair(
-                    payload: CompanionPairingPayload(
-                        host: "127.0.0.1",
-                        port: listener.port,
-                        pairingToken: "once",
-                        deviceName: "SilentMac"
-                    ),
-                    clientDeviceName: "TestiPhone",
-                    useTLS: request == .pairDuringTLSHandshake,
-                    configureOnSuccess: false
-                )
-            }
-        }
-
-        let clientConn = try await Self.withTimeout(seconds: 2.0) {
-            for await fd in acceptedFD.stream { return fd }
-            return Int32(-1)
-        }
-        #expect(clientConn >= 0)
-        defer { if clientConn >= 0 { close(clientConn) } }
+        defer { connection.cancel() }
 
         // forceCancel() must abort within well under the 15s timeout without falling back to tailscaleHost.
         await client.configure(with: nil)
@@ -1005,6 +986,85 @@ struct CompanionAndSyncTests {
             await #expect(throws: CompanionClientError.notConfigured) {
                 _ = try await requestTask.value
             }
+        }
+    }
+
+    /// A Mac that takes the request and goes silent must not hold a dictation, nor get the audio again over Tailscale.
+    @Test(arguments: [UnansweredRequest.transcribe, .pair])
+    func companionClientGivesUpOnASilentMac(_ request: UnansweredRequest) async throws {
+        let mac = try await SilentMac()
+        let client = CompanionClient(record: Self.record(for: mac), timeoutSeconds: 0.5, transcriptionTimeoutSeconds: 0.5)
+        try await Self.withTimeout(seconds: 3.0) {
+            await #expect(throws: CompanionClientError.replyTimeout) {
+                try await Self.perform(request, on: mac, from: client)
+            }
+        }
+        mac.stop()
+        var attempts = 0
+        for await connection in mac.waiting {
+            attempts += 1
+            connection.cancel()
+        }
+        #expect(attempts == 1)
+    }
+
+    /// The Tailscale name reaches the same port, so a second attempt would show up in `SilentMac.waiting`.
+    private static func record(for mac: SilentMac) -> CompanionPairingRecord {
+        CompanionPairingRecord(
+            host: mac.code.host,
+            port: mac.code.port,
+            tailscaleHost: "localhost",
+            certSHA256: mac.code.certSHA256,
+            bearerToken: "tok",
+            serverName: "SilentMac"
+        )
+    }
+
+    private static func perform(_ request: UnansweredRequest, on mac: SilentMac, from client: CompanionClient) async throws {
+        switch request {
+        case .transcribe:
+            _ = try await client.transcribe(
+                samples: [0.1, 0.2],
+                language: .en,
+                mode: .clean,
+                timestamps: false,
+                quantization: .int4,
+                encoder: .gpu
+            )
+        case .pair, .pairDuringTLSHandshake:
+            _ = try await client.pair(payload: mac.code, clientDeviceName: "TestiPhone", configureOnSuccess: false)
+        }
+    }
+
+    /// The refusal must come at once and say why, before the one-time secret is sent.
+    @Test func companionClientRefusesAnotherCertificate() async throws {
+        let server = CompanionServer(engine: StubCompanionEngine(), serverName: "TestMac")
+        _ = try await server.start(port: 0, localhostOnly: true)
+        defer { Task { await server.stop() } }
+        let code = try #require(await server.issuePairingPayload())
+        let client = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        await #expect(throws: CompanionClientError.certificatePinMismatch) {
+            _ = try await client.pair(
+                payload: CompanionPairingPayload(
+                    host: code.host, port: code.port, certSHA256: String(repeating: "0", count: 64),
+                    pairingToken: code.pairingToken, deviceName: code.deviceName
+                ),
+                clientDeviceName: "TestiPhone"
+            )
+        }
+        _ = try await client.pair(payload: code, clientDeviceName: "TestiPhone")
+    }
+
+    /// The consent alert promises that only this Mac's certificate is accepted, so a code without one must not reach it.
+    @Test func pairingCodeNeedsACompleteFingerprint() {
+        func code(_ fingerprint: String?) -> String {
+            let field = fingerprint.map { #""certSHA256":"\#($0)","# } ?? ""
+            return #"{\#(field)"deviceName":"Mac","host":"mac.local","pairingToken":"once","port":8420}"#
+        }
+        let valid = String(repeating: "0aF9", count: 16)
+        #expect(CompanionPairingPayload.decode(from: code(valid))?.certSHA256 == valid)
+        for fingerprint in [nil, "", String(valid.dropLast()), valid + "0", "g" + valid.dropFirst()] {
+            #expect(CompanionPairingPayload.decode(from: code(fingerprint)) == nil)
         }
     }
 }

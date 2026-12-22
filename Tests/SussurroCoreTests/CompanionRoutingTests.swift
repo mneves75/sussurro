@@ -39,7 +39,7 @@ import Testing
                 deleteRecord: { [unowned self] in
                     if keychainRefuses { throw KeychainRefused() }
                 },
-                pairAction: { payload, _, _ in
+                pairAction: { payload, _ in
                     for _ in 0..<payload.port { await Task.yield() }
                     return Self.record(payload.host)
                 }
@@ -52,7 +52,7 @@ import Testing
         }
 
         nonisolated static func record(_ mac: String) -> CompanionPairingRecord {
-            CompanionPairingRecord(host: mac, port: 7443, bearerToken: "token", serverName: mac, useTLS: false)
+            CompanionPairingRecord(host: mac, port: 7443, certSHA256: String(repeating: "a", count: 64), bearerToken: "token", serverName: mac)
         }
 
         private func log(_ action: String?, client: String? = nil) {
@@ -65,8 +65,8 @@ import Testing
         func pair(with mac: String, replyAfter yields: UInt16 = 0) async {
             action = "StartPair"
             _ = await controller.pair(
-                payload: CompanionPairingPayload(host: mac, port: yields, pairingToken: "", deviceName: mac),
-                clientDeviceName: "iPhone", useTLS: false, onBeforeConfigure: { [unowned self] in log("PairSucceeds") }
+                payload: CompanionPairingPayload(host: mac, port: yields, certSHA256: String(repeating: "a", count: 64), pairingToken: "", deviceName: mac),
+                clientDeviceName: "iPhone", onBeforeConfigure: { [unowned self] in log("PairSucceeds") }
             )
         }
 

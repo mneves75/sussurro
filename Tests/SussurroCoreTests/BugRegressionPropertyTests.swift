@@ -391,7 +391,7 @@ struct BugRegressionPropertyTests {
                 }
                 let auth = rng.nextInt(2) == 0
                 let large = auth && (rng.nextInt(2) == 0)
-                switch rng.nextInt(11) {
+                switch rng.nextInt(12) {
                 case 0: machine.apply(.toggleTLSPin(valid: rng.nextInt(2) == 0))
                 case 1: machine.apply(.issuePairingToken)
                 case 2: machine.apply(.acceptConnection)
@@ -402,6 +402,7 @@ struct BugRegressionPropertyTests {
                 case 7: machine.apply(.startDirectSend)
                 case 8: machine.apply(.rejectOrCloseConnection)
                 case 9: machine.apply(.peerArriveConcurrent)
+                case 10: machine.apply(.revokePairingToken)
                 default: machine.apply(.peerLeaveConcurrent)
                 }
                 #expect(machine.holdsAllInvariants)
@@ -409,6 +410,9 @@ struct BugRegressionPropertyTests {
         }
 
         var traced = CompanionSessionMachine(recordTrace: true)
+        traced.apply(.issuePairingToken, recordTrace: true)
+        traced.apply(.issuePairingToken, recordTrace: true)
+        traced.apply(.revokePairingToken, recordTrace: true)
         traced.apply(.issuePairingToken, recordTrace: true)
         traced.apply(.acceptConnection, recordTrace: true)
         traced.apply(.startDirectSend, recordTrace: true)

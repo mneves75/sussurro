@@ -18,13 +18,6 @@ private enum PendingCompanionConsent {
         case let .existingPairing(record): record.tailscaleHost
         }
     }
-
-    var usesTLS: Bool {
-        switch self {
-        case let .newPairing(_, payload): payload.certSHA256 != nil
-        case let .existingPairing(record): record.useTLS
-        }
-    }
 }
 
 /// Hex-inspired Privacy & Sync page: on-device privacy posture + Mac Companion offload.
@@ -159,8 +152,8 @@ struct CompanionSettingsIOSView: View {
                 } else {
                     Text(
                         l.resolvedIsPortuguese
-                            ? "Abra os ajustes do Sussurro no Mac e copie os dados de pareamento do Companion."
-                            : "Open Sussurro settings on your Mac and copy the Companion pairing details."
+                            ? "Atualize o Sussurro no Mac, abra os ajustes e copie os dados de pareamento do Companion."
+                            : "Update Sussurro on your Mac, open its settings and copy the Companion pairing details."
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -256,8 +249,7 @@ struct CompanionSettingsIOSView: View {
                 L10n.companionPairConfirmMessage(
                     l,
                     host: pendingConsent?.host ?? "",
-                    tailscaleHost: pendingConsent?.tailscaleHost,
-                    usesTLS: pendingConsent?.usesTLS ?? false
+                    tailscaleHost: pendingConsent?.tailscaleHost
                 )
             )
         }

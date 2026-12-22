@@ -204,6 +204,8 @@ final class AppModel {
             self?.syncCompanionObservableState()
         }
 
+        // An export outlives its screen only when the app was closed with that screen open.
+        try? FileManager.default.removeItem(at: TranscriptDetailIOSView.exportDirectory)
         refreshSetupStatus()
     }
 
@@ -659,7 +661,7 @@ final class AppModel {
             }
             return true
         } catch {
-            statusText = error.localizedDescription
+            statusText = localizedMessage(error)
             return false
         }
     }
@@ -834,6 +836,10 @@ final class AppModel {
                 }
                 try FileManager.default.removeItem(at: fileURL)
                 handoffBanner = fileURL.lastPathComponent
+            } catch AudioDecodeError.fileTooLarge, AudioDecodeError.audioTooLong {
+                // Trying again can't help. The original is still in the app it was shared from.
+                try? FileManager.default.removeItem(at: fileURL)
+                handoffBanner = "\(L10n.fileOverLimit(uiLanguage)). \(L10n.fileLimits(uiLanguage))"
             } catch {
                 handoffBanner = "\(fileURL.lastPathComponent): \(error.localizedDescription)"
             }
@@ -879,7 +885,6 @@ final class AppModel {
         let result = await companionSession.pair(
             payload: payload,
             clientDeviceName: ProcessInfo.processInfo.hostName,
-            useTLS: payload.certSHA256 != nil,
             onBeforeConfigure: { [weak self] in
                 guard let self else { return }
                 self.keyboardPrefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
@@ -892,7 +897,7 @@ final class AppModel {
         case let .success(record):
             return record.serverName
         case let .failure(error):
-            return error.localizedDescription
+            return localizedMessage(error)
         case nil:
             return nil
         }
@@ -922,13 +927,13 @@ final class AppModel {
     func pingCompanion() async -> String {
         await companionSession.waitForSync()
         guard companionSession.syncedRecord != nil, companionSession.hasConfirmedConsent else {
-            return CompanionClientError.notConfigured.localizedDescription
+            return localizedMessage(CompanionClientError.notConfigured)
         }
         do {
             let health = try await companionClient.healthCheck()
             return "\(health.serverName): \(health.status)"
         } catch {
-            return error.localizedDescription
+            return localizedMessage(error)
         }
     }
 
@@ -1192,9 +1197,13 @@ final class AppModel {
         }
     }
 
-    private func localizedInstallError(_ error: Error) -> String {
-        if let installError = error as? CohereCoreMLInstaller.InstallError {
-            return installError.localizedDescription(portuguese: uiLanguage.resolvedIsPortuguese)
+    private func localizedMessage(_ error: Error) -> String {
+        let portuguese = uiLanguage.resolvedIsPortuguese
+        if let error = error as? CohereCoreMLInstaller.InstallError {
+            return error.localizedDescription(portuguese: portuguese)
+        }
+        if let error = error as? CompanionClientError {
+            return error.localizedDescription(portuguese: portuguese)
         }
         return error.localizedDescription
     }
@@ -1245,7 +1254,7 @@ final class AppModel {
                 : "Installed and compiled successfully."
             refreshSetupStatus()
         } catch {
-            coreMLInstallMessage = localizedInstallError(error)
+            coreMLInstallMessage = localizedMessage(error)
         }
     }
 
@@ -1272,7 +1281,7 @@ final class AppModel {
             coreMLInstallMessage = ""
             refreshSetupStatus()
         } catch {
-            coreMLInstallMessage = localizedInstallError(error)
+            coreMLInstallMessage = localizedMessage(error)
         }
     }
 
@@ -1322,7 +1331,7 @@ final class AppModel {
                 : "Kirinki-110M installed and ready."
             refreshSetupStatus()
         } catch {
-            kirinkiInstallMessage = localizedInstallError(error)
+            kirinkiInstallMessage = localizedMessage(error)
         }
     }
 
@@ -1349,7 +1358,7 @@ final class AppModel {
             kirinkiInstallMessage = ""
             refreshSetupStatus()
         } catch {
-            kirinkiInstallMessage = localizedInstallError(error)
+            kirinkiInstallMessage = localizedMessage(error)
         }
     }
 }
