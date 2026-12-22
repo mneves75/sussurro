@@ -642,13 +642,16 @@
   });
   film.addEventListener("error", () => {
     if (filmExt === ".mp4") return playbackError();
-    // H.264 carries the same cut, so a failed AV1 file resumes where the viewer was.
-    const resumeAt = film.currentTime, playing = watch.hidden;
+    // H.264 carries the same cut, so a failed AV1 file resumes where the viewer was, playing only if it was.
+    // A media error leaves `paused` as the viewer set it; selectFilm pauses, so read it first.
+    const resumeAt = film.currentTime, playing = !film.paused;
     filmExt = ".mp4";
     selectFilm(selectedFilm);
-    if (!playing) return;
-    film.addEventListener("loadedmetadata", () => { film.currentTime = resumeAt; }, { once: true });
-    watch.click();
+    const fallback = film.getAttribute("src");
+    film.addEventListener("loadedmetadata", () => {
+      if (film.getAttribute("src") === fallback) film.currentTime = resumeAt;
+    }, { once: true });
+    if (playing) watch.click();
   });
   watch.addEventListener("click", () => {
     watch.hidden = true;
