@@ -11,6 +11,7 @@ SOURCES = {
 }
 OUTPUT = Path(__file__).resolve().parents[1] / "ios" / "SussurroKeyboard"
 
+indexes = {}
 for language, checksum in SOURCES.items():
     url = f"https://raw.githubusercontent.com/hermitdave/FrequencyWords/{REVISION}/content/2018/{language}/{language}_50k.txt"
     with urlopen(url, timeout=40) as response:
@@ -37,5 +38,9 @@ for language, checksum in SOURCES.items():
             if len(seen) == limit:
                 break
     lines = [key + " " + " ".join(words) for key, words in sorted(buckets.items())]
-    (OUTPUT / f"Glide-{language}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    indexes[language] = "\n".join(lines) + "\n"
     print(language, len(seen), "words,", len(lines), "endpoint pairs")
+
+# Validate both languages before replacing either checked-in index.
+for language, content in indexes.items():
+    (OUTPUT / f"Glide-{language}.txt").write_text(content, encoding="utf-8")

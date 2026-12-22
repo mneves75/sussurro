@@ -36,7 +36,7 @@
 
 For a focused Xcode run select `-only-testing:SussurroIOSTests/KeyboardControllerTests`. Check the named case in the log and use the CI count check on `xcrun xcresulttool get test-results summary --path <bundle>`. A zero-test run can print `TEST SUCCEEDED`. Reject zero passes or any failure.
 
-Maintain the two `ios/SussurroKeyboard/Everyday-*.txt` files in suggestion order. Regenerate the Glide indexes after editing them. Check every old bucket retains its original order and every everyday term appears in the corresponding index. Run `bundledCorrectionWithoutSystemDictionaries` with both language priorities. Verify `transcri`, `Transcriç`, `meu pais` and `meus pais` in the keyboard. An offered completion must never commit on Space by itself.
+Maintain the two `ios/SussurroKeyboard/Everyday-*.txt` files in suggestion order. Keep conventional display casing, including English weekdays. Regenerate the Glide indexes after editing them. Check every old bucket retains its original order and every lowercased, NFC-normalized everyday term appears in the corresponding index. Run `bundledCorrectionWithoutSystemDictionaries` with both language priorities. Verify `transcri`, `Transcriç`, `meu pais` and `meus pais` in the keyboard. An offered completion must never commit on Space by itself.
 
 ## Keyboard audio
 
