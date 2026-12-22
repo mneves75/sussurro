@@ -135,6 +135,30 @@ struct CompanionAndSyncTests {
         #expect(await existingClient.configuredRecord == pairedRecord)
     }
 
+    /// An older code may still be in a screenshot or a synced clipboard, so only the newest one pairs.
+    @Test func companionPairsOnlyWithTheNewestCode() async throws {
+        let server = CompanionServer(engine: StubCompanionEngine(), serverName: "TestMac")
+        _ = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        defer { Task { await server.stop() } }
+        let client = CompanionClient(record: nil, timeoutSeconds: 5.0)
+        func expectRefusal(of code: CompanionPairingPayload) async {
+            await #expect(throws: CompanionClientError.unauthorized) {
+                _ = try await client.pair(payload: code, clientDeviceName: "TestiPhone", useTLS: false)
+            }
+        }
+
+        let replaced = await server.issuePairingPayload(host: "127.0.0.1")
+        let newest = await server.issuePairingPayload(host: "127.0.0.1")
+        await expectRefusal(of: replaced)
+        _ = try await client.pair(payload: newest, clientDeviceName: "TestiPhone", useTLS: false)
+
+        let unused = await server.issuePairingPayload(host: "127.0.0.1")
+        let port = try await server.start(port: 0, localhostOnly: true, advertiseBonjour: false)
+        await expectRefusal(of: CompanionPairingPayload(
+            host: unused.host, port: port, pairingToken: unused.pairingToken, deviceName: unused.deviceName
+        ))
+    }
+
     /// The connection watchdog bounds only request *receipt*; a transcription slower than that window must
     /// still be answered instead of the connection being cancelled mid-inference.
     @Test func companionWatchdogDoesNotKillSlowTranscription() async throws {

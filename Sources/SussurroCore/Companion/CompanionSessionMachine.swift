@@ -27,6 +27,7 @@ public struct CompanionSessionMachine: Sendable, Equatable {
     public enum Event: Sendable, Equatable {
         case toggleTLSPin(valid: Bool)
         case issuePairingToken
+        case revokePairingToken
         case acceptConnection
         case validateHeaders(authenticated: Bool, bodyExceedsUnauthCap: Bool)
         case consumePairingToken
@@ -104,9 +105,12 @@ public struct CompanionSessionMachine: Sendable, Equatable {
             tlsPinValid = valid
 
         case .issuePairingToken:
-            guard pairingTokenState == .none || pairingTokenState == .consumed else { break }
             pairingTokenState = .issued
             issuedForToken = 0
+
+        case .revokePairingToken:
+            guard pairingTokenState == .issued else { break }
+            pairingTokenState = .none
 
         case .acceptConnection:
             guard connPhase == .idle, openConnections < Self.maxModelConnections, tlsPinValid else { break }

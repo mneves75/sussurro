@@ -35,7 +35,8 @@ public actor CompanionServer {
     private var listener: NWListener?
     private var activePort: UInt16 = 0
     private var localOpenAIAPIEnabled = false
-    private var pendingPairingTokens: Set<String> = []
+    /// Only the newest code pairs. Issuing another one or stopping the server cancels it.
+    private var pendingPairingToken: String?
     private var issuedBearerTokens: Set<String> = []
     private var sessionMachine = CompanionSessionMachine()
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionServer")
@@ -65,7 +66,7 @@ public actor CompanionServer {
         certSHA256: String? = nil
     ) -> CompanionPairingPayload {
         let secret = CompanionAuth.generateSecretToken()
-        pendingPairingTokens.insert(secret)
+        pendingPairingToken = secret
         sessionMachine.apply(.issuePairingToken)
         assert(sessionMachine.holdsAllInvariants)
         return CompanionPairingPayload(
@@ -83,8 +84,14 @@ public actor CompanionServer {
     }
 
     public func revokeAllTokens() {
-        pendingPairingTokens.removeAll()
+        revokePairingToken()
         issuedBearerTokens.removeAll()
+    }
+
+    private func revokePairingToken() {
+        pendingPairingToken = nil
+        sessionMachine.apply(.revokePairingToken)
+        assert(sessionMachine.holdsAllInvariants)
     }
 
     @discardableResult
@@ -186,6 +193,7 @@ public actor CompanionServer {
         listener = nil
         activePort = 0
         localOpenAIAPIEnabled = false
+        revokePairingToken()
     }
 
     /// Bodies larger than this are read only after the headers already authorize the route.
@@ -320,11 +328,11 @@ public actor CompanionServer {
             guard let pairReq = try? JSONDecoder().decode(CompanionPairRequest.self, from: req.body) else {
                 return (400, "Bad Request", "application/json", Data("{\"error\":\"invalid_pair_request\"}".utf8))
             }
-            guard let matched = pendingPairingTokens.first(where: { CompanionAuth.constantTimeEquals($0, pairReq.pairingToken) }) else {
+            guard let expected = pendingPairingToken, CompanionAuth.constantTimeEquals(expected, pairReq.pairingToken) else {
                 return (401, "Unauthorized", "application/json", Data("{\"error\":\"invalid_pairing_token\"}".utf8))
             }
             // One-time secret: consume immediately so replay fails.
-            pendingPairingTokens.remove(matched)
+            pendingPairingToken = nil
             if isPrimarySession {
                 sessionMachine.apply(.consumePairingToken)
                 assert(sessionMachine.holdsAllInvariants)
