@@ -19,3 +19,13 @@ Plan 004 replaces the key-centre swipe fixtures as the acceptance evidence. It u
 ## After build 22
 
 [Keep the first word and the strip current](005-keyboard-reopen.md) covers dictionary loading, ambiguous accents, emoji mode and transient controls.
+
+## Companion and recovery after build 27
+
+| Order | Verified risk | Status at 8df20d3 |
+| --- | --- | --- |
+| 1 | [Recovery source removed before the clip was saved](007-audio-recovery.md) | Implemented, Swift boundary checks passed |
+| 2 | [Request outliving cancellation](008-companion-cancellation.md) | Implemented, loopback checks passed |
+| 3 | [Listener surviving a stop](009-companion-listeners.md) | Implemented, restart checks passed |
+
+The three changes can be verified independently. Keep the local API port configurable. Port 8421 is the default. Increasing the client deadline alone would leave the server's short test window unchanged.
