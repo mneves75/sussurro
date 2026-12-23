@@ -394,6 +394,25 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(slots.map(\.replacement) == [typed, "obrigado"] && slots.allSatisfy { !$0.willAutoReplace })
     }
 
+    /// The lists miss rarer words, and the nearest listed one may mean something else: “mostraram” is the past of “mostrarão”.
+    @Test(arguments: [SupportedLanguage.pt, .en])
+    func iOSKnowsAccentsTheListsMiss(_ language: SupportedLanguage) {
+        struct Rare: KeyboardSpellChecking {
+            // iOS also accepts “platónico”, which is not Brazilian.
+            func isWordValid(_ word: String, language: String) -> Bool {
+                language == "pt_BR" && ["mostrarão", "alcançarão", "saxões", "platónico", "platônico", "retém", "retêm", "bundão"].contains(word.lowercased())
+            }
+            func guesses(forWord word: String, language: String) -> [String] { [] }
+        }
+        var engine = KeyboardAutocorrectEngine()
+        for (typed, expected) in [("Eles mostrarao", "mostrarão"), ("Mostrarao", "Mostrarão"), ("alcancarao", "alcançarão"), ("saxoes", "saxões"),
+                                  ("platonico", "platônico"), ("Ele retem", "retém"), ("bundao", nil)] {
+            let slots = engine.suggestions(contextBefore: typed, primaryLanguage: language, checker: Rare(), learnedWords: [],
+                                           personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
+            #expect(slots.first(where: \.willAutoReplace)?.replacement == expected, "Typed \(typed)")
+        }
+    }
+
     /// The lists know which words are vulgar. iOS guesses them all the same.
     @Test(arguments: ["douchebag", "douchebags"])
     func vulgarGuessesStayOut(_ guess: String) {

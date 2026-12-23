@@ -33,6 +33,38 @@ enum TypingDistance {
         letter >= 0xE0 ? unaccented[Int(letter) - 0xE0] : letter
     }
 
+    /// Brazilian spellings that add one accent, one cedilla or both to a plain word: “mostrarão”, “pança”, “alcançará”.
+    static func accentedForms(of text: String) -> [String] {
+        let typed = Array(text.lowercased())
+        guard typed.allSatisfy({ ("a"..."z").contains($0) }) else { return [] }
+        func replacing(_ index: Int, in word: [Character], with letter: Character) -> [Character] {
+            var word = word
+            word[index] = letter
+            return word
+        }
+        let cedillas = typed.indices.dropLast().filter { typed[$0] == "c" && "aou".contains(typed[$0 + 1]) }
+            .map { replacing($0, in: typed, with: "ç") }
+        return ([typed] + cedillas).flatMap { word in
+            [word] + word.indices.reversed().flatMap { index in
+                accents(on: word[index], before: word[(index + 1)...]).map { replacing(index, in: word, with: $0) }
+            }
+        }.dropFirst().map { String($0) }
+    }
+
+    /// The accents Brazilian spelling puts on a vowel, likeliest first.
+    private static let accents: [Character: (usual: String, beforeNasal: String, inDiphthong: String)] = [
+        "a": ("áã", "â", "ã"), "e": ("éê", "ê", "éê"), "i": ("í", "í", "í"), "o": ("óô", "ô", "õ"), "u": ("ú", "ú", "ú"),
+    ]
+
+    private static func accents(on letter: Character, before rest: ArraySlice<Character>) -> String {
+        guard let accents = accents[letter] else { return "" }
+        let next = rest.first
+        // “Irônico” and “câmara”, but “refém” and “reféns” at the end of a word.
+        if next == "m" || next == "n", rest.count > 1, rest.dropFirst() != ["s"] { return accents.beforeNasal }
+        // “Mostrarão”, “mãe” and “lições”.
+        return next == "e" || (letter == "a" && next == "o") ? accents.inDiphthong : accents.usual
+    }
+
     /// Letters on the keys that touch this one.
     static func neighbors(of letter: UInt8) -> [UInt8] {
         (97...122).filter { $0 != letter && substitution(letter, $0) <= neighborCost }

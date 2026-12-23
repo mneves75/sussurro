@@ -592,6 +592,11 @@ public struct KeyboardAutocorrectEngine: Sendable {
             codes.contains { checker.isWordValid(word, language: $0) }
         }
 
+        /// Whether iOS knows the word in Portuguese.
+        func acceptInPortuguese(_ word: String) -> Bool {
+            codes.contains(ptBRLocale) && checker.isWordValid(word, language: ptBRLocale)
+        }
+
         /// Whether a list that replaces a missing dictionary has the word.
         func list(_ word: String) -> Bool {
             missing.contains { lexicon?.lists(word, in: $0) == true }
@@ -631,14 +636,20 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
     /// Up to two words the user may have meant, likeliest first.
     private func corrections(for token: String, ranking: KeyboardLexicon.Ranking?, dictionaries: Dictionaries) -> [Correction] {
-        let near = rank(ranking?.neighbors(of: token) ?? [], areListed: true, for: token, dictionaries: dictionaries)
-        guard near.isEmpty else { return near }
-        // iOS takes several milliseconds, but it also knows rare words, names and longer slips.
-        let name = token.count > 3 ? dictionaries.capitalized(token) : nil
-        let guesses = ([name].compactMap { $0 } + dictionaries.guesses(for: token)).filter { ranking?.hides($0) != true }.map { word in
-            KeyboardLexicon.Candidate(word: word, dictionary: nil, octave: ranking?.octave(of: word) ?? 0)
+        func candidates(_ words: [String]) -> [KeyboardLexicon.Candidate] {
+            words.filter { ranking?.hides($0) != true }.map { word in
+                KeyboardLexicon.Candidate(word: word, dictionary: nil, octave: ranking?.octave(of: word) ?? 0)
+            }
         }
-        return rank(guesses, areListed: false, for: token, dictionaries: dictionaries)
+        // The lists miss rarer words. “Mostrarao” lacks an accent, so it is “mostrarão” rather than a slip for “mostraram”.
+        let accented = TypingDistance.accentedForms(of: token).lazy.map { applyCaseShape($0, matching: token) }.first(where: dictionaries.acceptInPortuguese)
+        let near = rank((ranking?.neighbors(of: token) ?? []) + candidates([accented].compactMap { $0 }), areListed: true,
+                        for: token, dictionaries: dictionaries)
+        guard near.isEmpty else { return near }
+        // iOS takes several milliseconds to guess, but it also knows names and longer slips.
+        let name = token.count > 3 ? dictionaries.capitalized(token) : nil
+        return rank(candidates([name].compactMap { $0 } + dictionaries.guesses(for: token)), areListed: false,
+                    for: token, dictionaries: dictionaries)
     }
 
     private func rank(_ candidates: [KeyboardLexicon.Candidate], areListed: Bool, for token: String,
