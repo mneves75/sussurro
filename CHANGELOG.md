@@ -18,17 +18,17 @@ Source build 30. TestFlight shows it as 1.0 (30). The Mac app has no user-visibl
 - **Portuguese accents.** Space changes “meu pais” to **meu país** and “um cafe” to **um café**, and keeps **meus pais**. It also restores accents in less common words such as **decidirão**, and it prefers **dói** to “foi” when you type “doi”.
 - **English apostrophes.** In English text, Space fixes “im”, “thats”, “theres”, “shes”, “whats”, “wheres” and “hows”. “Me chama no whats” stays. **We'll**, **we're** and **it's** wait for a tap, because “well”, “were” and “its” are words too.
 - **Endings are yours to choose.** Space adds a missing last letter only when one word clearly fits, so “mensage” becomes **mensagem**. “Obrigad” waits for you to tap **obrigado** or **obrigada**.
-- **Links, paths and handles** stay as typed, and so does anything a replacement rule wrote.
-- **No vulgar suggestions.** The keyboard never suggests or inserts a vulgar word. If you type one, it stays.
+- **Paths and undo.** The keyboard leaves `src/nao` and punctuation inside a replacement alone. It still accents `sim/nao`. It skips automatic edits until the field has an identifier for undo.
+- **Learning and suggestions.** Turning off autocorrect stops passive learning. Suggestions from spelling, personal vocabulary and swipe typing wait for both dictionaries so the keyboard can exclude words flagged as vulgar. You can still type those words yourself.
 - **Next word in either language.** A familiar phrase suggests its next word even when the other dictionary has priority.
 - **Swipe typing** knows 181 more Portuguese and 146 more English words, and 65 Portuguese words follow the 2009 spelling reform. The other words keep their order, and the swipe decoder is unchanged.
 
-A replay typed 800 sentences per language through each version, with the iOS dictionaries of the simulator. None of them had been used for tuning. Each cell shows build 29, then this version:
+A replay typed 800 sentences per language through each version, with the iOS dictionaries of the simulator. None of them had been used for tuning. Each cell compares build 29 with the release replay. The slip and two-slip comparisons use the same seeded inputs on both engines at `290ddab`, before the final filtering changes.
 
 | | Portuguese text | English text |
 | --- | ---: | ---: |
-| Letters saved by tapping the strip | 27.0% → 36.9% | 28.2% → 40.6% |
-| The same with the other language first | 9.2% → 35.8% | 12.5% → 40.1% |
+| Letters saved by tapping the strip | 27.0% → 36.7% | 28.2% → 40.5% |
+| The same with the other language first | 9.2% → 35.7% | 12.5% → 40.0% |
 | Correct words changed | 8 → 4 of 4,773 | 5 → 4 of 5,517 |
 | Slips that became another wrong word | 19.6% → 5.9% | 12.3% → 5.0% |
 

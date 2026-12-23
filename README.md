@@ -55,7 +55,7 @@ Adds the optional strictly English-only **Kirinki-110M + Kirinki-Edit-14M + Offl
 
 ## What changed in 0.8.2
 
-The first word can pick up a correction as soon as the offline lists finish loading, including after a memory warning with swipe typing off. Try “minha saude” and “Espero que a saude”. The keyboard accents the noun and leaves the verb alone. At the start of a field it favors “saúde”. Press Backspace once to keep the verb.
+After a memory warning, the keyboard waits for both offline lists before showing spelling guesses or personal completions. It refreshes the current word even with swipe typing off. Turning off autocorrect stops automatic learning. Try “minha saude” and “Espero que a saude”. The keyboard accents the noun and leaves the verb alone. At the start of a field it favors “saúde”. Press Backspace once to keep the verb.
 
 Opening emojis hides Paste. Reopening the keyboard during a confirmation restores suggestions. [See the layout and typing checks](docs/ios-benchmarks.md).
 

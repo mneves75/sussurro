@@ -8,7 +8,7 @@ Measured on December 23, 2026 on an M5 Pro Mac, in an iPhone 18 Pro simulator wi
 
 The replay types correct sentences letter by letter through the keyboard engine, its word lists and the iOS dictionaries. It then damages words in fixed ways and checks what Space would insert. The sentences come from [Tatoeba](https://tatoeba.org) (CC BY 2.0). They have four to 14 words and leave out its stock names, such as Tom and Mary. Expect different numbers for chat messages.
 
-Tuning used 500 sentences per language. Two further sets of 800 exposed the accent errors described below. The table uses a third set of 800 that stayed unopened until the last engine change (`290ddab`). Each cell shows build 29, then 0.11.0. “First” is the dictionary the user put first.
+Tuning used 500 sentences per language. Two further sets of 800 exposed the accent errors described below. The table uses a third set of 800 that stayed unopened until the paired benchmark at `290ddab`. Each cell shows build 29, then the 0.11.0 engine before the final filtering changes. “First” is the dictionary the user put first.
 
 | | Portuguese text, Portuguese first | Portuguese text, English first | English text, English first | English text, Portuguese first |
 | --- | ---: | ---: | ---: | ---: |
@@ -32,6 +32,10 @@ Tuning used 500 sentences per language. Two further sets of 800 exposed the acce
 `python3 Scripts/keyboard-replay/replay.py <folder> --sentences 800` repeats the 0.11.0 half. It gave the same letters saved and the same four changed words per language. Its slips use another random sequence. It fixed 81.7%, 81.4%, 86.7% and 86.6% of them and got 5.5%, 5.5%, 4.6% and 4.6% wrong. Build 29 needed a separate harness because its engine has a different interface.
 
 With the old Portuguese dictionary that iOS sometimes keeps (`--state old`), Space changed three Portuguese and four English words. Letters saved stayed within 0.1 points.
+
+### Final release replay
+
+After the review fixes (`420b370`), the same 800 sentences per language saved 36.7%, 35.7%, 40.5% and 40.0% of letters in table order. These are 0.1 to 0.2 percentage points below the first run. The four changed words per language and the slip rates from the repository runner stayed the same. With the old Portuguese dictionary, three Portuguese and four English words changed. Both priorities preserved `src/nao` and `assets/freind`, corrected `sim/nao` and kept the distinction between `meu pais` and `meus pais`.
 
 ### What the averages hid
 

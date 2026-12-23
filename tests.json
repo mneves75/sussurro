@@ -5,10 +5,10 @@
   "status": "release verification",
   "checks": {
     "swift": {
-      "commit": "290ddab",
+      "commit": "420b370",
       "passed": 237,
       "suites": 34,
-      "seconds": 8.935,
+      "seconds": 8.535,
       "keyboardTests": 22
     },
     "modelIntegration": {
@@ -18,11 +18,11 @@
       "archiveInstallerSkipped": 1
     },
     "iosSimulator": {
-      "commit": "290ddab",
+      "commit": "420b370",
       "passed": 31,
       "failed": 0,
       "skipped": 0,
-      "seconds": 34.3,
+      "seconds": 5.733,
       "keyboardImagesInspected": true
     },
     "specs": {
@@ -55,9 +55,17 @@
       },
       "vulgarSuggestions": "0 of 2166 slips, each language first",
       "reviewedCapitalsAutomatic": "355 of 355",
+      "releaseReplay": {
+        "commit": "420b370",
+        "sentencesPerLanguage": 800,
+        "priorityOrder": ["pt/pt", "pt/en", "en/en", "en/pt"],
+        "lettersSavedPercent": [36.7, 35.7, 40.5, 40.0],
+        "correctWordsChanged": [4, 4, 4, 4],
+        "oldDictionaryChanges": [3, 3, 4, 4]
+      },
       "heldOut": {
         "sentencesPerLanguage": 800,
-        "order": "build 29, then 0.11.0",
+        "order": "build 29, then 290ddab",
         "ptBRFirst": {
           "lettersSavedPercent": [
             27.0,
