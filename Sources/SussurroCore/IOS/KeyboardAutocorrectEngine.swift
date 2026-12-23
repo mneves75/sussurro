@@ -309,7 +309,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
                                    automatic: automatic, alternative: customPrefixMatches.first)
         }
 
-        let dictionaries = Dictionaries(checker, primary: primaryLanguage)
+        let dictionaries = Dictionaries(checker, lexicon: lexicon, primary: primaryLanguage)
         let priority = lexicon?.priority(after: context.dropLast(token.count), primary: primaryLanguage)
         func completions(besides shown: String? = nil) -> [String] {
             let ranked = priority.flatMap { lexicon?.completions(for: token, priority: $0) } ?? []
@@ -329,7 +329,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         // 2. Deterministic PT diacritics & EN contractions (works even with Caps Lock like NAO -> NÃO).
         // An accent or contraction may be worth suggesting even when the literal is valid.
         let reviewed = lexicon?.reviewedSpelling(of: token).map { applyCaseShape($0, matching: token) }
-        let validWord = dictionaries.know(token) || reviewed == token || isLaughter(lower)
+        let validWord = dictionaries.accept(token) || reviewed == token || isLaughter(lower)
         if let deterministic = deterministicCorrection(for: token) {
             return correctionSlots(token, replacement: deterministic, automatic: !validWord,
                                    alternative: completions(besides: deterministic).first)
@@ -342,7 +342,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
             return correctionSlots(token, replacement: reviewed, automatic: !validWord || isPronoun,
                                    alternative: completions(besides: reviewed).first)
         }
-        if validWord || isAcronym || token.count < 2 {
+        if validWord || isAcronym || token.count < 2 || dictionaries.list(token) {
             return completionSlots(token, matches: completions())
         }
 
@@ -558,19 +558,32 @@ public struct KeyboardAutocorrectEngine: Sendable {
         return token.dropFirst().contains(where: \.isUppercase)
     }
 
-    /// Both system dictionaries, without any that accepts every string (a broken simulator locale does).
+    /// Both system dictionaries. One that iOS lacks accepts every string, so the bundled list takes its place.
     private struct Dictionaries {
         private let checker: any KeyboardSpellChecking
-        private let codes: [String]
+        private let lexicon: KeyboardLexicon?
+        private var codes: [String] = []
+        private var missing: [SupportedLanguage] = []
 
-        init(_ checker: any KeyboardSpellChecking, primary: SupportedLanguage) {
+        init(_ checker: any KeyboardSpellChecking, lexicon: KeyboardLexicon?, primary: SupportedLanguage) {
             self.checker = checker
-            codes = (primary == .en ? [enUSLocale, ptBRLocale] : [ptBRLocale, enUSLocale])
-                .filter { !checker.isWordValid("qzxjvkq", language: $0) }
+            self.lexicon = lexicon
+            for language in primary == .en ? [SupportedLanguage.en, .pt] : [.pt, .en] {
+                let code = Self.code(language)
+                if checker.isWordValid("qzxjvkq", language: code) { missing.append(language) } else { codes.append(code) }
+            }
         }
 
-        func know(_ word: String) -> Bool {
+        private static func code(_ language: SupportedLanguage) -> String { language == .en ? enUSLocale : ptBRLocale }
+
+        /// Whether iOS knows the word.
+        func accept(_ word: String) -> Bool {
             codes.contains { checker.isWordValid(word, language: $0) }
+        }
+
+        /// Whether a list that replaces a missing dictionary has the word.
+        func list(_ word: String) -> Bool {
+            missing.contains { lexicon?.lists(word, in: $0) == true }
         }
 
         func guesses(for word: String) -> [String] {
@@ -580,15 +593,15 @@ public struct KeyboardAutocorrectEngine: Sendable {
         /// The word as a name, when iOS accepts it that way.
         func capitalized(_ word: String) -> String? {
             let name = word.prefix(1).uppercased() + word.dropFirst()
-            return name != word && know(name) ? name : nil
+            return name != word && accept(name) ? name : nil
         }
 
         /// How iOS writes a ranked word, or nil for noise it does not know.
         func spelling(of candidate: KeyboardLexicon.Candidate) -> String? {
             let word = candidate.word
-            let code = candidate.language == .en ? enUSLocale : ptBRLocale
+            let code = Self.code(candidate.language)
             guard !candidate.isReviewed, codes.contains(code), !checker.isWordValid(word, language: code) else { return word }
-            return capitalized(word) ?? (know(word) ? word : nil)
+            return capitalized(word) ?? (accept(word) || list(word) ? word : nil)
         }
     }
 
@@ -618,11 +631,15 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
     private func rank(_ candidates: [KeyboardLexicon.Candidate], for token: String, dictionaries: Dictionaries) -> [Correction] {
         guard let typed = TypingDistance.keys(token) else { return [] }
-        let scored = candidates.compactMap { candidate in
+        var scored = candidates.compactMap { candidate in
             TypingDistance.keys(candidate.word).map { keys in
                 let cost = TypingDistance.cost(typed, keys)
                 return (candidate: candidate, cost: cost, score: cost + 0.1 * Double(candidate.octave))
             }
+        }
+        // “lara” is a name, however close “para” is. At most it lacks an accent.
+        if scored.contains(where: { $0.cost == 0 && dictionaries.spelling(of: $0.candidate) != nil }) {
+            scored.removeAll { $0.cost >= 0.4 }
         }
         var ranked: [Correction] = []
         for (candidate, cost, score) in scored.sorted(by: { $0.score < $1.score }) where ranked.count < 2 {

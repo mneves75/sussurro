@@ -56,6 +56,15 @@ public struct KeyboardLexicon: Sendable {
             .map(\.octave).min() ?? RankedWords.unknown
     }
 
+    /// Whether the list for `language` has this word. It stands in for a dictionary that iOS lacks.
+    func lists(_ word: String, in language: SupportedLanguage) -> Bool {
+        // “Mother's” and “encontra-se” are listed by their parts.
+        let base = language == .en && word.hasSuffix("'s") ? word.dropLast(2) : word[...]
+        return base.split(separator: "-").allSatisfy { part in
+            TypingDistance.keys(part).flatMap { (language == .en ? english : portuguese).match($0) } != nil
+        }
+    }
+
     /// How a reviewed word is written: “iPhone” for “iphone”, “sla” for “Sla”.
     func reviewedSpelling(of word: String) -> String? {
         TypingDistance.keys(word).flatMap { (portuguese.match($0, reviewedOnly: true) ?? english.match($0, reviewedOnly: true))?.word }
@@ -67,7 +76,7 @@ public struct KeyboardLexicon: Sendable {
         let languages: [(SupportedLanguage, RankedWords)] = [(.pt, portuguese), (.en, english)]
         // The likelier language comes first, so it also wins ties.
         return (priority.first == .en ? languages.reversed() : languages).flatMap { language, words in
-            find(words, keys).map {
+            find(words, keys).filter { $0.octave < RankedWords.unknown }.map {
                 Candidate(word: $0.word, language: language, isReviewed: $0.isReviewed,
                           octave: $0.octave + (language == priority.first ? 0 : priority.penalty))
             }
@@ -79,9 +88,10 @@ public struct KeyboardLexicon: Sendable {
 ///
 /// A line holds the words that share an unaccented first letter and a frequency octave: `c7 claro coisas`.
 /// Octave `n` covers ranks 2ⁿ..<2ⁿ⁺¹, so ranks compare across languages without storing counts.
-/// A capital key, as in `Ib iPhone`, marks spellings reviewed by hand.
+/// A capital key, as in `Ib iPhone`, marks spellings reviewed by hand. Under octave `f` it holds vulgar words:
+/// they stay as typed and are never offered.
 struct RankedWords: Sendable {
-    /// The octave of a word that is not listed.
+    /// The octave of a word that is not listed or never offered.
     static let unknown = 15
 
     struct Match {

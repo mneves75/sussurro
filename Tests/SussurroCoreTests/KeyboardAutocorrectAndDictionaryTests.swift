@@ -417,7 +417,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
         for (typed, expected) in [
             // Names and brands need only their capitals.
-            ("friday", "Friday"), ("iphone", "iPhone"), ("cpf", "CPF"), ("ifood", "iFood"), ("paris", "Paris"),
+            ("friday", "Friday"), ("iphone", "iPhone"), ("cpf", "CPF"), ("ifood", "iFood"), ("paris", "Paris"), ("nba", "NBA"),
             // Accents: missing, wrong and written before the 2009 reform.
             ("informacoes", "informações"), ("instituicao", "instituição"), ("nâo", "não"), ("ideía", "ideia"),
             // Slips, also in the first letter.
@@ -430,7 +430,11 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
         for literal in ["sla", "qnd", "kkkk", "voo", "ideia", "tranquilo", "colour", "casa", "porque", "saúde", "sauce", "writing", "ill",
                         "uma faca", "tEclado", "https://example.org/freind", "recieve2", "que ele saude", "Espero que a saude",
-                        "where do cafe"] {
+                        "where do cafe",
+                        // One slip from a more common word.
+                        "mão", "som", "via", "quê", "eba", "too", "thus", "tour", "you've", "my mother's",
+                        // Never offered, but never replaced either.
+                        "caralho", "fudido", "idiotas", "fucking", "arse", "naked"] {
             #expect(automatic(literal) == nil, "Typed \(literal)")
         }
         for (typed, expected) in [("idei", "ideia"), ("tranq", "tranquilo"), ("sugest", "sugestão"), ("Transcriç", "Transcrição"),
@@ -450,14 +454,16 @@ struct KeyboardAutocorrectAndDictionaryTests {
     @Test(arguments: [SupportedLanguage.pt, .en])
     func namesNeedOnlyTheirCapital(_ language: SupportedLanguage) {
         struct Names: KeyboardSpellChecking {
-            func isWordValid(_ word: String, language: String) -> Bool { ["João", "London", "jogo"].contains(word) }
+            func isWordValid(_ word: String, language: String) -> Bool {
+                ["João", "London", "jogo", "Lara", "para", "Ana", "and", "Luke", "like"].contains(word)
+            }
             func guesses(forWord word: String, language: String) -> [String] { ["jogo", "Landon"] }
         }
         var engine = KeyboardAutocorrectEngine()
-        for (typed, name) in [("joão", "João"), ("london", "London")] {
+        for (typed, name) in [("joão", "João"), ("london", "London"), ("lara", "Lara"), ("ana", "Ana"), ("luke", "Luke")] {
             let slots = engine.suggestions(contextBefore: typed, primaryLanguage: language, checker: Names(), learnedWords: [],
                                            personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
-            #expect(slots.first(where: \.willAutoReplace)?.replacement == name)
+            #expect(slots.first(where: \.willAutoReplace)?.replacement == name, "Typed \(typed)")
         }
     }
 

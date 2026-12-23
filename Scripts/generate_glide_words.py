@@ -25,6 +25,8 @@ CONTRACTIONS = {stem: stem + "'t" for stem in (
 JOINED = {"pt_br": "tá tô né pra pro cê",
           "en": "I'm it's that's you're I'll can't he's I've we're she's what's let's there's they're I'd won't we'll you'll"}
 JOINED_RANK = 200
+RARER_JOINED = {"pt_br": "", "en": """you've they've who's where's how's here's when's she'd he'd they'd you'd we'd it'd who'd there'd
+    he'll she'll they'll it'll that'll there'll who'll would've should've could've might've must've ma'am o'clock y'all"""}
 
 # Subtitles keep spellings from before the 2009 Portuguese reform: “idéia”, “vôo”, “lêem”, “tranqüilo”, “pára”.
 REFORM = {"en": [], "pt_br": [(re.compile(old), new) for old, new in (
@@ -39,18 +41,20 @@ UNLISTED = {
         microondas mamã acção acções acto actos camião chegámos cerimónia cerimónias connosco correcto correcta directamente directo direcção
         demónio demónios exactamente encontrámos electricidade eléctrica eléctrico espectáculo exacto género génio óptimo óptima óptimos oxigénio
         prémio prémios projecto projectos protecção quilómetros registo secção económico económica actor actriz actores objectivo colecção
-        actividade actividades activo activa actual actualmente reacção selecção bebé bebés puto telemóvel autocarro""",
+        actividade actividades activo activa actual actualmente reacção selecção bebé bebés puto telemóvel autocarro adn agos cady cas dex dov
+        ese faa fei foa gao jem joo kal mada mogo mou nai seo sta tte""",
     "en": """aii aint ajob allright alot areyou atleast butyou childrens couid didnt doa doesnt dont doyou everytime eveything eveyone faii fiind
         fiirst forthat forthe forthis foryou foryour goingto gruntlng happend havent iast iaw ieast iearn ieft iet ifhe ifwe ifyou iife iike
         iittle iive ijust infront ionger iong iook iot iou iove isnt itjust itwas knowwhat ljust lmpossible lnspector nder noa noone notjust
         ofa ofcourse ofher ofhere ofhis ofit ofthat ofthe ofthem ofthis ofyou ofyour oome orry overthere probst rong sory srjanapala subxpacio
-        thankyou thatyou theyre thinkyou tlhe toyou untill upto wantto whatyou wory wouid yeogu youll youre yourfather yourjob youve yöu yöur""",
+        thankyou thatyou theyre thinkyou tlhe toyou untill upto wantto whatyou wory wouid yeogu youll youre yourfather yourjob youve yöu yöur
+        adn ake andi ang evey gao hae hou hye kee lik lok mak mouch noi noo oan ood oot tak tha ther thi ust wil yaah yoo""",
 }
 
 # iOS rejects these or “corrects” them into other words. Listing them protects the spelling.
 SHARED = """iPhone iPad iPod iMac AirPods iCloud FaceTime iMessage iOS macOS watchOS WhatsApp TikTok LinkedIn YouTube GitHub ChatGPT OpenAI
     Figma Canva Trello OneDrive PayPal eBay Xiaomi HBO Deezer BMW CEO CTO CFO KPI ROI SaaS HDMI FAQ CRM ERP NYC FBI MBA PDF API URL HTML
-    USB GPS"""
+    USB GPS NBA NFL NSA CNN MTV IRS NGO EMT MMA UFC CPR MRI OCD TSA IMF"""
 SHORTHAND = {
     "pt_br": """tb tbm tbem pq pqê prq oq oque rs rsrs kkk hj qm qq qnd qdo qto qnt qts qlqr nd nda td tds tdo tda bj bjo bjos bjao abç abçs att
         mt mta mto mts mn msm msma sv tp tlg tmj kd jg nn vlw vlws flw flws fmz obg obgd obgda pfv pfvr zapzap aff affs amnh mds sdd sdds sla
@@ -82,7 +86,7 @@ CAPITALIZED = {
         Irishman Xbox PlayStation Judaism Taiwanese Wikipedia Westerners GPS SMS March August""",
 }
 
-# Never suggest these. Typing them still works, and nothing replaces them.
+# Never suggest these. The lists keep them under octave f, so nothing replaces one that was typed.
 HIDDEN = {language: re.compile(pattern) for language, pattern in {
     "pt_br": r"caralh|porras?$|porrad|merd|fod[aeiu]|fud[aeiou]|put[ao]s?$|putinh|putari|puteir|prostitut|bucet|bocet|cus?$|cuz[ao]"
              r"|cacete$|piroc|bost[ae]|cag[aou](?!e$)|mij[aeo]|vadi[ao]|vagabund|arrombad|babac|retardad|sapatao|crioul|punhet|boquet"
@@ -96,7 +100,7 @@ HIDDEN = {language: re.compile(pattern) for language, pattern in {
           r"|penis|vagin|cum$|jizz|jerk(?:s|ing|ed)?$|blowjob|handjob|wank|twat|bollock|bugger|goddam|damn|crap|piss|retard|spics?$"
           r"|chink|gook|coons?$|paki$|trann|homos?$|queer|horny|orgasm|erect|masturb|rap(?:e|ed|es|ing|ists?)$|dildo|hooker|prostitut"
           r"|nazi|semen|sperm|anal$|anus|nude|naked|sexy|skank|turd|poop|butts?$|butthole|scrotum|testicl|genital|clit|suck|hell$"
-          r"|idiot|moron|suicid|molest|pedophil|incest",
+          r"|idiot|moron|suicid|molest|pedophil|incest|fart(?:s|ed|ing)?$",
 }.items()}
 
 
@@ -163,7 +167,7 @@ def lexicon(language, common, hidden):
     reviewed = {word: word for word in known if word in ranks}
     reviewed.update({word.lower(): word for word in [*CAPITALIZED[language].split(), *CONTRACTIONS.values()]})
     for names, rank in ((JOINED[language].split(), JOINED_RANK), (terms(f"Everyday-{language}"), EVERYDAY_RANK),
-                        ((SHARED + " " + SHORTHAND[language]).split(), EVERYDAY_RANK)):
+                        (" ".join((SHARED, SHORTHAND[language], RARER_JOINED[language])).split(), EVERYDAY_RANK)):
         for term in names:
             word = term.lower()
             ranks[word] = min(ranks.get(word, rank), rank)
@@ -173,6 +177,9 @@ def lexicon(language, common, hidden):
         # A capital key marks spellings reviewed here. The keyboard checks the others with iOS.
         letter = fold(word)[0].upper() if word in reviewed else fold(word)[0]
         lines.setdefault(f"{letter}{rank.bit_length() - 1:x}", []).append(reviewed.get(word, word))
+    for word in filter(str.isalpha, counts):
+        if word in hidden:
+            lines.setdefault(fold(word)[0].upper() + "f", []).append(word)
     print(language, len(ranks), "completion words,", len(lines), "lines")
     return "".join(f"{key} {' '.join(words)}\n" for key, words in sorted(lines.items()))
 
@@ -189,7 +196,7 @@ def main():
         for word, count in (line.split() for line in data.decode().splitlines()):
             common[language].setdefault(normalize("NFC", word.lower()), int(count))
     # Brazilian subtitles hold English words too, and the other way around.
-    hidden = {word for language, words in common.items() for word in words if HIDDEN[language].match(fold(word))}
+    hidden = {modern(language, word) for language, words in common.items() for word in words if HIDDEN[language].match(fold(word))}
     files = {}
     # Validate both languages before replacing any checked-in list.
     for language, words in common.items():
