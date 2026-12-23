@@ -245,7 +245,13 @@ public struct KeyboardAutocorrectEngine: Sendable {
         pendingRevert: LastAutocorrection? = nil,
         lexicon: KeyboardLexicon? = nil
     ) -> [KeyboardSuggestion] {
-        let token = currentWordPrefix(in: contextBefore)
+        // Limit the synchronous work per key. Preserve an uncertain path or code span across a cut.
+        let before = contextBefore ?? ""
+        let tail = before.suffix(256)
+        if tail.startIndex != before.startIndex,
+           !tail.contains(where: \.isWhitespace) || before[..<tail.startIndex].utf8.contains(UInt8(ascii: "`")) { return [] }
+        let context = String(tail)
+        let token = currentWordPrefix(in: context)
         if token.isEmpty {
             if let pendingRevert {
                 return [
@@ -260,11 +266,13 @@ public struct KeyboardAutocorrectEngine: Sendable {
         }
 
         let lower = token.lowercased()
-        let context = contextBefore ?? ""
+        let lexicon = lexicon?.isReady == true ? lexicon : nil
+        if lexicon?.allowsSuggestion(token) == false { return completionSlots(token, matches: []) }
         let isURLOrCode = ProtectedSpanScanner.protectsEnd(of: context)
         // 1. Explicit Custom Dictionary / ReplacementRule expansion (exact match -> autoReplace on Space)
         if !isURLOrCode,
            let exactRule = replacementRules.first(where: { $0.isEnabled && $0.find.lowercased() == lower && $0.replace != token }) {
+            guard lexicon?.allowsSuggestion(exactRule.replace) == true else { return completionSlots(token, matches: []) }
             return [
                 KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral),
                 KeyboardSuggestion(displayText: exactRule.replace, replacement: exactRule.replace, kind: .primary(autoReplace: isAutocorrectEnabled)),
@@ -275,10 +283,10 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let source = Vocabulary.Source(learned: learnedWords, personal: personalVocabulary,
                                        rules: replacementRules, contacts: lexiconTerms)
         if vocabulary.source != source { vocabulary = Vocabulary(source) }
-        let customPrefixMatches = vocabulary.matches(token, excluding: lower)
+        let customPrefixMatches = lexicon.map { vocabulary.matches(token, excluding: lower).filter($0.allowsSuggestion) } ?? []
 
         // No listed word is this long, and iOS needs many milliseconds to guess at a pasted key.
-        if isURLOrCode || token.count > 24 || vocabulary.protects(lower, endOf: context) || token.contains("’") {
+        if isURLOrCode || token.count > 24 || vocabulary.protects(lower, endOf: before) || token.contains("’") {
             return completionSlots(token, matches: customPrefixMatches)
         }
 
@@ -338,6 +346,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
             return correctionSlots(token, replacement: spelling, automatic: isName || isPronoun,
                                    alternative: completions(besides: spelling).first)
         }
+        // During initial load or memory recovery an iOS guess can overwrite a listed word.
+        guard let ranking else { return completionSlots(token, matches: []) }
         if validWord || isAcronym || token.count < 2 || dictionaries.list(token) {
             return completionSlots(token, matches: completions())
         }
@@ -516,6 +526,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let source: Source
         private let protected: Set<String>
         private let writtenPhrases: [String]
+        private let longestPhrase: Int
         private let contacts: Set<String>
         private var byInitial: [Unicode.Scalar: [String]] = [:]
 
@@ -524,7 +535,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
             let written = source.rules.filter(\.isEnabled).map(\.replace)
             let words = written + source.personal + source.learned + source.contacts
             protected = Set(words.map { $0.lowercased() })
-            writtenPhrases = written.filter { $0.contains(" ") }.map { $0.lowercased() }
+            writtenPhrases = written.filter { !$0.allSatisfy(\.isLetter) }.map { $0.lowercased() }
+            longestPhrase = writtenPhrases.map(\.count).max() ?? 0
             contacts = Set(source.contacts).subtracting(source.personal + source.learned)
             var seen = Set<String>()
             for item in words {
@@ -543,7 +555,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         func protects(_ lower: String, endOf context: String) -> Bool {
             if protected.contains(lower) { return true }
             guard !writtenPhrases.isEmpty else { return false }
-            let text = context.lowercased()
+            let text = context.suffix(longestPhrase + 1).lowercased()
             return writtenPhrases.contains { text.hasSuffix($0) && text.dropLast($0.count).last?.isLetter != true }
         }
 
@@ -637,13 +649,13 @@ public struct KeyboardAutocorrectEngine: Sendable {
     }
 
     /// The words the user may have meant, likeliest first.
-    private func corrections(for token: String, ranking: KeyboardLexicon.Ranking?, dictionaries: Dictionaries) -> [Correction] {
+    private func corrections(for token: String, ranking: KeyboardLexicon.Ranking, dictionaries: Dictionaries) -> [Correction] {
         func candidates(_ words: [String]) -> [KeyboardLexicon.Candidate] {
-            words.filter { ranking?.hides($0) != true }.map { word in
-                KeyboardLexicon.Candidate(word: word, dictionary: nil, octave: ranking?.octave(of: word) ?? 0)
+            words.filter(ranking.allowsSuggestion).map { word in
+                KeyboardLexicon.Candidate(word: word, dictionary: nil, octave: ranking.octave(of: word))
             }
         }
-        let near = rank(ranking?.neighbors(of: token) ?? [], areListed: true, for: token, dictionaries: dictionaries)
+        let near = rank(ranking.neighbors(of: token), areListed: true, for: token, dictionaries: dictionaries)
         // The lists miss rarer words. “Mostrarao” lacks an accent, so it is “mostrarão” rather than a slip for “mostraram”.
         if near.first?.isSlip != false, let accented = TypingDistance.accentedForms(of: token).lazy
             .map({ applyCaseShape($0, matching: token) }).first(where: dictionaries.acceptInPortuguese) {

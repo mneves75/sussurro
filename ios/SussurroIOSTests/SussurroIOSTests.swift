@@ -561,7 +561,7 @@ struct SussurroIOSTests {
         }
     }
 
-    @Test @MainActor func keyboardLayoutEngineSupportsOfflineTypingAccentsAndIPadClearance() {
+    @Test @MainActor func keyboardLayoutEngineSupportsOfflineTypingAccentsAndIPadClearance() async throws {
         var engine = KeyboardLayoutEngine(plane: .lettersLower)
         engine.toggleShift(at: 100.0)
         #expect(engine.plane == .lettersUpper)
@@ -587,10 +587,17 @@ struct SussurroIOSTests {
         #expect(KeyboardLayoutEngine.topClearancePoints(isPad: false, isFloating: false) == 0.0)
 
         var engineForSuggestions = KeyboardAutocorrectEngine()
-        let suggestions = engineForSuggestions.suggestions(
-            contextBefore: "suss", primaryLanguage: .pt, checker: LexiconOnlyChecker(),
-            learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: ["Sussurro", "Swift"])
-        #expect(suggestions.contains { $0.replacement == "Sussurro" })
+        func offersContact(_ lexicon: KeyboardLexicon?) -> Bool {
+            engineForSuggestions.suggestions(
+                contextBefore: "suss", primaryLanguage: .pt, checker: LexiconOnlyChecker(),
+                learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: ["Sussurro", "Swift"],
+                lexicon: lexicon).contains { $0.replacement == "Sussurro" }
+        }
+        #expect(!offersContact(nil))
+        let plugins = try #require(Bundle.main.builtInPlugInsURL)
+        let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
+        let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
+        #expect(offersContact(vocabulary.lexicon))
 
         let withNumAndEmoji = engine.rowsForCurrentPlane(includeNumberRow: true, includeEmojiKey: true)
         #expect(withNumAndEmoji.count == 5)

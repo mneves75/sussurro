@@ -6,7 +6,7 @@ import Testing
 struct KeyboardAutocorrectAndDictionaryTests {
     private struct BilingualStubSpellChecker: KeyboardSpellChecking {
         let ptWords: Set<String> = ["amanha", "faca", "esta", "sao", "olá", "casa", "obrigado", "teclado", "computador", "bom", "dia", "não", "você"]
-        let enWords: Set<String> = ["hello", "world", "swift", "keyboard", "build", "test", "review", "thanks", "ill", "lets", "cant", "voce"]
+        let enWords: Set<String> = ["the", "hello", "world", "swift", "keyboard", "build", "test", "review", "thanks", "ill", "lets", "cant", "voce"]
 
         func isWordValid(_ word: String, language: String) -> Bool {
             let lower = word.lowercased()
@@ -48,11 +48,13 @@ struct KeyboardAutocorrectAndDictionaryTests {
             }
         }
         var engine = KeyboardAutocorrectEngine()
+        // Isolate the fallback guesses from other one-slip neighbors in the full bundle.
+        let lexicon = KeyboardLexicon(portuguese: Data("t0 teclado teclados\nXf xpto".utf8), english: Data("Xf xyz".utf8))
         let start = ContinuousClock.now
         var errors = 0
         for _ in 0..<12 {
             let result = engine.suggestions(contextBefore: "tecaldo", primaryLanguage: .pt, checker: Guesses(),
-                learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
+                learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: lexicon)
             if result.count != 3 || result[1].replacement != "teclado" || !result[1].willAutoReplace { errors += 1 }
         }
         print("[RANK] keys=12 errors=\(errors) elapsed=\(start.duration(to: .now))")
@@ -93,6 +95,10 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
         #expect(!replaces("Visite https://exemplo.com/nao"))
         #expect(replaces("Visite https://exemplo.com/ nao"))
+        #expect(!replaces("src/nao"))
+        #expect(!replaces("assets/freind"))
+        #expect(replaces("sim/nao"))
+        #expect(!replaces("`" + String(repeating: "code ", count: 100) + "nao"))
     }
 
     @Test(arguments: [SupportedLanguage.pt, .en])
@@ -100,7 +106,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         var engine = KeyboardAutocorrectEngine()
         func choices(_ input: String) -> [KeyboardSuggestion] {
             engine.suggestions(contextBefore: input, primaryLanguage: primary, checker: BilingualStubSpellChecker(),
-                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
+                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
         }
         #expect(choices("teh").contains { $0.replacement == "the" && $0.willAutoReplace })
         #expect(choices("Amanha").contains { $0.replacement == "Amanhã" && $0.willAutoReplace })
@@ -189,14 +195,14 @@ struct KeyboardAutocorrectAndDictionaryTests {
             learnedWords: store.allWords(),
             personalVocabulary: ["NeuralEngineX"],
             replacementRules: AppSettings.defaultStarterRules,
-            lexiconTerms: []
+            lexiconTerms: [], lexicon: Self.lexicon
         )
         #expect(ruleSlots[1].replacement == "cohere-metal")
         #expect(ruleSlots[1].willAutoReplace)
         // What a rule writes is never corrected again.
-        for (output, text, isCorrected) in [("teh", "teh", false), ("eu nao", "Eu nao", false), ("eu nao", "meu nao", true)] {
+        for (output, text, isCorrected) in [("teh", "teh", false), ("eu nao", "Eu nao", false), ("X,nao", "X,nao", false), ("eu nao", "meu nao", true)] {
             let written = engine.suggestions(contextBefore: text, primaryLanguage: .en, checker: checker, learnedWords: [], personalVocabulary: [],
-                                             replacementRules: [ReplacementRule(find: "xyz", replace: output)], lexiconTerms: [])
+                                             replacementRules: [ReplacementRule(find: "xyz", replace: output)], lexiconTerms: [], lexicon: Self.lexicon)
             #expect(written.contains(where: \.willAutoReplace) == isCorrected, "Wrote \(text)")
         }
 
@@ -208,7 +214,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
             learnedWords: store.allWords(),
             personalVocabulary: ["NeuralEngineX"],
             replacementRules: [],
-            lexiconTerms: []
+            lexiconTerms: [], lexicon: Self.lexicon
         )
         #expect(prefixSlots.contains(where: { $0.replacement == "NeuralEngineX" }))
     }
@@ -217,7 +223,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         var engine = KeyboardAutocorrectEngine()
         func choices(_ input: String, custom: [String] = []) -> [KeyboardSuggestion] {
             engine.suggestions(contextBefore: input, primaryLanguage: .pt, checker: BilingualStubSpellChecker(),
-                               learnedWords: [], personalVocabulary: custom, replacementRules: [], lexiconTerms: [])
+                               learnedWords: [], personalVocabulary: custom, replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
         }
         #expect(choices("voce", custom: ["voce"]).allSatisfy { !$0.willAutoReplace })
         #expect(choices("esta").contains { $0.replacement == "está" && !$0.willAutoReplace })
@@ -256,7 +262,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         var engine = KeyboardAutocorrectEngine()
         func choices(_ prefix: String, _ words: [String]) -> [KeyboardSuggestion] {
             engine.suggestions(contextBefore: prefix, primaryLanguage: .pt, checker: BilingualStubSpellChecker(),
-                learnedWords: [], personalVocabulary: words, replacementRules: [], lexiconTerms: [])
+                learnedWords: [], personalVocabulary: words, replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
         }
         for _ in 0..<20 {
             #expect(choices("a", ["Árvore", "árvore", "Abelha"]).map(\.replacement) == ["a", "Árvore", "Abelha"])
@@ -387,13 +393,23 @@ struct KeyboardAutocorrectAndDictionaryTests {
         func guesses(forWord word: String, language: String) -> [String] { [guess] }
     }
 
-    /// Only the lists can tell that “obrigad” has two endings. Before they load, Space adds none.
-    @Test(arguments: ["obriga", "obrigad"])
-    func spaceNeverAddsAnEndingFromIOS(_ typed: String) {
+    @Test(arguments: [SupportedLanguage.pt, .en])
+    func suggestionsDuringVocabularyRecovery(_ language: SupportedLanguage) {
         var engine = KeyboardAutocorrectEngine()
-        let slots = engine.suggestions(contextBefore: typed, primaryLanguage: .pt, checker: Guessing(guess: "obrigado"), learnedWords: [],
-                                       personalVocabulary: [], replacementRules: [], lexiconTerms: [])
-        #expect(slots.map(\.replacement) == [typed, "obrigado"] && slots.allSatisfy { !$0.willAutoReplace })
+        for lexicon in [nil, KeyboardLexicon(portuguese: Data(Self.shipped("Lexicon-pt_br").utf8), english: Data()), Self.lexicon] {
+            func choices(_ text: String, guess: String) -> [KeyboardSuggestion] {
+                engine.suggestions(contextBefore: text, primaryLanguage: language, checker: Guessing(guess: guess),
+                    learnedWords: ["fuck"], personalVocabulary: ["Merda"], replacementRules: [], lexiconTerms: ["Shit"], lexicon: lexicon)
+            }
+            for (typed, guess) in [("gpt", "got"), ("openai", "opinai"), ("obriga", "obrigado"), ("obrigad", "obrigado")] {
+                #expect(!choices(typed, guess: guess).contains { $0.replacement == guess && $0.willAutoReplace })
+            }
+            for (typed, hidden) in [("iranha", "piranha"), ("fuc", "fuck"), ("merd", "merda"), ("shi", "shit")] {
+                #expect(!choices(typed, guess: hidden).contains { $0.replacement.lowercased() == hidden })
+            }
+            #expect(choices("merda", guess: "mesa").first?.replacement == "merda")
+            #expect(choices("antes nao", guess: "no").contains { $0.willAutoReplace && $0.replacement == "não" })
+        }
     }
 
     /// The lists miss rarer words, and the nearest listed one may mean something else: “mostraram” is the past of “mostrarão”.

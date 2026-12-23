@@ -37,7 +37,7 @@ struct GlideVocabulary: Sendable {
     }
 
     private func candidates(path: [CGPoint], centers: [Character: CGPoint], language: SupportedLanguage) -> [String] {
-        guard let start = path.first, let end = path.last,
+        guard lexicon.isReady, let start = path.first, let end = path.last,
               let q = centers["q"], let w = centers["w"] else { return [] }
         // Near a key edge the rest of the trace can disambiguate adjacent letters.
         let pitch = hypot(q.x - w.x, q.y - w.y)
@@ -59,7 +59,10 @@ struct GlideVocabulary: Sendable {
                 let pair = String([first, last])
                 for index in indexes {
                     guard let bucket = index[pair] else { continue }
-                    words += bucket.split(separator: 32).map { String(decoding: $0, as: UTF8.self) }
+                    for bytes in bucket.split(separator: 32) {
+                        let word = String(decoding: bytes, as: UTF8.self)
+                        if lexicon.allowsSuggestion(word) { words.append(word) }
+                    }
                 }
             }
         }

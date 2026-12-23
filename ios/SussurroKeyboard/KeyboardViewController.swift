@@ -64,7 +64,7 @@ class KeyboardViewController: UIInputViewController {
     private let historyStore: HistoryStore
     private let dictationEngine = KeyboardDictationEngine()
     private let companionClient = CompanionClient()
-    private let learnedWordsStore = LearnedWordsStore()
+    private lazy var learnedWordsStore = LearnedWordsStore(defaults: keyboardDefaults)
     private var autocorrectEngine = KeyboardAutocorrectEngine()
     var spellChecker: any KeyboardSpellChecking { UITextCheckerBridge() }
 
@@ -913,7 +913,8 @@ class KeyboardViewController: UIInputViewController {
                   self?.currentDocumentSnapshot() == target,
                   let output = await KeyboardNextWord.predict(context: context, language: language),
                   !Task.isCancelled, let self, self.canPredictNextWord,
-                  self.currentDocumentSnapshot() == target else { return }
+                  self.currentDocumentSnapshot() == target,
+                  self.glideVocabulary?.lexicon.allowsSuggestion(output) == true else { return }
             let updated = KeyboardNextWord.adding(output, to: self.currentSuggestions)
             guard updated != self.currentSuggestions else { return }
             self.suggestionTarget = target
@@ -1057,7 +1058,7 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func recordStandingWordIfNeeded(_ token: String) {
-        guard canLearnTypedWords else { return }
+        guard prefs.typing.autocorrection, canLearnTypedWords, token.utf8.count <= LearnedWordsStore.maxWordBytes else { return }
         guard !learnedWordsStore.contains(token) else { return }
         let known = spellChecker.isWordValid(token, language: KeyboardAutocorrectEngine.ptBRLocale)
             || spellChecker.isWordValid(token, language: KeyboardAutocorrectEngine.enUSLocale)
@@ -1189,7 +1190,7 @@ class KeyboardViewController: UIInputViewController {
                 refreshAfterEdit()
                 return
             }
-            if canLearnTypedWords {
+            if prefs.typing.autocorrection, canLearnTypedWords {
                 learnedWordsStore.recordStandingWord(correction.edit.originalWord, sessionID: keyboardSessionID)
             }
             lastAutocorrection = nil

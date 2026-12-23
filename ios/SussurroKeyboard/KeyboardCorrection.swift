@@ -90,7 +90,7 @@ extension KeyboardSuggestion {
     func commit(token: String, boundary: String, target: KeyboardDocumentSnapshot,
                 current: KeyboardDocumentSnapshot, before: String?, input: any UIKeyInput) -> PendingKeyboardCorrection? {
         guard willAutoReplace, !token.isEmpty, token != replacement,
-              target == current, current.selectedText.isEmpty, !current.cursorInsideWord,
+              target.documentID != nil, target == current, current.selectedText.isEmpty, !current.cursorInsideWord,
               current.beforeInputTail.hasSuffix(token), let before, before.hasSuffix(token) else { return nil }
         for _ in token { input.deleteBackward() }
         input.insertText(replacement + boundary)

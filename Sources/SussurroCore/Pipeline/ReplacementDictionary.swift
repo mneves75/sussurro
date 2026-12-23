@@ -19,8 +19,7 @@ public enum ProtectedSpanScanner {
         let chunk = text[start...]
         // A leading underscore only starts WhatsApp italics, and “sim/nao” is neither a link nor a path.
         if chunk.contains(where: { "@#$\\".contains($0) }) || chunk.dropFirst().contains("_")
-            || chunk.hasPrefix("/") || chunk.hasPrefix("~/") || chunk.count(where: { $0 == "/" }) > 1
-            || chunk.firstIndex(of: ".").map({ chunk[$0...].contains("/") }) == true { return true }
+            || (chunk.contains("/") && chunk.lowercased() != "sim/nao") { return true }
         // Each remaining span requires a period (www), colon (scheme) or backtick.
         // Avoid running both regular expressions on plain prose.
         guard text.utf8.contains(where: {

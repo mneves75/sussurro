@@ -34,12 +34,7 @@ public struct KeyboardLexicon: Sendable {
             candidates(for: word) { words, keys in words.match(keys).map { [$0] } ?? [] }.map(\.octave).min() ?? RankedWords.unknown
         }
 
-        /// Whether the lists know `word` only as vulgar. iOS guesses such words and their plurals.
-        func hides(_ word: String) -> Bool {
-            [word, word.hasSuffix("s") ? String(word.dropLast()) : word].contains { form in
-                octave(of: form) == RankedWords.unknown && [.pt, .en].contains { lexicon.lists(form, in: $0) }
-            }
-        }
+        func allowsSuggestion(_ word: String) -> Bool { lexicon.allowsSuggestion(word) }
 
         private func candidates(for typed: String, find: (RankedWords, [UInt8]) -> [RankedWords.Match]) -> [Candidate] {
             guard let keys = TypingDistance.keys(typed), !keys.isEmpty else { return [] }
@@ -47,7 +42,7 @@ public struct KeyboardLexicon: Sendable {
             return KeyboardLexicon.languages(first: first).flatMap { language in
                 // How many octaves of frequency the other language gives up.
                 let penalty = language == first ? 0 : isClear ? 4 : 2
-                return find(lexicon.words(in: language), keys).filter { $0.octave < RankedWords.unknown }.map {
+                return find(lexicon.words(in: language), keys).filter { $0.octave < RankedWords.unknown && allowsSuggestion($0.word) }.map {
                     Candidate(word: $0.word, dictionary: $0.isReviewed ? nil : language, octave: $0.octave + penalty)
                 }
             }
@@ -60,6 +55,20 @@ public struct KeyboardLexicon: Sendable {
     public init(portuguese: Data, english: Data) {
         self.portuguese = RankedWords(portuguese)
         self.english = RankedWords(english)
+    }
+
+    /// Both exclusion lists must be available before any external source can offer a word.
+    public var isReady: Bool { !portuguese.hidden.isEmpty && !english.hidden.isEmpty }
+
+    public func allowsSuggestion(_ text: String) -> Bool {
+        guard isReady else { return false }
+        func hidden(_ word: String) -> Bool {
+            portuguese.hidden.contains(word) || english.hidden.contains(word)
+        }
+        return text.split(whereSeparator: { !$0.isLetter }).allSatisfy { part in
+            let word = part.lowercased()
+            return !hidden(word) && (!word.hasSuffix("s") || !hidden(String(word.dropLast())))
+        }
     }
 
     /// The keyboard types in two languages. Portuguese goes first unless the user chose English.
@@ -89,7 +98,7 @@ public struct KeyboardLexicon: Sendable {
     /// How the lists write a word: “iPhone” for “iphone”, “sla” for “Sla”, “Apple” for “apple”.
     func spelling(of word: String) -> RankedWords.Match? {
         guard let keys = TypingDistance.keys(word) else { return nil }
-        let matches = [portuguese, english].compactMap { $0.match(keys) }
+        let matches = [portuguese, english].compactMap { $0.match(keys) }.filter { $0.octave < RankedWords.unknown }
         return matches.first(where: \.isReviewed) ?? matches.first { $0.word != $0.word.lowercased() }
     }
 
@@ -123,13 +132,18 @@ struct RankedWords: Sendable {
         }
     }
     private let lines: [UInt8: [Line]]
+    private(set) var hidden: Set<String> = []
 
     init(_ data: Data) {
         var lines: [UInt8: [Line]] = [:]
         for line in data.split(separator: UInt8(ascii: "\n")) where line.count > 3 {
             let key = String(decoding: line.prefix(2), as: UTF8.self)
             guard let letter = key.utf8.first, let octave = key.last?.hexDigitValue else { continue }
-            lines[letter | 0x20, default: []].append(Line(octave: octave, isReviewed: letter & 0x20 == 0, words: line.dropFirst(3)))
+            let words = line.dropFirst(3)
+            if octave == Self.unknown {
+                hidden.formUnion(words.split(separator: 32).map { String(decoding: $0, as: UTF8.self).lowercased() })
+            }
+            lines[letter | 0x20, default: []].append(Line(octave: octave, isReviewed: letter & 0x20 == 0, words: words))
         }
         self.lines = lines.mapValues { $0.sorted { $0.octave < $1.octave } }
     }

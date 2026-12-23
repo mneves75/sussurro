@@ -21,6 +21,12 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
     var selectedText: String?
     var documentInputMode: UITextInputMode? { nil }
     let documentIdentifier = UUID()
+    var connected = true
+    var textContentType: UITextContentType?
+    override func value(forKey key: String) -> Any? {
+        if key == "documentIdentifier" && !connected { return nil }
+        return super.value(forKey: key)
+    }
     var spellCheckingType = UITextSpellCheckingType.default
     var keyboardType = UIKeyboardType.default
     var isSecureTextEntry = false
@@ -345,6 +351,8 @@ struct KeyboardControllerTests {
         }
         enter("Agora faca")
         #expect(field.text == "Agora faca ")
+        enter("zqxvplm")
+        #expect(defaults.data(forKey: LearnedWordsStore.pendingKey) == nil)
         #expect(!plane.feedback.inputClicks)
         #expect(plane.palette?.keyText == .black)
         prefs.typing.autocorrection = true
@@ -355,6 +363,12 @@ struct KeyboardControllerTests {
         prefs.save(to: defaults)
         KeyboardBridgeStore().postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
         try await waitUntil { plane.feedback.inputClicks }
+        field.connected = false
+        enter("Agora faca")
+        #expect(field.text == "Agora faca ")
+        field.connected = true
+        enter("zqxvplm")
+        #expect(LearnedWordsStore(suiteName: keyboard.suite).pendingCount > 0)
         #expect(plane.keys.first?.rawLabel == "1")
         #expect(!plane.keys.contains { $0.kind == .emoji })
         for style in [UIUserInterfaceStyle.dark, .light, .dark] {
@@ -375,8 +389,10 @@ struct KeyboardControllerTests {
         #expect(field.text == "Agora faca ")
     }
 
-    @Test func delayedHostUpdatesPreserveUndoAndConsecutiveSpaces() throws {
-        let keyboard = TypingController(nibName: nil, bundle: nil)
+    @Test func delayedHostUpdatesPreserveUndoAndConsecutiveSpaces() async throws {
+        let plugins = try #require(Bundle.main.builtInPlugInsURL)
+        let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
+        let keyboard = TypingController(nibName: nil, bundle: bundle)
         let defaults = try #require(keyboard.keyboardDefaults)
         defer { defaults.removePersistentDomain(forName: keyboard.suite) }
         var settings = AppSettings()
@@ -410,6 +426,7 @@ struct KeyboardControllerTests {
 
         field.text = "SussurroX"
         keyboard.textDidChange(nil)
+        try await waitUntil { strip.primarySuggestion?.replacement == "SussurroXYZ" }
         let completion = try #require(strip.primarySuggestion)
         #expect(completion.replacement == "SussurroXYZ")
         keyboard.keyPlane(plane, didPerform: .character("Y"))
