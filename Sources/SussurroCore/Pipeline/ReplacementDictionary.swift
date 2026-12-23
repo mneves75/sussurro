@@ -13,9 +13,15 @@ public enum ProtectedSpanScanner {
         options: []
     )
 
-    /// Each supported span requires a period (www or email), colon (scheme)
-    /// or backtick. Avoid running both regular expressions on plain prose.
+    /// Whether the text ends inside a link, an email address, code or a name like “@joao”, “#sao” and “valor_nao”.
     static func protectsEnd(of text: String) -> Bool {
+        let start = text.lastIndex(where: \.isWhitespace).map(text.index(after:)) ?? text.startIndex
+        let chunk = text[start...]
+        // A leading underscore only starts WhatsApp italics, and “sim/nao” is no link without a period.
+        if chunk.contains(where: { "@#$\\".contains($0) }) || chunk.dropFirst().contains("_")
+            || chunk.firstIndex(of: ".").map({ chunk[$0...].contains("/") }) == true { return true }
+        // Each remaining span requires a period (www), colon (scheme) or backtick.
+        // Avoid running both regular expressions on plain prose.
         guard text.utf8.contains(where: {
             $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: ":") || $0 == UInt8(ascii: "`")
         }) else { return false }

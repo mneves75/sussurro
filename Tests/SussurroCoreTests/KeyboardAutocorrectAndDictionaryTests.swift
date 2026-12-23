@@ -276,6 +276,10 @@ struct KeyboardAutocorrectAndDictionaryTests {
         )
         #expect(ruleSlots[1].replacement == "cohere-metal")
         #expect(ruleSlots[1].willAutoReplace)
+        // What a rule writes is never corrected again.
+        let written = engine.suggestions(contextBefore: "teh", primaryLanguage: .en, checker: checker, learnedWords: [], personalVocabulary: [],
+                                         replacementRules: [ReplacementRule(find: "xyz", replace: "teh")], lexiconTerms: [])
+        #expect(written.allSatisfy { !$0.willAutoReplace })
 
         // Personal vocabulary autocomplete prefix
         let prefixSlots = engine.suggestions(
@@ -417,14 +421,21 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
         for (typed, expected) in [
             // Names and brands need only their capitals.
-            ("friday", "Friday"), ("iphone", "iPhone"), ("cpf", "CPF"), ("ifood", "iFood"), ("paris", "Paris"), ("nba", "NBA"),
+            ("friday", "Friday"), ("iphone", "iPhone"), ("cpf", "CPF"), ("ifood", "iFood"), ("curitiba", "Curitiba"), ("nba", "NBA"),
+            ("rodrigues", "Rodrigues"), ("fernandes", "Fernandes"),
             // Accents: missing, wrong and written before the 2009 reform.
             ("informacoes", "informações"), ("instituicao", "instituição"), ("nâo", "não"), ("ideía", "ideia"),
             // Slips, also in the first letter.
             ("Porutgues", "Português"), ("mensgaem", "mensagem"), ("wuando", "quando"), ("bolteo", "boleto"), ("comprovnate", "comprovante"),
             ("bceause", "because"), ("recieve", "receive"), ("freind", "friend"), ("tomorow", "tomorrow"), ("langauge", "language"),
             ("definately", "definitely"), ("writting", "writing"), ("worklfow", "workflow"), ("hte", "the"),
-            ("Minha saude", "saúde"), ("Cuide da saude", "saúde"), ("This wont", "won't"), ("tomar cafe", "café")
+            ("Minha saude", "saúde"), ("Cuide da saude", "saúde"), ("This wont", "won't"), ("tomar cafe", "café"),
+            // One missing last letter, when a single word clearly fits.
+            ("quand", "quando"), ("woul", "would"), ("tomorro", "tomorrow"),
+            // A listed singular vouches for its plural.
+            ("iphones", "iPhones"), ("chacaras", "chácaras"), ("viagems", "viagens"),
+            // WhatsApp italics and alternatives are still prose.
+            ("_nao", "não"), ("sim/nao", "não")
         ] {
             #expect(automatic(typed) == expected, "Typed \(typed)")
         }
@@ -433,22 +444,59 @@ struct KeyboardAutocorrectAndDictionaryTests {
                         "where do cafe",
                         // One slip from a more common word.
                         "mão", "som", "via", "quê", "eba", "too", "thus", "tour", "you've", "my mother's",
+                        // Slang, new words and plurals that iOS may not know.
+                        "uai", "véi", "tamos", "obs", "vape", "açaí", "memes", "influencers", "pizzarias", "motoboys", "tho", "vloggers",
+                        // The capital is only an offer.
+                        "they march", "an apple", "paris", "500 mg", "sus", "ong",
+                        // Unfinished words can end in several ways.
+                        "obrigad", "filh", "I say eh",
+                        // Names, tags, identifiers and paths.
+                        "@joao", "#nao", "foo_bar_nao", "example.com/nao",
                         // Never offered, but never replaced either.
                         "caralho", "fudido", "idiotas", "fucking", "arse", "naked"] {
             #expect(automatic(literal) == nil, "Typed \(literal)")
         }
-        for (typed, expected) in [("idei", "ideia"), ("tranq", "tranquilo"), ("sugest", "sugestão"), ("Transcriç", "Transcrição"),
-                                  ("workfl", "workflow"), ("screensh", "screenshot"), ("Você ta", "tá"), ("Eu to", "tô")] {
-            #expect(choices(typed).contains { $0.replacement == expected && !$0.willAutoReplace }, "Typed \(typed)")
+        for (typed, expected) in [("idei", "ideia"), ("tranq", "tranquilo"), ("Transcriç", "Transcrição"), ("workfl", "workflow"),
+                                  ("feij", "feijoada"), ("Você ta", "tá"), ("Eu to", "tô")] {
+            #expect(choices(typed).contains { $0.replacement == expected } && automatic(typed) == nil, "Typed \(typed)")
         }
         #expect(!choices("I want to").contains { $0.replacement == "tô" })
-        let vulgar: Set = ["puta", "porra", "caralho", "merda", "foda", "fuck", "fucking", "shit", "bitch", "ass", "dick"]
-        for typed in ["put", "por", "car", "caral", "mer", "fod", "fuc", "shi", "bit", "as", "dic", "fck", "sht"] {
+        let vulgar: Set = ["puta", "porra", "caralho", "merda", "foda", "fuck", "fucking", "shit", "bitch", "ass", "dick", "dipshit", "douchebag"]
+        for typed in ["put", "por", "car", "caral", "mer", "fod", "fuc", "shi", "bit", "as", "dic", "fck", "sht", "dipsh", "doucheb"] {
             #expect(vulgar.isDisjoint(with: choices(typed).map { $0.replacement.lowercased() }), "Typed \(typed)")
         }
         #expect(automatic("freind", learned: ["freind"]) == nil)
         engine.isAutocorrectEnabled = false
         #expect(automatic("informacoes") == nil)
+    }
+
+    /// Listed words that turned into more common neighbors when iOS did not know them. At most they gain a capital.
+    @Test(arguments: [SupportedLanguage.pt, .en])
+    func listedWordsNeverBecomeOtherWords(_ language: SupportedLanguage) {
+        /// iOS knows every word except the typed one.
+        struct Doubting: KeyboardSpellChecking {
+            let typed: String
+            func isWordValid(_ word: String, language: String) -> Bool { word != typed && word != KeyboardAutocorrectEngine.healthProbeWord }
+            func guesses(forWord word: String, language: String) -> [String] { [] }
+        }
+        var engine = KeyboardAutocorrectEngine()
+        for word in ["nhs", "dea", "misa", "teo", "thanos", "metre", "pretence", "quiero", "wat", "nein"] {
+            let slots = engine.suggestions(contextBefore: word, primaryLanguage: language, checker: Doubting(typed: word), learnedWords: [],
+                                           personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
+            #expect((slots.first(where: \.willAutoReplace)?.replacement ?? word).lowercased() == word)
+        }
+    }
+
+    /// iOS guesses longer endings too. Space leaves those alone, even before the lists load.
+    @Test func spaceNeverAddsALongEnding() {
+        struct Endings: KeyboardSpellChecking {
+            func isWordValid(_ word: String, language: String) -> Bool { false }
+            func guesses(forWord word: String, language: String) -> [String] { ["configuração"] }
+        }
+        var engine = KeyboardAutocorrectEngine()
+        let slots = engine.suggestions(contextBefore: "configuraç", primaryLanguage: .pt, checker: Endings(), learnedWords: [],
+                                       personalVocabulary: [], replacementRules: [], lexiconTerms: [])
+        #expect(slots.map(\.replacement) == ["configuraç", "configuração"] && slots.allSatisfy { !$0.willAutoReplace })
     }
 
     @Test(arguments: [SupportedLanguage.pt, .en])

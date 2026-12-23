@@ -89,7 +89,7 @@ enum KeyboardDiagnostics {
         event("spell.languages", "count=\(available.count) relevant=\(relevant.joined(separator: ","))")
         let box = SharedUITextCheckerBox.shared
         for locale in ["pt_BR", "en_US"] {
-            event("spell.health", "\(locale) nonsenseValid=\(box.isWordValid("qzxjvkq", language: locale))")
+            event("spell.health", "\(locale) nonsenseValid=\(box.isWordValid(KeyboardAutocorrectEngine.healthProbeWord, language: locale))")
         }
         func top(_ word: String, _ locale: String) -> String {
             "\(word)>" + box.guesses(forWord: word, language: locale).prefix(3).joined(separator: "|")

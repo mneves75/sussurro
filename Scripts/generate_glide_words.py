@@ -16,6 +16,8 @@ OUTPUT = SCRIPTS.parent / "ios" / "SussurroKeyboard"
 LIMIT = 30_000
 # Everyday terms rank at least this high, because film subtitles rarely mention invoices.
 EVERYDAY_RANK = 3_000
+# Names rank low, so “julia” is not forced into “Júlia”.
+NAME_RANK = 20_000
 SINGLE_LETTERS = {"pt_br": {"a", "e", "o", "é", "à"}, "en": {"a", "i"}}
 
 # Subtitles split “don't” into “don” and “'t”. Give the count back to the whole word.
@@ -41,39 +43,67 @@ UNLISTED = {
         microondas mamã acção acções acto actos camião chegámos cerimónia cerimónias connosco correcto correcta directamente directo direcção
         demónio demónios exactamente encontrámos electricidade eléctrica eléctrico espectáculo exacto género génio óptimo óptima óptimos oxigénio
         prémio prémios projecto projectos protecção quilómetros registo secção económico económica actor actriz actores objectivo colecção
-        actividade actividades activo activa actual actualmente reacção selecção bebé bebés puto telemóvel autocarro adn agos cady cas dex dov
-        ese faa fei foa gao jem joo kal mada mogo mou nai seo sta tte""",
+        actividade actividades activo activa actual actualmente reacção selecção bebé bebés puto telemóvel autocarro agos cady dov joo
+        ain didn doesn haven isn wouldn""",
     "en": """aii aint ajob allright alot areyou atleast butyou childrens couid didnt doa doesnt dont doyou everytime eveything eveyone faii fiind
         fiirst forthat forthe forthis foryou foryour goingto gruntlng happend havent iast iaw ieast iearn ieft iet ifhe ifwe ifyou iife iike
         iittle iive ijust infront ionger iong iook iot iou iove isnt itjust itwas knowwhat ljust lmpossible lnspector nder noa noone notjust
         ofa ofcourse ofher ofhere ofhis ofit ofthat ofthe ofthem ofthis ofyou ofyour oome orry overthere probst rong sory srjanapala subxpacio
         thankyou thatyou theyre thinkyou tlhe toyou untill upto wantto whatyou wory wouid yeogu youll youre yourfather yourjob youve yöu yöur
-        adn ake andi ang evey gao hae hou hye kee lik lok mak mouch noi noo oan ood oot tak tha ther thi ust wil yaah yoo""",
+        ake ang evey hae hou hye lik lok mouch noi noo oan ood oot tha ther thi ust yaah""",
 }
+# A listed word is never replaced, so names, foreign words and scraps that look like slips leave both lists.
+NOISE = """adn aish alexx allo als amaar andi ans aoi arr ayn bein bly bok bren cas cee comme csu cui dax deo det deux dex dima dio dios diya dok
+    dui emi ena eoe ese eun faa fai falk farr fei foa gae gai gao garde gyu hao heo helo hoh indu ist jae jas jem jer jos kal kan kao kau
+    kee kidd lal ley lor mada mak mann mee mei minh mla mme mogo mok mori mou muy nae nai nak neela nelle nen nim onn pak pasa pda pla pres
+    pyo qur rach rae rao rea rie ros sae sanna sas saya sdi semper sha shen shou sil siu sri sta suh sven tak toi tok tre tte tyr vee ven
+    wei wer wil xia xie yao yoo yuu zim zou"""
 
 # iOS rejects these or “corrects” them into other words. Listing them protects the spelling.
-SHARED = """iPhone iPad iPod iMac AirPods iCloud FaceTime iMessage iOS macOS watchOS WhatsApp TikTok LinkedIn YouTube GitHub ChatGPT OpenAI
-    Figma Canva Trello OneDrive PayPal eBay Xiaomi HBO Deezer BMW CEO CTO CFO KPI ROI SaaS HDMI FAQ CRM ERP NYC FBI MBA PDF API URL HTML
-    USB GPS NBA NFL NSA CNN MTV IRS NGO EMT MMA UFC CPR MRI OCD TSA IMF"""
+SHARED = """iPhone iPad iPod iMac AirPod AirPods iCloud FaceTime iMessage iOS macOS watchOS WhatsApp TikTok LinkedIn YouTube GitHub ChatGPT OpenAI
+    Figma Canva Trello OneDrive PayPal eBay Xiaomi HBO Deezer BMW CEO CTO CFO KPI KPIs OKR OKRs ROI SaaS Linux HDMI FAQ CRM ERP NYC FBI MBA PDF
+    API APIs URL HTML DNS GPT NFT NFTs USB GPS NBA NFL NSA CNN MTV IRS NGO EMT MMA UFC CPR MRI OCD TSA IMF"""
 SHORTHAND = {
     "pt_br": """tb tbm tbem pq pqê prq oq oque rs rsrs kkk hj qm qq qnd qdo qto qnt qts qlqr nd nda td tds tdo tda bj bjo bjos bjao abç abçs att
         mt mta mto mts mn msm msma sv tp tlg tmj kd jg nn vlw vlws flw flws fmz obg obgd obgda pfv pfvr zapzap aff affs amnh mds sdd sdds sla
         slk slc dpois dps ngc ngm ctg cmg ctz dnv dms mlhr mlr nss pdc pdp plmdds pprt pse rlx sqn vdd vms kra cmo cnt dsclp fzr nois qro smp
-        wpp zueira stalkear shippar printar coworking vei ocê pras prum
-        CPF CNPJ CNH IPVA INSS FGTS IRPF ENEM USP PUC UFRJ FGV SENAI SENAC ONU EUA STF STJ BNDES IBGE OAB CLT ISS RG RH RJ SP MG BH
-        iFood Nubank Itaú PicPay PagSeguro Shopee Magalu Globoplay""",
-    "en": "ngl dms dm icymi wip pov pto eow lmk tbh idk imo btw brb thx ty rn irl fr USA NASA",
+        wpp zueira zoeira stalkear shippar printar coworking vei véi véio ocê pras prum pruma aee eae iae coé uai uia vish vishe vixi afe affz
+        arre oxente dae daê noix tamos demorô parça parças parca mangar cerva sextou sabadou mitou mitar tranks tlgd msg msgs fdds findi findis
+        finde ndd amg amgs miga migas mamis papis mozão mô namo namô niver nivers aniver bdia btarde bnoite sáb obs adm adms prof profa profas
+        profs tranqui tranquis bugar bugou bugado bugada lacrar lacrou hypado shippo stalkeando printei postei deletei googlar farmar upar mlk
+        mlks brigadão brigadinho simbora bóra topzera corote
+        CPF CNPJ CNH IPVA IPTU INSS FGTS IRPF ENEM USP PUC UFRJ UFRN FGV SENAI SENAC SESI ONU EUA STF STJ STM PGR CVM BNDES IBGE IBAMA OAB
+        CLT ISS IPCA COFINS CSLL CDB DANFE SAMU UBS TDAH EAD MST RG RH RJ SP BH
+        iFood Nubank Itaú PicPay PagSeguro Shopee Magalu Globoplay Sebrae Selic OLX Renner""",
+    "en": """ngl dms dm icymi wip pov pto eow lmk tbh idk idc istg hmu imo btw brb thx ty rn irl fr ofc fomo afk tho sus simp cringe cringey yeet finna
+        periodt grats cis devs USA NASA DIY SSN CST GMT HIIT Maxx Lyft Venmo Publix Sephora Ulta""",
 }
 
-# iOS accepts these in lowercase, so the keyboard cannot recover the capital letter by itself.
+# These are no ordinary words, so Space adds the capital. iOS turns “rodrigues” into “Rodriguez”.
+NAMES = {
+    "pt_br": """Coreia Troia Crimeia Judeia Galileia Pompeia Órion DNA HIV Brasília Bahia Goiás Paraná Ceará Sergipe Alagoas Maranhão Piauí
+        Rondônia Roraima Tocantins Amapá Paraíba Pernambuco Goiânia Curitiba Manaus Maceió Aracaju Cuiabá Teresina Florianópolis Floripa
+        Olinda Niterói Campinas Guarulhos Sorocaba Uberlândia Uberaba Paraty Copacabana Ipanema Leblon
+        Antônio Sebastião Fábio Fabiano Fabiana Márcio Márcia Sérgio Cláudio Cláudia Vinícius Otávio Benício Cauã Kauã Kauan Vitor Murilo Gael
+        Ravi Enzo Davi Heitor Thiago Tiago Matheus Mateus Eduarda Eliane Cristiane Cristiano Tatiane Priscila Débora Isabela Rafaela Natália
+        Letícia Jéssica Júlia Sônia Mônica Valéria Flávia Flávio Heloísa Cecília Lívia Maitê Giovana Giovanna Luana Juliana Juliano Fernanda
+        Camila Vanessa Viviane Raquel Rebeca Yasmin Beatriz Larissa Aline Luciana Luciano Mariana Adriano Renan Renato Rogério Josué Duda Tião
+        Rodrigues Fernandes Mendes Freitas Viana Assis Gonçalves Gomes Lopes Alves Nunes Soares Tavares Magalhães Guimarães Araújo Souza Sousa
+        Siqueira Queiroz Azevedo Cavalcanti Cavalcante Peixoto Macedo Brito Fonseca Medeiros Andrade Barbosa Cardoso Teixeira Moreira Corrêa
+        Duarte Borges Moraes Vasconcelos Bittencourt Figueiredo Coutinho Dantas Lacerda Menezes Nóbrega Pacheco Paiva Pimentel Sampaio Santana
+        Saraiva Toledo Valadares Vargas Xavier Braga Camargo Damasceno Galvão Guedes Henriques Maciel Mattos Meireles Mello Muniz Rangel
+        Rezende Resende Salles Seixas Veloso Vidal Vilela Dutra Goulart Drummond Ferreira Monteiro Melo Leandro Edson Bruna Antonella Mirella""",
+    "en": "",
+}
+# Many of these are ordinary words too: “they march”, “500 mg”. The keyboard only offers the capital.
 CAPITALIZED = {
     "pt_br": """Deus John Jesus David TV Paul Max Steve Paris Adam Nick Maria Cristo França Anna Kate Taylor China CIA Índia
         Bíblia Canadá Flórida César Brasil Hércules Dana Twitter Moscou Austrália Helena Facebook SMS CD Einstein Suíça Marina
         Páscoa Marcos DVD Napoleão Polônia Google Júpiter Moisés Atlântico Vênus Vaticano Judas Florença Apple YouTube Mercúrio
         Ártico Genebra Síria Salomão Cairo Filipinas Mediterrâneo PC Recife Nilo Islã Gales Arábia Bretanha Amazonas Augusto
-        Coreia Troia Crimeia Judeia Galileia Pompeia Órion DNA HIV
         Patrícia Guiné Galileu Andrômeda Alcorão Plutão Malásia Himalaia Almeida Líbia Meca Kremlin Antártica Guilherme Croácia
-        Pérsia Coliseu Angola PlayStation Vasco Microsoft""",
+        Pérsia Coliseu Angola PlayStation Vasco Microsoft SUS MEC UPA CRAS CREA ITA ONG ONGs MG POA BSB
+        Ribeiro Barros Cunha Moura Nogueira""",
     "en": """I God OK Mr John Jack Sam David TV Joe Mike Tom Peter Ben English French Mrs Christ Henry Harry Bob Jimmy Tony Lee
         German Johnny Martin Roger Dr Anna Kate Dave Smith China Jenny Carl Christian Carter Ted Eve Japan Taylor Jones Robin
         Hitler Terry Molly Carol Sally Jean Roman Bruce Roy Germans Parker Kong Betty Bible Jewish Ken Jews Greek Maya Latin
@@ -83,7 +113,8 @@ CAPITALIZED = {
         Islam Zeus Twitter Danish UFO Greeks Amazon Wales Christianity Mediterranean Arabs Titanic Cinderella YouTube Turks Islamic
         Martian PC Buddhist Renaissance Chile Frenchman Mandarin Panama Morocco Nile Victorian Protestant Tibet Alps Achilles
         Europeans Confederate Socrates Africans Koran Fuji Buddhism Filipino Spaniard Antarctic Serbs Argentine Asians Chilean
-        Irishman Xbox PlayStation Judaism Taiwanese Wikipedia Westerners GPS SMS March August""",
+        Irishman Xbox PlayStation Judaism Taiwanese Wikipedia Westerners GPS SMS SEO March August EST IPA IPAs Feb Apr Jul Aug Sep Sept Oct Nov
+        Dec Tues Thu Thurs Fri""",
 }
 
 # Never suggest these. The lists keep them under octave f, so nothing replaces one that was typed.
@@ -93,14 +124,15 @@ HIDDEN = {language: re.compile(pattern) for language, pattern in {
              r"|chup[aeo]|trep[ao]|tesao|tesud|goz[aeo]|bund(?:as?$|ao|inh|oes)|rabo$|xoxot|xot|xerec|siriric|brox[ae]|esperm|penis"
              r"|vagin|porno|orgasm|erec[ao]|masturb|estupr|escrot|cornos?$|cretin|imbecil|idiot|canalh|safad|piranh|viad(?:o|inh)"
              r"|veado|bichas?$|bichinha|sacan|bordel|cafetao|cafetoes|peit(?:os|oes|inho)|paus?$|pica$|pintos?$|aleijad|transa(?!c)"
-             r"|peid|maricas?$|babaq|negao|neguinh|negrinh"
-             r"|transou|otari|desgracad|nazi|suicid|pedofil|macaca",
-    "en": r"fuck|motherf|shit|bullsh|bitch|asshol|arse(?:s?$|hole)|ass(?:es)?$|(?:dumb|jack|bad|smart|kick)ass|cunt|cocks?$|cocksuck"
+             r"|peid|maricas?$|babaq|negao|neguinh|negrinh|bastard|anus$|c[ou]lhoes$|cabrao$|cabroes$|clitor|semen$|pentelh"
+             r"|transou|otari|desgracad|nazi|suicid|pedofil|macaca|pta$|pila$",
+    "en": r".*(?:fuck|shit(?!a))|motherf|bullsh|bitch|asshol|arse(?:s?$|hole)|ass(?:es)?$|(?:dumb|jack|bad|smart|kick)ass|cunt|cocks?$|cocksuck"
           r"|cock(?:ed|ing)$|dick(?:s?$|head|ie|y)|pricks?$|puss(?:y|ies)$|whor|slut|nigg|fag|dyke|bastard|tits?$|titt|boob|porn"
           r"|penis|vagin|cum$|jizz|jerk(?:s|ing|ed)?$|blowjob|handjob|wank|twat|bollock|bugger|goddam|damn|crap|piss|retard|spics?$"
           r"|chink|gook|coons?$|paki$|trann|homos?$|queer|horny|orgasm|erect|masturb|rap(?:e|ed|es|ing|ists?)$|dildo|hooker|prostitut"
           r"|nazi|semen|sperm|anal$|anus|nude|naked|sexy|skank|turd|poop|butts?$|butthole|scrotum|testicl|genital|clit|suck|hell$"
-          r"|idiot|moron|suicid|molest|pedophil|incest|fart(?:s|ed|ing)?$",
+          r"|idiot|moron|suicid|molest|pa?edophil|incest|fart(?:s|ed|ing)?$|douche|merde$|boner|milf|org(?:y|ies)$|poof$|poon$|mong$"
+          r"|tosser|spunk$|pubes$|threesome|shag(?:s|ged|ging)?$|sodding|humping$|hoe?s?$|honky$|wop$|japs?$|krauts?$|midgets?$|nipples?$",
 }.items()}
 
 
@@ -127,7 +159,7 @@ def glide_index(language, common):
     everyday = [term.lower() for term in terms(f"Everyday-{language}")]
     if unsupported := [term for term in everyday if not is_usable(term)]:
         raise ValueError(f"Unsupported {language} terms: {unsupported}")
-    ranked = islice(filter(is_usable, dict.fromkeys(common)), LIMIT)
+    ranked = islice(filter(is_usable, common), LIMIT)
     # Candidates keep their original ranking. Add missing everyday terms last.
     words = dict.fromkeys([*(modern(language, word) for word in ranked), *everyday])
     buckets = {}
@@ -148,7 +180,7 @@ def lexicon(language, common, hidden):
     accented = {}
     for word in counts:
         accented.setdefault(fold(word), word)  # The first spelling is the most frequent one.
-    unlisted = hidden.union(UNLISTED[language].split())
+    unlisted = hidden.union(NOISE.split(), UNLISTED[language].split())
     ranks = {}
     for word, count in counts.items():
         keys = fold(word)
@@ -165,9 +197,13 @@ def lexicon(language, common, hidden):
     reformed = {modern(language, word) for word in common if modern(language, word) != word}
     known = reformed.union(terms("Reviewed-pt_br") if language == "pt_br" else [])
     reviewed = {word: word for word in known if word in ranks}
-    reviewed.update({word.lower(): word for word in [*CAPITALIZED[language].split(), *CONTRACTIONS.values()]})
+    reviewed.update({word: word for word in CONTRACTIONS.values()})
+    capitalized = {word.lower(): word for word in CAPITALIZED[language].split()}
+    for word in capitalized:
+        ranks.setdefault(word, EVERYDAY_RANK)
     for names, rank in ((JOINED[language].split(), JOINED_RANK), (terms(f"Everyday-{language}"), EVERYDAY_RANK),
-                        (" ".join((SHARED, SHORTHAND[language], RARER_JOINED[language])).split(), EVERYDAY_RANK)):
+                        (" ".join((SHARED, SHORTHAND[language], RARER_JOINED[language])).split(), EVERYDAY_RANK),
+                        (NAMES[language].split(), NAME_RANK)):
         for term in names:
             word = term.lower()
             ranks[word] = min(ranks.get(word, rank), rank)
@@ -176,7 +212,7 @@ def lexicon(language, common, hidden):
     for word, rank in sorted(ranks.items(), key=lambda item: item[1]):
         # A capital key marks spellings reviewed here. The keyboard checks the others with iOS.
         letter = fold(word)[0].upper() if word in reviewed else fold(word)[0]
-        lines.setdefault(f"{letter}{rank.bit_length() - 1:x}", []).append(reviewed.get(word, word))
+        lines.setdefault(f"{letter}{rank.bit_length() - 1:x}", []).append(reviewed.get(word) or capitalized.get(word, word))
     for word in filter(str.isalpha, counts):
         if word in hidden:
             lines.setdefault(fold(word)[0].upper() + "f", []).append(word)

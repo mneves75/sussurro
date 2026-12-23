@@ -5,29 +5,28 @@ import UIKit
 @MainActor
 final class SharedUITextCheckerBox {
     static let shared = SharedUITextCheckerBox()
-    private static let healthProbeWord = "qzxjvkq"
 
     private var checker: UITextChecker?
-    private var localeHealth: [String: Bool] = [:]
+    /// Dictionaries that rejected the probe word. A missing one may still load, so keep asking about it.
+    private var loadedLanguages: Set<String> = []
     private(set) var isWarmed = false
 
     /// iOS loads its current dictionaries shortly after the first question, so ask before the first keystroke.
     func warmUp() {
         for language in [KeyboardAutocorrectEngine.ptBRLocale, KeyboardAutocorrectEngine.enUSLocale] {
-            _ = isWordValid(Self.healthProbeWord, language: language)
+            _ = isWordValid(KeyboardAutocorrectEngine.healthProbeWord, language: language)
         }
     }
 
     func handleMemoryWarning() {
         checker = nil
-        localeHealth.removeAll()
+        loadedLanguages.removeAll()
         isWarmed = false
     }
 
     func isWordValid(_ word: String, language: String) -> Bool {
-        if word == Self.healthProbeWord, let cached = localeHealth[language] {
-            return cached
-        }
+        let isProbe = word == KeyboardAutocorrectEngine.healthProbeWord
+        if isProbe, loadedLanguages.contains(language) { return false }
         let length = (word as NSString).length
         guard length > 0 else { return false }
         let misspelled = ensureChecker().rangeOfMisspelledWord(
@@ -38,9 +37,7 @@ final class SharedUITextCheckerBox {
             language: language
         )
         let valid = misspelled.location == NSNotFound
-        if word == Self.healthProbeWord {
-            localeHealth[language] = valid
-        }
+        if isProbe, !valid { loadedLanguages.insert(language) }
         return valid
     }
 

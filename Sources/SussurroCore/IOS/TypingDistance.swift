@@ -2,6 +2,8 @@ import Foundation
 
 /// How far a typed word is from an intended one. One wrong letter on a distant key costs 1.
 enum TypingDistance {
+    /// A double tap, a double letter typed once or a missing last letter. Anything cheaper only lacks accents.
+    static let smallestSlip = 0.4
     private static let neighborCost = 0.55
     private static let unaccented = Array("aaaaaa.ceeeeiiii.nooooo..uuuuy.y".utf8)
 
@@ -36,6 +38,11 @@ enum TypingDistance {
         (97...122).filter { $0 != letter && substitution(letter, $0) <= neighborCost }
     }
 
+    /// How many letters `word` adds to the end of `typed`, or 0 when it changes any other. Accents do not count.
+    static func missingEnding(of typed: [UInt8], in word: [UInt8]) -> Int {
+        word.map(plain).starts(with: typed.map(plain)) ? word.count - typed.count : 0
+    }
+
     /// Whether at most one swapped, missing, extra or wrong letter separates the words. Accents do not count.
     static func isOneSlip(_ typed: [UInt8], _ word: [UInt8]) -> Bool {
         let shorter = min(typed.count, word.count)
@@ -53,12 +60,14 @@ enum TypingDistance {
     /// Weighted Damerau–Levenshtein distance. Neighboring keys and lost accents cost less than distant keys.
     static func cost(_ typed: [UInt8], _ word: [UInt8]) -> Double {
         guard !typed.isEmpty, !word.isEmpty else { return Double(max(typed.count, word.count)) }
+        // “Woul” is more likely “would” than “soul”.
+        if missingEnding(of: typed, in: word) == 1 { return smallestSlip }
         // An accidental double tap (or skipped duplicate) is likelier than a neighboring
         // substitution, e.g. “writting” → “writing” rather than “writhing”.
         if abs(typed.count - word.count) == 1 {
             let (short, long) = typed.count < word.count ? (typed, word) : (word, typed)
             let i = short.indices.first { short[$0] != long[$0] } ?? short.count
-            if i > 0, long[i - 1] == long[i], short[i...] == long[(i + 1)...] { return 0.4 }
+            if i > 0, long[i - 1] == long[i], short[i...] == long[(i + 1)...] { return smallestSlip }
         }
         var beforeLast: [Double] = []
         var last = (0...word.count).map(Double.init)
