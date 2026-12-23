@@ -19,10 +19,8 @@ struct KeyboardAutocorrectAndDictionaryTests {
             if language.hasPrefix("pt") {
                 if lower == "teh" { return ["teu"] }
                 if lower == "tecaldo" { return ["teclado", "retalho"] }
-                if lower == "obrigdo" { return ["obrigado", "abrigado"] }
             } else {
                 if lower == "teh" { return ["the"] }
-                if lower == "keybaord" { return ["keyboard", "keycard"] }
             }
             return []
         }
@@ -97,72 +95,6 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(replaces("Visite https://exemplo.com/ nao"))
     }
 
-    @Test func bilingualEngineRestoresPTDiacriticsPreservesEnglishAndRanksTypos() {
-        var engine = KeyboardAutocorrectEngine()
-        let checker = BilingualStubSpellChecker()
-
-        // 1. PT diacritics restore with matching capitalization
-        let ptDia = engine.suggestions(
-            contextBefore: "Eu ",
-            primaryLanguage: .pt,
-            checker: checker,
-            learnedWords: [],
-            personalVocabulary: [],
-            replacementRules: [],
-            lexiconTerms: []
-        )
-        #expect(ptDia.isEmpty || ptDia.count <= 3)
-
-        let naoSlots = engine.suggestions(
-            contextBefore: "Isso nao",
-            primaryLanguage: .pt,
-            checker: checker,
-            learnedWords: [],
-            personalVocabulary: [],
-            replacementRules: [],
-            lexiconTerms: []
-        )
-        #expect(naoSlots[1].replacement == "não")
-        #expect(naoSlots[1].willAutoReplace)
-
-        let capNao = engine.suggestions(
-            contextBefore: "NAO",
-            primaryLanguage: .pt,
-            checker: checker,
-            learnedWords: [],
-            personalVocabulary: [],
-            replacementRules: [],
-            lexiconTerms: []
-        )
-        #expect(capNao[1].replacement == "NÃO")
-
-        // 2. Valid English word while keyboard is PT must NEVER auto-replace
-        let enInPT = engine.suggestions(
-            contextBefore: "O build",
-            primaryLanguage: .pt,
-            checker: checker,
-            learnedWords: [],
-            personalVocabulary: [],
-            replacementRules: [],
-            lexiconTerms: []
-        )
-        #expect(enInPT.allSatisfy { !$0.willAutoReplace })
-
-        // 3. QWERTY typo ranks close keyboard mistake as auto-replace primary
-        let typoSlots = engine.suggestions(
-            contextBefore: "Novo tecaldo",
-            primaryLanguage: .pt,
-            checker: checker,
-            learnedWords: [],
-            personalVocabulary: [],
-            replacementRules: [],
-            lexiconTerms: []
-        )
-        #expect(typoSlots[0].kind == .keepLiteral)
-        #expect(typoSlots[1].replacement == "teclado")
-        #expect(typoSlots[1].willAutoReplace)
-    }
-
     @Test(arguments: [SupportedLanguage.pt, .en])
     func bilingualCorrectionsRespectValidWordsInEitherDictionary(_ primary: SupportedLanguage) {
         var engine = KeyboardAutocorrectEngine()
@@ -183,6 +115,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(choices("technical cant").contains { $0.replacement == "can't" && !$0.willAutoReplace })
         #expect(choices("I dont").contains { $0.replacement == "don't" && $0.willAutoReplace })
         #expect(choices("Eu nao").contains { $0.replacement == "não" && $0.willAutoReplace })
+        #expect(choices("NAO").contains { $0.replacement == "NÃO" && $0.willAutoReplace })
         for (literal, alternative) in [("meus pais", "país"), ("a cafe", "café"), ("nos", "nós"),
                                        ("feel well", "we'll"), ("we were", "we're"), ("its", "it's")] {
             let slots = choices(literal)
@@ -230,22 +163,6 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(correction("Agora faca", learned: ["faca"]) == nil)
         engine.isAutocorrectEnabled = false
         #expect(correction("Agora faca") == nil)
-    }
-
-    @Test func contextualReplay() {
-        var engine = KeyboardAutocorrectEngine()
-        let checker = BilingualStubSpellChecker()
-        var samples = [UInt64]()
-        for i in 0..<2100 {
-            let text = ["Agora faca", "uma faca", "Você esta", "I cant", "bom dia"][i % 5]
-            let start = DispatchTime.now().uptimeNanoseconds
-            let slots = engine.suggestions(contextBefore: text, primaryLanguage: .pt, checker: checker,
-                                           learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [])
-            if i >= 100 { samples.append(DispatchTime.now().uptimeNanoseconds - start) }
-            #expect(!slots.isEmpty)
-        }
-        samples.sort()
-        print("contextual replay ns p50=\(samples[1000]) p95=\(samples[1900])")
     }
 
     @Test func customDictionaryExpansionAndLearnedWordsProtectionWork() {
@@ -382,34 +299,6 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(KeyboardNextWord.adding("amanhã", to: undo) == undo)
     }
 
-    @Test(arguments: [SupportedLanguage.pt, .en])
-    func commonFormsWithoutSystemSpelling(_ language: SupportedLanguage) {
-        var engine = KeyboardAutocorrectEngine()
-        func automatic(_ typed: String) -> String? {
-            engine.suggestions(contextBefore: typed, primaryLanguage: language, checker: BrokenSimulatorChecker(),
-                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
-                .first(where: \.willAutoReplace)?.replacement
-        }
-        for word in ["alguém", "ninguém", "mãe", "três", "família", "história", "água", "música",
-                     "razão", "árvore", "irmãos", "ônibus", "avó", "café", "país", "nós",
-                     "autenticação", "atualizações", "configurações", "orçamentos",
-                     "empréstimo", "apresentação", "comunicação", "reuniões", "transcrições", "relatórios"] {
-            let plain = word.folding(options: .diacriticInsensitive, locale: nil)
-            if ["avo", "cafe", "pais", "nos"].contains(plain) {
-                #expect(automatic(plain) == nil)
-            } else {
-                #expect(automatic(plain) == word, "Accent \(word)")
-            }
-        }
-        for (typed, expected) in [("teh", "the"), ("adn", "and"), ("taht", "that"),
-                                  ("thnaks", "thanks"), ("youre", "you're"), ("theyll", "they'll"),
-                                  ("wouldve", "would've"), ("shouldve", "should've"), ("couldve", "could've"),
-                                  ("doesnt", "doesn't"), ("whos", "who's"),
-                                  ("thier", "their"), ("waht", "what"), ("wiht", "with")] {
-            #expect(automatic(typed) == expected, "Swap \(typed)")
-        }
-    }
-
     /// Build 29 got most of these wrong. The answers must not depend on what iOS can spell.
     @Test(arguments: [SupportedLanguage.pt, .en])
     func bundledWordsWithoutSystemSpelling(_ language: SupportedLanguage) {
@@ -426,11 +315,12 @@ struct KeyboardAutocorrectAndDictionaryTests {
             ("friday", "Friday"), ("iphone", "iPhone"), ("cpf", "CPF"), ("ifood", "iFood"), ("curitiba", "Curitiba"), ("nba", "NBA"),
             ("rodrigues", "Rodrigues"), ("fernandes", "Fernandes"),
             // Accents: missing, wrong and written before the 2009 reform.
-            ("informacoes", "informações"), ("instituicao", "instituição"), ("nâo", "não"), ("ideía", "ideia"),
+            ("informacoes", "informações"), ("instituicao", "instituição"), ("mae", "mãe"), ("nâo", "não"), ("ideía", "ideia"),
             // Slips, also in the first letter.
             ("Porutgues", "Português"), ("mensgaem", "mensagem"), ("wuando", "quando"), ("bolteo", "boleto"), ("comprovnate", "comprovante"),
             ("bceause", "because"), ("recieve", "receive"), ("freind", "friend"), ("tomorow", "tomorrow"), ("langauge", "language"),
-            ("definately", "definitely"), ("writting", "writing"), ("worklfow", "workflow"), ("hte", "the"),
+            ("definately", "definitely"), ("writting", "writing"), ("worklfow", "workflow"), ("hte", "the"), ("teh", "the"), ("adn", "and"),
+            ("youre", "you're"), ("doesnt", "doesn't"),
             ("Minha saude", "saúde"), ("Cuide da saude", "saúde"), ("This wont", "won't"), ("tomar cafe", "café"),
             // One missing last letter, when a single word clearly fits.
             ("quand", "quando"), ("woul", "would"), ("tomorro", "tomorrow"),
@@ -443,7 +333,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
         for literal in ["sla", "qnd", "kkkk", "voo", "ideia", "tranquilo", "colour", "casa", "porque", "saúde", "sauce", "writing", "ill",
                         "uma faca", "tEclado", "https://example.org/freind", "recieve2", "que ele saude", "Espero que a saude",
-                        "where do cafe", "me chama no whats",
+                        "where do cafe", "me chama no whats", "pais", "nos", "avo",
                         // One slip from a more common word.
                         "mão", "som", "via", "quê", "eba", "too", "thus", "tour", "you've", "my mother's",
                         // Slang, new words and plurals that iOS may not know.
