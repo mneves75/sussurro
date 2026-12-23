@@ -71,12 +71,12 @@ SHORTHAND = {
         arre oxente dae daê noix tamos demorô parça parças parca mangar cerva sextou sabadou mitou mitar tranks tlgd msg msgs fdds findi findis
         finde ndd amg amgs miga migas mamis papis mozão mô namo namô niver nivers aniver bdia btarde bnoite sáb obs adm adms prof profa profas
         profs tranqui tranquis bugar bugou bugado bugada lacrar lacrou hypado shippo stalkeando printei postei deletei googlar farmar upar mlk
-        mlks brigadão brigadinho simbora bóra topzera corote
+        mlks brigadão brigadinho simbora bóra topzera corote whats
         CPF CNPJ CNH IPVA IPTU INSS FGTS IRPF ENEM USP PUC UFRJ UFRN FGV SENAI SENAC SESI ONU EUA STF STJ STM PGR CVM BNDES IBGE IBAMA OAB
         CLT ISS IPCA COFINS CSLL CDB DANFE SAMU UBS TDAH EAD MST RG RH RJ SP BH
         iFood Nubank Itaú PicPay PagSeguro Shopee Magalu Globoplay Sebrae Selic OLX Renner""",
     "en": """ngl dms dm icymi wip pov pto eow lmk tbh idk idc istg hmu imo btw brb thx ty rn irl fr ofc fomo afk tho sus simp cringe cringey yeet finna
-        periodt grats cis devs USA NASA DIY SSN CST GMT HIIT Maxx Lyft Venmo Publix Sephora Ulta""",
+        periodt grats cis devs NASA DIY SSN CST GMT HIIT Maxx Lyft Venmo Publix Sephora Ulta""",
 }
 
 # These are no ordinary words, so Space adds the capital. iOS turns “rodrigues” into “Rodriguez”.
@@ -113,7 +113,7 @@ CAPITALIZED = {
         Islam Zeus Twitter Danish UFO Greeks Amazon Wales Christianity Mediterranean Arabs Titanic Cinderella YouTube Turks Islamic
         Martian PC Buddhist Renaissance Chile Frenchman Mandarin Panama Morocco Nile Victorian Protestant Tibet Alps Achilles
         Europeans Confederate Socrates Africans Koran Fuji Buddhism Filipino Spaniard Antarctic Serbs Argentine Asians Chilean
-        Irishman Xbox PlayStation Judaism Taiwanese Wikipedia Westerners GPS SMS SEO March August EST IPA IPAs Feb Apr Jul Aug Sep Sept Oct Nov
+        Irishman Xbox PlayStation Judaism Taiwanese Wikipedia Westerners GPS SMS SEO USA March August EST IPA IPAs Feb Apr Jul Aug Sep Sept Oct Nov
         Dec Tues Thu Thurs Fri""",
 }
 

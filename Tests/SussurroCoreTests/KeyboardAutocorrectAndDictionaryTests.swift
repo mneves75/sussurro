@@ -277,9 +277,11 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(ruleSlots[1].replacement == "cohere-metal")
         #expect(ruleSlots[1].willAutoReplace)
         // What a rule writes is never corrected again.
-        let written = engine.suggestions(contextBefore: "teh", primaryLanguage: .en, checker: checker, learnedWords: [], personalVocabulary: [],
-                                         replacementRules: [ReplacementRule(find: "xyz", replace: "teh")], lexiconTerms: [])
-        #expect(written.allSatisfy { !$0.willAutoReplace })
+        for (output, text, isCorrected) in [("teh", "teh", false), ("eu nao", "Eu nao", false), ("eu nao", "meu nao", true)] {
+            let written = engine.suggestions(contextBefore: text, primaryLanguage: .en, checker: checker, learnedWords: [], personalVocabulary: [],
+                                             replacementRules: [ReplacementRule(find: "xyz", replace: output)], lexiconTerms: [])
+            #expect(written.contains(where: \.willAutoReplace) == isCorrected, "Wrote \(text)")
+        }
 
         // Personal vocabulary autocomplete prefix
         let prefixSlots = engine.suggestions(
@@ -402,7 +404,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         for (typed, expected) in [("teh", "the"), ("adn", "and"), ("taht", "that"),
                                   ("thnaks", "thanks"), ("youre", "you're"), ("theyll", "they'll"),
                                   ("wouldve", "would've"), ("shouldve", "should've"), ("couldve", "could've"),
-                                  ("doesnt", "doesn't"), ("whats", "what's"), ("whos", "who's"),
+                                  ("doesnt", "doesn't"), ("whos", "who's"),
                                   ("thier", "their"), ("waht", "what"), ("wiht", "with")] {
             #expect(automatic(typed) == expected, "Swap \(typed)")
         }
@@ -433,15 +435,15 @@ struct KeyboardAutocorrectAndDictionaryTests {
             // One missing last letter, when a single word clearly fits.
             ("quand", "quando"), ("woul", "would"), ("tomorro", "tomorrow"),
             // A listed singular vouches for its plural.
-            ("iphones", "iPhones"), ("chacaras", "chácaras"), ("viagems", "viagens"),
-            // WhatsApp italics and alternatives are still prose.
-            ("_nao", "não"), ("sim/nao", "não")
+            ("iphones", "iPhones"), ("usbs", "USBs"), ("chacaras", "chácaras"), ("viagems", "viagens"),
+            // WhatsApp styles and alternatives are still prose.
+            ("_nao", "não"), ("~nao", "não"), ("sim/nao", "não")
         ] {
             #expect(automatic(typed) == expected, "Typed \(typed)")
         }
         for literal in ["sla", "qnd", "kkkk", "voo", "ideia", "tranquilo", "colour", "casa", "porque", "saúde", "sauce", "writing", "ill",
                         "uma faca", "tEclado", "https://example.org/freind", "recieve2", "que ele saude", "Espero que a saude",
-                        "where do cafe",
+                        "where do cafe", "me chama no whats",
                         // One slip from a more common word.
                         "mão", "som", "via", "quê", "eba", "too", "thus", "tour", "you've", "my mother's",
                         // Slang, new words and plurals that iOS may not know.
@@ -451,7 +453,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
                         // Unfinished words can end in several ways.
                         "obrigad", "filh", "I say eh",
                         // Names, tags, identifiers and paths.
-                        "@joao", "#nao", "foo_bar_nao", "example.com/nao",
+                        "@joao", "#nao", "foo_bar_nao", "example.com/nao", "/tmp/nao", "~/nao", "C:/tmp/nao",
                         // Never offered, but never replaced either.
                         "caralho", "fudido", "idiotas", "fucking", "arse", "naked"] {
             #expect(automatic(literal) == nil, "Typed \(literal)")
@@ -487,16 +489,47 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
     }
 
-    /// iOS guesses longer endings too. Space leaves those alone, even before the lists load.
-    @Test func spaceNeverAddsALongEnding() {
-        struct Endings: KeyboardSpellChecking {
-            func isWordValid(_ word: String, language: String) -> Bool { false }
-            func guesses(forWord word: String, language: String) -> [String] { ["configuração"] }
+    private struct Guessing: KeyboardSpellChecking {
+        let guess: String
+        func isWordValid(_ word: String, language: String) -> Bool { false }
+        func guesses(forWord word: String, language: String) -> [String] { [guess] }
+    }
+
+    /// Only the lists can tell that “obrigad” has two endings. Before they load, Space adds none.
+    @Test(arguments: ["obriga", "obrigad"])
+    func spaceNeverAddsAnEndingFromIOS(_ typed: String) {
+        var engine = KeyboardAutocorrectEngine()
+        let slots = engine.suggestions(contextBefore: typed, primaryLanguage: .pt, checker: Guessing(guess: "obrigado"), learnedWords: [],
+                                       personalVocabulary: [], replacementRules: [], lexiconTerms: [])
+        #expect(slots.map(\.replacement) == [typed, "obrigado"] && slots.allSatisfy { !$0.willAutoReplace })
+    }
+
+    /// The lists know which words are vulgar. iOS guesses them all the same.
+    @Test(arguments: ["douchebag", "douchebags"])
+    func vulgarGuessesStayOut(_ guess: String) {
+        var engine = KeyboardAutocorrectEngine()
+        let slots = engine.suggestions(contextBefore: String(guess.dropLast(2)), primaryLanguage: .en, checker: Guessing(guess: guess), learnedWords: [],
+                                       personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
+        #expect(!slots.contains { $0.replacement == guess })
+    }
+
+    /// iOS takes “im”, “whats” and “nasa” for words. In English the first two lack an apostrophe, but in Portuguese “whats” is WhatsApp.
+    @Test(arguments: [SupportedLanguage.pt, .en])
+    func iOSOverlooksCapitalsAndApostrophes(_ language: SupportedLanguage) {
+        struct Lenient: KeyboardSpellChecking {
+            func isWordValid(_ word: String, language: String) -> Bool { word != KeyboardAutocorrectEngine.healthProbeWord }
+            func guesses(forWord word: String, language: String) -> [String] { [] }
         }
         var engine = KeyboardAutocorrectEngine()
-        let slots = engine.suggestions(contextBefore: "configuraç", primaryLanguage: .pt, checker: Endings(), learnedWords: [],
-                                       personalVocabulary: [], replacementRules: [], lexiconTerms: [])
-        #expect(slots.map(\.replacement) == ["configuraç", "configuração"] && slots.allSatisfy { !$0.willAutoReplace })
+        func automatic(_ text: String) -> String? {
+            engine.suggestions(contextBefore: text, primaryLanguage: language, checker: Lenient(), learnedWords: [],
+                               personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
+                .first(where: \.willAutoReplace)?.replacement
+        }
+        for (typed, expected) in [("nasa", "NASA"), ("curitiba", "Curitiba"), ("i'm", "I'm"), ("I think im", "I'm"), ("I think thats", "that's"),
+                                  ("whats", language == .en ? "what's" : nil), ("me chama no whats", nil), ("ele usa", nil), ("I think its", nil), ("contrato.pdf", nil)] {
+            #expect(automatic(typed) == expected, "Typed \(typed)")
+        }
     }
 
     @Test(arguments: [SupportedLanguage.pt, .en])

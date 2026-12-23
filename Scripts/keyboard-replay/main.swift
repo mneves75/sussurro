@@ -82,13 +82,14 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
         let spelling = SystemSpelling()
 
         // A moment after the first question iOS swaps its old Portuguese dictionary for the current one, or never does.
-        // Exit 75 asks for another process.
+        // A missing dictionary accepts every word, so it must reject the probe first. Exit 75 asks for another process.
+        func isLoaded(_ code: String) -> Bool { !spelling.isWordValid(KeyboardAutocorrectEngine.healthProbeWord, language: code) }
         var isModern = false
         for _ in 0..<20 where !isModern {
-            isModern = spelling.isWordValid("aguentar", language: "pt_BR")
+            isModern = isLoaded("pt_BR") && spelling.isWordValid("aguentar", language: "pt_BR")
             if !isModern { try await Task.sleep(for: .milliseconds(100)) }
         }
-        guard isModern == (arguments[5] == "modern") else { exit(75) }
+        guard isLoaded("pt_BR"), isLoaded("en_US"), isModern == (arguments[5] == "modern") else { exit(75) }
 
         let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
         var engine = KeyboardAutocorrectEngine()
@@ -137,6 +138,7 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
                 attempt("correct", before, word, word)
                 let plain = word.folding(options: .diacriticInsensitive, locale: nil)
                 if plain != word { attempt("no accent", before, plain, word) }
+                if word.contains("'") { attempt("no apostrophe", before, word.replacing("'", with: ""), word) }
                 if !before.isEmpty, word.count >= 3, word.first!.isUppercase, word.dropFirst().allSatisfy(\.isLowercase) {
                     attempt("no capital", before, word.lowercased(), word)
                 }
@@ -165,6 +167,10 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
                 }
                 if let offered { report.saved += word.count - offered }
             }
+        }
+        guard !times.isEmpty else {
+            FileHandle.standardError.write(Data("The sentences need at least one word of four letters.\n".utf8))
+            exit(65)
         }
         times.sort()
         report.medianMS = times[times.count / 2]

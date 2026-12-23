@@ -278,7 +278,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let customPrefixMatches = vocabulary.matches(token, excluding: lower)
 
         // No listed word is this long, and iOS needs many milliseconds to guess at a pasted key.
-        if isURLOrCode || token.count > 24 || vocabulary.protected.contains(lower) || token.contains("’") {
+        if isURLOrCode || token.count > 24 || vocabulary.protects(lower, endOf: context) || token.contains("’") {
             return completionSlots(token, matches: customPrefixMatches)
         }
 
@@ -322,16 +322,20 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let spelling = listed.map { applyCaseShape($0.word, matching: token) }
         let validWord = dictionaries.accept(token) || spelling == token || isLaughter(lower)
         if let deterministic = deterministicCorrection(for: token) {
-            return correctionSlots(token, replacement: deterministic, automatic: !validWord,
+            // iOS takes “im” and “thats” for words. English needs the apostrophe, but in Portuguese “whats” is WhatsApp.
+            let isContraction = deterministic.contains("'")
+            let isWord = validWord || (isContraction && lexicon?.lists(token, in: .pt) == true)
+            return correctionSlots(token, replacement: deterministic, automatic: !isWord || (isContraction && ranking?.first == .en),
                                    alternative: completions(besides: deterministic).first)
         }
 
         // 3. Names and brands may lack only their capitals. Preserve other valid words and acronyms.
         let isAcronym = hasInnerCapitalizationOrAcronym(token)
         if !isAcronym, let listed, let spelling, spelling != token {
-            // “They march” is as good as “in March”.
+            // “They march” is as good as “in March”, and “contrato.pdf” is a file.
             let isPronoun = token == "i" && ranking?.first == .en
-            return correctionSlots(token, replacement: spelling, automatic: (listed.isReviewed && !validWord) || isPronoun,
+            let isName = listed.isReviewed && context.dropLast(token.count).last != "."
+            return correctionSlots(token, replacement: spelling, automatic: isName || isPronoun,
                                    alternative: completions(besides: spelling).first)
         }
         if validWord || isAcronym || token.count < 2 || dictionaries.list(token) {
@@ -341,10 +345,10 @@ public struct KeyboardAutocorrectEngine: Sendable {
         // 4. Find the likeliest slip.
         let fixes = corrections(for: token, ranking: ranking, dictionaries: dictionaries)
         guard let best = fixes.first, best.word != token else { return completionSlots(token, matches: completions()) }
-        // Space adds a missing last letter only if one word clearly fits. “Mensage” is “mensagem”, but “filh” can be
-        // “filho” or “filha”. Longer endings always need a tap.
+        // Space adds a missing last letter only if one listed word clearly fits. “Mensage” is “mensagem”, but “filh” can
+        // be “filho” or “filha”. Longer endings always need a tap.
         let lead = fixes.dropFirst().first.map { $0.score - best.score } ?? 1
-        let isCertain = best.missingEnding == 0 || (best.missingEnding == 1 && lead >= 0.4)
+        let isCertain = best.missingEnding == 0 || (best.missingEnding == 1 && best.isListed && lead >= 0.4)
         // A longer word leaves less doubt. Names and slang nobody listed would otherwise turn into rare words.
         guard isAutocorrectEnabled, isCertain, token.count >= 3, best.score <= 1.1 + 0.15 * Double(token.count) else {
             return completionSlots(token, matches: deduplicatedPreservingOrder(completions() + fixes.map(\.word)))
@@ -510,14 +514,17 @@ public struct KeyboardAutocorrectEngine: Sendable {
         }
 
         let source: Source
-        let protected: Set<String>
+        private let protected: Set<String>
+        private let writtenPhrases: [String]
         private let contacts: Set<String>
         private var byInitial: [Unicode.Scalar: [String]] = [:]
 
         init(_ source: Source) {
             self.source = source
-            let words = source.rules.filter(\.isEnabled).map(\.replace) + source.personal + source.learned + source.contacts
+            let written = source.rules.filter(\.isEnabled).map(\.replace)
+            let words = written + source.personal + source.learned + source.contacts
             protected = Set(words.map { $0.lowercased() })
+            writtenPhrases = written.filter { $0.contains(" ") }.map { $0.lowercased() }
             contacts = Set(source.contacts).subtracting(source.personal + source.learned)
             var seen = Set<String>()
             for item in words {
@@ -530,6 +537,14 @@ public struct KeyboardAutocorrectEngine: Sendable {
         private static func initial(_ word: String) -> Unicode.Scalar? {
             word.first.map(String.init)?.folding(options: [.caseInsensitive, .diacriticInsensitive],
                                                  locale: nil).unicodeScalars.first
+        }
+
+        /// Whether the word before the cursor is the user's own, or ends a phrase that a rule wrote.
+        func protects(_ lower: String, endOf context: String) -> Bool {
+            if protected.contains(lower) { return true }
+            guard !writtenPhrases.isEmpty else { return false }
+            let text = context.lowercased()
+            return writtenPhrases.contains { text.hasSuffix($0) && text.dropLast($0.count).last?.isLetter != true }
         }
 
         func matches(_ token: String, excluding lower: String) -> [String] {
@@ -611,21 +626,23 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let score: Double
         /// How many letters the word adds, when it only continues what was typed.
         let missingEnding: Int
+        let isListed: Bool
     }
 
     /// Up to two words the user may have meant, likeliest first.
     private func corrections(for token: String, ranking: KeyboardLexicon.Ranking?, dictionaries: Dictionaries) -> [Correction] {
-        let near = rank(ranking?.neighbors(of: token) ?? [], for: token, dictionaries: dictionaries)
+        let near = rank(ranking?.neighbors(of: token) ?? [], areListed: true, for: token, dictionaries: dictionaries)
         guard near.isEmpty else { return near }
         // iOS takes several milliseconds, but it also knows rare words, names and longer slips.
         let name = token.count > 3 ? dictionaries.capitalized(token) : nil
-        let guesses = ([name].compactMap { $0 } + dictionaries.guesses(for: token)).map { word in
+        let guesses = ([name].compactMap { $0 } + dictionaries.guesses(for: token)).filter { ranking?.hides($0) != true }.map { word in
             KeyboardLexicon.Candidate(word: word, dictionary: nil, octave: ranking?.octave(of: word) ?? 0)
         }
-        return rank(guesses, for: token, dictionaries: dictionaries)
+        return rank(guesses, areListed: false, for: token, dictionaries: dictionaries)
     }
 
-    private func rank(_ candidates: [KeyboardLexicon.Candidate], for token: String, dictionaries: Dictionaries) -> [Correction] {
+    private func rank(_ candidates: [KeyboardLexicon.Candidate], areListed: Bool, for token: String,
+                      dictionaries: Dictionaries) -> [Correction] {
         guard let typed = TypingDistance.keys(token) else { return [] }
         var scored = candidates.compactMap { candidate in
             TypingDistance.keys(candidate.word).map { keys in
@@ -641,7 +658,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
             // A listed word that iOS does not know is still what the user typed.
             guard let word = dictionaries.spelling(of: candidate) ?? (cost == 0 ? token : nil),
                   !ranked.contains(where: { $0.word.lowercased() == word.lowercased() }) else { continue }
-            ranked.append(Correction(word: applyCaseShape(word, matching: token), score: score, missingEnding: missingEnding))
+            ranked.append(Correction(word: applyCaseShape(word, matching: token), score: score, missingEnding: missingEnding, isListed: areListed))
         }
         return ranked
     }

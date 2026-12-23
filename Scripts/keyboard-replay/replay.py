@@ -40,7 +40,8 @@ def spawn(options, tool, *arguments):
     for _ in range(30):
         done = subprocess.run(["xcrun", "simctl", "spawn", options.simulator, tool, KEYBOARD, *map(str, arguments)], capture_output=True, text=True)
         if done.returncode != WRONG_DICTIONARY:
-            done.check_returncode()
+            if done.returncode:
+                raise SystemExit(done.stderr.strip() or f"The replay stopped with status {done.returncode}")
             return done.stdout
     raise SystemExit(f"iOS never loaded its {options.state} Portuguese dictionary")
 

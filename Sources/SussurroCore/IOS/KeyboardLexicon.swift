@@ -34,6 +34,13 @@ public struct KeyboardLexicon: Sendable {
             candidates(for: word) { words, keys in words.match(keys).map { [$0] } ?? [] }.map(\.octave).min() ?? RankedWords.unknown
         }
 
+        /// Whether the lists know `word` only as vulgar. iOS guesses such words and their plurals.
+        func hides(_ word: String) -> Bool {
+            [word, word.hasSuffix("s") ? String(word.dropLast()) : word].contains { form in
+                octave(of: form) == RankedWords.unknown && [.pt, .en].contains { lexicon.lists(form, in: $0) }
+            }
+        }
+
         private func candidates(for typed: String, find: (RankedWords, [UInt8]) -> [RankedWords.Match]) -> [Candidate] {
             guard let keys = TypingDistance.keys(typed), !keys.isEmpty else { return [] }
             // The likelier language comes first, so it also wins ties.
@@ -156,9 +163,9 @@ struct RankedWords: Sendable {
     /// iOS rejects many plurals such as “pizzarias” and “iPhones”, so a listed singular vouches for them.
     private func plural(_ typed: [UInt8]) -> Match? {
         let stem = Array(typed.dropLast())
-        // “Viagem”, “sinal” and “voz” change their ending.
-        guard stem.count > 3, typed.last == UInt8(ascii: "s"), let ending = stem.last, !"lmsxz".utf8.contains(ending),
-              let singular = match(stem, anyAccent: true) else { return nil }
+        // “Viagem”, “sinal” and “voz” change their ending. Shorter stems are too often slips, except in “USBs”.
+        guard stem.count > 2, typed.last == UInt8(ascii: "s"), let ending = stem.last, !"lmsxz".utf8.contains(ending),
+              let singular = match(stem, anyAccent: true), stem.count > 3 || singular.isReviewed else { return nil }
         // It ranks below every listed word, so “frances” is still “francês” and not several times “France”.
         return Match(word: singular.word + "s", octave: max(singular.octave, Self.unknown - 1), isReviewed: singular.isReviewed)
     }
