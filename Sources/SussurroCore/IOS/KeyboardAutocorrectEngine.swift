@@ -33,11 +33,10 @@ public struct KeyboardSuggestion: Equatable, Sendable {
     }
 }
 
-/// Abstract spell/completion provider so UIKit `UITextChecker` and fast deterministic unit-test doubles share one engine.
+/// Abstract spell checker so UIKit `UITextChecker` and fast deterministic unit-test doubles share one engine.
 public protocol KeyboardSpellChecking: Sendable {
     func isWordValid(_ word: String, language: String) -> Bool
     func guesses(forWord word: String, language: String) -> [String]
-    func completions(forPartialWord partial: String, language: String) -> [String]
 }
 
 public struct LastAutocorrection: Equatable, Sendable {
@@ -157,6 +156,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         "relatorios": "relatórios",
         "pais": "país",
         "nos": "nós",
+        "avo": "avó",
         "cafe": "café",
         "paulo": "Paulo",
         "marcus": "Marcus",
@@ -164,15 +164,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
     // Preserve common ambiguous forms even when the system dictionaries are unavailable.
     private static let ambiguousForms: Set<String> = [
-        "faca", "esta", "publico", "so", "ate", "sao", "sera", "audio", "pais", "nos", "cafe",
+        "faca", "esta", "publico", "so", "ate", "sao", "sera", "audio", "pais", "nos", "avo", "cafe",
         "cant", "wont", "ill", "lets", "id", "its", "well", "were", "wed", "shed", "hell", "shell",
-    ]
-    private static let portugueseCompletions = portugueseDiacritics.sorted { $0.key < $1.key }
-
-    // Too short for the endpoint index, or the swap changes an endpoint.
-    private static let commonSwaps = [
-        "teh": "the", "adn": "and", "taht": "that", "thier": "their", "waht": "what", "wiht": "with",
-        "thnaks": "thanks", "tahnks": "thanks", "tahts": "that's", "hte": "the", "woudl": "would",
     ]
 
     private static let englishContractions: [String: String] = [
@@ -230,19 +223,6 @@ public struct KeyboardAutocorrectEngine: Sendable {
     private static let commonNextWordsPT: [String] = ["que", "para", "com", "não", "está"]
     private static let commonNextWordsEN: [String] = ["the", "to", "for", "and", "with"]
 
-    /// Normalized QWERTY unit coordinates `(x, y)` used to score physical key-slip distance.
-    private static let qwertyPositions: [Character: (Double, Double)] = {
-        let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
-        let rowOffsets = [0.0, 0.35, 0.85]
-        var map: [Character: (Double, Double)] = [:]
-        for (rowIdx, row) in rows.enumerated() {
-            for (colIdx, ch) in row.enumerated() {
-                map[ch] = (Double(colIdx) + rowOffsets[rowIdx], Double(rowIdx))
-            }
-        }
-        return map
-    }()
-
     public var isAutocorrectEnabled: Bool
 
     public init(isAutocorrectEnabled: Bool = true) {
@@ -273,8 +253,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         replacementRules: [ReplacementRule],
         lexiconTerms: [String],
         pendingRevert: LastAutocorrection? = nil,
-        bundledCorrection: ((String) -> String?)? = nil,
-        bundledCompletions: ((String, SupportedLanguage) -> [String])? = nil
+        lexicon: KeyboardLexicon? = nil
     ) -> [KeyboardSuggestion] {
         let token = currentWordPrefix(in: contextBefore)
         if token.isEmpty {
@@ -330,78 +309,53 @@ public struct KeyboardAutocorrectEngine: Sendable {
                                    automatic: automatic, alternative: customPrefixMatches.first)
         }
 
-        // A strong local cue can disambiguate two valid spellings. Skip the two
-        // dictionary probes when context alone decides whether a tap is required.
-        let cue = contextualLocale(for: lower, token: token, in: context)
+        let dictionaries = Dictionaries(checker, primary: primaryLanguage)
+        let priority = lexicon?.priority(after: context.dropLast(token.count), primary: primaryLanguage)
+        func completions(besides shown: String? = nil) -> [String] {
+            let ranked = priority.flatMap { lexicon?.completions(for: token, priority: $0) } ?? []
+            return collectCompletions(for: token, besides: shown, customMatches: customPrefixMatches,
+                                      ranked: ranked, dictionaries: dictionaries)
+        }
+
+        // A strong local cue can disambiguate two valid spellings. “Do” and “no” are English words too.
+        let isEnglish = priority.map { $0.first == .en && $0.isClear } ?? false
+        let cue = contextualLocale(for: lower, token: token, in: context).flatMap { isEnglish && $0 == Self.ptBRLocale ? nil : $0 }
         if cue != nil || Self.ambiguousForms.contains(lower),
            let replacement = deterministicCorrection(for: token) {
-            let locale = cue ?? (Self.englishContractions[lower] == nil ? Self.ptBRLocale : Self.enUSLocale)
-            let alternative = customPrefixMatches.first { $0.lowercased() != replacement.lowercased() }
-                ?? checker.completions(forPartialWord: token, language: locale)
-                .first { $0.lowercased() != lower && $0.lowercased() != replacement.lowercased() }
-            return correctionSlots(token, replacement: replacement, automatic: cue != nil, alternative: alternative)
+            return correctionSlots(token, replacement: replacement, automatic: cue != nil,
+                                   alternative: completions(besides: replacement).first)
         }
 
-        // Guard against system dictionaries that accept every garbage string (e.g. broken simulator locale)
-        let primaryCode = localeCode(for: primaryLanguage)
-        let partnerCode = partnerLocaleCode(for: primaryLanguage)
-        let primaryHealthy = !checker.isWordValid("qzxjvkq", language: primaryCode)
-        let partnerHealthy = partnerCode.map { !checker.isWordValid("qzxjvkq", language: $0) } ?? false
-
+        // 2. Deterministic PT diacritics & EN contractions (works even with Caps Lock like NAO -> NÃO).
         // An accent or contraction may be worth suggesting even when the literal is valid.
-        let validInPrimary = primaryHealthy && checker.isWordValid(token, language: primaryCode)
-        let validInPartner = partnerHealthy && (partnerCode.map { checker.isWordValid(token, language: $0) } ?? false)
-        let validWord = validInPrimary || validInPartner
-        let completions = collectCompletions(
-            prefix: token, customMatches: customPrefixMatches, primaryCode: primaryCode, partnerCode: partnerCode,
-            checker: checker, primaryHealthy: primaryHealthy, partnerHealthy: partnerHealthy,
-            bundled: { bundledCompletions?(lower, primaryLanguage) ?? [] }
-        )
-
-        // 2. Deterministic PT diacritics & EN contractions (works even with Caps Lock like NAO -> NÃO)
+        let reviewed = lexicon?.reviewedSpelling(of: token).map { applyCaseShape($0, matching: token) }
+        let validWord = dictionaries.know(token) || reviewed == token || isLaughter(lower)
         if let deterministic = deterministicCorrection(for: token) {
-            let secondary = completions.first(where: { $0.lowercased() != deterministic.lowercased() })
-            return correctionSlots(token, replacement: deterministic, automatic: !validWord, alternative: secondary)
+            return correctionSlots(token, replacement: deterministic, automatic: !validWord,
+                                   alternative: completions(besides: deterministic).first)
         }
 
-        // 3. Preserve valid words and acronyms.
-        if validWord || hasInnerCapitalizationOrAcronym(token) || token.count < 2 {
-            return completionSlots(token, matches: completions)
+        // 3. Names and brands may lack only their capitals. Preserve other valid words and acronyms.
+        let isAcronym = hasInnerCapitalizationOrAcronym(token)
+        if !isAcronym, let reviewed, reviewed != token {
+            let isPronoun = token == "i" && priority?.first == .en
+            return correctionSlots(token, replacement: reviewed, automatic: !validWord || isPronoun,
+                                   alternative: completions(besides: reviewed).first)
+        }
+        if validWord || isAcronym || token.count < 2 {
+            return completionSlots(token, matches: completions())
         }
 
-        // 4. Rank spellchecker guesses from both active locales using QWERTY proximity + edit distance
-        var rawGuesses: [String] = []
-        if primaryHealthy {
-            rawGuesses.append(contentsOf: checker.guesses(forWord: token, language: primaryCode))
+        // 4. Find the likeliest slip.
+        let fixes = corrections(for: token, lexicon: lexicon, priority: priority, dictionaries: dictionaries)
+        guard let best = fixes.first, best.word != token else { return completionSlots(token, matches: completions()) }
+        // A longer word leaves less doubt. Names and slang nobody listed would otherwise turn into rare words.
+        guard isAutocorrectEnabled, token.count >= 3, best.score <= 1.1 + 0.15 * Double(token.count) else {
+            return completionSlots(token, matches: deduplicatedPreservingOrder(completions() + fixes.map(\.word)))
         }
-        if let partnerCode, partnerHealthy {
-            rawGuesses.append(contentsOf: checker.guesses(forWord: token, language: partnerCode))
-        }
-        if let local = Self.commonSwaps[lower] ?? bundledCorrection?(lower) {
-            rawGuesses.append(local)
-        }
-        let rankedGuesses = rankCandidates(
-            deduplicatedPreservingOrder(rawGuesses).filter { $0.lowercased() != lower },
-            forTyped: token
-        )
-
-        if let bestGuess = rankedGuesses.first {
-            let matchedCaseGuess = applyCaseShape(bestGuess, matching: token)
-            let autoReplace = isAutocorrectEnabled
-                && token.count >= 3
-                && isCloseKeyboardTypo(typed: token, candidate: matchedCaseGuess)
-            var slots: [KeyboardSuggestion] = [
-                KeyboardSuggestion(displayText: "“\(token)”", replacement: token, kind: .keepLiteral),
-                KeyboardSuggestion(displayText: matchedCaseGuess, replacement: matchedCaseGuess, kind: .primary(autoReplace: autoReplace)),
-            ]
-            let alternatives = customPrefixMatches + rankedGuesses.dropFirst() + completions
-            if let runnerUp = alternatives.first(where: { $0.lowercased() != bestGuess.lowercased() }) {
-                slots.append(KeyboardSuggestion(displayText: runnerUp, replacement: runnerUp, kind: .secondary))
-            }
-            return slots
-        }
-
-        return completionSlots(token, matches: completions)
+        // The middle slot shows what Space will insert. An unfinished word needs the other one.
+        return correctionSlots(token, replacement: best.word, automatic: true,
+                               alternative: completions(besides: best.word).first ?? fixes.dropFirst().first?.word)
     }
 
     public func nextWordInsertion(_ word: String, contextBefore: String?) -> String {
@@ -439,30 +393,16 @@ public struct KeyboardAutocorrectEngine: Sendable {
         }
     }
 
-    private func collectCompletions(
-        prefix: String,
-        customMatches: [String],
-        primaryCode: String,
-        partnerCode: String?,
-        checker: any KeyboardSpellChecking,
-        primaryHealthy: Bool,
-        partnerHealthy: Bool,
-        bundled: () -> [String]
-    ) -> [String] {
-        var candidates = customMatches
-        if primaryHealthy {
-            candidates.append(contentsOf: checker.completions(forPartialWord: prefix, language: primaryCode))
+    /// Up to two words for the strip: the user's own vocabulary, then the ranked words iOS can spell.
+    private func collectCompletions(for token: String, besides shown: String?, customMatches: [String],
+                                    ranked: [KeyboardLexicon.Candidate], dictionaries: Dictionaries) -> [String] {
+        var hidden = Set([token.lowercased(), shown?.lowercased() ?? ""])
+        var matches = customMatches.filter { hidden.insert($0.lowercased()).inserted }
+        for candidate in ranked where matches.count < 2 && !hidden.contains(candidate.word.lowercased()) {
+            hidden.insert(candidate.word.lowercased())
+            if let word = dictionaries.spelling(of: candidate) { matches.append(applyCaseShape(word, matching: token)) }
         }
-        if let partnerCode, partnerHealthy {
-            candidates.append(contentsOf: checker.completions(forPartialWord: prefix, language: partnerCode))
-        }
-        let lower = prefix.lowercased()
-        let matches = deduplicatedPreservingOrder(candidates).filter { $0.lowercased() != lower }
-        guard matches.count < 2, lower.count >= 2 else { return matches }
-
-        let accents = Self.portugueseCompletions.compactMap { $0.key.hasPrefix(lower) ? $0.value : nil }
-        let local = (bundled() + accents).map { applyCaseShape($0, matching: prefix) }
-        return deduplicatedPreservingOrder(matches + local).filter { $0.lowercased() != lower }
+        return matches
     }
 
     private func completionSlots(_ token: String, matches: [String]) -> [KeyboardSuggestion] {
@@ -544,7 +484,9 @@ public struct KeyboardAutocorrectEngine: Sendable {
         case "cafe":
             if ["um", "meu", "tomar", "quero", "de", "do"].contains(previous) { return Self.ptBRLocale }
         case "cant", "wont":
-            if ["i", "you", "he", "she", "it", "we", "they"].contains(previous) { return Self.enUSLocale }
+            if ["i", "you", "he", "she", "it", "we", "they", "this", "that", "there", "who", "which", "what"].contains(previous) {
+                return Self.enUSLocale
+            }
         default: break
         }
         return nil
@@ -573,12 +515,14 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
         let source: Source
         let protected: Set<String>
+        private let contacts: Set<String>
         private var byInitial: [Unicode.Scalar: [String]] = [:]
 
         init(_ source: Source) {
             self.source = source
             let words = source.personal + source.learned + source.lexicon
             protected = Set(words.map { $0.lowercased() })
+            contacts = Set(source.lexicon).subtracting(source.personal + source.learned)
             var seen = Set<String>()
             for item in source.rules.filter(\.isEnabled).map(\.replace) + words {
                 let word = item.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -595,10 +539,13 @@ public struct KeyboardAutocorrectEngine: Sendable {
         func matches(_ token: String, excluding lower: String) -> [String] {
             guard let initial = Self.initial(token), let words = byInitial[initial] else { return [] }
             var matches: [String] = []
+            // A contact starts with almost any letter, so names wait for the third one and leave a slot free.
+            var skipsContacts = token.count < 3
             for word in words where word.range(of: token, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
-                && word.lowercased() != lower {
+                && word.lowercased() != lower && !(skipsContacts && contacts.contains(word)) {
                 matches.append(word)
                 if matches.count == 2 { break }
+                skipsContacts = skipsContacts || contacts.contains(word)
             }
             return matches
         }
@@ -611,95 +558,80 @@ public struct KeyboardAutocorrectEngine: Sendable {
         return token.dropFirst().contains(where: \.isUppercase)
     }
 
-    private func localeCode(for language: SupportedLanguage) -> String {
-        switch language {
-        case .en: Self.enUSLocale
-        case .pt, .auto: Self.ptBRLocale
-        default: Self.ptBRLocale
+    /// Both system dictionaries, without any that accepts every string (a broken simulator locale does).
+    private struct Dictionaries {
+        private let checker: any KeyboardSpellChecking
+        private let codes: [String]
+
+        init(_ checker: any KeyboardSpellChecking, primary: SupportedLanguage) {
+            self.checker = checker
+            codes = (primary == .en ? [enUSLocale, ptBRLocale] : [ptBRLocale, enUSLocale])
+                .filter { !checker.isWordValid("qzxjvkq", language: $0) }
+        }
+
+        func know(_ word: String) -> Bool {
+            codes.contains { checker.isWordValid(word, language: $0) }
+        }
+
+        func guesses(for word: String) -> [String] {
+            codes.flatMap { checker.guesses(forWord: word, language: $0) }
+        }
+
+        /// The word as a name, when iOS accepts it that way.
+        func capitalized(_ word: String) -> String? {
+            let name = word.prefix(1).uppercased() + word.dropFirst()
+            return name != word && know(name) ? name : nil
+        }
+
+        /// How iOS writes a ranked word, or nil for noise it does not know.
+        func spelling(of candidate: KeyboardLexicon.Candidate) -> String? {
+            let word = candidate.word
+            let code = candidate.language == .en ? enUSLocale : ptBRLocale
+            guard !candidate.isReviewed, codes.contains(code), !checker.isWordValid(word, language: code) else { return word }
+            return capitalized(word) ?? (know(word) ? word : nil)
         }
     }
 
-    private func partnerLocaleCode(for language: SupportedLanguage) -> String? {
-        switch language {
-        case .en: Self.ptBRLocale
-        default: Self.enUSLocale
-        }
+    private func isLaughter(_ lower: String) -> Bool {
+        lower.count > 3 && Set(lower).count < 3
     }
 
-    private func rankCandidates(_ candidates: [String], forTyped typed: String) -> [String] {
-        let lowerTyped = typed.lowercased()
-        guard candidates.count > 1 else { return candidates }
-        return candidates.map { (word: $0, cost: typoCost(from: lowerTyped, to: $0.lowercased())) }
-            .sorted { $0.cost < $1.cost }
-            .map(\.word)
+    private struct Correction {
+        let word: String
+        /// Typing distance plus rarity. The lowest wins.
+        let score: Double
     }
 
-    private func isCloseKeyboardTypo(typed: String, candidate: String) -> Bool {
-        let lowerA = typed.lowercased()
-        let lowerB = candidate.lowercased()
-        guard lowerA.first == lowerB.first || abs(lowerA.count - lowerB.count) <= 1 else {
-            return false
+    /// Up to two words the user may have meant, likeliest first.
+    private func corrections(for token: String, lexicon: KeyboardLexicon?, priority: KeyboardLexicon.Priority?,
+                             dictionaries: Dictionaries) -> [Correction] {
+        let near = rank(priority.flatMap { lexicon?.neighbors(of: token, priority: $0) } ?? [], for: token, dictionaries: dictionaries)
+        guard near.isEmpty else { return near }
+        // iOS takes several milliseconds, but it also knows rare words, names and longer slips.
+        let name = token.count > 3 ? dictionaries.capitalized(token) : nil
+        let guesses = ([name].compactMap { $0 } + dictionaries.guesses(for: token)).map { word in
+            KeyboardLexicon.Candidate(word: word, language: .auto, isReviewed: true,
+                                      octave: priority.flatMap { lexicon?.octave(of: word, priority: $0) } ?? 0)
         }
-        return typoCost(from: lowerA, to: lowerB) <= 2.35
+        return rank(guesses, for: token, dictionaries: dictionaries)
     }
 
-    /// Weighted Damerau/Levenshtein distance where physical QWERTY neighbor substitutions cost < 0.75 instead of 1.0.
-    private func typoCost(from source: String, to target: String) -> Double {
-        let a = Array(source)
-        let b = Array(target)
-        let n = a.count
-        let m = b.count
-        if n == 0 { return Double(m) }
-        if m == 0 { return Double(n) }
-
-        // An accidental double tap (or skipped duplicate) is likelier than a neighboring
-        // substitution, e.g. “writting” → “writing” rather than “writhing”.
-        if abs(n - m) == 1 {
-            let (short, long) = n < m ? (a, b) : (b, a)
-            let i = short.indices.first { short[$0] != long[$0] } ?? short.count
-            if i > 0, long[i - 1] == long[i], short[i...] == long[(i + 1)...] { return 0.4 }
-        }
-
-        var dp = Array(repeating: Array(repeating: 0.0, count: m + 1), count: n + 1)
-        for i in 0...n { dp[i][0] = Double(i) }
-        for j in 0...m { dp[0][j] = Double(j) }
-
-        for i in 1...n {
-            for j in 1...m {
-                let subCost: Double
-                if a[i - 1] == b[j - 1] {
-                    subCost = 0.0
-                } else {
-                    subCost = substitutionCost(a[i - 1], b[j - 1])
-                }
-                var best = min(
-                    dp[i - 1][j] + 1.0,
-                    dp[i][j - 1] + 1.0,
-                    dp[i - 1][j - 1] + subCost
-                )
-                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
-                    // A transposition preserves both letters, unlike a neighboring key substitution.
-                    best = min(best, dp[i - 2][j - 2] + 0.5)
-                }
-                dp[i][j] = best
+    private func rank(_ candidates: [KeyboardLexicon.Candidate], for token: String, dictionaries: Dictionaries) -> [Correction] {
+        guard let typed = TypingDistance.keys(token) else { return [] }
+        let scored = candidates.compactMap { candidate in
+            TypingDistance.keys(candidate.word).map { keys in
+                let cost = TypingDistance.cost(typed, keys)
+                return (candidate: candidate, cost: cost, score: cost + 0.1 * Double(candidate.octave))
             }
         }
-        return dp[n][m]
-    }
-
-    private func substitutionCost(_ c1: Character, _ c2: Character) -> Double {
-        if String(c1).folding(options: .diacriticInsensitive, locale: nil) == String(c2).folding(options: .diacriticInsensitive, locale: nil) {
-            return 0.15
+        var ranked: [Correction] = []
+        for (candidate, cost, score) in scored.sorted(by: { $0.score < $1.score }) where ranked.count < 2 {
+            // A listed word that iOS does not know is still what the user typed.
+            guard let word = dictionaries.spelling(of: candidate) ?? (cost == 0 ? token : nil),
+                  !ranked.contains(where: { $0.word.lowercased() == word.lowercased() }) else { continue }
+            ranked.append(Correction(word: applyCaseShape(word, matching: token), score: score))
         }
-        guard let p1 = Self.qwertyPositions[c1], let p2 = Self.qwertyPositions[c2] else {
-            return 1.0
-        }
-        let dx = p1.0 - p2.0
-        let dy = p1.1 - p2.1
-        let dist = (dx * dx + dy * dy).squareRoot()
-        if dist <= 1.25 { return 0.55 }
-        if dist <= 2.1 { return 0.8 }
-        return 1.0
+        return ranked
     }
 
     private func applyCaseShape(_ replacement: String, matching source: String) -> String {
@@ -707,8 +639,9 @@ public struct KeyboardAutocorrectEngine: Sendable {
         if source.count > 1, source.allSatisfy(\.isUppercase) {
             return replacement.uppercased()
         }
-        if let first = source.first, first.isUppercase, let rFirst = replacement.first {
-            return String(rFirst).uppercased() + replacement.dropFirst()
+        // Keep “iPhone” and “WhatsApp” as they are at the start of a sentence.
+        if source.first?.isUppercase == true, !replacement.dropFirst().contains(where: \.isUppercase) {
+            return replacement.prefix(1).uppercased() + replacement.dropFirst()
         }
         return replacement
     }

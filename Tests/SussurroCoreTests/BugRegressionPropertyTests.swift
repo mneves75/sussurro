@@ -635,7 +635,6 @@ struct BugRegressionPropertyTests {
         struct StubChecker: KeyboardSpellChecking {
             func isWordValid(_ word: String, language: String) -> Bool { ["faca", "uma", "faca", "house"].contains(word.lowercased()) }
             func guesses(forWord word: String, language: String) -> [String] { [] }
-            func completions(forPartialWord partial: String, language: String) -> [String] { [] }
         }
         var engine = KeyboardAutocorrectEngine()
         let revertSlots = engine.suggestions(

@@ -11,8 +11,11 @@ final class SharedUITextCheckerBox {
     private var localeHealth: [String: Bool] = [:]
     private(set) var isWarmed = false
 
+    /// iOS loads its current dictionaries shortly after the first question, so ask before the first keystroke.
     func warmUp() {
-        _ = ensureChecker()
+        for language in [KeyboardAutocorrectEngine.ptBRLocale, KeyboardAutocorrectEngine.enUSLocale] {
+            _ = isWordValid(Self.healthProbeWord, language: language)
+        }
     }
 
     func handleMemoryWarning() {
@@ -51,16 +54,6 @@ final class SharedUITextCheckerBox {
         ) ?? []
     }
 
-    func completions(forPartialWord partial: String, language: String) -> [String] {
-        let length = (partial as NSString).length
-        guard length > 0 else { return [] }
-        return ensureChecker().completions(
-            forPartialWordRange: NSRange(location: 0, length: length),
-            in: partial,
-            language: language
-        ) ?? []
-    }
-
     private func ensureChecker() -> UITextChecker {
         if let checker {
             return checker
@@ -84,12 +77,6 @@ struct UITextCheckerBridge: KeyboardSpellChecking {
     func guesses(forWord word: String, language: String) -> [String] {
         MainActor.assumeIsolated {
             SharedUITextCheckerBox.shared.guesses(forWord: word, language: language)
-        }
-    }
-
-    func completions(forPartialWord partial: String, language: String) -> [String] {
-        MainActor.assumeIsolated {
-            SharedUITextCheckerBox.shared.completions(forPartialWord: partial, language: language)
         }
     }
 }

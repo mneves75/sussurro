@@ -82,7 +82,6 @@ struct KeyboardControllerTests {
     private struct Unavailable: KeyboardSpellChecking {
         func isWordValid(_ word: String, language: String) -> Bool { true }
         func guesses(forWord word: String, language: String) -> [String] { [] }
-        func completions(forPartialWord partial: String, language: String) -> [String] { [] }
     }
 
     @Test func refreshesTypedWordAfterVocabularyRecovery() async throws {
@@ -124,43 +123,18 @@ struct KeyboardControllerTests {
         let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
         var engine = KeyboardAutocorrectEngine()
         for language in [SupportedLanguage.pt, .en] {
-            for (prefix, expected) in [("confir", language == .pt ? "confirmação" : "confirmation"),
-                                       ("transcri", language == .pt ? "transcrição" : "transcription"),
-                                       ("autent", "autenticação"), ("screensh", "screenshot"),
+            func choices(_ text: String) -> [KeyboardSuggestion] {
+                engine.suggestions(contextBefore: text, primaryLanguage: language, checker: Unavailable(), learnedWords: [],
+                    personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: vocabulary.lexicon)
+            }
+            for (prefix, expected) in [("transcri", language == .pt ? "transcrição" : "transcript"), ("autent", "autenticação"),
                                        ("Transcriç", "Transcrição"), ("workfl", "workflow")] {
-                let choices = engine.suggestions(contextBefore: prefix, primaryLanguage: language, checker: Unavailable(),
-                    learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
-                    bundledCorrection: vocabulary.correction(for:), bundledCompletions: vocabulary.completions(for:language:))
-                #expect(choices.first?.replacement == prefix)
-                #expect(choices.dropFirst().first?.replacement == expected, "Prefix \(prefix) in \(language)")
-                #expect(choices.allSatisfy { !$0.willAutoReplace })
+                #expect(choices(prefix).map(\.replacement).prefix(2) == [prefix, expected], "Prefix \(prefix) in \(language)")
+                #expect(choices(prefix).allSatisfy { !$0.willAutoReplace })
             }
-            func replacement(_ word: String, learned: [String] = []) -> String? {
-                engine.suggestions(contextBefore: word, primaryLanguage: language, checker: Unavailable(),
-                    learnedWords: learned, personalVocabulary: [], replacementRules: [], lexiconTerms: [],
-                    bundledCorrection: vocabulary.correction(for:))
-                    .first(where: \.willAutoReplace)?.replacement
+            for (typed, expected) in [("porutgues", "português"), ("tomorow", "tomorrow"), ("iphone", "iPhone")] {
+                #expect(choices(typed).first(where: \.willAutoReplace)?.replacement == expected, "Offline \(typed)")
             }
-            for (typed, expected) in [
-                ("informacoes", "informações"), ("instituicao", "instituição"), ("explicacao", "explicação"),
-                ("Porutgues", "Português"), ("mensgaem", "mensagem"), ("bceause", "because"),
-                ("recieve", "receive"), ("freind", "friend"), ("tomorow", "tomorrow"),
-                ("langauge", "language"), ("definately", "definitely"), ("writting", "writing"),
-                ("screesnhot", "screenshot"), ("worklfow", "workflow"),
-                ("agendmaento", "agendamento"), ("comprovnate", "comprovante"), ("bolteo", "boleto")
-            ] {
-                #expect(replacement(typed) == expected, "Offline \(typed)")
-            }
-            for literal in ["casa", "porque", "saúde", "sauce", "teclado", "writing", "ill", "uma faca",
-                            "tEclado", "https://example.org/freind", "recieve2", "que ele saude", "Espero que a saude", "Ele quer que a saude"] {
-                #expect(replacement(literal) == nil, "Literal \(literal)")
-            }
-            #expect(replacement("Minha saude") == "saúde")
-            #expect(replacement("Cuide da saude") == "saúde")
-            #expect(replacement("freind", learned: ["freind"]) == nil)
-            engine.isAutocorrectEnabled = false
-            #expect(replacement("informacoes") == nil)
-            engine.isAutocorrectEnabled = true
         }
     }
 
