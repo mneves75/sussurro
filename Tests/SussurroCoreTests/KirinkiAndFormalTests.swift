@@ -545,5 +545,4 @@ struct KirinkiAndFormalTests {
 private struct AlwaysValidChecker: KeyboardSpellChecking {
     func isWordValid(_ word: String, language: String) -> Bool { true }
     func guesses(forWord word: String, language: String) -> [String] { [] }
-    func completions(forPartialWord partial: String, language: String) -> [String] { [] }
 }

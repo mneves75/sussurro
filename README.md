@@ -6,7 +6,11 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.10.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 29). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0100---2026-12-22).
+> **Sussurro v0.11.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 30). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0110---2026-12-23).
+
+## iOS keyboard beta
+
+Source **0.11.0 (30)** uses **1.0 (30)** on TestFlight. The keyboard suggests the most common Brazilian Portuguese and US English words first and follows the language of your sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. Names, slang and brands stay yours: `joão` becomes **João**, and `kkkk` stays `kkkk`. Backspace undoes the last correction.
 
 ## Find your way around
 
@@ -15,9 +19,15 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 - **Dictating from the keyboard.** Allow Full Access and microphone access for dictation. Tap the blue **Dictate** button to start and the red **Stop** button to transcribe. Tap **×** to discard the recording. You can also hold to talk and release to transcribe, or slide up before the hold starts to choose a style. The keys stay visible while typing pauses. You can type without Full Access.
 - **Keyboard appearance.** Choose **Automatic** under **Key Color Theme** to follow the active field in light and dark mode. The other six choices keep the key colors fixed. Suggestions and menus still follow the host.
 - **Key feedback.** In Keyboard settings, turn **Key sounds** on or off independently from **Haptic feedback**. The system controls audible clicks. The extension requires Full Access for haptics. The optional number row stays visible on all typing layers. See the [keyboard measurements](docs/ios-benchmarks.md) and [website checks](docs/web-benchmarks.md).
-- **Bilingual typing.** In **Keyboard → Typing and suggestions**, **Both** checks the iOS Brazilian Portuguese and US English dictionaries by default. Dictation language breaks ties. Choosing one language gives it priority while protecting valid words from the other. Tap a suggested contraction if you meant “I’ll” instead of “ill”.
+- **Bilingual typing.** In **Keyboard → Typing and suggestions**, **Both** suggests Brazilian Portuguese and US English words by default. The last two words decide which language goes first, then your dictation language. Choosing one language gives it priority while protecting words from the other. Space completes a word only when a single last letter is missing and one word clearly fits. Tap a suggested contraction if you meant “I’ll” instead of “ill”.
 - **Swipe to type.** In a normal text field, slide through the letters of a word and lift. Try “hello” and “coração”. The keyboard adds a space between words. Tap an alternative on the strip or press Backspace immediately to remove the last swipe. Short slides still correct a tap. Use taps for adjacent keys, names or words outside the [offline indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes). You can turn swiping off separately from autocorrect. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.
 - **Optional next word.** Enable autocorrect and **Suggest with Apple Intelligence** on a supported device. After two or more words and a space, pause briefly. Tap the suggestion to insert it. Standard dictionary suggestions remain available when the model is unavailable.
+
+## What changed in 0.11.0
+
+The iOS keyboard has a new Portuguese and English dictionary. TestFlight 1.0 (29) had two short lists, but they only filled slots that iOS left empty, so they rarely appeared. It could also change words you typed correctly, such as “friday” to “Frida” or “joão” to “jogo”. Two lists of about 30,000 words each now supply the suggestions in order of use, and a word on either list never becomes another word.
+
+In English text, Space fixes “im”, “thats” and “whats”. In Portuguese “whats” stays, because it means WhatsApp. Handles, paths and links stay as typed, and the keyboard never suggests vulgar words. These results come from the iPhone simulator. See [the measurements and limits](docs/ios-benchmarks.md#0110-build-30-keyboard-dictionary) and [the release notes](CHANGELOG.md#0110---2026-12-23). The Mac app has no user-visible changes in this version.
 
 ## What changed in 0.10.0
 
@@ -45,7 +55,7 @@ Adds the optional strictly English-only **Kirinki-110M + Kirinki-Edit-14M + Offl
 
 ## What changed in 0.8.2
 
-The first word can pick up a correction as soon as the offline lists finish loading, including after a memory warning with swipe typing off. Try “minha saude” and “Espero que a saude”. The keyboard accents the noun and leaves the verb alone. At the start of a field it favors “saúde”. Press Backspace once to keep the verb.
+After a memory warning, the keyboard waits for both offline lists before showing spelling guesses or personal completions. It refreshes the current word even with swipe typing off. Turning off autocorrect stops automatic learning. Try “minha saude” and “Espero que a saude”. The keyboard accents the noun and leaves the verb alone. At the start of a field it favors “saúde”. Press Backspace once to keep the verb.
 
 Opening emojis hides Paste. Reopening the keyboard during a confirmation restores suggestions. [See the layout and typing checks](docs/ios-benchmarks.md).
 

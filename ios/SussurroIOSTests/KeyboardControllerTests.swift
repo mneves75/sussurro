@@ -21,6 +21,12 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
     var selectedText: String?
     var documentInputMode: UITextInputMode? { nil }
     let documentIdentifier = UUID()
+    var connected = true
+    var textContentType: UITextContentType?
+    override func value(forKey key: String) -> Any? {
+        if key == "documentIdentifier" && !connected { return nil }
+        return super.value(forKey: key)
+    }
     var spellCheckingType = UITextSpellCheckingType.default
     var keyboardType = UIKeyboardType.default
     var isSecureTextEntry = false
@@ -82,7 +88,6 @@ struct KeyboardControllerTests {
     private struct Unavailable: KeyboardSpellChecking {
         func isWordValid(_ word: String, language: String) -> Bool { true }
         func guesses(forWord word: String, language: String) -> [String] { [] }
-        func completions(forPartialWord partial: String, language: String) -> [String] { [] }
     }
 
     @Test func refreshesTypedWordAfterVocabularyRecovery() async throws {
@@ -124,30 +129,18 @@ struct KeyboardControllerTests {
         let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
         var engine = KeyboardAutocorrectEngine()
         for language in [SupportedLanguage.pt, .en] {
-            func replacement(_ word: String, learned: [String] = []) -> String? {
-                engine.suggestions(contextBefore: word, primaryLanguage: language, checker: Unavailable(),
-                    learnedWords: learned, personalVocabulary: [], replacementRules: [], lexiconTerms: [],
-                    bundledCorrection: vocabulary.correction(for:))
-                    .first(where: \.willAutoReplace)?.replacement
+            func choices(_ text: String) -> [KeyboardSuggestion] {
+                engine.suggestions(contextBefore: text, primaryLanguage: language, checker: Unavailable(), learnedWords: [],
+                    personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: vocabulary.lexicon)
             }
-            for (typed, expected) in [
-                ("informacoes", "informações"), ("instituicao", "instituição"), ("explicacao", "explicação"),
-                ("Porutgues", "Português"), ("mensgaem", "mensagem"), ("bceause", "because"),
-                ("recieve", "receive"), ("freind", "friend"), ("tomorow", "tomorrow"),
-                ("langauge", "language"), ("definately", "definitely"), ("writting", "writing")
-            ] {
-                #expect(replacement(typed) == expected, "Offline \(typed)")
+            for (prefix, expected) in [("transcri", language == .pt ? "transcrição" : "transcript"), ("autent", "autenticação"),
+                                       ("Transcriç", "Transcrição"), ("workfl", "workflow")] {
+                #expect(choices(prefix).map(\.replacement).prefix(2) == [prefix, expected], "Prefix \(prefix) in \(language)")
+                #expect(choices(prefix).allSatisfy { !$0.willAutoReplace })
             }
-            for literal in ["casa", "porque", "saúde", "sauce", "teclado", "writing", "ill", "uma faca",
-                            "tEclado", "https://example.org/freind", "recieve2", "que ele saude", "Espero que a saude", "Ele quer que a saude"] {
-                #expect(replacement(literal) == nil, "Literal \(literal)")
+            for (typed, expected) in [("porutgues", "português"), ("tomorow", "tomorrow"), ("iphone", "iPhone")] {
+                #expect(choices(typed).first(where: \.willAutoReplace)?.replacement == expected, "Offline \(typed)")
             }
-            #expect(replacement("Minha saude") == "saúde")
-            #expect(replacement("Cuide da saude") == "saúde")
-            #expect(replacement("freind", learned: ["freind"]) == nil)
-            engine.isAutocorrectEnabled = false
-            #expect(replacement("informacoes") == nil)
-            engine.isAutocorrectEnabled = true
         }
     }
 
@@ -358,6 +351,8 @@ struct KeyboardControllerTests {
         }
         enter("Agora faca")
         #expect(field.text == "Agora faca ")
+        enter("zqxvplm")
+        #expect(defaults.data(forKey: LearnedWordsStore.pendingKey) == nil)
         #expect(!plane.feedback.inputClicks)
         #expect(plane.palette?.keyText == .black)
         prefs.typing.autocorrection = true
@@ -368,6 +363,12 @@ struct KeyboardControllerTests {
         prefs.save(to: defaults)
         KeyboardBridgeStore().postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
         try await waitUntil { plane.feedback.inputClicks }
+        field.connected = false
+        enter("Agora faca")
+        #expect(field.text == "Agora faca ")
+        field.connected = true
+        enter("zqxvplm")
+        #expect(LearnedWordsStore(suiteName: keyboard.suite).pendingCount > 0)
         #expect(plane.keys.first?.rawLabel == "1")
         #expect(!plane.keys.contains { $0.kind == .emoji })
         for style in [UIUserInterfaceStyle.dark, .light, .dark] {
@@ -388,8 +389,10 @@ struct KeyboardControllerTests {
         #expect(field.text == "Agora faca ")
     }
 
-    @Test func delayedHostUpdatesPreserveUndoAndConsecutiveSpaces() throws {
-        let keyboard = TypingController(nibName: nil, bundle: nil)
+    @Test func delayedHostUpdatesPreserveUndoAndConsecutiveSpaces() async throws {
+        let plugins = try #require(Bundle.main.builtInPlugInsURL)
+        let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
+        let keyboard = TypingController(nibName: nil, bundle: bundle)
         let defaults = try #require(keyboard.keyboardDefaults)
         defer { defaults.removePersistentDomain(forName: keyboard.suite) }
         var settings = AppSettings()
@@ -423,6 +426,7 @@ struct KeyboardControllerTests {
 
         field.text = "SussurroX"
         keyboard.textDidChange(nil)
+        try await waitUntil { strip.primarySuggestion?.replacement == "SussurroXYZ" }
         let completion = try #require(strip.primarySuggestion)
         #expect(completion.replacement == "SussurroXYZ")
         keyboard.keyPlane(plane, didPerform: .character("Y"))
@@ -450,6 +454,8 @@ struct KeyboardControllerTests {
         let plane = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroKeyPlaneView }.first)
         let field = keyboard.field
         for (text, expected) in [("Agora faca", "Agora faça "), ("uma faca", "uma faca "),
+                                 ("meu pais", "meu país "), ("meus pais", "meus pais "),
+                                 ("we were", "we were "), ("we’re", "we’re "),
                                  ("Eu nao", "Eu não "), ("voce", "você "), ("I dont", "I don't ")] {
             field.text = text
             keyboard.textDidChange(nil)

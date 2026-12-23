@@ -6,8 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### CI
+## [0.11.0] - 2026-12-23
 
+Source build 30. TestFlight shows it as 1.0 (30). The Mac app has no user-visible changes.
+
+### Keyboard dictionary
+
+- **Suggestions in order of use.** Two new lists with 30,644 Brazilian Portuguese and 30,297 US English words fill the strip. TestFlight 1.0 (29) had 804 words, and they only appeared where iOS had nothing to offer.
+- **The sentence picks the language.** The last two words decide which language goes first. When they give no clear sign, your dictionary choice decides, or your dictation language if you chose **Both**.
+- **Words you typed correctly stay.** Build 29 could turn “friday” into “Frida”, “joão” into “jogo”, “iphone” into “phone” and “kkkk” into “kkk”. A word on either list never becomes another word now. Space still adds the capitals of well-known names and abbreviations, such as **Curitiba**, **iPhone** and **CPF**.
+- **Portuguese accents.** Space changes “meu pais” to **meu país** and “um cafe” to **um café**, and keeps **meus pais**. It also restores accents in less common words such as **decidirão**, and it prefers **dói** to “foi” when you type “doi”.
+- **English apostrophes.** In English text, Space fixes “im”, “thats”, “theres”, “shes”, “whats”, “wheres” and “hows”. “Me chama no whats” stays. **We'll**, **we're** and **it's** wait for a tap, because “well”, “were” and “its” are words too.
+- **Endings are yours to choose.** Space adds a missing last letter only when one word clearly fits, so “mensage” becomes **mensagem**. “Obrigad” waits for you to tap **obrigado** or **obrigada**.
+- **Paths and undo.** The keyboard leaves `src/nao` and punctuation inside a replacement alone. It still accents `sim/nao`. It skips automatic edits until the field has an identifier for undo.
+- **Learning and suggestions.** Turning off autocorrect stops passive learning. Suggestions from spelling, personal vocabulary and swipe typing wait for both dictionaries so the keyboard can exclude words flagged as vulgar. You can still type those words yourself.
+- **Next word in either language.** A familiar phrase suggests its next word even when the other dictionary has priority.
+- **Swipe typing** knows 181 more Portuguese and 146 more English words, and 65 Portuguese words follow the 2009 spelling reform. The other words keep their order, and the swipe decoder is unchanged.
+
+A replay typed 800 sentences per language through each version, with the iOS dictionaries of the simulator. None of them had been used for tuning. Each cell compares build 29 with the release replay. The slip and two-slip comparisons use the same seeded inputs on both engines at `290ddab`, before the final filtering changes.
+
+| | Portuguese text | English text |
+| --- | ---: | ---: |
+| Letters saved by tapping the strip | 27.0% → 36.7% | 28.2% → 40.5% |
+| The same with the other language first | 9.2% → 35.7% | 12.5% → 40.0% |
+| Correct words changed | 8 → 4 of 4,773 | 5 → 4 of 5,517 |
+| Slips that became another wrong word | 19.6% → 5.9% | 12.3% → 5.0% |
+
+**Known limits.** The eight changes that remain hit rare names, or words such as “bicicletaria”, that neither the lists nor iOS know. One Backspace restores them. A word with two slips is fixed less often than before (39.1% → 27.7% in Portuguese, 46.7% → 25.7% in English), but it becomes a wrong word far less often too (36.1% → 7.4% and 29.2% → 5.5%). Typing on a physical iPhone was not measured. See the [method and full results](docs/ios-benchmarks.md#0110-build-30-keyboard-dictionary).
+
+### Tests and CI
+
+- `Scripts/keyboard-replay/replay.py` types sentences through the shipped keyboard engine and the iOS dictionaries of a simulator. With `--accents` it types the accented words of the Portuguese list without their accents and counts the ones that become another word.
 - The fast Swift suite now runs tests in sequence. This keeps unrelated work from delaying the clipboard callbacks that three auto-submit tests wait for. The two-second deadlines and all test cases stay in place.
 
 ## [0.10.0] - 2026-12-22

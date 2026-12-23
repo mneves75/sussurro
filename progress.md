@@ -1,3 +1,21 @@
+# Sussurro 0.11.0 (build 30) · 2026-12-23
+
+The iOS keyboard has a new Portuguese and English dictionary. In TestFlight 1.0 (29) the 804 bundled completions only filled slots that iOS left empty, and autocorrect could change correct words such as “friday”, “joão” and “iphone”. Two ranked lists of about 30,000 words each now supply the strip and the corrections, and iOS judges them. Numbers, method and limits are in the [iOS report](docs/ios-benchmarks.md#0110-build-30-keyboard-dictionary).
+
+- On 800 unseen sentences per language, tapping the strip saves 36.7% of the letters in Portuguese (27.0% before) and 40.5% in English (28.2%). With the other language first it saves 35.7% (9.2%) and 40.0% (12.5%).
+- In the paired benchmark at `290ddab`, slips that turned into another wrong word fell from 19.6% to 5.9% in Portuguese and from 12.3% to 5.0% in English. Correct words changed: 4 of 4,773 and 4 of 5,517. No missing accent became another word.
+- Reading errors from two earlier sets of 800 sentences found that verbs missing from the lists, such as “decidirao”, always became their past tense. Typing whole classes of words then found 28 listed words such as “ceus” that became a commoner neighbor. After the fixes 242 of 243 such verbs are right and 6 of 4,236 listed words change.
+- `./init.sh check` passed 237 tests in 34 suites and 15 models with 5,042 distinct states. Nine of the ten live model tests passed. The five Cohere Metal ones used the full-precision weights through `COHERE_METAL_DIR`. The archive installer test skipped because it needs a downloaded archive.
+- The full iOS suite passed 31 tests with none skipped on an iPhone 18 Pro simulator, and the keyboard images were inspected. The site replay had no layout shifts in 16 scenarios.
+- Release review found that the keyboard could learn with autocorrect off and commit edits without an undo target. The UIKit controller replay reproduced both using isolated defaults. Recovery, hidden terms, relative paths and punctuation in rule outputs are covered by the Swift replay.
+- Not verified: typing, memory and the state of the iOS dictionaries on a physical iPhone. Swipe decoding is unchanged and still needs [plan 004](plans/004-keyboard-decoding-v2.md).
+
+# Offline bilingual typing · TestFlight 1.0 (29) · 2026-12-22
+
+The iOS 1.0 beta adds 804 offline completions. Regenerating the swipe dictionaries preserved every existing bucket prefix and added 84 missing terms. The expanded Swift dictionary checks produced 68 failed assertions before the changes and zero after. Use [the bilingual keyboard replay](AGENTS.md#keyboard-dictionary) for priority, accent and literal-word checks. Physical typing and swipe accuracy need a phone.
+
+The [beta replay](docs/ios-benchmarks.md#offline-bilingual-typing--testflight-10-29) passed 30 iOS tests. The first Swift run returned a malformed HTTP response in the Companion watchdog test during two simultaneous builds. The isolated check passed and a complete repeat after compilation passed 222 tests and all 15 models.
+
 # Sussurro 0.10.0 (build 29) · 2026-12-22
 
 Companion now verifies the Mac’s certificate over TLS 1.3. Update both apps and pair again. This release also fixes spoken number corrections in English and checks the shipping controllers against their state machines. Measurements are in the [iOS and engine report](docs/ios-benchmarks.md).

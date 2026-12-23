@@ -7,6 +7,7 @@ import Foundation
 public final class LearnedWordsStore {
     public static let defaultsKey = "sussurro.keyboard.learnedWords"
     public static let pendingKey = "sussurro.keyboard.learnedWords.pending"
+    public static let maxWordBytes = 128
     public static let maxWords = 10_000
     public static let maxBytes = 256 * 1024
     public static let sessionsToLearn = 3
@@ -28,22 +29,19 @@ public final class LearnedWordsStore {
         }
     }
 
-    private let suiteName: String?
+    private let defaults: UserDefaults?
     private var words: [String] = []
     private var lowerSet: Set<String> = []
     private var pending: [String: PendingWord] = [:]
     private var hasPersistedPendingBytes = false
 
-    public init(suiteName: String? = CohereCoreMLModelStore.appGroupIdentifier) {
-        self.suiteName = suiteName
-        reload()
+    public convenience init(suiteName: String? = CohereCoreMLModelStore.appGroupIdentifier) {
+        self.init(defaults: suiteName.map { UserDefaults(suiteName: $0) } ?? .standard)
     }
 
-    private var defaults: UserDefaults? {
-        if let suiteName {
-            return UserDefaults(suiteName: suiteName)
-        }
-        return .standard
+    public init(defaults: UserDefaults?) {
+        self.defaults = defaults
+        reload()
     }
 
     public func reload(prunePersisted: Bool = false) {
@@ -55,15 +53,15 @@ public final class LearnedWordsStore {
             return
         }
         if let stored = defaults.stringArray(forKey: Self.defaultsKey) {
-            words = stored
-            lowerSet = Set(stored.map { $0.lowercased() })
+            words = stored.suffix(Self.maxWords).filter { $0.utf8.count <= Self.maxWordBytes }
+            lowerSet = Set(words.map { $0.lowercased() })
         } else {
             words = []
             lowerSet = []
         }
         if let data = defaults.data(forKey: Self.pendingKey),
            let decoded = try? JSONDecoder().decode([String: PendingWord].self, from: data) {
-            pending = decoded
+            pending = decoded.filter { $0.key.utf8.count <= Self.maxWordBytes }
             prunePendingIfNeeded()
             if prunePersisted, pending != decoded {
                 if pending.isEmpty {
@@ -107,6 +105,7 @@ public final class LearnedWordsStore {
 
     /// Explicitly adds a word to the persistent custom dictionary (long-press learn or left-slot keep).
     public func learnExplicitly(_ rawWord: String) {
+        guard rawWord.utf8.count <= Self.maxWordBytes else { return }
         let trimmed = rawWord.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { return }
         if trimmed.count == 2 {
@@ -131,6 +130,7 @@ public final class LearnedWordsStore {
 
     /// Records a word left standing by the user in `sessionID`; learns after `sessionsToLearn` distinct sessions.
     public func recordStandingWord(_ rawWord: String, sessionID: Int, at now: Date = Date()) {
+        guard rawWord.utf8.count <= Self.maxWordBytes else { return }
         let trimmed = rawWord.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3,
               trimmed.rangeOfCharacter(from: .decimalDigits) == nil,

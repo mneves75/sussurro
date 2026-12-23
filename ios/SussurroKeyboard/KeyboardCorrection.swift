@@ -5,26 +5,28 @@ import UIKit
 @MainActor
 final class SharedUITextCheckerBox {
     static let shared = SharedUITextCheckerBox()
-    private static let healthProbeWord = "qzxjvkq"
 
     private var checker: UITextChecker?
-    private var localeHealth: [String: Bool] = [:]
+    /// Dictionaries that rejected the probe word. A missing one may still load, so keep asking about it.
+    private var loadedLanguages: Set<String> = []
     private(set) var isWarmed = false
 
+    /// iOS loads its current dictionaries shortly after the first question, so ask before the first keystroke.
     func warmUp() {
-        _ = ensureChecker()
+        for language in [KeyboardAutocorrectEngine.ptBRLocale, KeyboardAutocorrectEngine.enUSLocale] {
+            _ = isWordValid(KeyboardAutocorrectEngine.healthProbeWord, language: language)
+        }
     }
 
     func handleMemoryWarning() {
         checker = nil
-        localeHealth.removeAll()
+        loadedLanguages.removeAll()
         isWarmed = false
     }
 
     func isWordValid(_ word: String, language: String) -> Bool {
-        if word == Self.healthProbeWord, let cached = localeHealth[language] {
-            return cached
-        }
+        let isProbe = word == KeyboardAutocorrectEngine.healthProbeWord
+        if isProbe, loadedLanguages.contains(language) { return false }
         let length = (word as NSString).length
         guard length > 0 else { return false }
         let misspelled = ensureChecker().rangeOfMisspelledWord(
@@ -35,9 +37,7 @@ final class SharedUITextCheckerBox {
             language: language
         )
         let valid = misspelled.location == NSNotFound
-        if word == Self.healthProbeWord {
-            localeHealth[language] = valid
-        }
+        if isProbe, !valid { loadedLanguages.insert(language) }
         return valid
     }
 
@@ -47,16 +47,6 @@ final class SharedUITextCheckerBox {
         return ensureChecker().guesses(
             forWordRange: NSRange(location: 0, length: length),
             in: word,
-            language: language
-        ) ?? []
-    }
-
-    func completions(forPartialWord partial: String, language: String) -> [String] {
-        let length = (partial as NSString).length
-        guard length > 0 else { return [] }
-        return ensureChecker().completions(
-            forPartialWordRange: NSRange(location: 0, length: length),
-            in: partial,
             language: language
         ) ?? []
     }
@@ -86,12 +76,6 @@ struct UITextCheckerBridge: KeyboardSpellChecking {
             SharedUITextCheckerBox.shared.guesses(forWord: word, language: language)
         }
     }
-
-    func completions(forPartialWord partial: String, language: String) -> [String] {
-        MainActor.assumeIsolated {
-            SharedUITextCheckerBox.shared.completions(forPartialWord: partial, language: language)
-        }
-    }
 }
 
 extension KeyboardDocumentSnapshot {
@@ -106,7 +90,7 @@ extension KeyboardSuggestion {
     func commit(token: String, boundary: String, target: KeyboardDocumentSnapshot,
                 current: KeyboardDocumentSnapshot, before: String?, input: any UIKeyInput) -> PendingKeyboardCorrection? {
         guard willAutoReplace, !token.isEmpty, token != replacement,
-              target == current, current.selectedText.isEmpty, !current.cursorInsideWord,
+              target.documentID != nil, target == current, current.selectedText.isEmpty, !current.cursorInsideWord,
               current.beforeInputTail.hasSuffix(token), let before, before.hasSuffix(token) else { return nil }
         for _ in token { input.deleteBackward() }
         input.insertText(replacement + boundary)

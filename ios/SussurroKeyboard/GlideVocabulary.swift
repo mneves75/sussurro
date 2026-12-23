@@ -1,67 +1,27 @@
 import Foundation
 import SussurroCore
 
-/// The two small UTF-8 indexes stay mapped. Only words with matching endpoints become Strings.
+/// The bundled word lists stay mapped. Only words that match become Strings.
 struct GlideVocabulary: Sendable {
     @concurrent static func readIndexes(in bundle: Bundle) async -> GlideVocabulary {
-        GlideVocabulary(portuguese: load("pt_br", in: bundle), english: load("en", in: bundle))
+        GlideVocabulary(portuguese: load("pt_br", in: bundle), english: load("en", in: bundle),
+                        lexicon: KeyboardLexicon(portuguese: file("Lexicon-pt_br", in: bundle), english: file("Lexicon-en", in: bundle)))
     }
 
     private let portuguese: [String: Data]
     private let english: [String: Data]
+    let lexicon: KeyboardLexicon
+
+    private static func file(_ name: String, in bundle: Bundle) -> Data {
+        bundle.url(forResource: name, withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data()
+    }
 
     private static func load(_ language: String, in bundle: Bundle) -> [String: Data] {
-        guard let url = bundle.url(forResource: "Glide-\(language)", withExtension: "txt"),
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [:] }
         var result: [String: Data] = [:]
-        for line in data.split(separator: 10) where line.count > 3 {
+        for line in file("Glide-\(language)", in: bundle).split(separator: 10) where line.count > 3 {
             result[String(decoding: line.prefix(2), as: UTF8.self)] = line.dropFirst(3)
         }
         return result
-    }
-
-    /// Use the two endpoint buckets only. A literal or tied best match vetoes the fallback.
-    func correction(for lower: String) -> String? {
-        guard (5...18).contains(lower.utf8.count), lower.utf8.allSatisfy({ (97...122).contains($0) }),
-              let first = lower.first, let last = lower.last else { return nil }
-        let pair = String([first, last])
-        let typed = Array(lower.utf8)
-        var best: String?
-        var bestRank = Int.max
-        for index in [portuguese, english] {
-            guard let bucket = index[pair] else { continue }
-            for bytes in bucket.split(separator: 32) where bytes.count >= typed.count - 1 {
-                let word = String(decoding: bytes, as: UTF8.self)
-                if word == lower { return nil }
-                guard abs(word.count - typed.count) <= 1 else { continue }
-                let folded = word.folding(options: .diacriticInsensitive, locale: nil)
-                guard let rank = Self.matchRank(typed, Array(folded.utf8)) else { continue }
-                if rank < bestRank {
-                    best = word
-                    bestRank = rank
-                } else if rank == bestRank && best != word {
-                    best = nil
-                }
-            }
-        }
-        return best
-    }
-
-    /// Prefer accent restoration and adjacent swaps. Reserve less specific edits for longer tokens.
-    private static func matchRank(_ typed: [UInt8], _ word: [UInt8]) -> Int? {
-        let n = min(typed.count, word.count)
-        var i = 0
-        while i < n && typed[i] == word[i] { i += 1 }
-        if typed.count == word.count {
-            if i == n { return 0 }
-            if i + 1 < n, typed[i] == word[i + 1], typed[i + 1] == word[i],
-               typed[(i + 2)...] == word[(i + 2)...] { return 1 }
-            return n >= 7 && typed[(i + 1)...] == word[(i + 1)...] ? 3 : nil
-        }
-        let (short, long) = typed.count < word.count ? (typed, word) : (word, typed)
-        guard long.count == n + 1, short[i...] == long[(i + 1)...] else { return nil }
-        if i > 0 && long[i - 1] == long[i] { return 2 }
-        return n >= 7 ? 3 : nil
     }
 
     func suggestions(path: [CGPoint], centers: [Character: CGPoint], language: SupportedLanguage) -> [String] {
@@ -77,7 +37,7 @@ struct GlideVocabulary: Sendable {
     }
 
     private func candidates(path: [CGPoint], centers: [Character: CGPoint], language: SupportedLanguage) -> [String] {
-        guard let start = path.first, let end = path.last,
+        guard lexicon.isReady, let start = path.first, let end = path.last,
               let q = centers["q"], let w = centers["w"] else { return [] }
         // Near a key edge the rest of the trace can disambiguate adjacent letters.
         let pitch = hypot(q.x - w.x, q.y - w.y)
@@ -99,7 +59,10 @@ struct GlideVocabulary: Sendable {
                 let pair = String([first, last])
                 for index in indexes {
                     guard let bucket = index[pair] else { continue }
-                    words += bucket.split(separator: 32).map { String(decoding: $0, as: UTF8.self) }
+                    for bytes in bucket.split(separator: 32) {
+                        let word = String(decoding: bytes, as: UTF8.self)
+                        if lexicon.allowsSuggestion(word) { words.append(word) }
+                    }
                 }
             }
         }

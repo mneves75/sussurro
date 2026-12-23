@@ -1,5 +1,75 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.11.0 (build 30) keyboard dictionary
+
+Measured on December 23, 2026 on an M5 Pro Mac, in an iPhone 18 Pro simulator with iOS 27.3. Nothing here was measured on a physical iPhone.
+
+### Build 29 and 0.11.0 on the same sentences
+
+The replay types correct sentences letter by letter through the keyboard engine, its word lists and the iOS dictionaries. It then damages words in fixed ways and checks what Space would insert. The sentences come from [Tatoeba](https://tatoeba.org) (CC BY 2.0). They have four to 14 words and leave out its stock names, such as Tom and Mary. Expect different numbers for chat messages.
+
+Tuning used 500 sentences per language. Two further sets of 800 exposed the accent errors described below. The table uses a third set of 800 that stayed unopened until the paired benchmark at `290ddab`. Each cell shows build 29, then the 0.11.0 engine before the final filtering changes. “First” is the dictionary the user put first.
+
+| | Portuguese text, Portuguese first | Portuguese text, English first | English text, English first | English text, Portuguese first |
+| --- | ---: | ---: | ---: | ---: |
+| Letters saved | 27.0% → 36.9% | 9.2% → 35.8% | 28.2% → 40.6% | 12.5% → 40.1% |
+| Correct words changed | 8 → 4 of 4,773 | 8 → 4 of 4,773 | 5 → 4 of 5,517 | 5 → 4 of 5,517 |
+| Missing accent, restored | 68.8% → 69.1% | 68.8% → 69.1% | – | – |
+| Missing accent, offered | 28.1% → 28.9% | 21.8% → 28.1% | – | – |
+| Missing accent, another word | 3 → 0 of 800 | 3 → 0 of 800 | – | – |
+| Slip in 5 or more letters, fixed | 74.7% → 81.2% | 72.0% → 80.5% | 83.5% → 84.9% | 81.6% → 84.7% |
+| Slip in 5 or more letters, another wrong word | 19.6% → 5.9% | 22.3% → 5.9% | 12.3% → 5.0% | 14.3% → 4.8% |
+| Slip in 3 or 4 letters, fixed | 42.4% → 58.7% | 34.9% → 58.2% | 62.2% → 69.0% | 57.5% → 68.8% |
+| Slip in 3 or 4 letters, another wrong word | 27.7% → 6.6% | 35.2% → 7.1% | 15.9% → 5.3% | 20.7% → 5.3% |
+| Two slips, fixed | 39.1% → 27.7% | 37.9% → 26.8% | 46.7% → 25.7% | 45.2% → 25.4% |
+| Two slips, another wrong word | 36.1% → 7.4% | 37.3% → 7.6% | 29.2% → 5.5% | 30.7% → 5.3% |
+| Name without its capital, another word | 33.3% → 3.2% of 63 | 33.3% → 3.2% of 63 | 49.1% → 2.7% of 110 | 49.1% → 2.7% of 110 |
+| Time per key, median | 5.5 → 0.15 ms | 5.4 → 0.15 ms | 5.5 → 0.11 ms | 5.5 → 0.14 ms |
+| Time per key, 95th percentile | 22.1 → 1.6 ms | 22.0 → 1.5 ms | 19.9 → 1.2 ms | 19.7 → 1.2 ms |
+
+“Letters saved” is the share of letters still to type when the strip first offers the word, counted from the second letter in words of four or more. The tap itself is not subtracted.
+
+`python3 Scripts/keyboard-replay/replay.py <folder> --sentences 800` repeats the 0.11.0 half. It gave the same letters saved and the same four changed words per language. Its slips use another random sequence. It fixed 81.7%, 81.4%, 86.7% and 86.6% of them and got 5.5%, 5.5%, 4.6% and 4.6% wrong. Build 29 needed a separate harness because its engine has a different interface.
+
+With the old Portuguese dictionary that iOS sometimes keeps (`--state old`), Space changed three Portuguese and four English words. Letters saved stayed within 0.1 points.
+
+### Final release replay
+
+After the review fixes (`420b370`), the same 800 sentences per language saved 36.7%, 35.7%, 40.5% and 40.0% of letters in table order. These are 0.1 to 0.2 percentage points below the first run. The four changed words per language and the slip rates from the repository runner stayed the same. With the old Portuguese dictionary, three Portuguese and four English words changed. Both priorities preserved `src/nao` and `assets/freind`, corrected `sim/nao` and kept the distinction between `meu pais` and `meus pais`.
+
+### What the averages hid
+
+The first two sets reported good averages while one class of words failed every time. The future tense of verbs that the lists lack became the past tense, so “decidirao” turned into “decidiram”. Only two such verbs were among 800 sentences. Listing whole classes found the problem, and then a second one. Each row types the words without accents, with Portuguese first. The second class holds every accented word of the Portuguese list whose form without the accent is on neither list.
+
+| Class | Build 29 | Before the accent fixes | 0.11.0 |
+| --- | ---: | ---: | ---: |
+| 243 future verbs that the lists lack, restored | 237 | 0 | 242 |
+| 4,236 listed words, turned into another word | not measured | 28 after the first fix | 6 |
+
+Of those 4,236 words, 3,580 are restored and 642 are offered, mostly because iOS takes the form without the accent for a word too. With English first, 9 become another word. `python3 Scripts/keyboard-replay/replay.py . --accents --examples` repeats this check.
+
+### Checks on single words
+
+- All 61,628 listed words were typed exactly, in four states: with both dictionaries, without either one and without both. None became another word. This check ran on the Mac with the answers of the iOS dictionaries stored in a file.
+- 2,166 slips of vulgar words led to no vulgar suggestion, with either language first.
+- All 355 names and abbreviations with a reviewed spelling get their capitals on Space.
+- `./init.sh check` includes 22 keyboard tests. The full iOS suite passed 31 tests with none skipped. The images of the key planes, themes and emoji rows were inspected.
+
+### Known limits
+
+- A word that neither the lists nor iOS know can still turn into a listed neighbor. In the table these were Fadil (three times), “bicicletaria”, Guus, Karima, Saeb and Sanda. One Backspace restores them.
+- iOS also accepts words that nobody uses. “Regiao” becomes **região**, but the slip “regio” becomes “régio”.
+- Space adds one missing letter, so “obrig” becomes “obriga” rather than **obrigado**, which the strip offers.
+- Memory, typing speed and the state of the iOS dictionaries on a physical iPhone remain unmeasured.
+
+## Offline bilingual typing · TestFlight 1.0 (29)
+
+The two UTF-8 suggestion lists total 7,855 bytes. They contain 416 Brazilian Portuguese and 388 US English terms. Regeneration produced identical SHA-256 hashes twice. Every original first/last-key bucket retained its original ordering, followed by 46 new words across the Portuguese buckets and 38 across the English ones. The resulting indexes have 30,046 and 30,038 unique words respectively. These are vocabulary counts. Accuracy and latency on a physical keyboard remain unmeasured.
+
+On December 22, 2026, the new Swift examples produced 68 assertion failures with the previous behavior. The 16 focused Swift tests then passed. A separate UIKit replay caught `transcri` offering Portuguese first under English priority. The final run passed all 30 iOS tests in two suites in 15.866 seconds on an iPhone 18 Pro simulator. The unavailable-dictionary case reads the extension bundle, checks both language orders, preserves `Transcriç` and rejects automatic commitment of completions. Review the 39 keyboard captures for key positions, appearance changes and emoji rows.
+
+Run the entire `KeyboardControllerTests` class using the [repository checks](../AGENTS.md#keyboard-dictionary). In this replay a method filter without parentheses selected zero tests. The result count check rejected that run and accepted the complete suite.
+
 ## 0.10.0 (build 29) spoken numbers, first dictation and reply size
 
 On December 22, 2026, the integrated source at `b1f71dd` passed 231 tests in 34 suites and all ten live model tests on this Mac. The earlier generated-sentence experiments predate the final changes. Their aggregate scores do not measure this revision.

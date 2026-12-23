@@ -1,6 +1,6 @@
 # Keyboard decoding v2: swipe and bilingual autocorrect
 
-Status: proposed on 2026-12-13 after build 17 failed on device. Owner decisions are recorded in §9. The measurements below describe the original baseline. Build 22 added a [bounded typed-word lookup](../docs/ios-architecture.md#bilingual-typing), including “irmaos” and other missing accents. The proposed gesture harness, touch model and bigram ranking remain separate work.
+Status: proposed on 2026-12-13 after build 17 failed on device. Owner decisions are recorded in §9. The measurements below describe the original baseline. Build 22 added a [bounded typed-word lookup](../docs/ios-architecture.md#bilingual-typing), including “irmaos” and other missing accents. Version 0.11.0 replaced that lookup with [ranked word lists for both languages](../docs/ios-architecture.md#bilingual-typing), checked on held-out sentences. The gesture harness, touch model and swipe decoder remain separate work and need a session on the phone.
 
 Swipe failed on the iPhone after two fix rounds (builds 16 and 17), even though every simulator check passed. Those checks drew paths through key centres, which never happens with a real finger. This plan starts from real touches, measures before changing anything, and ships in two stages.
 
