@@ -1,19 +1,23 @@
-# Sussurro 0.10.0 (build 29) · iOS beta · 2026-12-22
+# Offline bilingual typing · TestFlight 1.0 (29) · 2026-12-22
 
 The iOS 1.0 beta adds 804 offline completions. Regenerating the swipe dictionaries preserved every existing bucket prefix and added 84 missing terms. The expanded Swift dictionary checks produced 68 failed assertions before the changes and zero after. Use [the bilingual keyboard replay](AGENTS.md#keyboard-dictionary) for priority, accent and literal-word checks. Physical typing and swipe accuracy need a phone.
 
-The [beta replay](docs/ios-benchmarks.md#0100-build-29-offline-bilingual-typing) passed 30 iOS tests. The first Swift run returned a malformed HTTP response in the Companion watchdog test during two simultaneous builds. The isolated check passed and a complete repeat after compilation passed 222 tests and all 15 models.
+The [beta replay](docs/ios-benchmarks.md#offline-bilingual-typing--testflight-10-29) passed 30 iOS tests. The first Swift run returned a malformed HTTP response in the Companion watchdog test during two simultaneous builds. The isolated check passed and a complete repeat after compilation passed 222 tests and all 15 models.
 
-## Sussurro 0.9.4 (build 28) · 2026-12-22
+# Sussurro 0.10.0 (build 29) · 2026-12-22
 
-Kirinki Clean mode preserves ambiguous amounts and correction chains. Mac preparation starts in the background. The first recording may still wait. A post-transcription script that stops reading early now leaves the original text intact.
+Companion now verifies the Mac’s certificate over TLS 1.3. Update both apps and pair again. This release also fixes spoken number corrections in English and checks the shipping controllers against their state machines. Measurements are in the [iOS and engine report](docs/ios-benchmarks.md).
 
-- Unpairing keeps the routing choice. A new pairing can use the Mac only with consent and a routing choice that allows it. The optional Companion still uses plaintext HTTP on the LAN.
-- The [engine report](docs/ios-benchmarks.md) separates response compression from audio traffic. No app-wide 50% reduction, 100× speedup or halving of source size was demonstrated.
-- `./init.sh check` passed 222 tests across 34 suites and 15 formal models with 5,047 distinct states. The UIKit and host suite passed all 30 tests on the simulator.
-- [Chrome replay](docs/web-benchmarks.md) passed all 16 scenarios and 160 ownership checks without layout shifts. Safari, Firefox, a physical keyboard and live pairing with a second device remain unverified.
-- The controller records its own transitions, and the keyboard ledger supplies the observed jobs. Run Everystate outside the main actor so that waiting for trace validation does not delay paste callbacks.
-
+- Only the newest unused pairing code works. Choosing local processing cancels a pending pairing. The loopback API stays separate when either service restarts.
+- Recovery keeps the source until the clip is saved. The simulator test passed with an isolated inbox and failed at the expected assertion when oversized copies were deliberately kept.
+- At `b1f71dd`, 231 tests passed in 34 suites and 15 models covered 5,042 states. All ten live integration checks passed, including Kirinki, Cohere Metal, Cohere Core ML and archive installation. The iOS run on `8df20d3` passed 32 tests across three suites with the speech-weight benchmark excluded. The physical microphone and memory pressure remain unverified.
+- Review reproduced a lost interval, a partial name, a rejected time correction, a missing clip reference after keyboard termination, stale clip publication after deletion and a missed concurrent pairing transition. The regression cases pass. The simulator job now covers the host and recovery. Removed a mock-only launch call check (cognitive complexity 2). The live router test measures the first encoder pass.
+- The final browser replay recorded no layout shifts in 16 scenarios, including recent input.
+- Edit-14M applied 40 of the 48 fixture corrections and left eight intact. The merged fixtures caught a positive sign being dropped and a real model check exposed a Mac GPU reported as the Neural Engine. Both now pass.
+- The Mac retries failed preparation. Its first encoder pass measured 47.17 ms with launch preparation and 419.87 ms without it. This comparison excludes the preparation itself. A hook that exits with unread input no longer replaces the original text.
+- Unpairing a Mac keeps the routing choice, so pairing again works. The pairing controller now has its own model and trace check.
+- The capture handoff model follows the shipped storage instead of a test-only copy.
+- The 306 B reply size reported for 0.9.0 came from a sample of repeated words. For 208 words of ordinary text it is 2,175 B.
 
 # Sussurro 0.9.3 (build 27) · 2026-12-22
 
@@ -44,7 +48,7 @@ Updates `cohere-metal` to `6a63cfa`, moves the Swift gate to Swift Build, speeds
 
 # Sussurro 0.9.0 (build 24) · 2026-12-19
 
-Integrates optional strictly English-only `FeanorLabs/Kirinki-110M` + `Kirinki-Edit-14M` + `OfflineITNFormatter` (`74.15 MB` ZIP, SHA-256 verified), updates `cohere-metal` to `3ff826a` and `everystate` to `0.4.13`, adds shared `VerifiedArchiveInstaller`, `SRBR` delta-centisecond binary Companion responses (the −95.0% reported here came from repeated words; see 0.9.4), splits `KeyboardEmojiController` + `KeyboardDictationEngine` out of `KeyboardViewController`, expands formal verification to 14 TLA+ specs (`4,579` distinct states, `1,442` trace observations), splits CI into parallel `swift-core` and `ios-keyboard` jobs, and cuts landing-page median LCP `1,282 -> 1,014 ms` with 0 layout shifts (`5,481,100 B` dead assets removed). `./init.sh check` passed 205/205 tests in `0.995 s`; `./init.sh check-models` passed 3/3 Core ML integration tests in `1.775 s` (Kirinki load `85.2 ms`, warm `57.8 ms` / `89.8× RT`, steady-state Edit `1.01–2.37 ms` vs Cohere Core ML `151.4 ms` / `34.3× RT`); `SussurroIOS` passed 31/31 Simulator tests in `6.641 s`. Deploy gate: **PASS** (independent `gpt-6.3-astra` Round-3b acceptance on `b5b5208`). Remaining unverified: physical iPhone Jetsam/audio/typing run for Kirinki and `CohereMetalIntegrationTests` (Metal weights absent at `~/.cache/cohere-metal/nano`). Open PR #16 (`fix/app-review-5-1-privacy`) left untouched.
+Integrates optional strictly English-only `FeanorLabs/Kirinki-110M` + `Kirinki-Edit-14M` + `OfflineITNFormatter` (`74.15 MB` ZIP, SHA-256 verified), updates `cohere-metal` to `3ff826a` and `everystate` to `0.4.13`, adds shared `VerifiedArchiveInstaller`, `SRBR` delta-centisecond binary Companion responses (the −95.0% reported here came from repeated words; see 0.10.0), splits `KeyboardEmojiController` + `KeyboardDictationEngine` out of `KeyboardViewController`, expands formal verification to 14 TLA+ specs (`4,579` distinct states, `1,442` trace observations), splits CI into parallel `swift-core` and `ios-keyboard` jobs, and cuts landing-page median LCP `1,282 -> 1,014 ms` with 0 layout shifts (`5,481,100 B` dead assets removed). `./init.sh check` passed 205/205 tests in `0.995 s`; `./init.sh check-models` passed 3/3 Core ML integration tests in `1.775 s` (Kirinki load `85.2 ms`, warm `57.8 ms` / `89.8× RT`, steady-state Edit `1.01–2.37 ms` vs Cohere Core ML `151.4 ms` / `34.3× RT`); `SussurroIOS` passed 31/31 Simulator tests in `6.641 s`. Deploy gate: **PASS** (independent `gpt-6.3-astra` Round-3b acceptance on `b5b5208`). Remaining unverified: physical iPhone Jetsam/audio/typing run for Kirinki and `CohereMetalIntegrationTests` (Metal weights absent at `~/.cache/cohere-metal/nano`). Open PR #16 (`fix/app-review-5-1-privacy`) left untouched.
 
 ## Sussurro 0.8.2 (build 23) · 2026-12-16
 

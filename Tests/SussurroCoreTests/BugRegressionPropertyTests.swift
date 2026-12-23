@@ -391,7 +391,7 @@ struct BugRegressionPropertyTests {
                 }
                 let auth = rng.nextInt(2) == 0
                 let large = auth && (rng.nextInt(2) == 0)
-                switch rng.nextInt(11) {
+                switch rng.nextInt(12) {
                 case 0: machine.apply(.toggleTLSPin(valid: rng.nextInt(2) == 0))
                 case 1: machine.apply(.issuePairingToken)
                 case 2: machine.apply(.acceptConnection)
@@ -402,6 +402,7 @@ struct BugRegressionPropertyTests {
                 case 7: machine.apply(.startDirectSend)
                 case 8: machine.apply(.rejectOrCloseConnection)
                 case 9: machine.apply(.peerArriveConcurrent)
+                case 10: machine.apply(.revokePairingToken)
                 default: machine.apply(.peerLeaveConcurrent)
                 }
                 #expect(machine.holdsAllInvariants)
@@ -410,13 +411,27 @@ struct BugRegressionPropertyTests {
 
         var traced = CompanionSessionMachine(recordTrace: true)
         traced.apply(.issuePairingToken, recordTrace: true)
+        traced.apply(.issuePairingToken, recordTrace: true)
+        traced.apply(.revokePairingToken, recordTrace: true)
+        traced.apply(.issuePairingToken, recordTrace: true)
         traced.apply(.acceptConnection, recordTrace: true)
         traced.apply(.startDirectSend, recordTrace: true)
         traced.apply(.rejectOrCloseConnection, recordTrace: true)
         traced.apply(.acceptConnection, recordTrace: true)
         traced.apply(.validateHeaders(authenticated: false, bodyExceedsUnauthCap: false), recordTrace: true)
         traced.apply(.consumePairingToken, recordTrace: true)
+        #expect(!traced.authenticated, "Pairing issues a bearer for a later request")
+        traced.apply(.startDirectSend, recordTrace: true)
+        traced.apply(.rejectOrCloseConnection, recordTrace: true)
+        traced.apply(.acceptConnection, recordTrace: true)
+        traced.apply(.validateHeaders(authenticated: true, bodyExceedsUnauthCap: false), recordTrace: true)
         traced.apply(.finishBodyStartInference(codec: .srb2), recordTrace: true)
+        traced.apply(.issuePairingToken, recordTrace: true)
+        traced.apply(.peerArriveConcurrent, recordTrace: true)
+        traced.apply(.consumePairingToken, recordTrace: true)
+        #expect(traced.pairingTokenState == .consumed && traced.issuedForToken == 1)
+        #expect(traced.connPhase == .inferencing && traced.authenticated)
+        traced.apply(.peerLeaveConcurrent, recordTrace: true)
         traced.apply(.finishInferenceStartSend, recordTrace: true)
         traced.apply(.rejectOrCloseConnection, recordTrace: true)
         traced.apply(.acceptConnection, recordTrace: true)

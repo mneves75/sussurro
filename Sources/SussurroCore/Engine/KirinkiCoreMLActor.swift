@@ -86,6 +86,11 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
         requestedComputeUnits == .cpuOnly ? .cpuOnly : .cpuAndNeuralEngine
     }
 
+    private var readyStatus: EngineStatus {
+        let usesANE = loadedComputeUnits == .cpuAndNeuralEngine || loadedComputeUnits == .all
+        return .ready(quantization: .int4, encoder: usesANE ? .neuralEngine : .gpu)
+    }
+
     public func status() async -> EngineStatus {
         guard KirinkiCoreMLModelStore.installed(in: modelDirectoryURL, requiresMarker: requireMarker) != nil else {
             return .missingModel(path: modelDirectoryURL.path)
@@ -128,7 +133,7 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
             _ = try await editor?.edit("warm up", applyITN: false, computeUnits: resolvedEditComputeUnits)
             guard preprocessor === model else { throw CancellationError() }
             warmedPreprocessor = model
-            currentStatus = .ready(quantization: .int4, encoder: units == .cpuOnly ? .gpu : .neuralEngine)
+            currentStatus = readyStatus
         } catch {
             if preprocessor === model { currentStatus = .failed(error.localizedDescription) }
             throw error
@@ -404,7 +409,7 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
             decoder = dec
             joint = jnt
             loadedComputeUnits = computeUnits
-            currentStatus = .ready(quantization: .int4, encoder: computeUnits == .cpuOnly ? .gpu : .neuralEngine)
+            currentStatus = readyStatus
         } catch {
             currentStatus = .failed(error.localizedDescription)
             throw error

@@ -24,19 +24,24 @@ public enum CompanionServerError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Opt-in Mac Companion + optional hardened loopback OpenAI-compatible transcription server (off by default).
-/// Advertises `_sussurro._tcp` via Bonjour when enabled and requires one-time pairing secret exchange
-/// followed by per-device Bearer token authentication on `/transcribe`.
-/// When `localOpenAIAPIEnabled` is true, also serves `/v1/health` and `/v1/audio/transcriptions` strictly to
-/// verified loopback requests (`isLoopbackPeer`, `Origin` absent, loopback `Host` header).
+/// Opt-in Mac Companion, or the optional hardened loopback OpenAI-compatible transcription server (both off by default).
+/// The two need an instance each, because only the first one is encrypted.
+///
+/// The Companion speaks TLS with this Mac's own certificate, advertises `_sussurro._tcp` via Bonjour and requires
+/// one-time pairing secret exchange followed by per-device Bearer token authentication on `/transcribe`.
+/// With `localOpenAIAPIEnabled`, the server speaks plain HTTP on the loopback interface only and serves `/v1/health` and
+/// `/v1/audio/transcriptions` to verified requests (`isLoopbackPeer`, `Origin` absent, loopback `Host` header).
 public actor CompanionServer {
     private let engine: any TranscriptionEngine
     private let serverName: String
     private var listener: NWListener?
     private var activePort: UInt16 = 0
     private var localOpenAIAPIEnabled = false
-    private var pendingPairingTokens: Set<String> = []
+    /// Only the newest code pairs. Issuing another one or stopping the server cancels it.
+    private var pendingPairingToken: String?
     private var issuedBearerTokens: Set<String> = []
+    /// Kept as long as the tokens, so a paired iPhone still recognizes this Mac after the server is turned off and on.
+    private var tls: CompanionTLSCredentials?
     private var sessionMachine = CompanionSessionMachine()
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionServer")
     private let requestReceiveTimeout: Duration
@@ -52,27 +57,28 @@ public actor CompanionServer {
     }
 
     public var isRunning: Bool {
-        listener != nil
+        listener != nil && activePort != 0
     }
 
     public var listeningPort: UInt16 {
         activePort
     }
 
+    /// Returns nil unless the encrypted listener is running: the code carries its port and certificate.
     public func issuePairingPayload(
         host: String = "127.0.0.1",
-        tailscaleHost: String? = nil,
-        certSHA256: String? = nil
-    ) -> CompanionPairingPayload {
+        tailscaleHost: String? = nil
+    ) -> CompanionPairingPayload? {
+        guard let tls, isRunning, !localOpenAIAPIEnabled else { return nil }
         let secret = CompanionAuth.generateSecretToken()
-        pendingPairingTokens.insert(secret)
+        pendingPairingToken = secret
         sessionMachine.apply(.issuePairingToken)
         assert(sessionMachine.holdsAllInvariants)
         return CompanionPairingPayload(
             host: host,
             port: activePort,
             tailscaleHost: tailscaleHost,
-            certSHA256: certSHA256,
+            certSHA256: tls.certSHA256,
             pairingToken: secret,
             deviceName: serverName
         )
@@ -83,8 +89,14 @@ public actor CompanionServer {
     }
 
     public func revokeAllTokens() {
-        pendingPairingTokens.removeAll()
+        revokePairingToken()
         issuedBearerTokens.removeAll()
+    }
+
+    private func revokePairingToken() {
+        pendingPairingToken = nil
+        sessionMachine.apply(.revokePairingToken)
+        assert(sessionMachine.holdsAllInvariants)
     }
 
     @discardableResult
@@ -92,23 +104,15 @@ public actor CompanionServer {
         port: UInt16 = 0,
         localhostOnly: Bool = false,
         advertiseBonjour: Bool = true,
-        tlsIdentity: SecIdentity? = nil,
         localOpenAIAPIEnabled: Bool = false
     ) async throws -> UInt16 {
         stop()
         self.localOpenAIAPIEnabled = localOpenAIAPIEnabled
 
-        let params: NWParameters
-        if let tlsIdentity {
-            let tlsOpts = NWProtocolTLS.Options()
-            if let secIdentity = sec_identity_create(tlsIdentity) {
-                sec_protocol_options_set_local_identity(tlsOpts.securityProtocolOptions, secIdentity)
-            }
-            params = NWParameters(tls: tlsOpts, tcp: NWProtocolTCP.Options())
-        } else {
-            params = NWParameters.tcp
-        }
-        if localhostOnly {
+        // Without encryption nothing may leave this Mac.
+        let loopbackOnly = localhostOnly || localOpenAIAPIEnabled
+        let params = try localOpenAIAPIEnabled ? NWParameters.tcp : encryptedParameters()
+        if loopbackOnly {
             params.requiredInterfaceType = .loopback
         }
 
@@ -122,70 +126,65 @@ public actor CompanionServer {
             newListener = try NWListener(using: params, on: nwPort)
         }
 
-        if advertiseBonjour && !localhostOnly {
+        if advertiseBonjour && !loopbackOnly {
             newListener.service = NWListener.Service(name: serverName, type: CompanionAuth.bonjourServiceType)
         }
 
+        // Register before suspension so a simultaneous stop also cancels a pending bind.
+        listener = newListener
+        defer {
+            if listener === newListener && activePort == 0 { stop() }
+        }
         let resumed = Mutex(false)
         let readyPort: UInt16 = try await withCheckedThrowingContinuation { continuation in
-            newListener.stateUpdateHandler = { state in
+            newListener.stateUpdateHandler = { [weak newListener] state in
+                let result: Result<UInt16, CompanionServerError>
                 switch state {
                 case .ready:
-                    let shouldResume = resumed.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if shouldResume {
-                        let resolved = newListener.port?.rawValue ?? port
-                        continuation.resume(returning: resolved)
-                    }
+                    guard let port = newListener?.port else { return }
+                    result = .success(port.rawValue)
                 case let .failed(error):
-                    let shouldResume = resumed.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if shouldResume {
-                        continuation.resume(throwing: CompanionServerError.failedToStart(error.localizedDescription))
-                    }
+                    result = .failure(.failedToStart(error.localizedDescription))
                 case .cancelled:
-                    let shouldResume = resumed.withLock { flag -> Bool in
-                        guard !flag else { return false }
-                        flag = true
-                        return true
-                    }
-                    if shouldResume {
-                        continuation.resume(throwing: CompanionServerError.failedToStart("Listener cancelled"))
-                    }
+                    result = .failure(.failedToStart("Listener cancelled"))
                 default:
-                    break
+                    return
+                }
+                if !resumed.withLock({ flag in defer { flag = true }; return flag }) {
+                    continuation.resume(with: result)
                 }
             }
-
-            newListener.newConnectionHandler = { [weak self] connection in
-                guard let self else {
+            newListener.newConnectionHandler = { [weak self, weak newListener] connection in
+                guard let self, let newListener else {
                     connection.cancel()
                     return
                 }
-                Task {
-                    await self.handleConnection(connection)
-                }
+                Task { await self.handleConnection(connection, from: newListener) }
             }
-
             newListener.start(queue: queue)
         }
 
-        self.listener = newListener
-        self.activePort = readyPort
+        guard listener === newListener else { throw CancellationError() }
+        activePort = readyPort
         return readyPort
+    }
+
+    private func encryptedParameters() throws -> NWParameters {
+        let tls = try self.tls ?? CompanionTLSCredentials()
+        self.tls = tls
+        let options = NWProtocolTLS.Options()
+        sec_protocol_options_set_local_identity(options.securityProtocolOptions, try tls.makeIdentity())
+        sec_protocol_options_set_min_tls_protocol_version(options.securityProtocolOptions, .TLSv13)
+        return NWParameters(tls: options)
     }
 
     public func stop() {
         listener?.cancel()
         listener = nil
+        for connection in openConnections.values { connection.forceCancel() }
         activePort = 0
         localOpenAIAPIEnabled = false
+        revokePairingToken()
     }
 
     /// Bodies larger than this are read only after the headers already authorize the route.
@@ -193,14 +192,14 @@ public actor CompanionServer {
     static let maxAuthenticatedBodyBytes = 64 * 1024 * 1024
     /// Bounds aggregate buffering: at most this many requests are being received or served at once.
     static let maxConcurrentConnections = 8
-    private var openConnections = 0
+    private var openConnections: [ObjectIdentifier: NWConnection] = [:]
 
-    private func handleConnection(_ connection: NWConnection) {
-        guard openConnections < Self.maxConcurrentConnections else {
+    private func handleConnection(_ connection: NWConnection, from source: NWListener) {
+        guard listener === source, openConnections.count < Self.maxConcurrentConnections else {
             connection.cancel()
             return
         }
-        openConnections += 1
+        openConnections[ObjectIdentifier(connection)] = connection
         let isPrimarySession = (sessionMachine.connPhase == .idle)
         if isPrimarySession {
             sessionMachine.apply(.acceptConnection)
@@ -230,7 +229,7 @@ public actor CompanionServer {
             defer {
                 watchdog.cancel()
                 connection.cancel()
-                self.openConnections -= 1
+                self.openConnections.removeValue(forKey: ObjectIdentifier(connection))
                 if isPrimarySession {
                     self.sessionMachine.apply(.rejectOrCloseConnection)
                 } else {
@@ -241,6 +240,7 @@ public actor CompanionServer {
             do {
                 let request = try await Self.receiveHTTPRequest(on: connection, bodyLimit: bodyLimit)
                 watchdog.cancel()
+                guard listener === source else { return }
                 if isPrimarySession {
                     let isAuth = bodyLimit(request.path, request.headers) == Self.maxAuthenticatedBodyBytes
                     let exceedsUnauthCap = isAuth && (request.body.count > Self.maxUnauthenticatedBodyBytes)
@@ -248,6 +248,7 @@ public actor CompanionServer {
                     assert(self.sessionMachine.holdsAllInvariants)
                 }
                 let response = await routeRequest(request, isLoopbackPeer: isLoopbackPeer, isPrimarySession: isPrimarySession)
+                guard listener === source else { return }
                 prepareSendResponse(isPrimarySession: isPrimarySession)
                 // A peer that stops reading must not pin the connection: bound delivery separately.
                 let sendWatchdog = Task {
@@ -308,6 +309,10 @@ public actor CompanionServer {
 
     private func routeRequest(_ req: HTTPRequest, isLoopbackPeer: Bool, isPrimarySession: Bool) async -> (Int, String, String, Data) {
         let pathOnly = req.path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? req.path
+        // Each server answers only its own routes, so nothing of the Companion is ever served without encryption.
+        guard pathOnly.hasPrefix("/v1/") == localOpenAIAPIEnabled else {
+            return (404, "Not Found", "application/json", Self.jsonError("not_found"))
+        }
 
         switch (req.method, pathOnly) {
         case ("GET", "/health"):
@@ -320,15 +325,13 @@ public actor CompanionServer {
             guard let pairReq = try? JSONDecoder().decode(CompanionPairRequest.self, from: req.body) else {
                 return (400, "Bad Request", "application/json", Data("{\"error\":\"invalid_pair_request\"}".utf8))
             }
-            guard let matched = pendingPairingTokens.first(where: { CompanionAuth.constantTimeEquals($0, pairReq.pairingToken) }) else {
+            guard let expected = pendingPairingToken, CompanionAuth.constantTimeEquals(expected, pairReq.pairingToken) else {
                 return (401, "Unauthorized", "application/json", Data("{\"error\":\"invalid_pairing_token\"}".utf8))
             }
             // One-time secret: consume immediately so replay fails.
-            pendingPairingTokens.remove(matched)
-            if isPrimarySession {
-                sessionMachine.apply(.consumePairingToken)
-                assert(sessionMachine.holdsAllInvariants)
-            }
+            pendingPairingToken = nil
+            sessionMachine.apply(.consumePairingToken)
+            assert(sessionMachine.pairingTokenState == .consumed && sessionMachine.holdsAllInvariants)
             let bearer = CompanionAuth.generateSecretToken()
             issuedBearerTokens.insert(bearer)
             let resp = CompanionPairResponse(bearerToken: bearer, serverName: serverName)
@@ -398,9 +401,6 @@ public actor CompanionServer {
             }
 
         case ("GET", "/v1/health"):
-            guard localOpenAIAPIEnabled else {
-                return (404, "Not Found", "application/json", Self.jsonError("not_found"))
-            }
             if let rejection = authorizeOpenAIRoute(req, isLoopbackPeer: isLoopbackPeer) {
                 return rejection
             }
@@ -410,9 +410,6 @@ public actor CompanionServer {
             return (200, "OK", "application/json", data)
 
         case ("POST", "/v1/audio/transcriptions"):
-            guard localOpenAIAPIEnabled else {
-                return (404, "Not Found", "application/json", Self.jsonError("not_found"))
-            }
             if let rejection = authorizeOpenAIRoute(req, isLoopbackPeer: isLoopbackPeer) {
                 return rejection
             }
@@ -736,7 +733,7 @@ public actor CompanionServer {
             body = compressed
             encodingHeader = "Content-Encoding: lzfse\r\nVary: Accept-Encoding\r\n"
         }
-        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(contentType)\r\n\(encodingHeader)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(contentType)\r\n\(encodingHeader)Cache-Control: no-store\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         var packet = Data(header.utf8)
         packet.append(body)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

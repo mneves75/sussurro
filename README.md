@@ -6,7 +6,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.9.4** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 28). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#094---2026-12-22).
+> **Sussurro v0.10.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 29). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0100---2026-12-22).
 
 ## iOS keyboard beta
 
@@ -23,9 +23,13 @@ Source **0.10.0 (29)** uses **1.0 (29)** on TestFlight. Choose Brazilian Portugu
 - **Swipe to type.** In a normal text field, slide through the letters of a word and lift. Try “hello” and “coração”. The keyboard adds a space between words. Tap an alternative on the strip or press Backspace immediately to remove the last swipe. Short slides still correct a tap. Use taps for adjacent keys, names or words outside the [offline indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes). You can turn swiping off separately from autocorrect. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.
 - **Optional next word.** Enable autocorrect and **Suggest with Apple Intelligence** on a supported device. After two or more words and a space, pause briefly. Tap the suggestion to insert it. Standard dictionary suggestions remain available when the model is unavailable.
 
-## What changed in 0.9.4
+## What changed in 0.10.0
 
-Kirinki’s English Clean mode now handles corrections such as “five hundred fifty, wait five hundred sixty dollars” without turning the two amounts into “$55,560”. It keeps ambiguous corrections in full. Check important amounts, dates and quantities against the recording. On Mac, Sussurro starts preparing the English engine in the background. A recording that finishes before preparation can still wait. On iPhone and iPad, unpairing keeps your routing choice. Choose **Auto** or **Mac Companion Only** to use a newly paired Mac. The optional Companion uses unencrypted HTTP on the LAN. See [transport limits](SECURITY.md#companion--local-openai-api-hardening) and the [changelog](CHANGELOG.md#094---2026-12-22).
+Update both devices before pairing. Copy a fresh code from the Mac and check the address in **Privacy & Sync** on iPhone or iPad. Companion checks the Mac’s certificate and uses TLS 1.3. Quitting the Mac app clears its identity, so pair again after relaunch. Choosing **Local On-Device Only** cancels a pending pairing. The local OpenAI-compatible API now listens separately on loopback, port 8421 by default. [Pairing and recovery](SECURITY.md#companion--local-openai-api-hardening).
+
+Shared audio can be up to 512 MB and two hours long. If saving a clip fails, the app keeps the recovery copy. A later attempt can finish saving the clip without transcribing it twice.
+
+Kirinki’s English Clean mode now keeps ambiguous amounts and chained corrections intact. Earlier versions could turn “five hundred fifty, wait five hundred sixty dollars” into “$55,560”. Compare important amounts, dates and quantities with the recording. On Mac the app prepares Kirinki at launch and retries a failed preparation. See [the release notes](CHANGELOG.md#0100---2026-12-22).
 
 ## What changed in 0.9.3
 
@@ -64,7 +68,7 @@ The host gives a fresh keyboard request priority over recovery. If the host is a
 ## Highlights
 
 - **In-Process Metal Inference (`~20–35 ms`):** Links `CohereMetal` directly inside `actor CohereMetalActor`, keeping 871 MB weights mmap'd once. Calls `engine.keepWarm()` strictly while recording so M5 Pro GPU clocks stay hot without idle battery drain.
-- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff and host ownership, keyboard interaction, keyboard planes, keyboard audio, keyboard capture ownership, warm-session, paste delivery, audio capture lifecycle, companion session, companion routing, engine routing, and model install lifecycle state machines are modeled in `Specs/` (15 TLA+ models, `5,047` distinct states), model-checked, and trace-verified (`everystate conform`) in CI.
+- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff and host ownership, keyboard interaction, keyboard planes, keyboard audio, keyboard capture ownership, warm-session, paste delivery, audio capture lifecycle, companion session, companion routing, engine routing, and model install lifecycle state machines are modeled in `Specs/` (15 TLA+ models, `5,042` distinct states), model-checked, and trace-verified (`everystate conform`) in CI.
 - **Keyboard audio.** The local meter waits for a real microphone signal. If the stream stalls, the keyboard ends capture and processes any audio it received. Warm sessions send the keyboard a level every 150 ms while recording.
 - **Recover dictation on iOS.** With Full Access enabled, tap the history icon beside the voice key to choose from five recent transcripts. The menu loads saved text on demand. Returning from a recording in the app offers Paste so you can confirm the destination. It does not collect clipboard history.
 - **Keyboard and Mac Companion.** The keyboard supports slide-to-select accents, a spacebar trackpad and three suggestion slots. Its voice bar shows the dictation language and recent levels during local and app-assisted dictation. On a 10-second synthetic signal the existing `SRB2` codec sent 44,165 B versus 98,967 B with `SRB1`. The [benchmarks](docs/ios-benchmarks.md) distinguish request bodies, response bodies and total traffic.
@@ -115,9 +119,9 @@ xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destinat
 
 ---
 
-Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `./init.sh check` or `swift test`. All fifteen trace checks require it. CI caches the SHA-256 verified `0.4.13` binary. `./init.sh check` skips `IntegrationTests` for fast feedback; run `./init.sh check-models` for live Core ML (and Metal when `~/.cache/cohere-metal/nano/weights.bin` exists) integration tests.
+Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `./init.sh check` or `swift test`. All fifteen trace checks require it. CI caches the SHA-256 verified `0.4.13` binary. `./init.sh check` runs the fast Swift tests in sequence so unrelated tests cannot delay clipboard callbacks on the main actor. Concurrency tests still exercise simultaneous operations. The fast suite skips `IntegrationTests`. Run `./init.sh check-models` for live Core ML (and Metal when `~/.cache/cohere-metal/nano/weights.bin` exists) integration tests.
 
-The UIKit CI step uses the checked-in Xcode project and a simulator-only resource directory without speech weights. It runs `KeyboardControllerTests` on an available iPhone with iOS 26 or later and rejects a run with zero passing tests. A runner without that simulator compiles the tests and emits a warning. Always stage real weights and run the full iOS scheme locally before installation.
+The UIKit CI step uses the checked-in Xcode project and a simulator-only resource directory without speech weights. It runs the host, keyboard and recovery tests on an available iPhone with iOS 26 or later. Only `phase0DeviceTelemetryAndBenchmarks` requires real weights and is excluded. A run with zero passing tests fails. A runner without that simulator fails the job. Always stage real weights and run the full iOS scheme locally before installation.
 
 ## Architecture
 

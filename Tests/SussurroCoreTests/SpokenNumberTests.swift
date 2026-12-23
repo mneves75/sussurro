@@ -34,14 +34,59 @@ struct SpokenNumberTests {
         #expect(Self.finalText(spoken.split(separator: " ").map(String.init), labels) == expected)
     }
 
+    /// Ranges, names, signs and times can change meaning when the editor deletes only part of a phrase.
+    private static let corrections: [(String, [Int], String)] = [
+        ("We need between two hundred and ten, no, three hundred tickets.", [7],
+         "We need between 200 and 10, no, 300 tickets."),
+        ("We need between two hundred and ten, no, three hundred tickets.", [3, 4, 5, 6, 7],
+         "We need between 200 and 10, no, 300 tickets."),
+        ("Send it to New York, no, Los Angeles.", [4, 5], "Send it to New York, no, Los Angeles."),
+        ("Meet me at seven, actually eight thirty.", [4], "Meet me at 8:30."),
+        ("We need seven, actually eight thirty people.", [3], "We need seven, actually eight thirty people."),
+        ("Add one hundred and two hundred, no, three hundred.", [6], "Add 100 and 200, no, 300."),
+        ("Add one hundred and two hundred, no, three hundred.", [1, 2, 3, 4, 5, 6], "Add 100 and 200, no, 300."),
+        ("The balance is minus fifty, no, sixty dollars.", [5], "The balance is minus 50, no, $60."),
+        ("The balance is minus fifty, no, sixty dollars.", [3, 4, 5], "The balance is minus 50, no, $60."),
+        ("The balance is minus fifty, no, minus sixty dollars.", [4, 5, 6], "The balance is minus $60."),
+        ("Meet me at three, no, four, no, five.", [4, 6], "Meet me at 3, no, four, no, five."),
+        ("Meet me at three, no, four, no, five.", [3, 4], "Meet me at 3, no, four, no, five."),
+        ("Meet me at three, no, four. No, wait for me.", [3, 4], "Meet me at 4. No, wait for me."),
+    ]
+
+    @Test(arguments: corrections)
+    func correctionsKeepCompletePhrases(spoken: String, deleted: [Int], expected: String) {
+        let words = spoken.split(separator: " ").map(String.init)
+        #expect(Self.finalText(words, words.indices.map { deleted.contains($0) ? 0 : 1 }) == expected)
+    }
+
+    /// Only "from" and "between" show that the first number is an amount too.
+    @Test(arguments: [
+        ("We cut the price of the red one to twenty dollars.", "We cut the price of the red one to $20."),
+        ("Raise plan five to ten dollars.", "Raise plan five to $10."),
+        ("It costs from five to ten dollars.", "It costs from $5 to $10."),
+        ("Between fifty and ten dollars.", "Between $50 and $10."),
+        ("It costs between two and three hundred dollars.", "It costs between two and $300."),
+        ("We need between two hundred and ten tickets.", "We need between 200 and 10 tickets."),
+        ("Between two hundred and ten percent.", "Between 200 and 10%."),
+        ("Between two hundred and ten and three hundred people.", "Between 210 and 300 people."),
+        ("Give me a thirty second break.", "Give me a 30 second break."),
+        ("The twenty second of March works.", "The 22nd of March works."),
+        ("There were twenty ten year olds at the party.", "There were twenty ten year olds at the party."),
+        ("The twenty ten report is ready.", "The 2010 report is ready."),
+        ("I lost a pound two weeks ago.", "I lost a pound two weeks ago."),
+        ("The baby weighed six pound five.", "The baby weighed six pound five."),
+        ("See pound forty two.", "See #42."),
+    ])
+    func formatterWritesOnlySpokenAmounts(spoken: String, expected: String) {
+        #expect(OfflineITNFormatter.format(spoken) == expected)
+    }
+
     /// If the span could contain a second operand, a sign or an earlier correction, keep the original words.
     @Test(arguments: [
-        ("Add one hundred and two hundred, no, three hundred.", [6]),
         ("We need five and six no seven today.", [5]),
         ("Between twenty and thirty, no, forty dollars.", [3, 4]),
-        ("The balance is minus fifty, no, sixty dollars.", [5]),
         ("Set the temperature to negative five no six degrees.", [4, 5, 6]),
-        ("Meet me at three, no, four, no, five.", [4, 6]),
+        ("Set the temperature to positive five no six degrees.", [4, 5, 6]),
         ("Meet me at three, no, four, no, five.", [3, 4, 5, 6]),
     ])
     func ambiguousCorrectionsKeepAllOperands(_ text: String, _ deleted: [Int]) {
@@ -55,24 +100,28 @@ struct SpokenNumberTests {
         var rng = SplitMix64(seed: 2026122201)
         let cues = ["no,", "wait, no,", "sorry,", "actually", "scratch that,", "I mean,", "make that", "or rather", "oops,"]
         for _ in 0..<250 {
-            // Between two numbers: a correction, a pause that may join them ("twenty, uh, five"), or ordinary words.
-            enum Link { case correction, pause, words }
+            // Between two numbers: a correction, a pause that may join them ("twenty, uh, five"), ordinary words, or "and".
+            enum Link { case correction, pause, words, addend }
             var numbers: [Int] = [], links: [Link] = [], text = "We need"
             for index in 0..<(1 + rng.nextInt(3)) {
+                var number = 0
+                repeat { number = Self.number(&rng) } while numbers.contains { abs($0) == number }
                 if index > 0 {
-                    let link: Link = [.correction, .correction, .pause, .words][rng.nextInt(4)]
+                    // "forty and two hundred" can only be two numbers, "two hundred and forty" is one.
+                    let previous = abs(numbers[index - 1]), isAddend = previous < 100 || (100..<1_000).contains(previous) && (100..<1_000).contains(number)
+                    let link: Link = [.correction, .correction, .pause, isAddend ? .addend : .words][rng.nextInt(4)]
                     let joint = switch link {
                     case .correction: [",", " people,", ""][rng.nextInt(3)] + " " + cues[rng.nextInt(cues.count)]
                     case .pause: [", um,", " uh", ", you know,"][rng.nextInt(3)]
                     case .words: [" or", " to", " people and", " people, then", ","][rng.nextInt(5)]
+                    case .addend: " and"
                     }
                     links.append(link)
                     text += joint
                 }
-                var number = 0
-                repeat { number = Self.number(&rng) } while numbers.contains(number)
-                numbers.append(number)
-                text += " " + Self.spell(number, &rng)
+                let isNegative = rng.nextInt(4) == 0
+                numbers.append(isNegative ? -number : number)
+                text += (isNegative ? " minus " : " ") + Self.spell(number, &rng)
             }
             let words = (text + " chairs today.").split(separator: " ").map(String.init)
             let deleteShare = 1 + rng.nextInt(9)
@@ -84,7 +133,8 @@ struct SpokenNumberTests {
             while index >= 0 {
                 if written.last == numbers[index] {
                     written.removeLast()
-                } else if index > 0, links[index - 1] == .pause, written.last == numbers[index - 1] + numbers[index] {
+                } else if index > 0, links[index - 1] == .pause, numbers[index] > 0,
+                          written.last == numbers[index - 1] + numbers[index] * numbers[index - 1].signum() {
                     written.removeLast()
                     index -= 1
                 } else if index == links.count || links[index] != .correction {
@@ -165,6 +215,6 @@ struct SpokenNumberTests {
     }
 
     private static func digits(in text: String) -> [Int] {
-        text.replacing(",", with: "").split { !$0.isNumber }.compactMap { Int($0) }
+        text.replacing(",", with: "").replacing(#/[Mm]inus\s/#, with: "-").split { !$0.isNumber && $0 != "-" }.compactMap { Int($0) }
     }
 }

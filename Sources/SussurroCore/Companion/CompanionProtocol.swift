@@ -24,7 +24,8 @@ public struct CompanionPairingPayload: Codable, Equatable, Sendable {
     public let host: String
     public let port: UInt16
     public let tailscaleHost: String?
-    public let certSHA256: String?
+    /// SHA-256 fingerprint of the only certificate the iPhone accepts from this Mac.
+    public let certSHA256: String
     public let pairingToken: String
     public let deviceName: String
 
@@ -32,7 +33,7 @@ public struct CompanionPairingPayload: Codable, Equatable, Sendable {
         host: String,
         port: UInt16,
         tailscaleHost: String? = nil,
-        certSHA256: String? = nil,
+        certSHA256: String,
         pairingToken: String,
         deviceName: String
     ) {
@@ -51,32 +52,39 @@ public struct CompanionPairingPayload: Codable, Equatable, Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Refuses a code without a complete fingerprint, such as one from a Mac that does not encrypt the connection yet.
     public static func decode(from jsonString: String) -> CompanionPairingPayload? {
-        guard let data = jsonString.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8) else {
+        let data = Data(jsonString.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+        guard let payload = try? JSONDecoder().decode(CompanionPairingPayload.self, from: data),
+              isValidFingerprint(payload.certSHA256) else {
             return nil
         }
-        return try? JSONDecoder().decode(CompanionPairingPayload.self, from: data)
+        return payload
+    }
+
+    static func isValidFingerprint(_ value: String) -> Bool {
+        value.wholeMatch(of: /[0-9a-fA-F]{64}/) != nil
     }
 }
 
+/// A saved pairing without `certSHA256`, from a version that did not require encryption, fails to decode.
+/// Only the host app removes incompatible records, serialized with its saves on the main actor.
 public struct CompanionPairingRecord: Codable, Equatable, Sendable {
     public let host: String
     public let port: UInt16
     public let tailscaleHost: String?
-    public let certSHA256: String?
+    public let certSHA256: String
     public let bearerToken: String
     public let serverName: String
-    public let useTLS: Bool
     public let pairedAt: Date
 
     public init(
         host: String,
         port: UInt16,
         tailscaleHost: String? = nil,
-        certSHA256: String? = nil,
+        certSHA256: String,
         bearerToken: String,
         serverName: String,
-        useTLS: Bool,
         pairedAt: Date = Date()
     ) {
         self.host = host
@@ -85,7 +93,6 @@ public struct CompanionPairingRecord: Codable, Equatable, Sendable {
         self.certSHA256 = certSHA256
         self.bearerToken = bearerToken
         self.serverName = serverName
-        self.useTLS = useTLS
         self.pairedAt = pairedAt
     }
 }
@@ -1507,7 +1514,7 @@ public struct CompanionKeychainStore: Sendable {
         }
     }
 
-    public func load() -> CompanionPairingRecord? {
+    private func storedData() -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -1520,7 +1527,30 @@ public struct CompanionKeychainStore: Sendable {
         guard status == errSecSuccess, let data = item as? Data else {
             return nil
         }
-        return try? JSONDecoder().decode(CompanionPairingRecord.self, from: data)
+        return data
+    }
+
+    static func validRecord(in data: Data) -> CompanionPairingRecord? {
+        guard let record = try? JSONDecoder().decode(CompanionPairingRecord.self, from: data),
+              CompanionPairingPayload.isValidFingerprint(record.certSHA256) else { return nil }
+        return record
+    }
+
+    public func load() -> CompanionPairingRecord? {
+        storedData().flatMap(Self.validRecord)
+    }
+
+    @MainActor
+    public func loadForHost() throws -> CompanionPairingRecord? {
+        guard let data = storedData() else { return nil }
+        if let record = Self.validRecord(in: data) { return record }
+        // Leave unreadable or unknown formats intact. Only remove a recognizable unpinned pairing.
+        if let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           fields["host"] is String, fields["bearerToken"] is String,
+           !CompanionPairingPayload.isValidFingerprint(fields["certSHA256"] as? String ?? "") {
+            try delete()
+        }
+        return nil
     }
 
     public func delete() throws {

@@ -19,6 +19,7 @@ concurrency:
 jobs:
   swift-core:
     runs-on: xcode-27
+    timeout-minutes: 20
     env:
       EVERYSTATE_VERSION: 0.4.13
     steps:
@@ -88,11 +89,11 @@ jobs:
             ios-kbd-27-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved', 'ios/project.yml') }}-
             ios-kbd-27-v2-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Exercise the UIKit keyboard on an available iPhone simulator
+      - name: Exercise the keyboard, host and recovery on an iPhone simulator
         shell: bash
         run: |
           set -euo pipefail
-          # Keyboard-only tests read the extension's word lists, never speech weights.
+          # Only the device benchmark requires bundled speech weights.
           mkdir -p ios/BundledModel
           destination=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
@@ -118,7 +119,9 @@ jobs:
             exit 1
           else
             xcodebuild test "${args[@]}" -destination "platform=iOS Simulator,id=$destination" \
-              -parallel-testing-enabled NO -only-testing:SussurroIOSTests/KeyboardControllerTests -resultBundlePath "$RUNNER_TEMP/keyboard.xcresult"
+              -parallel-testing-enabled NO -only-testing:SussurroIOSTests \
+              -skip-testing:'SussurroIOSTests/SussurroIOSTests/phase0DeviceTelemetryAndBenchmarks()' \
+              -resultBundlePath "$RUNNER_TEMP/keyboard.xcresult"
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/keyboard.xcresult" |
               python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r["passedTests"] > 0 and r["failedTests"] == 0 else 1)'
           fi

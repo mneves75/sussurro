@@ -1,6 +1,6 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
-## 0.10.0 (build 29) offline bilingual typing
+## Offline bilingual typing · TestFlight 1.0 (29)
 
 The two UTF-8 suggestion lists total 7,855 bytes. They contain 416 Brazilian Portuguese and 388 US English terms. Regeneration produced identical SHA-256 hashes twice. Every original first/last-key bucket retained its original ordering, followed by 46 new words across the Portuguese buckets and 38 across the English ones. The resulting indexes have 30,046 and 30,038 unique words respectively. These are vocabulary counts. Accuracy and latency on a physical keyboard remain unmeasured.
 
@@ -8,15 +8,13 @@ On December 22, 2026, the new Swift examples produced 68 assertion failures with
 
 Run the entire `KeyboardControllerTests` class using the [repository checks](../AGENTS.md#keyboard-dictionary). In this replay a method filter without parentheses selected zero tests. The result count check rejected that run and accepted the complete suite.
 
-## 0.9.4 (build 28) spoken numbers, first dictation and reply size
+## 0.10.0 (build 29) spoken numbers, first dictation and reply size
 
-On December 22, 2026 we ran the checked-in Swift fixtures on an M5 Pro with Swift 6.4.4 and Xcode 27.3. Development experiments with generated sentences and conversation transcripts preceded the final changes. Their aggregate scores do not measure this candidate.
+On December 22, 2026, the integrated source at `b1f71dd` passed 231 tests in 34 suites and all ten live model tests on this Mac. The earlier generated-sentence experiments predate the final changes. Their aggregate scores do not measure this revision.
 
 ### Spoken corrections
 
-With the earlier guard, “Add one hundred and two hundred, no, three hundred” became “Add 300.” Deleting the first operand changed the calculation. Clean mode now retains the sentence when a conjunction, sign or correction chain makes the scope uncertain. This can leave more hesitations in the text.
-
-Run `swift test --filter 'SpokenNumberTests|KirinkiAndFormalTests'`. Before the last correction, seven operand checks and four formatter examples failed. All 20 tests in those suites passed afterward, including “the red one to $20”, a descending range, randomized labels and the long-input cost check. The fixtures cover specific grammar and label combinations. They cannot guarantee the transcription of arbitrary speech.
+A proposed edit could turn “Add one hundred and two hundred, no, three hundred” into “Add 300.” The guard now preserves ambiguous operands, signs and chained corrections. With the published Edit-14M weights, 40 of 48 corrections were applied and eight were kept as spoken. A name, range, price and clock can each need different context. Run `swift test --filter 'SpokenNumberTests|KirinkiAndFormalTests'` to check these cases, randomized labels and the long-input cost check.
 
 ### First English dictation on Mac
 
@@ -24,13 +22,15 @@ At launch and recording start the coordinator asks the router to prepare the eng
 
 `./init.sh check-models` exercises the launch path, then times the first encoder pass against a fresh unprepared router. This excludes preparation, microphone capture, decoding and paste. The earlier 58–184 ms observations were from a quiet development Mac. They are not a launch-to-paste guarantee. The keyboard does not perform this warm-up. Real device memory and microphone behavior remain unverified.
 
+With the real launch path through `DictationCoordinator`, the first encoder pass took 47.17 ms after preparation versus 419.87 ms without it in one run. The Mac status check now verifies GPU selection. The earlier, router-only comparison at `5d3c2fe` measured 28.47 ms and 403.16 ms.
+
 ### Companion reply size for ordinary text
 
 | Fixture | Earlier encoding | Current encoding | Body reduction |
 | --- | ---: | ---: | ---: |
 | Ten-second synthetic signal | SRB1 98,967 B | SRB2 44,165 B | 55.4% |
 | Bundled pt-BR recording | SRB1 134,258 B | SRB2 86,214 B | 35.8% |
-| Portuguese text with generated word times | JSON + LZFSE 8,947 B | SRBR + LZFSE 2,210 B | 75.3% |
+| Portuguese text with generated word times | JSON + LZFSE 8,856 B | SRBR + LZFSE 2,210 B | 75.0% |
 
 These are codec comparisons from `HillclimbBaselineTests` on the same inputs. Compressed JSON sizes vary a little with key order. All four encodings already existed in 0.9.3.
 
@@ -38,8 +38,13 @@ An earlier, separate 208-word recording produced 8,191 B and 2,175 B replies. Wi
 
 ### Models
 
-Everystate 0.4.13 checked 15 bounded models and 5,047 distinct states. `CompanionRouting` covers pairing consent and routing (447 states). `IOSCaptureHandoff` covers recording and insertion (168 states). Its trace now reads the live jobs from the same ledger as the keyboard. The negative control replays a recording request twice and must be rejected.
+Everystate 0.4.13 checked 15 models with 5,042 distinct states. `CompanionRouting` is new (442 states). Before the final local-only cancellation change, the routing test caught nine deliberate defects, including the preference reset from 0.9.2. `IOSCaptureHandoff` has 168 states and now follows the shipped App Group storage. Four deliberate defects were all caught.
 
+### Companion and shared audio
+
+The handoff trace now reads expiring jobs from the keyboard’s own ledger. The negative control rejects a replayed recording request. The routing replay includes 12 generated traces. A loopback check with a matching certificate rejected a TLS 1.2-only server. The control with TLS 1.2 explicitly enabled on both sides succeeded, as did the normal TLS 1.3 exchange.
+
+In the [isolated iPhone simulation](https://github.com/mneves75/sussurro/actions/runs/51151468623) based on `8df20d3`, 32 tests passed without the optional live-weight benchmark. Removing the oversized-file cleanup in a separate run made `sharedInboxDropsOnlyFilesOverTheLimit` fail because the synthetic copy remained. This check uses an isolated directory. It does not exercise a physical microphone.
 
 ## 0.9.1 (build 25) cohere-metal 6a63cfa and Swift Build
 
@@ -51,7 +56,7 @@ Everystate 0.4.13 checked 15 bounded models and 5,047 distinct states. `Companio
 | Release-mode SRB2 round trip test / fuzzy vocabulary pass / glide decode | 28 ms / 1.7 ms / 18 µs |
 | Everystate 0.4.13 | 14 models, 4,579 distinct states, conformance tests pass |
 
-Companion payload sizes are unchanged from 0.9.0 (`SRB2` 44,165 B for 10 s of synthetic speech; see 0.9.4 for the corrected reply size). The Core ML and Kirinki archive tests skipped because the archives are absent on this host. This host also has no iOS Simulator runtime, so the UIKit keyboard suite ran only in CI.
+Companion payload sizes are unchanged from 0.9.0 (`SRB2` 44,165 B for 10 s of synthetic speech; see 0.10.0 for the corrected reply size). The Core ML and Kirinki archive tests skipped because the archives are absent on this host. This host also has no iOS Simulator runtime, so the UIKit keyboard suite ran only in CI.
 
 ## 0.9.0 (build 24) Kirinki-110M, SRBR codec, formal specs & fast gate
 
@@ -68,7 +73,7 @@ Measured December 19, 2026 on macOS 27.3 (M5 Pro, Swift 6.4.4, Xcode 27.3, `ever
 ¹ `113.3 ms` includes the first-time `KirinkiEdit.mlmodelc` load inside `edit()`. Summing steady-state phases (`14.5 + 29.0 + 4.06 = 47.6 ms`, ~109× RT). On macOS 27.3, running `Kirinki` `Preprocessor.mlmodelc` on `.cpuAndNeuralEngine` returned 0 tokens (all blank); switching macOS to `.cpuAndGPU` (`Decoder`/`JointDecision` `.cpuOnly`) resolved it, and iOS retains `.cpuAndNeuralEngine` with a one-shot blank-frame fallback to `.cpuOnly`. Steady-state `KirinkiEditActor` calls measured `1.99–3.38 ms`:
 - `"Um, meet me at seven, actually eight thirty on v four point two."` → `"meet me at 8:30 on v4.2."` (`2.18 ms`)
 - `"Q four budget review. Marketing is at sixty two percent."` → `"Q4 budget review. Marketing is at 62%."` (`1.99 ms`)
-- `"This started in build four point two wait, no, four point three."` → `"This started in build 4.4 point three."` (`3.38 ms`; the labels deleted `"two wait, no,"`, which left `"four four point three"`. Fixed in 0.9.4).
+- `"This started in build four point two wait, no, four point three."` → `"This started in build 4.4 point three."` (`3.38 ms`; the labels deleted `"two wait, no,"`, which left `"four four point three"`. Fixed in 0.10.0).
 
 macOS `phys_footprint` rose `22.78 → 59.72 MB` on Kirinki load (`292.63 MB` after GPU infer in the shared test process; GPU Metal buffers count toward `phys_footprint` on macOS, while ANE offload `773.03 → 1039.66 MB` also shared the process with `CohereCoreMLIntegrationTests`). Physical iPhone Jetsam RAM (`27.3 MB` vendor-reported on A17 Pro) remains unverified on hardware. `CohereCoreMLIntegrationTests` also passed `pt_br` (`276.4 ms`, 13 words), `en_us` (`263.4 ms`, 12 words), and `code_switch` (`273.9 ms`, 16 words). `CohereMetalIntegrationTests` was skipped because `~/.cache/cohere-metal/nano/weights.bin` is absent on this host.
 
@@ -76,7 +81,7 @@ macOS `phys_footprint` rose `22.78 → 59.72 MB` on Kirinki load (`292.63 MB` af
 
 | Metric | Baseline (`0.8.2`) | `0.9.0` (build 24) | Delta |
 | --- | ---: | ---: | ---: |
-| 200-word Companion response with repeated words, corrected in 0.9.4 (`JSON` / `JSON+LZFSE` / `SRBR` / `SRBR+LZFSE`) | 19,829 / 6,191 B | 19,829 / 6,162 / 4,312 / **306 B** | **−95.0%** vs `JSON+LZFSE` (**−98.5%** vs JSON) |
+| 200-word Companion response with repeated words, corrected in 0.10.0 (`JSON` / `JSON+LZFSE` / `SRBR` / `SRBR+LZFSE`) | 19,829 / 6,191 B | 19,829 / 6,162 / 4,312 / **306 B** | **−95.0%** vs `JSON+LZFSE` (**−98.5%** vs JSON) |
 | Synthetic 10 s audio (`JSON` / `SRB1` / `SRB2`) | 856,851 / 98,967 / 44,165 B | 856,851 / 98,967 / 44,165 B | −55.4% vs `SRB1` |
 | `pt_br_sample.wav` (`SRB1` / `SRB2`) | 134,258 / 86,214 B | 134,258 / 86,214 B | −35.8% vs `SRB1` |
 | Fast gate `./init.sh check` (debug) | 56.934 s (incl. integration) | **0.995 s** (205 tests, 32 suites) | Integration split to `check-models` (`1.775 s`) |

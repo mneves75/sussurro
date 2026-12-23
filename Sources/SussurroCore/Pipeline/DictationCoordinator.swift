@@ -104,6 +104,9 @@ public final class DictationCoordinator {
     private let hotKeyManager = CarbonHotKeyManager()
     private let pttMonitor = ModifierPTTMonitor()
     private let companionServer: CompanionServer
+    private let localAPIServer: CompanionServer
+    private var companionRevision = 0
+    private var localAPIRevision = 0
     private let cloudSyncActor = SussurroCloudSyncActor()
     private let correctionMonitor = PostPasteCorrectionMonitor()
     private let liveAFMRefiner = FoundationModelsLiveRefiner()
@@ -153,6 +156,7 @@ public final class DictationCoordinator {
         self.historyStore = historyStore
         self.settings = settings
         self.companionServer = CompanionServer(engine: resolvedEngine)
+        self.localAPIServer = CompanionServer(engine: resolvedEngine)
         self.modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: settings.modelVariant)
         self.foundationModelsAvailability = FoundationModelsPolisher.availability()
     }
@@ -166,10 +170,11 @@ public final class DictationCoordinator {
         refreshPermissions()
         configureTriggers()
 
-        if settings.companionServerEnabled || settings.localOpenAIAPIEnabled {
-            Task { [weak self] in
-                await self?.applyCompanionSettings()
-            }
+        if settings.companionServerEnabled {
+            Task { [weak self] in await self?.applyCompanionServerSettings() }
+        }
+        if settings.localOpenAIAPIEnabled {
+            Task { [weak self] in await self?.applyLocalAPISettings() }
         }
 
         historyLoadTask = Task { [weak self] in
@@ -1404,64 +1409,58 @@ public final class DictationCoordinator {
             modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: new.modelVariant)
             reloadEngine()
         }
-        if old.companionServerEnabled != new.companionServerEnabled ||
-            old.companionServerPort != new.companionServerPort ||
-            old.localOpenAIAPIEnabled != new.localOpenAIAPIEnabled ||
-            old.localOpenAIAPIPort != new.localOpenAIAPIPort {
-            Task { [weak self] in
-                await self?.applyCompanionSettings()
-            }
+        // Restarting the Companion cancels a pairing code that was already copied, so the API must not cause it.
+        if old.companionServerEnabled != new.companionServerEnabled || old.companionServerPort != new.companionServerPort {
+            Task { [weak self] in await self?.applyCompanionServerSettings() }
+        }
+        if old.localOpenAIAPIEnabled != new.localOpenAIAPIEnabled || old.localOpenAIAPIPort != new.localOpenAIAPIPort {
+            Task { [weak self] in await self?.applyLocalAPISettings() }
         }
     }
 
-    public func applyCompanionSettings() async {
-        let companionOn = settings.companionServerEnabled
-        let openAIOn = settings.localOpenAIAPIEnabled
-
-        if companionOn || openAIOn {
-            let portToBind = companionOn ? settings.companionServerPort : settings.localOpenAIAPIPort
-            let localhostOnly = !companionOn && openAIOn
-            let advertiseBonjour = companionOn
-            do {
-                let port = try await companionServer.start(
-                    port: portToBind,
-                    localhostOnly: localhostOnly,
-                    advertiseBonjour: advertiseBonjour,
-                    localOpenAIAPIEnabled: openAIOn
-                )
-                companionServerRunning = companionOn
-                companionListeningPort = companionOn ? port : 0
-                localOpenAIAPIRunning = openAIOn
-                localOpenAIAPIListeningPort = openAIOn ? port : 0
-                if companionOn {
-                    await regenerateCompanionPairingPayload()
-                } else {
-                    companionPairingJSON = ""
-                }
-            } catch {
-                companionServerRunning = false
-                companionListeningPort = 0
-                localOpenAIAPIRunning = false
-                localOpenAIAPIListeningPort = 0
-            }
+    private func applyCompanionServerSettings() async {
+        companionRevision &+= 1
+        let revision = companionRevision
+        companionPairingJSON = ""
+        let port: UInt16
+        if settings.companionServerEnabled {
+            port = (try? await companionServer.start(port: settings.companionServerPort)) ?? 0
         } else {
             await companionServer.stop()
-            companionServerRunning = false
-            companionListeningPort = 0
-            companionPairingJSON = ""
-            localOpenAIAPIRunning = false
-            localOpenAIAPIListeningPort = 0
+            port = 0
         }
+        guard revision == companionRevision else { return }
+        companionListeningPort = port
+        companionServerRunning = port > 0
+        await regenerateCompanionPairingPayload()
+    }
+
+    private func applyLocalAPISettings() async {
+        localAPIRevision &+= 1
+        let revision = localAPIRevision
+        let port: UInt16
+        if settings.localOpenAIAPIEnabled {
+            port = (try? await localAPIServer.start(
+                port: settings.localOpenAIAPIPort, localOpenAIAPIEnabled: true
+            )) ?? 0
+        } else {
+            await localAPIServer.stop()
+            port = 0
+        }
+        guard revision == localAPIRevision else { return }
+        localOpenAIAPIListeningPort = port
+        localOpenAIAPIRunning = port > 0
     }
 
     public func regenerateCompanionPairingPayload() async {
-        guard companionServerRunning else { return }
-        let host = Host.current().name ?? "localhost"
+        guard companionServerRunning, settings.companionServerEnabled else { return }
+        let revision = companionRevision
         let payload = await companionServer.issuePairingPayload(
-            host: host,
+            host: Host.current().name ?? "localhost",
             tailscaleHost: settings.companionTailscaleHost
         )
-        companionPairingJSON = payload.encodedJSONString() ?? ""
+        guard revision == companionRevision else { return }
+        companionPairingJSON = payload?.encodedJSONString() ?? ""
     }
 
     public func syncWithICloudNow() async {

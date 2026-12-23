@@ -57,12 +57,20 @@ ToggleTLSPin ==
                  authenticated, bodyExceedsUnauthCap, receiveWatchdogArmed,
                  sendWatchdogArmed, codec>>
 
+\* A new code replaces one that is still waiting, so at most one is ever valid.
 IssuePairingToken ==
-    /\ pairingTokenState \in {"none", "consumed"}
     /\ pairingTokenState' = "issued"
     /\ issuedForToken' = 0
     /\ UNCHANGED <<openConnections, connPhase, authenticated, bodyExceedsUnauthCap,
                  receiveWatchdogArmed, sendWatchdogArmed, codec, tlsPinValid>>
+
+\* Stopping the server cancels a code that nobody used.
+RevokePairingToken ==
+    /\ pairingTokenState = "issued"
+    /\ pairingTokenState' = "none"
+    /\ UNCHANGED <<issuedForToken, openConnections, connPhase, authenticated,
+                 bodyExceedsUnauthCap, receiveWatchdogArmed, sendWatchdogArmed,
+                 codec, tlsPinValid>>
 
 AcceptConnection ==
     /\ connPhase = "idle"
@@ -87,13 +95,12 @@ ValidateHeaders ==
                  receiveWatchdogArmed, sendWatchdogArmed, codec, tlsPinValid>>
 
 ConsumePairingToken ==
-    /\ connPhase = "readingBody"
+    /\ (connPhase = "readingBody" \/ openConnections > (IF connPhase = "idle" THEN 0 ELSE 1))
     /\ pairingTokenState = "issued"
     /\ issuedForToken = 0
     /\ pairingTokenState' = "consumed"
     /\ issuedForToken' = 1
-    /\ authenticated' = TRUE
-    /\ UNCHANGED <<openConnections, connPhase, bodyExceedsUnauthCap,
+    /\ UNCHANGED <<openConnections, connPhase, authenticated, bodyExceedsUnauthCap,
                  receiveWatchdogArmed, sendWatchdogArmed, codec, tlsPinValid>>
 
 FinishBodyStartInference ==
@@ -151,6 +158,7 @@ PeerLeaveConcurrent ==
 Next ==
     \/ ToggleTLSPin
     \/ IssuePairingToken
+    \/ RevokePairingToken
     \/ AcceptConnection
     \/ ValidateHeaders
     \/ ConsumePairingToken

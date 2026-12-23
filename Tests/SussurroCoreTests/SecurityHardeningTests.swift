@@ -36,7 +36,7 @@ struct SecurityHardeningTests {
             _ = try await AudioFileDecoder.decode16kMonoFloat(url: remoteURL)
         }
 
-        // Write a tiny valid 0.1s WAV file (1600 samples), then enforce maxDecodedSamples = 500
+        // Scale the two-hour limit down to a 0.1 s WAV.
         let tmpWAV = FileManager.default.temporaryDirectory
             .appendingPathComponent("sussurro-sec-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: tmpWAV) }
@@ -46,9 +46,12 @@ struct SecurityHardeningTests {
             _ = try await AudioFileDecoder.decode16kMonoFloat(
                 url: tmpWAV,
                 maxInputFileBytes: 10_000_000,
-                maxDecodedSamples: 500
+                maxDecodedSamples: 1_599
             )
         }
+
+        let exact = try await AudioFileDecoder.decode16kMonoFloat(url: tmpWAV, maxDecodedSamples: 1_600)
+        #expect(exact.count == 1_600)
 
         // Enforce file byte size cap as well
         await #expect(throws: AudioDecodeError.self) {

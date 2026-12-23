@@ -1,10 +1,10 @@
 # Landing page measurements
 
-## 0.9.4 (build 28) visibility and installation instructions
+## 0.10.0 (build 29) bilingual release link
 
-On December 22, 2026, a cache-disabled Chrome replay caught an offscreen paste announcement at 1440 px in light pt-BR. A delayed IntersectionObserver notification could arrive after the completion timer. The demo now reads the last entry in a batch and checks the frame position again before announcing success.
+On December 22, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` tested both locales and themes at four widths. The first translation wrapped the release link onto a second line in Portuguese. Shortening both labels kept the link on one line. All 16 scenarios passed with zero layout shifts, including zero shifts after recent input. Both films loaded on request in every scenario. After adding a content security policy, setting the referrer policy and correcting the dependency revision in both languages, the replay measured 46,682 B and 1,414 ms for median initial responses and largest contentful paint.
 
-Run `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working`. The final run used one width at a time, four browsers per width, with the same throttling and assertions. Both locales, themes, film players, keyboard images, tab controls and SwiftPM revisions passed. Across 16 scenarios there were zero layout shifts, including zero with recent input. All 160 ownership checks passed. Median initial HTTP traffic was 49,425 B including request headers, with 46,629 B of responses. Median LCP was 1,140 ms. A busy host delayed one interaction to 4,792 ms, so these timings do not establish a field latency improvement.
+A delayed visibility update could let the timer announce a paste after scrolling away. The demo now uses the last observer entry and checks its position again when the timer fires. The harness compares both installation instructions with the locked Swift revision. The final build 29 replay measured 46,766 B and 1,506 ms with no shifts in all 16 scenarios. These are single runs on a shared host. The new check and policy have a small byte cost.
 
 ## 0.9.1 (build 25) AV1 films and JPEG social card
 
