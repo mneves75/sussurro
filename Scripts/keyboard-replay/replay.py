@@ -1,6 +1,6 @@
 """Type sentences through the keyboard's suggestion engine on an iOS simulator and count what Space would do.
 
-usage: replay.py <folder> [--sentences 120] [--simulator booted] [--state modern|old] [--examples] [--strip TEXT ...]
+usage: replay.py <folder> [--sentences 120] [--simulator booted] [--state modern|old] [--examples] [--accents] [--strip TEXT ...]
 
 <folder> holds pt.txt and en.txt, one correct sentence per line. The simulator must be booted. iOS may keep its old
 Portuguese dictionary for the life of a process, so the runner starts new processes until it gets the requested one.
@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unicodedata import normalize
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -37,7 +38,8 @@ def build(folder):
 
 
 def spawn(options, tool, *arguments):
-    for _ in range(30):
+    # The old dictionary comes in streaks. Eight processes in a row are common.
+    for _ in range(100):
         done = subprocess.run(["xcrun", "simctl", "spawn", options.simulator, tool, KEYBOARD, *map(str, arguments)], capture_output=True, text=True)
         if done.returncode != WRONG_DICTIONARY:
             if done.returncode:
@@ -56,6 +58,40 @@ def describe(typed, first, report, examples):
             print("    " + ", ".join(count["examples"][:40]))
 
 
+def without_accents(word):
+    return normalize("NFD", word).encode("ascii", "ignore").decode()
+
+
+def accented_words():
+    """Each listed Portuguese word that has an accent, by its form without one. Forms that a list has too are left out."""
+    lines = {name: (KEYBOARD / f"Lexicon-{name}.txt").read_text(encoding="utf-8").splitlines() for name in ("pt_br", "en")}
+    listed = {word.lower() for name in lines for line in lines[name] for word in line.split(" ")[1:]}
+    words = {}
+    for line in lines["pt_br"]:
+        key, *entries = line.split(" ")
+        for word in map(str.lower, entries):
+            typed = without_accents(word)
+            # Octave f holds the vulgar words, which stay as typed.
+            if key[1] != "f" and typed not in listed:
+                words.setdefault(typed, word)
+    return words
+
+
+def describe_accents(first, words, strips, examples):
+    restored, offered, changed = 0, 0, []
+    for line in strips.splitlines():
+        typed, _, choices = line.partition(" →")
+        choices = [choice.strip().lower() for choice in choices.split("|")]
+        inserted = next((choice[:-1] for choice in choices if choice.endswith("*")), typed)
+        restored += inserted == words[typed]
+        offered += inserted == typed and words[typed] in choices
+        if without_accents(inserted) != typed:
+            changed.append(f"{typed}→{inserted} ({words[typed]})")
+    print(f"{first} first: {len(words)} words without their accents, {restored} restored, {offered} offered, {len(changed)} turned into another word")
+    if examples:
+        print("  " + ", ".join(changed))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path)
@@ -63,16 +99,22 @@ def main():
     parser.add_argument("--simulator", default="booted")
     parser.add_argument("--state", choices=("modern", "old"), default="modern")
     parser.add_argument("--examples", action="store_true", help="list the wrong corrections")
+    parser.add_argument("--accents", action="store_true", help="type every listed Portuguese word that has an accent without it")
     parser.add_argument("--strip", nargs="+", metavar="TEXT", help="only show the suggestions for these texts; * marks what Space inserts")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         build(folder)
         tool = folder / "replay"
-        if options.strip:
-            (folder / "texts.txt").write_text("\n".join(options.strip) + "\n", encoding="utf-8")
+        if options.strip or options.accents:
+            words = accented_words()
+            (folder / "texts.txt").write_text("\n".join(options.strip or words) + "\n", encoding="utf-8")
             for first in ("pt", "en"):
-                print(f"{first} first\n{spawn(options, tool, folder / 'texts.txt', first, 0, options.state, 'strip')}")
+                strips = spawn(options, tool, folder / "texts.txt", first, 0, options.state, "strip")
+                if options.strip:
+                    print(f"{first} first\n{strips}")
+                else:
+                    describe_accents(first, words, strips, options.examples)
             return
         pairs = [("pt", "pt"), ("pt", "en"), ("en", "en"), ("en", "pt")]
         with ThreadPoolExecutor(len(pairs)) as pool:
