@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.10.0 (build 29) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
+**Status:** v0.11.0 (build 30) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -45,15 +45,33 @@ The strip shares space among occupied slots. A lone undo label gets the entire s
 
 ### Bilingual typing
 
-The keyboard loads the two `Everyday-*.txt` resources in the same background operation as the swipe indexes. It groups 416 Brazilian Portuguese terms and 388 US English terms by their first three letters, ignoring accents in the lookup key. When personal and system completions leave room, the preferred language goes first. Entering `transcri` can offer **transcrição** or **transcription**. Entering `Transcriç` preserves the cedilla and initial capital. These completions require a tap.
+`KeyboardAutocorrectEngine` fills the strip with the typed word, its best replacement or completion, and one alternative. It asks its sources in this order:
 
-Context can resolve an ambiguous word. For example, Space changes `meu pais` to **meu país** and preserves **meus pais**. In English, **well** and **were** retain their literal spellings, with **we'll** and **we're** offered for a tap. A typographic apostrophe stays inside the token, so `we’re` never becomes an isolated `re` during correction.
+1. Replacement rules, then the user's own words: custom vocabulary, learned words, and the contacts and shortcuts in the [supplementary lexicon](https://developer.apple.com/documentation/uikit/uilexicon).
+2. The context rules above and a short table of accents and contractions.
+3. `KeyboardLexicon`, two bundled lists in order of use. They hold 30,644 Brazilian Portuguese and 30,297 US English words.
+4. The typed word with one accent, a cedilla or both, if the iOS Portuguese dictionary knows it that way. The lists miss rarer words, and the nearest listed one can mean something else: `mostrarao` is **mostrarão** (they will show), not `mostraram` (they showed). The engine asks only when no listed word differs by accents alone, because iOS also accepts misspellings such as `divulgacão`.
+5. Guesses from [UITextChecker](https://developer.apple.com/documentation/uikit/uitextchecker), when nothing above is one slip away.
 
-The default `automatic` preference keeps pt_BR and en_US active. Dictation language orders results. The explicit Portuguese and English choices change priority. [UITextChecker](https://developer.apple.com/documentation/uikit/uitextchecker) supplies spelling, guesses and completions. The [supplementary lexicon](https://developer.apple.com/documentation/uikit/uilexicon) helps preserve user vocabulary. Apple Intelligence is independent and optional.
+iOS also judges the listed words. If it rejects one, the strip leaves that word out, unless its spelling was reviewed by hand. Apple Intelligence is independent and optional.
 
-The full keyboard loads both spelling indexes and both suggestion lists asynchronously, even with swipe typing off. When the lists finish loading, the controller refreshes the active prefix against the current field, including after memory pressure. It does not wait for another keystroke. The lists supplement system guesses. The keyboard checks explicit replacements, protected terms, contextual cues and both system dictionaries before asking for a bundled candidate. When iOS accepts every probe, the engine ignores that dictionary. Common accents and a few short transpositions also work before the lists load. For “saude”, a standalone word or a noun cue such as “minha” favors “saúde”. In “que a saude” and “que ele saude”, the accent requires a tap. A standalone imperative remains ambiguous.
+**Lists.** `Lexicon-pt_br.txt` and `Lexicon-en.txt` have one line per first letter and frequency octave, such as `c7 claro coisas`. Octave *n* covers ranks 2ⁿ to 2ⁿ⁺¹ − 1, so ranks compare across the two languages without storing counts. A capital key, as in `Ib iPhone`, marks a reviewed spelling. Space adds its capitals without asking iOS. A capital word under a small key, as in `a9 Apple`, is an ordinary word too, so its capital needs a tap. Octave `f` under a capital key holds vulgar words. They stay as typed, and nothing suggests them, iOS guesses included. See the [data sources](../THIRD_PARTY_NOTICES.md#glide-word-indexes).
 
-For lowercase Latin input without accents (5–18 ASCII letters after lowercasing), the extension examines only the two matching first/last-letter buckets. A literal or tied best match yields no bundled candidate. Unique matches can restore diacritics, swap adjacent letters or repair a doubled letter. Broader single edits require at least seven letters on both sides. The existing distance scorer compares this candidate with system guesses. The subtitle lists contain names and spelling variants, so their contents alone cannot prove spelling. See the [data sources](../THIRD_PARTY_NOTICES.md#glide-word-indexes).
+**Language.** The last two words choose the first language when their ranks add up to a lead of four octaves or more. Otherwise the dictionary preference decides, and the default `automatic` follows the dictation language. Words from the other language count as two octaves rarer, or four when the sentence is clear. Entering `transcri` offers **transcrição** or **transcript** first. `Transcriç` keeps the cedilla and the initial capital.
+
+**Space.** A candidate's score is its typing distance plus 0.1 for each octave. Neighboring keys, swapped or doubled letters and missing accents cost less than a letter from a distant key. People skip accents on purpose but hit a wrong key by accident. A listed word that only adds accents or capitals therefore goes first, unless another one scores more than 0.35 better. `doi` becomes **dói**, although `foi` is far more common. Space inserts the best candidate only when all of this holds:
+
+- The typed word has at least three letters, and neither iOS nor a list knows it. A listed word can gain an accent, a capital or an apostrophe, but it never becomes another word.
+- The score is at most 1.1 plus 0.15 for each letter.
+- A missing last letter points to one listed word that is 0.4 ahead of the next. `mensage` becomes **mensagem**, and `obrigad` waits for a tap on **obrigado** or **obrigada**. Longer endings always need a tap.
+
+Links, email addresses, paths, `@` and `#` names, identifiers with `_`, words over 24 letters and anything a replacement rule wrote stay as typed.
+
+**Ambiguous words.** Space changes `meu pais` to **meu país** and preserves **meus pais**. For “saude”, a standalone word or a noun cue such as “minha” favors “saúde”. In “que a saude” and “que ele saude”, the accent requires a tap. A standalone imperative remains ambiguous. iOS takes “im”, “thats” and “whats” for words, but in English text Space still adds the apostrophe. In Portuguese “whats” stays, because it means WhatsApp. **Well** and **were** keep their literal spellings, with **we'll** and **we're** offered for a tap. A typographic apostrophe stays inside the token, so `we’re` never becomes an isolated `re` during correction.
+
+**Loading.** The full keyboard maps both lists and both swipe indexes in the background, even with swipe typing off. When they finish, the controller refreshes the strip against the current field, including after memory pressure. It does not wait for another keystroke. Until then the accents, contractions and iOS guesses still work, but Space adds no missing endings.
+
+**iOS dictionaries.** In the iOS 27.3 simulator every process starts with the Portuguese dictionary from before the 2009 spelling reform. In roughly two of three processes the current one replaces it within 170 ms of the first question. The others keep the old one, often several in a row. The keyboard asks its first question before the first keystroke. A missing dictionary accepts every word, so the engine sends a nonsense word first and lets the bundled list stand in for a dictionary that accepts it. None of this has been checked on a physical iPhone.
 
 Swipe typing is a separate local recognizer in the full keyboard. A short drag changes the pending tap. A longer letter stroke cancels the accent timer, samples the current layout and matches a path on release. The two [frequency indexes](../THIRD_PARTY_NOTICES.md#glide-word-indexes) supply candidate words for the nearest starting and ending keys. A keyboard extension has no public API for handing a stroke to Apple's QuickPath. A stroke cannot insert into a changed target. Alternatives and single-press deletion apply only at the original caret. The preference defaults to enabled when reading older payloads.
 
