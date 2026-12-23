@@ -316,6 +316,8 @@ struct KeyboardAutocorrectAndDictionaryTests {
             ("rodrigues", "Rodrigues"), ("fernandes", "Fernandes"),
             // Accents: missing, wrong and written before the 2009 reform.
             ("informacoes", "informações"), ("instituicao", "instituição"), ("mae", "mãe"), ("nâo", "não"), ("ideía", "ideia"),
+            // People skip accents on purpose. “Foi”, “Deus” and “alguns” are more common but need a wrong key.
+            ("Nao doi", "dói"), ("ceus", "céus"), ("albuns", "álbuns"), ("laco", "laço"), ("hao", "não"),
             // Slips, also in the first letter.
             ("Porutgues", "Português"), ("mensgaem", "mensagem"), ("wuando", "quando"), ("bolteo", "boleto"), ("comprovnate", "comprovante"),
             ("bceause", "because"), ("recieve", "receive"), ("freind", "friend"), ("tomorow", "tomorrow"), ("langauge", "language"),
@@ -398,15 +400,16 @@ struct KeyboardAutocorrectAndDictionaryTests {
     @Test(arguments: [SupportedLanguage.pt, .en])
     func iOSKnowsAccentsTheListsMiss(_ language: SupportedLanguage) {
         struct Rare: KeyboardSpellChecking {
-            // iOS also accepts “platónico”, which is not Brazilian.
+            // iOS also accepts “platónico”, which is not Brazilian, and “divulgacão”, which is not a word.
             func isWordValid(_ word: String, language: String) -> Bool {
-                language == "pt_BR" && ["mostrarão", "alcançarão", "saxões", "platónico", "platônico", "retém", "retêm", "bundão"].contains(word.lowercased())
+                language == "pt_BR" && ["mostrarão", "alcançarão", "saxões", "platónico", "platônico", "retém", "retêm", "bundão",
+                                        "divulgacão", "divulgação"].contains(word.lowercased())
             }
             func guesses(forWord word: String, language: String) -> [String] { [] }
         }
         var engine = KeyboardAutocorrectEngine()
         for (typed, expected) in [("Eles mostrarao", "mostrarão"), ("Mostrarao", "Mostrarão"), ("alcancarao", "alcançarão"), ("saxoes", "saxões"),
-                                  ("platonico", "platônico"), ("Ele retem", "retém"), ("bundao", nil)] {
+                                  ("platonico", "platônico"), ("Ele retem", "retém"), ("divulgacao", "divulgação"), ("bundao", nil)] {
             let slots = engine.suggestions(contextBefore: typed, primaryLanguage: language, checker: Rare(), learnedWords: [],
                                            personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
             #expect(slots.first(where: \.willAutoReplace)?.replacement == expected, "Typed \(typed)")

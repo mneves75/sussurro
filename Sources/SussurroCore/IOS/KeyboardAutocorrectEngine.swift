@@ -632,19 +632,24 @@ public struct KeyboardAutocorrectEngine: Sendable {
         /// How many letters the word adds, when it only continues what was typed.
         let missingEnding: Int
         let isListed: Bool
+        /// Whether it changes a letter instead of adding accents and capitals.
+        let isSlip: Bool
     }
 
-    /// Up to two words the user may have meant, likeliest first.
+    /// The words the user may have meant, likeliest first.
     private func corrections(for token: String, ranking: KeyboardLexicon.Ranking?, dictionaries: Dictionaries) -> [Correction] {
         func candidates(_ words: [String]) -> [KeyboardLexicon.Candidate] {
             words.filter { ranking?.hides($0) != true }.map { word in
                 KeyboardLexicon.Candidate(word: word, dictionary: nil, octave: ranking?.octave(of: word) ?? 0)
             }
         }
+        let near = rank(ranking?.neighbors(of: token) ?? [], areListed: true, for: token, dictionaries: dictionaries)
         // The lists miss rarer words. “Mostrarao” lacks an accent, so it is “mostrarão” rather than a slip for “mostraram”.
-        let accented = TypingDistance.accentedForms(of: token).lazy.map { applyCaseShape($0, matching: token) }.first(where: dictionaries.acceptInPortuguese)
-        let near = rank((ranking?.neighbors(of: token) ?? []) + candidates([accented].compactMap { $0 }), areListed: true,
-                        for: token, dictionaries: dictionaries)
+        if near.first?.isSlip != false, let accented = TypingDistance.accentedForms(of: token).lazy
+            .map({ applyCaseShape($0, matching: token) }).first(where: dictionaries.acceptInPortuguese) {
+            let accented = rank(candidates([accented]), areListed: false, for: token, dictionaries: dictionaries)
+            return (accented + near).sorted { $0.score < $1.score }
+        }
         guard near.isEmpty else { return near }
         // iOS takes several milliseconds to guess, but it also knows names and longer slips.
         let name = token.count > 3 ? dictionaries.capitalized(token) : nil
@@ -658,18 +663,21 @@ public struct KeyboardAutocorrectEngine: Sendable {
         var scored = candidates.compactMap { candidate in
             TypingDistance.keys(candidate.word).map { keys in
                 let cost = TypingDistance.cost(typed, keys)
-                return (candidate: candidate, cost: cost, score: cost + 0.1 * Double(candidate.octave),
+                let score = cost + 0.1 * Double(candidate.octave)
+                // People skip accents on purpose but hit a wrong key by accident. “Doi” is “dói”, although “foi” is far more common.
+                return (candidate: candidate, cost: cost, score: score, order: cost < TypingDistance.smallestSlip ? score - 0.35 : score,
                         missingEnding: TypingDistance.missingEnding(of: typed, in: keys))
             }
         }
         // Whatever iOS thinks of “lara”, it is no slip for “para”. At most it lacks a capital or an accent.
         if scored.contains(where: { $0.cost == 0 }) { scored.removeAll { $0.cost >= TypingDistance.smallestSlip } }
         var ranked: [Correction] = []
-        for (candidate, cost, score, missingEnding) in scored.sorted(by: { $0.score < $1.score }) where ranked.count < 2 {
+        for (candidate, cost, score, _, missingEnding) in scored.sorted(by: { $0.order < $1.order }) where ranked.count < 2 {
             // A listed word that iOS does not know is still what the user typed.
             guard let word = dictionaries.spelling(of: candidate) ?? (cost == 0 ? token : nil),
                   !ranked.contains(where: { $0.word.lowercased() == word.lowercased() }) else { continue }
-            ranked.append(Correction(word: applyCaseShape(word, matching: token), score: score, missingEnding: missingEnding, isListed: areListed))
+            ranked.append(Correction(word: applyCaseShape(word, matching: token), score: score, missingEnding: missingEnding,
+                                     isListed: areListed, isSlip: cost >= TypingDistance.smallestSlip))
         }
         return ranked
     }
