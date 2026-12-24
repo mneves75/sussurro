@@ -12,7 +12,7 @@ The owner delegated decisions. All three changes are in scope for 0.5.0.
 
 | Priority | Finding | User risk | Effort |
 | --- | --- | --- | --- |
-| 1 | [Keyboard decoding v2](004-keyboard-decoding-v2.md) | 16–24% of real swipes insert nothing. Accents and typos in typed words are fixed in 0.11.0 | Large, in two stages |
+| 1 | [Keyboard decoding v2](004-keyboard-decoding-v2.md) | 16–24% of real swipes inserted nothing. Accents and typos in typed words are fixed in 0.11.0, and swipes in 0.12.0. The phone session and sentence context remain | Large, in two stages |
 
 Plan 004 replaces the key-centre swipe fixtures as the acceptance evidence. It uses held-out real gestures and device counters instead.
 

@@ -6,11 +6,11 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.11.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 30). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0110---2026-12-23).
+> **Sussurro v0.12.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 31). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0120---2026-12-24).
 
 ## iOS keyboard beta
 
-Source **0.11.0 (30)** uses **1.0 (30)** on TestFlight. The keyboard suggests the most common Brazilian Portuguese and US English words first and follows the language of your sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. Names, slang and brands stay yours: `joão` becomes **João**, and `kkkk` stays `kkkk`. Backspace undoes the last correction.
+Source **0.12.0 (31)** uses **1.0 (31)** on TestFlight. Swipe typing gives a word every time and gets more of them right. The keyboard suggests the most common Brazilian Portuguese and US English words first and follows the language of your sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. Names, slang and brands stay yours: `joão` becomes **João**, and `kkkk` stays `kkkk`. Backspace undoes the last correction.
 
 ## Find your way around
 
@@ -20,8 +20,14 @@ Source **0.11.0 (30)** uses **1.0 (30)** on TestFlight. The keyboard suggests th
 - **Keyboard appearance.** Choose **Automatic** under **Key Color Theme** to follow the active field in light and dark mode. The other six choices keep the key colors fixed. Suggestions and menus still follow the host.
 - **Key feedback.** In Keyboard settings, turn **Key sounds** on or off independently from **Haptic feedback**. The system controls audible clicks. The extension requires Full Access for haptics. The optional number row stays visible on all typing layers. See the [keyboard measurements](docs/ios-benchmarks.md) and [website checks](docs/web-benchmarks.md).
 - **Bilingual typing.** In **Keyboard → Typing and suggestions**, **Both** suggests Brazilian Portuguese and US English words by default. The last two words decide which language goes first, then your dictation language. Choosing one language gives it priority while protecting words from the other. Space completes a word only when a single last letter is missing and one word clearly fits. Tap a suggested contraction if you meant “I’ll” instead of “ill”.
-- **Swipe to type.** In a normal text field, slide through the letters of a word and lift. Try “hello” and “coração”. The keyboard adds a space between words. Tap an alternative on the strip or press Backspace immediately to remove the last swipe. Short slides still correct a tap. Use taps for adjacent keys, names or words outside the [offline indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes). You can turn swiping off separately from autocorrect. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.
+- **Swipe to type.** In a normal text field, slide through the letters of a word and lift. Try “hello” and “coração”. The keyboard adds a space between words. Tap an alternative on the strip or press Backspace immediately to remove the last swipe. Short words such as “de” and “we” work too, if you swipe quickly. A slow slide to the next key corrects a tap. Use taps for names or words outside the [offline indexes](THIRD_PARTY_NOTICES.md#glide-word-indexes). You can turn swiping off separately from autocorrect. The emoji panel keeps recent choices stable while you type. Tap **ABC** to return to letters.
 - **Optional next word.** Enable autocorrect and **Suggest with Apple Intelligence** on a supported device. After two or more words and a space, pause briefly. Tap the suggestion to insert it. Standard dictionary suggestions remain available when the model is unavailable.
+
+## What changed in 0.12.0
+
+Swipe typing on the iOS keyboard now gives a word every time. In build 30, one recorded swipe in six inserted nothing. On strokes from people whose data was not used for tuning, the intended word comes first in 72–76% of swipes and is among the three offered in 85–88%, up from 50–57% and 59–67%. Quick swipes between neighboring keys write short words such as “de” and “we”.
+
+These are English recordings replayed on a Mac. Portuguese was checked with simulated strokes, and nothing was measured on a physical iPhone. See [the measurements and limits](docs/ios-benchmarks.md#0120-build-31-swipe-typing-on-recorded-strokes) and [the release notes](CHANGELOG.md#0120---2026-12-24). The Mac app has no user-visible changes in this version.
 
 ## What changed in 0.11.0
 

@@ -4,10 +4,32 @@ All notable changes to **Sussurro** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.12.0] - 2026-12-24
+
+Source build 31. The Mac app has no user-visible changes.
+
+### Swipe typing
+
+- **A swipe always gives a word.** Until now, one swipe in six inserted nothing. The keyboard threw a word away when any part of the path strayed too far from its keys. Distance now only lowers a word's score.
+- **Common words win close calls.** Each word's score combines the shape of your path with how often the word is used. The weights come from recorded finger strokes instead of paths drawn through the middle of the keys.
+- **Short words work.** Quick swipes between neighboring keys now write words such as **de**, **se**, **we** and **as**. A slow slide to the next key still corrects a tap, and so does a slip in the middle of a word you are typing.
+- **Imprecise starts and ends.** The keyboard considers the five nearest keys at each end of the path. You can lift a little past the edge of the keys. Sliding farther away cancels the swipe.
+- **Cleaner word lists.** Swiping no longer offers fragments and scanning errors such as “iook”.
+
+The table replays 19,857 recorded English strokes from people whose data was not used for tuning. Each cell compares build 30 with this one, with the English dictionary first. The two columns place the recorded touches on our keys in two ways, because the study used another keyboard. Expect a result between them.
+
+| | Rows aligned | Rows as recorded |
+| --- | ---: | ---: |
+| Intended word first | 56.6% → 75.9% | 50.0% → 72.2% |
+| Intended word among the three offered | 67.2% → 88.0% | 59.2% → 84.8% |
+| Swipe that gives no word | 16.3% → 0.0% | 22.1% → 0.0% |
+| Swipe taken for a tap or cancelled | 2.8% → 0.9% | 4.7% → 2.9% |
+
+**Known limits.** About one swipe in four still puts another word first. For example, “too” can come out as “to”, because their paths are almost the same. Swiping writes “dont” without its apostrophe. The keyboard does not use the rest of the sentence yet. No recordings exist in Portuguese, so Portuguese was only checked with simulated strokes. Swiping on a physical iPhone was not measured. See the [method and full results](docs/ios-benchmarks.md#0120-build-31-swipe-typing-on-recorded-strokes).
 
 ### Tests and CI
 
+- `Scripts/glide-replay/replay.py` runs recorded strokes through the shipped promotion rule, word lists and decoder. The Swift suite replays 100 of them on every run.
 - The App Review notes now live in `ios/AppReviewNotes.txt`. A test checks that the app still accepts their sample pairing code, so the reviewer can open the consent alert.
 
 ## [0.11.0] - 2026-12-23

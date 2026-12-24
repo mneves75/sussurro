@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.11.0 (build 30) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
+**Status:** v0.12.0 (build 31) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -73,7 +73,17 @@ The keyboard checks the last 256 characters for links, email addresses, paths, `
 
 **iOS dictionaries.** In the iOS 27.3 simulator every process starts with the Portuguese dictionary from before the 2009 spelling reform. In roughly two of three processes the current one replaces it within 170 ms of the first question. The others keep the old one, often several in a row. The keyboard asks its first question before the first keystroke. A missing dictionary accepts every word, so the engine sends a nonsense word first and lets the bundled list stand in for a dictionary that accepts it. None of this has been checked on a physical iPhone.
 
-Swipe typing is a separate local recognizer in the full keyboard. A short drag changes the pending tap. A longer letter stroke cancels the accent timer, samples the current layout and matches a path on release. The two [frequency indexes](../THIRD_PARTY_NOTICES.md#glide-word-indexes) supply candidate words for the nearest starting and ending keys. A keyboard extension has no public API for handing a stroke to Apple's QuickPath. A stroke cannot insert into a changed target. Alternatives and single-press deletion apply only at the original caret. The preference defaults to enabled when reading older payloads.
+**Swiping.** `KeyboardGlideStroke` decides when a finger is swiping. The finger has to be over another letter, and either 1.6 keys from where it went down, or 0.8 keys away at two keys per second or faster. A slower slide to the next key corrects the tap. After letters that were typed, only the long slide counts, because a slip is likelier than a new word there. The key plane feeds it every coalesced touch and asks again on release. A path over the space bar or just outside the keys counts as one along the edge of the letters. Lifting more than 20 points away cancels the swipe, as it does for a tap.
+
+`KeyboardGlideDecoder` then compares the path with every listed word that starts on one of the five keys nearest to its first point and ends on one of the five nearest to its last. The path and the word's keys are both sampled at 32 equal distances, in units of one column and one row. The cost of a word adds up:
+
+- the mean squared distance between the samples, with rows weighing eleven times as much as columns, because fingers drift along a row;
+- the squared distance at the start, and half as much at the end;
+- half a point for each frequency octave, and two octaves more for the other language.
+
+The weights come from a maximum-likelihood fit on recorded strokes. No distance rejects a word, so a swipe always gives one. The lists `Glide-*.txt` have one line per first and last letter, such as `ho 5 hello 9 hero`, where a lone hexadecimal digit starts an octave. The decoder stops reading a line when the next octave can no longer come close to the best word. Vulgar words are skipped. `python3 Scripts/glide-replay/replay.py` runs these shipped sources on recorded strokes, and the [results](ios-benchmarks.md#0120-build-31-swipe-typing-on-recorded-strokes) include the words it still gets wrong.
+
+Swipe typing runs only in the full keyboard. A keyboard extension has no public API for handing a stroke to Apple's QuickPath. A stroke cannot insert into a changed target. Alternatives and single-press deletion apply only at the original caret. The preference defaults to enabled when reading older payloads.
 
 Check taps, accents, spacebar trackpad, deletion, cancellation, mixed-language words and switching fields during input. Repeat on iPhone and iPad with autocorrection off, then disable swipe typing. Check the word lists inside the keyboard bundle. Physical interaction and device dictionary availability need separate verification from the Swift path tests.
 

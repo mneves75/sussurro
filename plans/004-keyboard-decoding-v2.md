@@ -1,6 +1,6 @@
 # Keyboard decoding v2: swipe and bilingual autocorrect
 
-Status: proposed on 2026-12-13 after build 17 failed on device. Owner decisions are recorded in §9. The measurements below describe the original baseline. Build 22 added a [bounded typed-word lookup](../docs/ios-architecture.md#bilingual-typing), including “irmaos” and other missing accents. Version 0.11.0 replaced that lookup with [ranked word lists for both languages](../docs/ios-architecture.md#bilingual-typing), checked on held-out sentences. The gesture harness, touch model and swipe decoder remain separate work and need a session on the phone.
+Status: Phase 1 is implemented in 0.12.0 and measured on [recorded strokes](../docs/ios-benchmarks.md#0120-build-31-swipe-typing-on-recorded-strokes). Its phone criterion, Phase 0 and Phase 2 for swipes are open. Proposed on 2026-12-13 after build 17 failed on device. Owner decisions are recorded in §9. The measurements below describe the original baseline. Build 22 added a [bounded typed-word lookup](../docs/ios-architecture.md#bilingual-typing), including “irmaos” and other missing accents. Version 0.11.0 replaced that lookup with [ranked word lists for both languages](../docs/ios-architecture.md#bilingual-typing), checked on held-out sentences. The touch model and sentence context remain separate work.
 
 Swipe failed on the iPhone after two fix rounds (builds 16 and 17), even though every simulator check passed. Those checks drew paths through key centres, which never happens with a real finger. This plan starts from real touches, measures before changing anything, and ships in two stages.
 
@@ -221,7 +221,7 @@ Approved: direct Xcode install on iMarcus, no TestFlight.
 
 ### Phase 1: swipe quick wins (Stage 1, first TestFlight after build 18)
 
-Start only after Phase 0 has produced its loss table on the device.
+**Status in 0.12.0 (2026-12-24).** All changes below are in the source except the last. Phase 0 never produced its loss table, because the guided session on iMarcus has not happened. The owner asked to finish the work without it, so the recorded strokes chose the fixes. On people kept out of the tuning, with aligned rows, no swipe came back empty and 0.9% were taken for taps (limit 1%). The intended word was first in 75.9% (at least 70%) and in three in 88.0% (at least 80%). As recorded, the numbers are 2.9%, 72.2% and 84.8%. The 60-word list on iMarcus is still open.
 
 **Changes:**
 - Remove the sample-peak, mean-square and ratio rejections and keep them as score terms.

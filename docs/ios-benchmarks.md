@@ -1,5 +1,56 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.12.0 (build 31) swipe typing on recorded strokes
+
+Measured on December 24, 2026 on an M4 Mac mini. The strokes were recorded on phones, and the keyboard's own code replayed them on the Mac. Nothing here was measured on a physical iPhone.
+
+### Method
+
+[How We Swipe](https://osf.io/sj67f/) has English strokes from 1,338 people who swiped prompted words on their own phones (MIT License). `Scripts/glide-replay/extract.py` keeps the strokes that the study accepted. `replay.py` then places each one on the iPhone key layout and runs the promotion rule, the word lists and the decoder of the app.
+
+The study used a keyboard with other proportions. The “aligned” rows remove a fitted vertical offset per row, which also removes any real habit of touching below the key. The “as recorded” rows keep it. Read each result as a range between the two.
+
+70% of the people were used to choose the weights and rules. The other 30% stayed unopened until the code and the lists were final, and were then replayed. A check of the lists afterwards found that ten contractions such as “dont” had gone missing. They were put back and the replay ran again, with every percentage unchanged. All tables below show those people and compare build 30 with 0.12.0.
+
+### Build 30 and 0.12.0 on the same strokes
+
+| 19,857 English strokes | Aligned, English first | As recorded, English first | Aligned, Portuguese first |
+| --- | ---: | ---: | ---: |
+| Intended word first | 56.6% → 75.9% | 50.0% → 72.2% | 54.3% → 70.7% |
+| Intended word among the three offered | 67.2% → 88.0% | 59.2% → 84.8% | 66.8% → 85.2% |
+| Swipe that gives no word | 16.3% → 0.0% | 22.1% → 0.0% | 16.3% → 0.0% |
+| Swipe taken for a tap or cancelled | 2.8% → 0.9% | 4.7% → 2.9% | 2.8% → 0.9% |
+
+The denominator is every stroke whose word is on the English list. 10% of the strokes ask for a word outside it, and those always fail. Build 30 is measured on 92 more strokes, whose words are vulgar or fragments that 0.12.0 no longer lists. Lifting more than 20 points outside the keys counts as cancelled in 0.12.0 only.
+
+### Portuguese
+
+There are no public recordings in Portuguese. `portuguese.py` takes the errors of real English strokes, meaning the distance between each finger path and the ideal one, and adds them to Portuguese words drawn in order of use. This tests the Portuguese list and the choice between languages. It does not show how people swipe in Portuguese.
+
+| 16,584 simulated Portuguese strokes | Aligned, Portuguese first | Aligned, English first |
+| --- | ---: | ---: |
+| Intended word first | 50.9% → 70.9% | 48.3% → 65.1% |
+| Intended word among the three offered | 63.3% → 86.3% | 62.5% → 83.0% |
+| Swipe that gives no word | 19.0% → 0.0% | 19.0% → 0.0% |
+| Swipe taken for a tap or cancelled | 4.7% → 1.2% | 4.7% → 1.2% |
+
+### Speed
+
+One swipe takes 0.33 ms at the median and 1.5 ms at the 95th percentile on the Mac. Build 30 took 0.36 and 2.3 ms. The time on a phone is unknown.
+
+### What still goes wrong
+
+With English first, the most frequent misses are “im” read as “in” (70 strokes), “has” as “had” (38), “too” as “to” (33), “will” as “well” (31) and “there” as “the” (29). With Portuguese first, English strokes lose “are” to “ate” (89). In the simulated Portuguese, “isto” becomes “isso” (21). Most of these pairs have nearly the same path, so only the sentence could tell them apart. The decoder does not read the sentence yet. That is Phase 2 of [plan 004](../plans/004-keyboard-decoding-v2.md).
+
+### Known limits
+
+- The study rejected 19.9% of the attempts, and they are not in the table. Counting every attempt, the tuning strokes had the intended word first in about 63%.
+- The rule for quick swipes between neighboring keys turned 22 of 721 one-letter strokes of the study into a swipe. How often a hurried tap does that in real typing is unmeasured.
+- Right after letters you typed, only a long slide counts as a swipe. A short word swiped there without a space first adds one letter instead. The replay covers swipes at the start of a word.
+- Swipes write contractions without the apostrophe, such as “dont”.
+- Landscape, iPad and floating layouts share the code, but no strokes were recorded on them.
+- The guided session on a phone and the 60-word list of plan 004 are still pending.
+
 ## 0.11.0 (build 30) keyboard dictionary
 
 Measured on December 23, 2026 on an M5 Pro Mac, in an iPhone 18 Pro simulator with iOS 27.3. Nothing here was measured on a physical iPhone.
