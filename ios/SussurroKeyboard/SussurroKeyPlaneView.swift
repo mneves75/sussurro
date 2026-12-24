@@ -63,8 +63,7 @@ final class SussurroKeyPlaneView: UIView {
         var startPoint: CGPoint
         var lastPoint: CGPoint
         var glideTarget: KeyboardDocumentSnapshot?
-        var path: [CGPoint] = []
-        var travel: CGFloat = 0
+        var stroke: KeyboardGlideStroke?
         var undidGlide = false
         var committed = false
         var trackpadAccumulatedX: CGFloat = 0
@@ -268,10 +267,10 @@ final class SussurroKeyPlaneView: UIView {
         }
         if trackpadActive { return }
         if !UIAccessibility.isReduceMotionEnabled,
-           let stroke = tracked.values.first(where: { $0.mode == .glide }) {
+           let stroke = tracked.values.first(where: { $0.mode == .glide })?.stroke {
             let tail = stroke.path.suffix(24)
             let trail = UIBezierPath()
-            trail.move(to: tail.first ?? stroke.startPoint)
+            trail.move(to: tail[tail.startIndex])
             for point in tail.dropFirst() { trail.addLine(to: point) }
             trail.lineWidth = 5
             trail.lineCapStyle = .round
@@ -441,7 +440,7 @@ final class SussurroKeyPlaneView: UIView {
                 if singleTouch, value.first?.isLetter == true,
                    let target = delegate?.glideTarget {
                     record.glideTarget = target
-                    record.path = [point]
+                    record.stroke = KeyboardGlideStroke(at: point, time: touch.timestamp)
                 }
                 if KeyboardDiagnostics.enabled, value.first?.isLetter == true {
                     record.probe.id = KeyboardDiagnostics.beginStroke()
@@ -485,7 +484,7 @@ final class SussurroKeyPlaneView: UIView {
             }
             switch record.mode {
             case .key, .glide:
-                if trackGlide(&record, id: id, point: point) {
+                if trackGlide(&record, id: id, samples: event?.coalescedTouches(for: touch) ?? [touch]) {
                     needsDisplay = true
                 } else {
                     needsDisplay = handleKeyDrag(&record, id: id, point: point) || needsDisplay
@@ -530,60 +529,57 @@ final class SussurroKeyPlaneView: UIView {
         if needsDisplay { setNeedsDisplay() }
     }
 
-    /// A one-key correction stays a tap. Once promoted, only release can commit the stroke.
-    private func trackGlide(_ record: inout TrackedTouch, id: ObjectIdentifier, point: CGPoint) -> Bool {
-        guard !record.committed, record.glideTarget != nil, let previous = record.path.last,
+    /// A slow slide to the next key stays a tap. Once promoted, only release can commit the stroke.
+    private func trackGlide(_ record: inout TrackedTouch, id: ObjectIdentifier, samples: [UITouch]) -> Bool {
+        guard !record.committed, record.glideTarget != nil, var stroke = record.stroke,
               let metrics, let width = keys.first?.frame.width else { return false }
-        let distance = hypot(point.x - previous.x, point.y - previous.y)
-        if distance >= 3, record.path.count < 512 {
-            record.path.append(point)
-            record.travel += distance
+        let pitch = CGSize(width: width + metrics.gap, height: metrics.keyHeight + metrics.rowGap)
+        let start = SussurroKeyboardLayout.key(at: record.startPoint, in: keys)
+        for sample in samples {
+            let point = glidePoint(of: sample)
+            let key = SussurroKeyboardLayout.key(at: point, in: keys)
+            stroke.move(to: point, time: sample.timestamp, pitch: pitch,
+                        isOverAnotherLetter: key?.character?.first?.isLetter == true && key?.id != start?.id)
         }
-        if record.mode == .glide { return true }
-        // Horizontal and vertical pitches differ, especially on a floating iPad keyboard.
-        guard let start = SussurroKeyboardLayout.key(at: record.startPoint, in: keys),
-              let current = SussurroKeyboardLayout.key(at: point, in: keys),
-              current.character?.first?.isLetter == true,
-              abs(start.row - current.row) > 1 ||
-                abs(start.frame.midX - current.frame.midX) > (width + metrics.gap) * 1.25,
-              record.travel > min(width, metrics.keyHeight) * 1.65 else { return false }
+        record.stroke = stroke
+        guard stroke.isGlide else { return false }
+        guard record.mode != .glide else { return true }
         record.mode = .glide
         touchTasks.removeValue(forKey: id)?.cancel()
         if calloutOwner == id { hideKeyCallout() }
-        KeyboardDiagnostics.event("glide.promoted",
-                                  "id=\(record.probe.id) samples=\(record.path.count) travelKeys=\(KeyboardDiagnostics.number(record.travel / width))")
+        KeyboardDiagnostics.event("glide.promoted", "id=\(record.probe.id) samples=\(stroke.path.count)"
+            + " maxKeys=\(KeyboardDiagnostics.number(record.probe.maxDistance / width))")
         return true
     }
 
+    /// A swipe that leaves the keys still ends on the nearest edge.
+    private func glidePoint(of touch: UITouch) -> CGPoint {
+        let point = touch.location(in: self)
+        return CGPoint(x: min(max(point.x, bounds.minX), bounds.maxX), y: min(max(point.y, bounds.minY), bounds.maxY))
+    }
+
     private func finishGlide(_ record: TrackedTouch, at point: CGPoint, time: TimeInterval) {
-        guard let target = record.glideTarget else { return }
-        guard bounds.insetBy(dx: -8, dy: -8).contains(point) else {
-            KeyboardDiagnostics.event("glide.drop", "reason=liftOutside id=\(record.probe.id)"
-                + " dx=\(KeyboardDiagnostics.number(point.x < 0 ? point.x : max(0, point.x - bounds.width)))"
-                + " dy=\(KeyboardDiagnostics.number(point.y < 0 ? point.y : max(0, point.y - bounds.height)))")
-            return
-        }
+        guard let target = record.glideTarget, let path = record.stroke.map({ $0.path + [point] }) else { return }
         var centers: [Character: CGPoint] = [:]
         for key in keys {
             guard let letter = key.character?.lowercased().first, letter.isLetter else { continue }
             centers[letter] = CGPoint(x: key.frame.midX, y: key.frame.midY)
         }
         if KeyboardDiagnostics.enabled {
-            logLift(record, at: point, time: time, centers: centers)
+            logLift(record, path: path, time: time, centers: centers)
         }
-        delegate?.finishGlide(record.path + [point], centers: centers, target: target)
+        delegate?.finishGlide(path, centers: centers, target: target)
     }
 
     /// Stroke statistics in every field; coordinates only from the practice field.
-    private func logLift(_ record: TrackedTouch, at point: CGPoint, time: TimeInterval, centers: [Character: CGPoint]) {
+    private func logLift(_ record: TrackedTouch, path: [CGPoint], time: TimeInterval, centers: [Character: CGPoint]) {
         let width = keys.first?.frame.width ?? 1
         let ms = Int(((time - record.probe.began) * 1000).rounded())
         KeyboardDiagnostics.event("glide.lift", "id=\(record.probe.id) ms=\(ms) moves=\(record.probe.moves)"
-            + " coalesced=\(record.probe.coalesced) samples=\(record.path.count + 1)"
-            + " travelKeys=\(KeyboardDiagnostics.number(record.travel / width)) capture=\(record.probe.capture)")
+            + " coalesced=\(record.probe.coalesced) samples=\(path.count) capture=\(record.probe.capture)")
         guard record.probe.capture, KeyboardDiagnostics.practiceActive else { return }
-        KeyboardDiagnostics.chunked("trace.path", "id=\(record.probe.id) \(KeyboardDiagnostics.points(record.path + [point]))")
-        KeyboardDiagnostics.chunked("trace.raw", "id=\(record.probe.id) \(KeyboardDiagnostics.points(record.probe.raw + [point]))")
+        KeyboardDiagnostics.chunked("trace.path", "id=\(record.probe.id) \(KeyboardDiagnostics.points(path))")
+        KeyboardDiagnostics.chunked("trace.raw", "id=\(record.probe.id) \(KeyboardDiagnostics.points(record.probe.raw + path.suffix(1)))")
         let keyHeight = keys.first?.frame.height ?? 0
         let layout = centers.sorted { $0.key < $1.key }
             .map { "\($0.key)=" + String(format: "%.1f,%.1f", $0.value.x, $0.value.y) }.joined(separator: " ")
@@ -598,8 +594,7 @@ final class SussurroKeyPlaneView: UIView {
               let width = keys.first?.frame.width, record.probe.maxDistance > width else { return }
         let reason = record.probe.unarmed.map { "notArmed why=\($0)" } ?? "notPromoted"
         KeyboardDiagnostics.event("stroke.notGlide", "id=\(record.probe.id) reason=\(reason) outcome=\(outcome)"
-            + " maxKeys=\(KeyboardDiagnostics.number(record.probe.maxDistance / width))"
-            + " travelKeys=\(KeyboardDiagnostics.number(record.travel / width)) offPlane=\(record.committed)")
+            + " maxKeys=\(KeyboardDiagnostics.number(record.probe.maxDistance / width)) offPlane=\(record.committed)")
     }
 
     /// Returns `true` when the highlighted key changed.
@@ -653,7 +648,9 @@ final class SussurroKeyPlaneView: UIView {
             let id = ObjectIdentifier(touch)
             touchTasks[id]?.cancel()
             touchTasks[id] = nil
-            guard let record = tracked.removeValue(forKey: id) else { continue }
+            guard var record = tracked.removeValue(forKey: id) else { continue }
+            // A quick swipe to the next key may only show its distance on release.
+            if record.mode == .key { _ = trackGlide(&record, id: id, samples: [touch]) }
             let key = keyModel(withID: record.keyID)
             if record.mode == .glide { setNeedsDisplay() } else if let key { invalidateKey(key) }
             let isGlobe = key?.kind == .globe && onInputModeListEvent != nil
@@ -661,7 +658,7 @@ final class SussurroKeyPlaneView: UIView {
 
             switch record.mode {
             case .glide:
-                finishGlide(record, at: touch.location(in: self), time: touch.timestamp)
+                finishGlide(record, at: glidePoint(of: touch), time: touch.timestamp)
             case .key:
                 logUnpromoted(record, outcome: record.committed ? "none" : "tap")
                 if !record.committed, let key, !isGlobe,

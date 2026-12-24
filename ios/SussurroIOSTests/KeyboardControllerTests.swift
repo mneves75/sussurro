@@ -5,6 +5,8 @@ import UIKit
 @MainActor
 private final class GlideTouch: UITouch {
     var point = CGPoint.zero
+    var time: TimeInterval = 0
+    override var timestamp: TimeInterval { time }
     override func location(in view: UIView?) -> CGPoint { point }
 }
 
@@ -247,11 +249,12 @@ struct KeyboardControllerTests {
         keyboard.view.setNeedsLayout()
         keyboard.view.layoutIfNeeded()
         let plane = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroKeyPlaneView }.first)
-        func swipe(_ keys: String, offset: CGFloat = 0, overshoot: CGFloat = 0, beforeLift: () -> Void = {}) throws {
+        func swipe(_ keys: String, offset: CGFloat = 0, overshoot: CGFloat = 0, secondsPerKey: TimeInterval = 0.1, beforeLift: () -> Void = {}) throws {
             let touch = GlideTouch()
             for (index, letter) in keys.enumerated() {
                 let key = try #require(plane.keys.first { $0.character?.lowercased().first == letter })
                 touch.point = CGPoint(x: key.frame.midX, y: key.frame.midY)
+                touch.time = Double(index) * secondsPerKey
                 if index == 0 {
                     touch.point.x += offset
                     plane.touchesBegan([touch], with: nil)
@@ -272,10 +275,14 @@ struct KeyboardControllerTests {
         field.autocorrectionType = .no
         try swipe("helo", offset: 21)
         #expect(field.text == "casa hello")
-        // A lift just below the bottom row is still inside the decoder's endpoint tolerance.
-        try swipe("bom", overshoot: 34)
-        // Repeated letters share a point, so the preferred dictionary breaks this tie.
-        #expect(field.text == (priority == .ptBR ? "casa hello bom" : "casa hello boom"))
+        // A lift far below the keys still ends the word.
+        try swipe("bom", overshoot: 340)
+        #expect(field.text == "casa hello bom")
+        // A quick swipe between neighboring keys is a word. Sliding slowly corrects the first key.
+        try swipe(priority == .ptBR ? "de" : "we")
+        #expect(field.text == "casa hello bom " + (priority == .ptBR ? "de" : "we"))
+        try swipe("de", secondsPerKey: 0.7)
+        #expect(field.text == "casa hello bom " + (priority == .ptBR ? "dee" : "wee"))
         try swipe("casa") { field.text = "changed" }
         #expect(field.text == "changed")
         field.text = ""
