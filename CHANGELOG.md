@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-24
+
+Source build 31. TestFlight shows it as 1.0 (31). The Mac app has no user-visible changes.
+
+### Keyboard
+
+- **Swiping finds the word.** “Flamengo”, “você” and most other words now come out when you swipe them. On swipes that 505 people recorded in English, 0.11.0 inserted nothing for 13% to 23%. Now nearly every swipe inserts a word, and it is the right one for 82% to 89% (52% to 61% before). The right word is inserted or on the strip for 92% to 97%.
+- **Short words too.** “As”, “de”, “oi” and “se” used to count as taps.
+- **3.7 times as many Portuguese words.** The list grew from 30,644 to 112,425 words, with everyday words, names, teams, cities, verb forms and diminutives that were missing. Suggestions, corrections and swipes now share it. Of 1,020 everyday words that we wrote down before looking at the list, 0.11.0 lacked 194. None is missing now.
+- **Typing keeps up with your fingers.** A key clicks and lights up before anything else happens. A letter no longer waits while iOS looks for spelling guesses, which took up to 29 ms. A moving finger redraws only its trail, and keys at the edge of the screen respond at once. The keyboard also asks for 120 Hz on iPhones with ProMotion.
+- **Fast typing loses nothing.** A second finger ends a swipe and inserts its word first. A tap that drifts a little still types its letter. A swipe also counts when a busy iPhone reports it late and all at once.
+- **Words written together.** Space turns “concerteza”, “denovo”, “derrepente”, “porfavor” and “apartir” into **com certeza**, **de novo**, **de repente**, **por favor** and **a partir**. “Agente” is a word too, so **a gente** waits for a tap.
+- **Diminutives and brands stay.** “Levinho” no longer becomes “Kevinho”, and “Casio” no longer becomes “caso”.
+- **No offensive suggestions.** The keyboard hides 448 more vulgar and offensive words, also when iOS suggests them. You can still type them.
+- **After you send a message** in the middle of swiping, the next word starts without a space.
+
+A replay typed 400 sentences per language that nobody had read before through both versions. Each cell shows 0.11.0, then 0.12.0.
+
+| | Portuguese text | English text |
+| --- | ---: | ---: |
+| Letters saved by tapping the strip | 36.7% → 37.9% | 41.2% → 41.2% |
+| Slips that Space fixes | 67.9% → 68.3% | 74.2% → 73.9% |
+| Slips that became another wrong word | 183 → 171 of 5,686 | 190 → 181 of 4,725 |
+| Correct words changed | 1 → 1 of 2,386 | 1 → 1 of 2,797 |
+
+**Known limits.** Nobody has published Portuguese swipes, so the Portuguese checks use drawn strokes. Speed, 120 Hz and memory on a physical iPhone were not measured. Phonetic misspellings such as “geito” and “serto” can still become another word, and one Backspace restores them. See the [method and full results](docs/ios-benchmarks.md#swipes-and-typing-in-build-31).
+
+### Tests
+
+- `Scripts/keyboard-replay/swipes.py` decodes 500 recorded swipes with the shipped decoder and lists. The people who drew them had no part in fitting it.
+
 ## [0.11.0] - 2026-12-23
 
 Source build 30. TestFlight shows it as 1.0 (30). The Mac app has no user-visible changes.
