@@ -20,6 +20,7 @@ Source build 31. TestFlight shows it as 1.0 (31). The Mac app has no user-visibl
 - **Words written together.** Space turns “concerteza”, “denovo”, “derrepente”, “porfavor” and “apartir” into **com certeza**, **de novo**, **de repente**, **por favor** and **a partir**. “Agente” is a word too, so **a gente** waits for a tap.
 - **Diminutives and brands stay.** “Levinho” no longer becomes “Kevinho”, and “Casio” no longer becomes “caso”.
 - **No offensive suggestions.** The keyboard hides 448 more vulgar and offensive words, also when iOS suggests them. You can still type them.
+- **Search and Send answer the first time.** When Return also corrected the last word, the app did not search or send. A Return key that says Search, Send, Go or Done now takes the word as you typed it. A Return that starts a new line still corrects it.
 - **After you send a message** in the middle of swiping, the next word starts without a space.
 
 A replay typed 400 sentences per language that nobody had read before through both versions. Each cell shows 0.11.0, then 0.12.0.
@@ -33,9 +34,10 @@ A replay typed 400 sentences per language that nobody had read before through bo
 
 **Known limits.** Nobody has published Portuguese swipes, so the Portuguese checks use drawn strokes. Speed, 120 Hz and memory on a physical iPhone were not measured. Phonetic misspellings such as “geito” and “serto” can still become another word, and one Backspace restores them. See the [method and full results](docs/ios-benchmarks.md#swipes-and-typing-in-build-31).
 
-### Tests
+### Tests and CI
 
 - `Scripts/keyboard-replay/swipes.py` decodes 500 recorded swipes with the shipped decoder and lists. The people who drew them had no part in fitting it.
+- The App Review notes now live in `ios/AppReviewNotes.txt`. A test checks that the app still accepts their sample pairing code, so the reviewer can open the consent alert.
 
 ## [0.11.0] - 2026-12-23
 
