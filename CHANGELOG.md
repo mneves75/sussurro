@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Tests and CI
+
+- The App Review notes now live in `ios/AppReviewNotes.txt`. A test checks that the app still accepts their sample pairing code, so the reviewer can open the consent alert.
+
 ## [0.11.0] - 2026-12-23
 
 Source build 30. TestFlight shows it as 1.0 (30). The Mac app has no user-visible changes.
