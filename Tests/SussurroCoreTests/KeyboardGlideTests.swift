@@ -59,9 +59,10 @@ struct KeyboardGlideTests {
         #expect(first >= 68 && offered >= 80, "\(first) first, \(offered) offered")
     }
 
-    /// Before 0.12.0 a word needed keys more than 1.25 columns apart, so none of these could be swiped.
-    @Test func wordsOnNeighboringKeysCanBeSwiped() {
-        for (language, words) in [(SupportedLanguage.pt, "de se esse as oi ok vc dez"), (.en, "as was we see saw try look ok")] {
+    /// Before 0.12.0 a word needed keys more than 1.25 columns apart, so the short ones could not be swiped.
+    /// Completions hide “dont” and “youre”, but swipes have no apostrophe.
+    @Test func neighboringKeysAndContractionsCanBeSwiped() {
+        for (language, words) in [(SupportedLanguage.pt, "de se esse as oi ok vc dez"), (.en, "as was we see saw try look ok dont youre")] {
             for word in words.split(separator: " ") {
                 let drawn = path(String(word)).map { CGPoint(x: $0.x + 3, y: $0.y - 4) }
                 #expect(Self.shipped.suggestions(path: drawn, centers: Self.centers, language: language).contains(String(word)), "\(word)")

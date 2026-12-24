@@ -163,7 +163,9 @@ def glide_index(language, common, hidden):
     if unsupported := [term for term in everyday if not is_usable(term)]:
         raise ValueError(f"Unsupported {language} terms: {unsupported}")
     # Scanning errors such as “iook” follow the same path as the real word.
-    unlisted = hidden.union(NOISE.split(), UNLISTED[language].split())
+    # Swipes have no apostrophe, so “dont” stays: it is the only way to swipe “don't”.
+    joined = " ".join((*CONTRACTIONS.values(), JOINED["en"], RARER_JOINED["en"])).lower().replace("'", "").split()
+    unlisted = hidden.union(NOISE.split(), set(UNLISTED[language].split()).difference(joined))
     ranked = [word for word in islice(filter(is_usable, common), LIMIT) if word not in unlisted]
     # Candidates keep their original ranking. Add missing everyday terms last.
     ranks = {}
