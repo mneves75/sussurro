@@ -55,7 +55,7 @@ struct KeyboardGlideTests {
             offered += words.contains { $0.lowercased() == fields[2] } ? 1 : 0
         }
         #expect(strokes == 100)
-        // The full tuning set gives 76 and 88. The decoder before 0.12.0 gives 57 and 68.
+        // The full tuning set gives 75 and 87. The decoder before 0.12.0 gives 57 and 68.
         #expect(first >= 68 && offered >= 80, "\(first) first, \(offered) offered")
     }
 

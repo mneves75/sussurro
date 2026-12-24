@@ -275,14 +275,18 @@ struct KeyboardControllerTests {
         field.autocorrectionType = .no
         try swipe("helo", offset: 21)
         #expect(field.text == "casa hello")
-        // A lift far below the keys still ends the word.
-        try swipe("bom", overshoot: 340)
+        // A lift just below the keys still ends the word. Sliding far away cancels it.
+        try swipe("bom", overshoot: 90)
+        try swipe("casa", overshoot: 400)
         #expect(field.text == "casa hello bom")
         // A quick swipe between neighboring keys is a word. Sliding slowly corrects the first key and starts another word.
         try swipe(priority == .ptBR ? "de" : "we")
         #expect(field.text == "casa hello bom " + (priority == .ptBR ? "de" : "we"))
         try swipe("de", secondsPerKey: 0.7)
         #expect(field.text == "casa hello bom " + (priority == .ptBR ? "de e" : "we e"))
+        // After a typed letter, the same quick slide is a slip.
+        try swipe("de")
+        #expect(field.text == "casa hello bom " + (priority == .ptBR ? "de ee" : "we ee"))
         try swipe("casa") { field.text = "changed" }
         #expect(field.text == "changed")
         field.text = ""

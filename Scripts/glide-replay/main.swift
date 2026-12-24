@@ -102,6 +102,7 @@ func fold(_ word: String) -> String { word.folding(options: [.diacriticInsensiti
         let result = total.withLock { $0 }
         let share = { (count: Int) in String(format: "%5.1f%%", 100 * Double(count) / Double(result.listed)) }
         let times = result.milliseconds.sorted()
+        guard !times.isEmpty else { return print("  no swipes in this split") }
         print("  \(result.listed) of \(result.strokes) strokes have a listed word; "
             + "\(result.swipedTaps) of \(result.taps) one-letter strokes became a swipe")
         print("  not a swipe \(share(result.tapped))  no word \(share(result.empty))  first \(share(result.first))  in three \(share(result.three))"

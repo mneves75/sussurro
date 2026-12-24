@@ -2036,6 +2036,11 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
         return target
     }
 
+    var isTypingWord: Bool {
+        guard let target = pendingSuggestionTarget ?? stripTarget else { return false }
+        return target.beforeInputTail.last?.isLetter == true && lastGlide?.target != target
+    }
+
     var glideDiagnosticReason: String {
         var reasons: [String] = []
         if !prefs.typing.swipeTyping { reasons.append("swipeOff") }

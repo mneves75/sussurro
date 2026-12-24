@@ -5,6 +5,8 @@ import UIKit
 protocol SussurroKeyPlaneDelegate: AnyObject {
     var canUndoGlide: Bool { get }
     var glideTarget: KeyboardDocumentSnapshot? { get }
+    /// The caret follows letters that were typed, not swiped.
+    var isTypingWord: Bool { get }
     func finishGlide(_ path: [CGPoint], centers: [Character: CGPoint], target: KeyboardDocumentSnapshot)
     func keyPlane(_ plane: SussurroKeyPlaneView, didPerform action: SussurroKeyPlaneView.Action)
     /// Diagnostic builds only: why `glideTarget` is nil.
@@ -440,7 +442,7 @@ final class SussurroKeyPlaneView: UIView {
                 if singleTouch, value.first?.isLetter == true,
                    let target = delegate?.glideTarget {
                     record.glideTarget = target
-                    record.stroke = KeyboardGlideStroke(at: point, time: touch.timestamp)
+                    record.stroke = KeyboardGlideStroke(at: point, time: touch.timestamp, isTypingWord: delegate?.isTypingWord == true)
                 }
                 if KeyboardDiagnostics.enabled, value.first?.isLetter == true {
                     record.probe.id = KeyboardDiagnostics.beginStroke()
@@ -539,7 +541,7 @@ final class SussurroKeyPlaneView: UIView {
             let point = sample.location(in: self)
             let key = SussurroKeyboardLayout.key(at: point, in: keys)
             stroke.move(to: point, time: sample.timestamp, pitch: pitch,
-                        isOverAnotherLetter: key?.character?.first?.isLetter == true && key?.id != start?.id)
+                        isOverAnotherLetter: bounds.contains(point) && key?.character?.first?.isLetter == true && key?.id != start?.id)
         }
         record.stroke = stroke
         guard stroke.isGlide else { return false }
@@ -553,7 +555,12 @@ final class SussurroKeyPlaneView: UIView {
     }
 
     private func finishGlide(_ record: TrackedTouch, at point: CGPoint, time: TimeInterval) {
-        guard let target = record.glideTarget, let path = record.stroke.map({ $0.path + [point] }) else { return }
+        guard let target = record.glideTarget, let path = record.stroke.map({ $0.path + [point] }), let metrics else { return }
+        // Fingers overshoot the edge keys. Sliding more than a row away cancels, as it does for a tap.
+        guard bounds.insetBy(dx: -metrics.keyHeight, dy: -metrics.keyHeight).contains(point) else {
+            KeyboardDiagnostics.event("glide.drop", "reason=liftOutside id=\(record.probe.id)")
+            return
+        }
         var centers: [Character: CGPoint] = [:]
         for key in keys {
             guard let letter = key.character?.lowercased().first, letter.isLetter else { continue }

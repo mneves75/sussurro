@@ -150,7 +150,7 @@ def modern(language, word):
     return word
 
 
-def glide_index(language, common):
+def glide_index(language, common, hidden):
     """Group words by first and last letter for the swipe decoder.
 
     A lone hexadecimal digit starts the words of that frequency octave: `ho 5 hello 9 hero`.
@@ -162,7 +162,9 @@ def glide_index(language, common):
     everyday = [term.lower() for term in terms(f"Everyday-{language}")]
     if unsupported := [term for term in everyday if not is_usable(term)]:
         raise ValueError(f"Unsupported {language} terms: {unsupported}")
-    ranked = islice(filter(is_usable, common), LIMIT)
+    # Scanning errors such as “iook” follow the same path as the real word.
+    unlisted = hidden.union(NOISE.split(), UNLISTED[language].split())
+    ranked = [word for word in islice(filter(is_usable, common), LIMIT) if word not in unlisted]
     # Candidates keep their original ranking. Add missing everyday terms last.
     ranks = {}
     for rank, word in enumerate(ranked, 1):
@@ -175,7 +177,7 @@ def glide_index(language, common):
         octaves = buckets.setdefault(keys[0] + keys[-1], {})
         octaves.setdefault(f"{rank.bit_length() - 1:x}", []).append(word)
     print(language, len(ranks), "swipe words,", len(buckets), "endpoint pairs")
-    lines = {key: " ".join(f"{octave} {' '.join(words)}" for octave, words in octaves.items()) for key, octaves in buckets.items()}
+    lines = {key: " ".join(f"{octave} {' '.join(words)}" for octave, words in sorted(octaves.items())) for key, octaves in buckets.items()}
     return "".join(f"{key} {line}\n" for key, line in sorted(lines.items()))
 
 
@@ -245,7 +247,7 @@ def main():
     files = {}
     # Validate both languages before replacing any checked-in list.
     for language, words in common.items():
-        files[f"Glide-{language}.txt"] = glide_index(language, words)
+        files[f"Glide-{language}.txt"] = glide_index(language, words, hidden)
         files[f"Lexicon-{language}.txt"] = lexicon(language, words, hidden)
     for name, content in files.items():
         (OUTPUT / name).write_text(content, encoding="utf-8")

@@ -16,6 +16,7 @@ private final class KeyTouch: UITouch {
 
 @MainActor
 private final class KeyRecorder: SussurroKeyPlaneDelegate {
+    var isTypingWord: Bool { false }
     var actions: [SussurroKeyPlaneView.Action] = []
     let canUndoGlide = false
     var glideTarget: KeyboardDocumentSnapshot?
