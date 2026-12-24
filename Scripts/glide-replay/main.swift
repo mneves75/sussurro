@@ -21,15 +21,17 @@ struct Tally {
     }
 }
 
-/// Feeds a stroke to the shipped rule the way the key plane does. Returns nil when it stays a tap.
+/// Feeds a stroke to the shipped rule the way the key plane does. Returns nil when it stays a tap or ends too far away.
 func track(_ stroke: Recorded, keys: [KeyboardKeyModel], metrics: KeyboardMetrics) -> [CGPoint]? {
     let points = stroke.points.map { (at: CGPoint(x: $0.x, y: $0.y), time: $0.ms / 1000) }
     guard let first = SussurroKeyboardLayout.key(at: points[0].at, in: keys), first.character != nil else { return nil }
     let pitch = CGSize(width: keys[0].frame.width + metrics.gap, height: metrics.keyHeight + metrics.rowGap)
+    let bounds = CGRect(x: 0, y: 0, width: 440, height: metrics.keyPlaneHeight(rowCount: 4))
+    guard bounds.insetBy(dx: -20, dy: -20).contains(points[points.count - 1].at) else { return nil }
     var glide = KeyboardGlideStroke(at: points[0].at, time: points[0].time)
     for point in points.dropFirst() {
         let key = SussurroKeyboardLayout.key(at: point.at, in: keys)
-        glide.move(to: point.at, time: point.time, pitch: pitch, isOverAnotherLetter: key?.character != nil && key?.id != first.id)
+        glide.move(to: point.at, time: point.time, pitch: pitch, isOverAnotherLetter: bounds.contains(point.at) && key?.character != nil && key?.id != first.id)
     }
     return glide.isGlide ? glide.path + [points[points.count - 1].at] : nil
 }

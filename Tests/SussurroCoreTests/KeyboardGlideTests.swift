@@ -83,7 +83,7 @@ struct KeyboardGlideTests {
         // “Olá” and “olha” share a path, and so do these three. The order of the list decides.
         #expect(words("ola").prefix(2) == ["olá", "olha"])
         #expect(words("tyuiiio") == ["too", "tô", "to"])
-        // Lifting far below the letters changes nothing.
+        // Overshooting the top row changes nothing.
         #expect(decoder.suggestions(path: path("helo") + [CGPoint(x: Self.centers["o"]!.x, y: -400)], centers: Self.centers, language: .pt).first == "hello")
         // An unlikely path still gives a word.
         #expect(!words("hqzo").isEmpty)

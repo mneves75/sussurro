@@ -531,6 +531,9 @@ final class SussurroKeyPlaneView: UIView {
         if needsDisplay { setNeedsDisplay() }
     }
 
+    /// Fingers overshoot the edge keys. Lifting farther away cancels.
+    private var reach: CGRect { bounds.insetBy(dx: -20, dy: -20) }
+
     /// A slow slide to the next key stays a tap. Once promoted, only release can commit the stroke.
     private func trackGlide(_ record: inout TrackedTouch, id: ObjectIdentifier, samples: [UITouch]) -> Bool {
         guard !record.committed, record.glideTarget != nil, var stroke = record.stroke,
@@ -555,9 +558,8 @@ final class SussurroKeyPlaneView: UIView {
     }
 
     private func finishGlide(_ record: TrackedTouch, at point: CGPoint, time: TimeInterval) {
-        guard let target = record.glideTarget, let path = record.stroke.map({ $0.path + [point] }), let metrics else { return }
-        // Fingers overshoot the edge keys. Sliding more than a row away cancels, as it does for a tap.
-        guard bounds.insetBy(dx: -metrics.keyHeight, dy: -metrics.keyHeight).contains(point) else {
+        guard let target = record.glideTarget, let path = record.stroke.map({ $0.path + [point] }) else { return }
+        guard reach.contains(point) else {
             KeyboardDiagnostics.event("glide.drop", "reason=liftOutside id=\(record.probe.id)")
             return
         }
@@ -613,7 +615,7 @@ final class SussurroKeyPlaneView: UIView {
             }
             return false
         case .character:
-            guard bounds.insetBy(dx: -20, dy: -20).contains(point) else {
+            guard reach.contains(point) else {
                 record.committed = true
                 touchTasks.removeValue(forKey: id)?.cancel()
                 if calloutOwner == id { hideKeyCallout() }
