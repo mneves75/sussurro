@@ -4,7 +4,7 @@ usage: python3 -I portuguese.py <strokes.tsv> <Glide-pt_br.txt> <portuguese.tsv>
 
 Each stroke keeps its distance from the ideal path, point by point, and its timing. Only the word changes, for one with a similar
 number of keys. Every frequency octave is drawn equally often, which is close to how often people use the words.
-Run it on calibrated rows. The output uses the plain rows of extract.py, so replay it with `plain`.
+Replay the output with calibrated rows.
 """
 import random
 import sys
@@ -60,7 +60,7 @@ def main():
                 continue
             drawn = draw.choice(choices)
             real = resample([(x - 0.5, (y - 0.447) / 0.844, ms) for x, y, ms in points])
-            moved = [f"{r[0] - a[0] + b[0] + 0.5:.3f},{r[1] - a[1] + b[1] + 0.5:.3f},{r[2]:.0f}" for r, a, b in zip(real, ideal(word), ideal(drawn))]
+            moved = [f"{r[0] - a[0] + b[0] + 0.5:.3f},{(r[1] - a[1] + b[1]) * 0.844 + 0.447:.3f},{r[2]:.0f}" for r, a, b in zip(real, ideal(word), ideal(drawn))]
             out.write("\t".join([split, user, drawn, " ".join(moved)]) + "\n")
 
 

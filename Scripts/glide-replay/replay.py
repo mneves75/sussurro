@@ -44,7 +44,7 @@ def main():
         subprocess.run([sys.executable, "-I", HERE / "portuguese.py", options.strokes, KEYBOARD / "Glide-pt_br.txt", portuguese], check=True)
         for title, strokes, rows, first in (("English", options.strokes, "calibrated", "en"), ("English", options.strokes, "plain", "en"),
                                             ("English", options.strokes, "calibrated", "pt"),
-                                            ("Synthetic Portuguese", portuguese, "plain", "pt"), ("Synthetic Portuguese", portuguese, "plain", "en")):
+                                            ("Synthetic Portuguese", portuguese, "calibrated", "pt"), ("Synthetic Portuguese", portuguese, "calibrated", "en")):
             print(f"{title}, {rows} rows, {first} first", flush=True)
             subprocess.run([folder / "replay", KEYBOARD, strokes, options.split, rows, first, str(options.misses)], check=True)
 

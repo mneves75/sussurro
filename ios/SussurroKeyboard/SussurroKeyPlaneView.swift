@@ -536,7 +536,7 @@ final class SussurroKeyPlaneView: UIView {
         let pitch = CGSize(width: width + metrics.gap, height: metrics.keyHeight + metrics.rowGap)
         let start = SussurroKeyboardLayout.key(at: record.startPoint, in: keys)
         for sample in samples {
-            let point = glidePoint(of: sample)
+            let point = sample.location(in: self)
             let key = SussurroKeyboardLayout.key(at: point, in: keys)
             stroke.move(to: point, time: sample.timestamp, pitch: pitch,
                         isOverAnotherLetter: key?.character?.first?.isLetter == true && key?.id != start?.id)
@@ -550,12 +550,6 @@ final class SussurroKeyPlaneView: UIView {
         KeyboardDiagnostics.event("glide.promoted", "id=\(record.probe.id) samples=\(stroke.path.count)"
             + " maxKeys=\(KeyboardDiagnostics.number(record.probe.maxDistance / width))")
         return true
-    }
-
-    /// A swipe that leaves the keys still ends on the nearest edge.
-    private func glidePoint(of touch: UITouch) -> CGPoint {
-        let point = touch.location(in: self)
-        return CGPoint(x: min(max(point.x, bounds.minX), bounds.maxX), y: min(max(point.y, bounds.minY), bounds.maxY))
     }
 
     private func finishGlide(_ record: TrackedTouch, at point: CGPoint, time: TimeInterval) {
@@ -658,7 +652,7 @@ final class SussurroKeyPlaneView: UIView {
 
             switch record.mode {
             case .glide:
-                finishGlide(record, at: glidePoint(of: touch), time: touch.timestamp)
+                finishGlide(record, at: touch.location(in: self), time: touch.timestamp)
             case .key:
                 logUnpromoted(record, outcome: record.committed ? "none" : "tap")
                 if !record.committed, let key, !isGlobe,

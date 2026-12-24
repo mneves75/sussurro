@@ -65,8 +65,9 @@ func fold(_ word: String) -> String { word.folding(options: [.diacriticInsensiti
             let fields = line.split(separator: "\t")
             strokes.append(Recorded(word: String(fields[2]), points: fields[3].split(separator: " ").map { point in
                 let numbers = point.split(separator: ",").map { Double($0)! }
-                // The recorded keyboard's rows are 0.844 of the assumed height apart, measured on the tuning users.
-                let y = calibrated ? (numbers[1] - 0.447) / 0.844 : numbers[1] - 0.5
+                // Plain rows take the recorded keyboard for four rows high, like ours. Its tuning users touch ever lower that way,
+                // so calibrated rows put their median touch on each row at the key centers.
+                let y = calibrated ? (numbers[1] - 0.447) / 0.844 : numbers[1] * 4 / 3 - 0.5
                 return (q.x + (numbers[0] - 0.5) * column, q.y + y * row, numbers[2])
             }))
         }

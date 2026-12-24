@@ -42,7 +42,7 @@ public struct KeyboardGlideDecoder: Sendable {
     /// Up to three words, likeliest first, in their listed spelling.
     public func suggestions(path: [CGPoint], centers: [Character: CGPoint], language: SupportedLanguage) -> [String] {
         var traced = PathSamples(), ideal = PathSamples()
-        guard lexicon.isReady, let grid = KeyGrid(centers), traced.resample(path.map(grid.position)),
+        guard lexicon.isReady, let grid = KeyGrid(centers), traced.resample(path.map(grid.nearestLetterArea)),
               let start = traced.points.first, let end = traced.points.last else { return [] }
         let lists = language == .en ? [english, portuguese] : [portuguese, english]
         let ends = grid.nearest(to: end, count: Self.nearby)
@@ -166,6 +166,12 @@ private struct KeyGrid {
 
     func position(_ point: CGPoint) -> CGPoint {
         CGPoint(x: (point.x - origin.x) / column, y: (point.y - origin.y) / row)
+    }
+
+    /// Below, above and beside the letters there is nothing to choose, so a path there runs along their edge.
+    func nearestLetterArea(_ point: CGPoint) -> CGPoint {
+        let position = position(point)
+        return CGPoint(x: min(max(position.x, -0.5), 9.5), y: min(max(position.y, -0.5), 2.5))
     }
 
     /// The closest letters and their squared distances.

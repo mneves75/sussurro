@@ -278,11 +278,11 @@ struct KeyboardControllerTests {
         // A lift far below the keys still ends the word.
         try swipe("bom", overshoot: 340)
         #expect(field.text == "casa hello bom")
-        // A quick swipe between neighboring keys is a word. Sliding slowly corrects the first key.
+        // A quick swipe between neighboring keys is a word. Sliding slowly corrects the first key and starts another word.
         try swipe(priority == .ptBR ? "de" : "we")
         #expect(field.text == "casa hello bom " + (priority == .ptBR ? "de" : "we"))
         try swipe("de", secondsPerKey: 0.7)
-        #expect(field.text == "casa hello bom " + (priority == .ptBR ? "dee" : "wee"))
+        #expect(field.text == "casa hello bom " + (priority == .ptBR ? "de e" : "we e"))
         try swipe("casa") { field.text = "changed" }
         #expect(field.text == "changed")
         field.text = ""
