@@ -1,0 +1,29 @@
+Sussurro does not include a third-party AI service and does not send user data to one. By default, speech is transcribed on the iPhone or iPad. No sign-in, account or Mac is needed.
+
+WHAT RUNS ON THE DEVICE
+- Speech recognition: Cohere Transcribe 2.0 Nano. This is an open-weight model whose file ships inside the app (463 MB). The app does not use the Cohere API and sends nothing to Cohere.
+- Fallback: Apple SpeechAnalyzer, on device. Apple may download its language file.
+- Apple Intelligence on device (Foundation Models) can refine live previews. It also offers optional text cleanup, next-word suggestions and a keyboard prompt.
+- Optional models (Cohere Core ML and Kirinki-110M) also run on the device. When the user taps Download, the app fetches a fixed model file from Hugging Face, or from an HTTPS address the user enters. Model downloads upload no audio or text.
+The app sends no audio, text or analytics to the developer and has no analytics SDK.
+
+THE ONE OPTIONAL CASE WHERE THE APP SENDS AUDIO TO ANOTHER DEVICE
+A user can pair the app with their own Mac running Sussurro and use it for recognition. This is off by default and meant for a trusted local network or the user's Tailscale network. Before it sends the pairing code or the device name to a new address, the app shows the alert "Allow sending audio to your Mac?" with Cancel and Allow & Confirm. It states:
+- What: the device name at pairing, then dictation audio, live previews, recovered keyboard recordings and imported or shared audio, with language and mode.
+- To whom: the address in the pairing code the user pasted.
+- How: the connection is encrypted and accepts only that Mac's certificate.
+Cancel sends nothing. Local On-Device Only turns off recognition on the Mac, and Unpair removes the pairing. A pairing saved without this consent stays off until the user confirms it.
+Users can also copy, share or export their own transcripts through iOS.
+
+WHERE TO SEE THIS IN BUILD 30
+1. First onboarding screen: data notice and Privacy Policy link.
+2. Home > info button (About Sussurro): data notice and Privacy Policy link.
+3. Home > Privacy & Sync: data notice, Privacy Policy link and Mac pairing.
+To see the alert without a Mac, paste this sample into Privacy & Sync > Paste Pairing JSON Payload and tap Pair with Mac (scroll down if the keyboard covers it):
+{"certSHA256":"0000000000000000000000000000000000000000000000000000000000000000","deviceName":"Sample Mac","host":"192.0.2.10","pairingToken":"app-review-sample","port":17643}
+The address is reserved for documentation and the code and certificate value are fictitious. Tap Cancel to close the alert without any connection attempt.
+Privacy Policy: https://github.com/mneves75/sussurro/blob/main/SECURITY.md
+
+HOW TO TEST
+1. Open Sussurro, allow the microphone, tap Dictate, speak, tap Stop, then open History.
+2. Settings > General > Keyboard > Keyboards > Add New Keyboard > Sussurro. Hold the globe key in a text field and choose Sussurro. Type "Quero que voce faca" and a space, then "Preciso de uma faca". Typing does not need Full Access. Keyboard dictation and shared features do.

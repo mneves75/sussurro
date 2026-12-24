@@ -172,6 +172,18 @@ struct ReleaseBlockerRegressionTests {
         #expect(collected.isEmpty)
     }
 
+    /// 0.10.0 began refusing pairing codes without a certificate, so the sample in the build 27 notes could no longer open the consent alert.
+    @Test func appReviewNotesSampleStillOpensThePairingAlert() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let notes = try String(contentsOf: root.appendingPathComponent("ios/AppReviewNotes.txt"), encoding: .utf8)
+        #expect(notes.utf8.count <= 4_000, "App Store Connect limits the notes to 4,000 bytes")
+
+        let sample = try #require(notes.split(separator: "\n").first { $0.hasPrefix("{") })
+        let payload = try #require(CompanionPairingPayload.decode(from: String(sample)))
+        #expect(payload.host == "192.0.2.10", "Use the documentation address so the sample never reaches a real Mac")
+    }
+
     @Test func legacyKeyboardPreferencesDecodeRequiresCompanionConsentReconfirmation() throws {
         let suite = "sussurro.tests.consent.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
