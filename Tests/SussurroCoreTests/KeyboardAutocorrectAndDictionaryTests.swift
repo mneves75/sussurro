@@ -48,8 +48,8 @@ struct KeyboardAutocorrectAndDictionaryTests {
             }
         }
         var engine = KeyboardAutocorrectEngine()
-        // Isolate the fallback guesses from other one-slip neighbors in the full bundle.
-        let lexicon = KeyboardLexicon(portuguese: Data("t0 teclado teclados\nXf xpto".utf8), english: Data("Xf xyz".utf8))
+        // iOS only guesses when no listed word is near.
+        let lexicon = KeyboardLexicon(portuguese: Data("m0 mesa\nXf xpto".utf8), english: Data("Xf xyz".utf8))
         let start = ContinuousClock.now
         var errors = 0
         for _ in 0..<12 {
@@ -334,6 +334,10 @@ struct KeyboardAutocorrectAndDictionaryTests {
             ("quand", "quando"), ("woul", "would"), ("tomorro", "tomorrow"),
             // A listed singular vouches for its plural.
             ("iphones", "iPhones"), ("usbs", "USBs"), ("chacaras", "chácaras"), ("viagems", "viagens"),
+            // Words that people write together.
+            ("concerteza", "com certeza"), ("Denovo", "De novo"), ("derrepente", "de repente"), ("devolta", "de volta"), ("porfavor", "por favor"),
+            // These end like “cacheador” and “levinho”, but no listed word vouches for them.
+            ("trasportadora", "transportadora"), ("poquinho", "pouquinho"),
             // WhatsApp styles and alternatives are still prose.
             ("_nao", "não"), ("~nao", "não"), ("sim/nao", "não")
         ] {
@@ -347,7 +351,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
                         // Slang, new words and plurals that iOS may not know.
                         "uai", "véi", "tamos", "obs", "vape", "açaí", "memes", "influencers", "pizzarias", "motoboys", "tho", "vloggers",
                         // The capital is only an offer.
-                        "they march", "an apple", "paris", "500 mg", "sus", "ong",
+                        "they march", "an apple", "paris", "500 mg", "sus", "ong", "Eu caio", "a cuba da pia", "vou catar",
                         // Unfinished words can end in several ways.
                         "obrigad", "filh", "I say eh",
                         // Names, tags, identifiers and paths.
@@ -357,13 +361,18 @@ struct KeyboardAutocorrectAndDictionaryTests {
             #expect(automatic(literal) == nil, "Typed \(literal)")
         }
         for (typed, expected) in [("idei", "ideia"), ("tranq", "tranquilo"), ("Transcriç", "Transcrição"), ("workfl", "workflow"),
-                                  ("feij", "feijoada"), ("Você ta", "tá"), ("Eu to", "tô")] {
+                                  ("feij", "feijoada"), ("Você ta", "tá"), ("Eu to", "tô"), ("Falou com agente", "a gente"),
+                                  ("encima", "em cima"), ("oque", "o que")] {
             #expect(choices(typed).contains { $0.replacement == expected } && automatic(typed) == nil, "Typed \(typed)")
         }
         #expect(!choices("I want to").contains { $0.replacement == "tô" })
         let vulgar: Set = ["puta", "porra", "caralho", "merda", "foda", "fuck", "fucking", "shit", "bitch", "ass", "dick", "dipshit", "douchebag"]
         for typed in ["put", "por", "car", "caral", "mer", "fod", "fuc", "shi", "bit", "as", "dic", "fck", "sht", "dipsh", "doucheb"] {
             #expect(vulgar.isDisjoint(with: choices(typed).map { $0.replacement.lowercased() }), "Typed \(typed)")
+        }
+        // Diminutives and other forms of a vulgar word are vulgar too.
+        for word in ["bostinha", "fodo", "corna", "trepei", "tetinha", "veadinho", "mulatinha", "prostíbulos"] {
+            #expect(!Self.lexicon.allowsSuggestion(word), "\(word) is offered")
         }
         #expect(automatic("freind", learned: ["freind"]) == nil)
         engine.isAutocorrectEnabled = false
@@ -380,7 +389,11 @@ struct KeyboardAutocorrectAndDictionaryTests {
             func guesses(forWord word: String, language: String) -> [String] { [] }
         }
         var engine = KeyboardAutocorrectEngine()
-        for word in ["nhs", "dea", "misa", "teo", "thanos", "metre", "pretence", "quiero", "wat", "nein"] {
+        for word in ["nhs", "dea", "misa", "teo", "thanos", "metre", "pretence", "quiero", "wat", "nein", "casio", "eletro", "bão", "loko",
+                     // “Leve”, “chato” and “cacheado” are listed.
+                     "levinho", "chatinho", "travadinhas", "faquinha", "coraçãozinho", "cacheador", "barbadores", "led", "ips",
+                     // Only “umidificado”, “negativado”, “probióticos” and “descomplicadas” are listed.
+                     "umidificada", "negativada", "probióticas", "descomplicada"] {
             let slots = engine.suggestions(contextBefore: word, primaryLanguage: language, checker: Doubting(typed: word), learnedWords: [],
                                            personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
             #expect((slots.first(where: \.willAutoReplace)?.replacement ?? word).lowercased() == word)
@@ -432,13 +445,23 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
     }
 
-    /// The lists know which words are vulgar. iOS guesses them all the same.
-    @Test(arguments: ["douchebag", "douchebags"])
-    func vulgarGuessesStayOut(_ guess: String) {
+    private func guessed(_ guess: String, for typed: String) -> KeyboardSuggestion? {
         var engine = KeyboardAutocorrectEngine()
-        let slots = engine.suggestions(contextBefore: String(guess.dropLast(2)), primaryLanguage: .en, checker: Guessing(guess: guess), learnedWords: [],
-                                       personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
-        #expect(!slots.contains { $0.replacement == guess })
+        return engine.suggestions(contextBefore: typed, primaryLanguage: .pt, checker: Guessing(guess: guess), learnedWords: [], personalVocabulary: [],
+                                  replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon).first { $0.replacement == guess }
+    }
+
+    /// The lists know which words are vulgar. iOS guesses them all the same.
+    @Test(arguments: [("doucheb", "douchebag"), ("doucheba", "douchebags"), ("qualida", "qualira"), ("mocreiaa", "mocreia")])
+    func vulgarGuessesStayOut(_ typed: String, _ guess: String) {
+        #expect(guessed(guess, for: typed) == nil)
+        #expect(Self.lexicon.allowsSuggestion("assess"))
+    }
+
+    @Test func guessesThatSplitAWordNeedATap() {
+        #expect(guessed("nova-digital", for: "novadigital")?.willAutoReplace == false)
+        #expect(guessed("super bonder", for: "superbonder")?.willAutoReplace == false)
+        #expect(guessed("xilofonista", for: "xilofonistta")?.willAutoReplace == true)
     }
 
     /// iOS takes “im”, “whats” and “nasa” for words. In English the first two lack an apostrophe, but in Portuguese “whats” is WhatsApp.
@@ -488,9 +511,8 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(offered("car").first == "Carla" && offered("car").count == 2 && !contacts.contains(offered("car")[1]))
     }
 
-    @Test(arguments: ["Lexicon-pt_br", "Glide-pt_br"])
-    func bundledPortugueseFollowsTheSpellingReform(_ list: String) {
-        let words = Self.shipped(list).replacingOccurrences(of: "\n", with: " ")
+    @Test func bundledPortugueseFollowsTheSpellingReform() {
+        let words = Self.shipped("Lexicon-pt_br").replacingOccurrences(of: "\n", with: " ")
         #expect(words.count > 200_000)
         for old in ["qüe", "qüi", "güe", "güi", "éia ", "éias ", "óia ", "óias ", "óide", "éico ", "óico ", "ôo ", "ôos ", "êem ", " pára "] {
             #expect(!words.contains(old), "Old spelling \(old)")
@@ -511,11 +533,13 @@ struct KeyboardAutocorrectAndDictionaryTests {
         )
         #expect(slots.allSatisfy { !$0.willAutoReplace })
         #expect(!slots.contains(where: { $0.replacement == "should-not-use" }))
-        let ambiguous = engine.suggestions(
-            contextBefore: "I feel ill", primaryLanguage: .pt, checker: broken,
-            learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: []
-        )
-        #expect(ambiguous.allSatisfy { !$0.willAutoReplace })
+        for text in ["I feel ill", "Falei com o agente", "Uma palavra afim", "Ele encima a lista"] {
+            let ambiguous = engine.suggestions(
+                contextBefore: text, primaryLanguage: .pt, checker: broken,
+                learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: []
+            )
+            #expect(ambiguous.allSatisfy { !$0.willAutoReplace }, "Typed \(text)")
+        }
     }
 
     @Test func cloudSyncMergerUnionsPersonalVocabularyDeduplicatingCaseInsensitively() {

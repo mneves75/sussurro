@@ -49,6 +49,7 @@ targets:
     info:
       path: SussurroIOS/Info.plist
       properties:
+        CADisableMinimumFrameDurationOnPhone: true
         CFBundleDisplayName: Sussurro
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -101,6 +102,7 @@ targets:
     info:
       path: SussurroKeyboard/Info.plist
       properties:
+        CADisableMinimumFrameDurationOnPhone: true
         CFBundleDisplayName: Sussurro Keyboard
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -200,7 +202,6 @@ targets:
       - path: SussurroKeyboard/KeyboardEmojiController.swift
       - path: SussurroKeyboard/KeyboardDictationEngine.swift
       - path: SussurroKeyboard/ContainingAppOpener.swift
-      - path: SussurroKeyboard/GlideVocabulary.swift
       - path: SussurroKeyboard/SussurroKeyboardLayout.swift
       - path: SussurroKeyboard/SussurroKeyboardPalette.swift
       - path: SussurroKeyboard/SussurroKeyOverlays.swift
@@ -208,6 +209,7 @@ targets:
       - path: SussurroKeyboard/KeyboardInputView.swift
       - path: SussurroKeyboard/SussurroStripView.swift
       - path: SussurroKeyboard/KeyboardCorrection.swift
+      - path: SussurroKeyboard/HostText.swift
       - path: SussurroKeyboard/KeyboardLayoutEngine.swift
       - path: SussurroKeyboard/WebKitKeyboardCapture.swift
       - path: SussurroKeyboard/KeyboardDiagnostics.swift

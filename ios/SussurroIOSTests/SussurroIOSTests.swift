@@ -11,16 +11,21 @@ private final class TestBundleAnchor {}
 
 private final class KeyTouch: UITouch {
     var point = CGPoint.zero
+    var time: TimeInterval = 0
+    override var timestamp: TimeInterval { time }
     override func location(in view: UIView?) -> CGPoint { point }
 }
 
 @MainActor
 private final class KeyRecorder: SussurroKeyPlaneDelegate {
     var actions: [SussurroKeyPlaneView.Action] = []
+    var swipes = 0
     let canUndoGlide = false
+    let startsWord = true
     var glideTarget: KeyboardDocumentSnapshot?
+    var screen = KeyboardMetrics.Environment(isPad: false, isFloating: false, isLandscape: false, containerWidth: 390, screenMaxDimension: 844)
     func finishGlide(_ path: [CGPoint], centers: [Character: CGPoint], target: KeyboardDocumentSnapshot) {
-        Issue.record("Unexpected swipe")
+        swipes += 1
     }
     func keyPlane(_ plane: SussurroKeyPlaneView, didPerform action: SussurroKeyPlaneView.Action) {
         actions.append(action)
@@ -28,11 +33,10 @@ private final class KeyRecorder: SussurroKeyPlaneDelegate {
         if action == .space { configure(plane, .lettersLower) }
     }
     func configure(_ view: SussurroKeyPlaneView, _ layer: KeyboardLayoutEngine.Plane) {
-        let metrics = KeyboardMetrics.resolve(.init(isPad: false, isFloating: false, isLandscape: false,
-            containerWidth: 390, screenMaxDimension: 844))
+        let metrics = KeyboardMetrics.resolve(screen), width = screen.containerWidth
         let rows = KeyboardLayoutEngine(plane: layer).rowsForCurrentPlane()
-        view.frame.size = CGSize(width: 390, height: metrics.keyPlaneHeight(rowCount: rows.count))
-        let keys = SussurroKeyboardLayout.layoutKeys(rows: rows, width: 390, metrics: metrics, showGlobe: true)
+        view.frame.size = CGSize(width: width, height: metrics.keyPlaneHeight(rowCount: rows.count))
+        let keys = SussurroKeyboardLayout.layoutKeys(rows: rows, width: width, metrics: metrics, showGlobe: true)
         view.configure(keys: keys, metrics: metrics, shiftState: .lower, spaceLabel: "Space",
                        returnLabel: "Return", returnUsesAction: false, language: .system)
     }
@@ -152,7 +156,53 @@ struct SussurroIOSTests {
         cancelled.point.y = -100
         plane.touchesMoved([cancelled], with: nil)
         plane.touchesEnded([cancelled], with: nil)
-        #expect(recorder.actions.isEmpty)
+        #expect(recorder.actions.isEmpty && recorder.swipes == 0)
+    }
+
+    /// “De”, “as” and “se” only cross one key. Every pair of neighbors must count as a swipe, and a drifting tap must not.
+    /// Keys are much wider than high on an iPhone in landscape and on an iPad.
+    @MainActor @Test(arguments: [
+        KeyboardMetrics.Environment(isPad: false, isFloating: false, isLandscape: false, containerWidth: 390, screenMaxDimension: 844),
+        .init(isPad: false, isFloating: false, isLandscape: true, containerWidth: 852, screenMaxDimension: 852),
+        .init(isPad: true, isFloating: false, isLandscape: false, containerWidth: 1024, screenMaxDimension: 1366),
+        .init(isPad: true, isFloating: false, isLandscape: true, containerWidth: 1366, screenMaxDimension: 1366),
+        .init(isPad: true, isFloating: true, isLandscape: false, containerWidth: 320, screenMaxDimension: 1366)
+    ])
+    func neighboringKeysMakeASwipe(_ screen: KeyboardMetrics.Environment) throws {
+        let recorder = KeyRecorder()
+        recorder.screen = screen
+        recorder.glideTarget = KeyboardDocumentSnapshot(documentID: UUID(), beforeInput: "", selectedText: nil, afterInput: nil)
+        let plane = SussurroKeyPlaneView(frame: .zero)
+        plane.delegate = recorder
+        recorder.configure(plane, .lettersLower)
+        let letters = plane.keys.filter { $0.character?.first?.isLetter == true }
+        #expect(letters.count == 26)
+        func slide(from start: CGPoint, by distance: CGVector) {
+            let touch = KeyTouch()
+            touch.point = start
+            plane.touchesBegan([touch], with: nil)
+            for step in 1...6 {
+                touch.point = CGPoint(x: start.x + distance.dx * CGFloat(step) / 6, y: start.y + distance.dy * CGFloat(step) / 6)
+                touch.time += 1 / 60
+                plane.touchesMoved([touch], with: nil)
+            }
+            plane.touchesEnded([touch], with: nil)
+        }
+        for key in letters {
+            let center = CGPoint(x: key.frame.midX, y: key.frame.midY)
+            for other in letters where other.id != key.id {
+                let distance = CGVector(dx: other.frame.midX - center.x, dy: other.frame.midY - center.y)
+                guard hypot(distance.dx, distance.dy) < key.frame.width * 1.75 else { continue }
+                recorder.swipes = 0
+                recorder.actions = []
+                slide(from: center, by: distance)
+                #expect(recorder.swipes == 1 && recorder.actions.isEmpty, "\(key.rawLabel) to \(other.rawLabel)")
+            }
+            recorder.swipes = 0
+            recorder.actions = []
+            slide(from: center, by: CGVector(dx: key.frame.width * 0.45, dy: 0))
+            #expect(recorder.swipes == 0 && recorder.actions == [.character(key.rawLabel)], "A tap on \(key.rawLabel)")
+        }
     }
 
     @MainActor @Test func doubleTapShortcutsRequireConsecutiveKeys() {
@@ -596,8 +646,7 @@ struct SussurroIOSTests {
         #expect(!offersContact(nil))
         let plugins = try #require(Bundle.main.builtInPlugInsURL)
         let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
-        let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
-        #expect(offersContact(vocabulary.lexicon))
+        #expect(await offersContact(KeyboardLexicon.load(from: bundle)))
 
         let withNumAndEmoji = engine.rowsForCurrentPlane(includeNumberRow: true, includeEmojiKey: true)
         #expect(withNumAndEmoji.count == 5)

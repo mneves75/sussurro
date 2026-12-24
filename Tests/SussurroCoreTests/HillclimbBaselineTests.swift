@@ -125,12 +125,12 @@ struct HillclimbBaselineTests {
         }
         let glideDecoder = KeyboardGlideDecoder()
         let path = "ditado".compactMap { centers[$0] }
-        let candidates = (0..<200).map { "palavra\($0)" } + ["ditado", "teclado", "sussurro", "coração"]
+        let lexicon = KeyboardLexicon(portuguese: Data("d8 ditado dado dito data\nt8 teclado\nXf xpto".utf8), english: Data("Xf xyz".utf8))
 
         let glideStart = clock.now
         var suggestions: [String] = []
         for _ in 0..<25 {
-            suggestions = glideDecoder.suggestions(path: path, centers: centers, candidates: candidates)
+            suggestions = glideDecoder.words(along: path, centers: centers, lexicon: lexicon, primary: .pt)
         }
         let glideElapsed = clock.now - glideStart
         let glideMs = Double(glideElapsed.components.seconds) * 1000.0 + Double(glideElapsed.components.attoseconds) / 1e15

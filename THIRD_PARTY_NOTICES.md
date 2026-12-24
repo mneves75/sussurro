@@ -43,11 +43,28 @@ Sussurro incorporates or adapts ideas, code, and model artifacts from the follow
 - **License:** Apache License 2.0
 - **Usage:** Design reference for document-snapshot stale-result protection: `KeyboardDocumentSnapshot` captures the active `UITextDocumentProxy` identity and surrounding text before asynchronous dictation, and `matchesForInsertion(_:)` prevents inserting a late transcript into a different field or moved cursor (the transcript is still persisted to history and offered via copy/paste instead). Reimplemented in Sussurro's Swift 6 code.
 
-## Glide word indexes
+<a id="glide-word-indexes"></a>
 
-The keyboard includes separate adaptations of [FrequencyWords by Hermit Dave](https://github.com/hermitdave/FrequencyWords/tree/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018), based on [OpenSubtitles 2018](https://opus.nlpl.eu/OpenSubtitles/corpus/version/OpenSubtitles). The original content and the four adapted data files are licensed under [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/). These files are excluded from the repository's MIT license:
+## Keyboard word lists
 
-- Swipe typing: [Glide-pt_br.txt](ios/SussurroKeyboard/Glide-pt_br.txt) and [Glide-en.txt](ios/SussurroKeyboard/Glide-en.txt)
-- Suggestions and corrections: [Lexicon-pt_br.txt](ios/SussurroKeyboard/Lexicon-pt_br.txt) and [Lexicon-en.txt](ios/SussurroKeyboard/Lexicon-en.txt)
+[Lexicon-pt_br.txt](ios/SussurroKeyboard/Lexicon-pt_br.txt) and [Lexicon-en.txt](ios/SussurroKeyboard/Lexicon-en.txt) serve suggestions, corrections and swipe typing. Both are licensed under [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/) and excluded from the repository's MIT license. They are adapted from:
 
-[generate_glide_words.py](Scripts/generate_glide_words.py) pins and verifies the two sources, omits their counts and updates Portuguese spellings to the 2009 reform. The swipe files start from the 30,000 most frequent alphabetic words per language, in lower case, grouped by first and last key in frequency order. The other two leave out misspellings and fragments, group words by first letter and approximate frequency, and mark reviewed spellings and vulgar words. All four gain the project's independently written [Brazilian Portuguese](Scripts/Everyday-pt_br.txt) and [US English](Scripts/Everyday-en.txt) terms, and the last two also gain the names and abbreviations in the script. All four remain under CC BY-SA 4.0. The underlying frequency datasets cover Brazilian Portuguese and general English. iOS supplies pt_BR and en_US spelling independently.
+- [FrequencyWords by Hermit Dave](https://github.com/hermitdave/FrequencyWords/tree/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018), based on [OpenSubtitles 2018](https://opus.nlpl.eu/OpenSubtitles/corpus/version/OpenSubtitles). CC BY-SA 4.0. Both languages.
+- [wordfreq by Robyn Speer](https://github.com/rspeer/wordfreq/tree/912caf64b657478d1dff1138efdc078947d54bb1), whose [notice](https://github.com/rspeer/wordfreq/blob/912caf64b657478d1dff1138efdc078947d54bb1/NOTICE.md) lists its own sources. CC BY-SA 4.0. Portuguese only.
+- The Portuguese word counts of [Hex](https://github.com/anomalyco/hex/tree/2baf27306a740465bf9f664111dd1347b7c515d4/ios/HEXKeyboard/TypingModel) (`pt.hextm`, `pt.valid` and `pt.capitals`), under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/). Hex derived them from two collections:
+  - The Portuguese downloads of the [Leipzig Corpora Collection](https://wortschatz.uni-leipzig.de/en/download), © Universität Leipzig / Sächsische Akademie der Wissenschaften / InfAI. D. Goldhahn, T. Eckart and U. Quasthoff, “Building Large Monolingual Dictionaries at the Leipzig Corpora Collection: From 100 to 200 Languages”, LREC 2012.
+  - ParlaIbero-BR and ParlaIbero-PT, version 2, by Rodrigo Rodrigues-Silveira, University of Salamanca, Harvard Dataverse ([Brazil](https://doi.org/10.7910/DVN/VTXNW3), [Portugal](https://doi.org/10.7910/DVN/VRPUFU)).
+
+**Changes.** [generate_glide_words.py](Scripts/generate_glide_words.py) pins and verifies every source. It mixes their Portuguese frequencies, omits the counts, updates spellings to the 2009 reform, leaves out misspellings and fragments, groups words by first letter and approximate frequency, and marks reviewed spellings, vulgar words and [words unknown to iOS](Scripts/Unknown-pt_br.txt). It adds the project's independently written [Brazilian Portuguese](Scripts/Everyday-pt_br.txt) and [US English](Scripts/Everyday-en.txt) terms, a list of [words reviewed by hand](Scripts/Reviewed-pt_br.txt), and the names and abbreviations in the script. iOS supplies pt_BR and en_US spelling independently.
+
+## Recorded swipes
+
+[swipes.tsv](Scripts/keyboard-replay/swipes.tsv) holds 500 strokes from the [How We Swipe](https://osf.io/sj67f/) dataset (MobileHCI 2021), moved onto the keys of an iPhone 18 Pro Max. It only serves tests and is not part of the apps. The weights in `KeyboardGlideDecoder` were fitted on other strokes from the same dataset and checked against [swipe.futo.org](https://huggingface.co/datasets/futo-org/swipe.futo.org), which is not included. Both datasets use the MIT license:
+
+> Copyright (c) 2021 L. A. Leiva, S. Kim, W. Cui, X. Bi, A. Oulasvirta
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

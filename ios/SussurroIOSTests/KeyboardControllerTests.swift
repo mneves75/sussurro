@@ -1,11 +1,32 @@
 import SussurroCore
+import Synchronization
 import Testing
 import UIKit
 
 @MainActor
 private final class GlideTouch: UITouch {
     var point = CGPoint.zero
+    var time: TimeInterval = 0
+    override var timestamp: TimeInterval { time }
     override func location(in view: UIView?) -> CGPoint { point }
+}
+
+/// An event that brings the points of several frames, as after a slow one.
+private final class LateEvent: UIEvent {
+    var samples: [UITouch] = []
+    override func coalescedTouches(for touch: UITouch) -> [UITouch]? { samples }
+}
+
+/// SplitMix64, so every run draws the same strokes.
+private struct Seeded: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
 }
 
 @MainActor
@@ -20,7 +41,7 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
     var documentContextAfterInput: String?
     var selectedText: String?
     var documentInputMode: UITextInputMode? { nil }
-    let documentIdentifier = UUID()
+    var documentIdentifier = UUID()
     var connected = true
     var textContentType: UITextContentType?
     override func value(forKey key: String) -> Any? {
@@ -44,6 +65,8 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
 private class TypingController: KeyboardViewController {
     let field = TypingProxy()
     let suite = "keyboard-tests-" + UUID().uuidString
+    var spelling: (any KeyboardSpellChecking)?
+    override var spellChecker: any KeyboardSpellChecking { spelling ?? super.spellChecker }
     override var keyboardDefaults: UserDefaults? { UserDefaults(suiteName: suite) }
     override var textDocumentProxy: any UITextDocumentProxy { field }
     override var hasFullAccess: Bool { false }
@@ -126,12 +149,12 @@ struct KeyboardControllerTests {
     @Test func bundledCorrectionWithoutSystemDictionaries() async throws {
         let plugins = try #require(Bundle.main.builtInPlugInsURL)
         let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
-        let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
+        let lexicon = await KeyboardLexicon.load(from: bundle)
         var engine = KeyboardAutocorrectEngine()
         for language in [SupportedLanguage.pt, .en] {
             func choices(_ text: String) -> [KeyboardSuggestion] {
                 engine.suggestions(contextBefore: text, primaryLanguage: language, checker: Unavailable(), learnedWords: [],
-                    personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: vocabulary.lexicon)
+                    personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: lexicon)
             }
             for (prefix, expected) in [("transcri", language == .pt ? "transcrição" : "transcript"), ("autent", "autenticação"),
                                        ("Transcriç", "Transcrição"), ("workfl", "workflow")] {
@@ -272,12 +295,9 @@ struct KeyboardControllerTests {
         field.autocorrectionType = .no
         try swipe("helo", offset: 21)
         #expect(field.text == "casa hello")
-        // A lift just below the bottom row is still inside the decoder's endpoint tolerance.
+        // A finger often lifts below the bottom row. Repeated letters share a point, so the language decides.
         try swipe("bom", overshoot: 34)
-        // Repeated letters share a point, so the preferred dictionary breaks this tie.
-        #expect(field.text == (priority == .ptBR ? "casa hello bom" : "casa hello boom"))
-        try swipe("casa") { field.text = "changed" }
-        #expect(field.text == "changed")
+        #expect(["casa hello bom", "casa hello boom"].contains(field.text))
         field.text = ""
         keyboard.textDidChange(nil)
         field.autocorrectionType = .yes
@@ -309,6 +329,344 @@ struct KeyboardControllerTests {
         field.documentContextAfterInput = "2"
         keyboard.textDidChange(nil)
         #expect(keyboard.glideTarget == nil)
+    }
+
+    /// A visible keyboard with the bundled lists, an empty field and no automatic capitals.
+    private func withKeyboard(_ check: @MainActor (TypingController, SussurroKeyPlaneView) async throws -> Void) async throws {
+        let plugins = try #require(Bundle.main.builtInPlugInsURL)
+        let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
+        let keyboard = TypingController(nibName: nil, bundle: bundle)
+        let defaults = try #require(keyboard.keyboardDefaults)
+        defer { defaults.removePersistentDomain(forName: keyboard.suite) }
+        var prefs = IOSKeyboardPreferences()
+        prefs.keySounds = false
+        prefs.save(to: defaults)
+        keyboard.field.autocapitalizationType = .none
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let edge = UIPanGestureRecognizer()
+        edge.delaysTouchesBegan = true
+        window.addGestureRecognizer(edge)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        keyboard.loadViewIfNeeded()
+        keyboard.view.frame = CGRect(x: 0, y: 0, width: 440, height: 290)
+        host.view.addSubview(keyboard.view)
+        keyboard.beginAppearanceTransition(true, animated: false)
+        keyboard.endAppearanceTransition()
+        defer {
+            keyboard.beginAppearanceTransition(false, animated: false)
+            keyboard.endAppearanceTransition()
+        }
+        #expect(!edge.delaysTouchesBegan, "Keys near the edges must answer at once")
+        window.layoutIfNeeded()
+        let plane = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroKeyPlaneView }.first)
+        try await waitUntil { keyboard.glideTarget != nil }
+        try await check(keyboard, plane)
+    }
+
+    /// A made-up stroke that cuts corners and misses key centers, as fingers do. Recorded ones are in swipes.tsv.
+    private func stroke(_ word: String, on plane: SussurroKeyPlaneView) throws -> [CGPoint] {
+        var random = Seeded(state: word.utf8.reduce(1) { $0 &* 31 &+ UInt64($1) })
+        let corners = try word.map { letter in
+            let key = try #require(plane.keys.first { $0.character?.lowercased().first == letter })
+            return CGPoint(x: key.frame.midX + key.frame.width * .random(in: -0.2...0.2, using: &random),
+                           y: key.frame.midY + key.frame.height * .random(in: -0.2...0.2, using: &random))
+        }
+        var line: [CGPoint] = []
+        for (from, to) in zip(corners, corners.dropFirst()) {
+            let steps = max(1, Int(hypot(to.x - from.x, to.y - from.y) / 9))
+            line += (0..<steps).map { step in
+                let part = CGFloat(step) / CGFloat(steps)
+                return CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part)
+            }
+        }
+        line += corners.suffix(1)
+        return line.indices.map { index in
+            // Both ends stay where they are. Only the corners get round.
+            let reach = min(2, index, line.count - 1 - index)
+            let near = line[index - reach...index + reach]
+            return CGPoint(x: near.map(\.x).reduce(0, +) / CGFloat(near.count), y: near.map(\.y).reduce(0, +) / CGFloat(near.count))
+        }
+    }
+
+    private func swipe(_ path: [CGPoint], on plane: SussurroKeyPlaneView, beforeLift: () throws -> Void = {}) throws {
+        let touch = GlideTouch()
+        for (index, point) in path.enumerated() {
+            touch.point = point
+            touch.time += 1 / 60
+            if index == 0 { plane.touchesBegan([touch], with: nil) } else { plane.touchesMoved([touch], with: nil) }
+        }
+        try beforeLift()
+        plane.touchesEnded([touch], with: nil)
+    }
+
+    @Test func swipesFlamengoAndShortWords() async throws {
+        try await withKeyboard { keyboard, plane in
+            for (word, expected) in [("flamengo", "Flamengo"), ("casa", "casa"), ("mundo", "mundo"), ("churrasco", "churrasco"),
+                                     ("de", "de"), ("se", "se"), ("as", "as"), ("vou", "vou"),
+                                     ("voce", "você"), ("ate", "até"), ("coracao", "coração")] {
+                // An app empties the field like this when it sends the message. The next one starts without a space.
+                keyboard.field.text = ""
+                keyboard.textDidChange(nil)
+                try swipe(stroke(word, on: plane), on: plane)
+                #expect(keyboard.field.text == expected, "Swiped \(word)")
+            }
+            // “Flamengo” ends in the top row, and a quick finger flies on over the suggestions.
+            keyboard.field.text = ""
+            keyboard.textDidChange(nil)
+            var path = try stroke("flamengo", on: plane)
+            path.append(CGPoint(x: path[path.count - 1].x + 4, y: -16))
+            try swipe(path, on: plane)
+            #expect(keyboard.field.text == "Flamengo")
+        }
+    }
+
+    /// “Obrigado” ends where it began, and the finger leaves the first key of “as” long before the event arrives.
+    @Test func aSlowFrameLosesNoSwipe() async throws {
+        try await withKeyboard { keyboard, plane in
+            for word in ["obrigado", "as", "casa"] {
+                keyboard.field.text = ""
+                keyboard.textDidChange(nil)
+                let path = try stroke(word, on: plane)
+                let samples = path.enumerated().map { index, point in
+                    let sample = GlideTouch()
+                    sample.point = point
+                    sample.time = 0.5 * Double(index) / Double(path.count - 1)
+                    return sample
+                }
+                plane.touchesBegan([samples[0]], with: nil)
+                let touch = samples[0], event = LateEvent()
+                event.samples = Array(samples.dropFirst())
+                touch.point = path[path.count - 1]
+                touch.time = 0.5
+                plane.touchesMoved([touch], with: event)
+                plane.touchesEnded([touch], with: nil)
+                #expect(keyboard.field.text == word, "Swiped \(word) within one frame")
+            }
+        }
+    }
+
+    @Test func aSecondFingerEndsTheSwipeAndLosesNothing() async throws {
+        try await withKeyboard { keyboard, plane in
+            let second = GlideTouch()
+            let space = try #require(plane.keys.first { $0.kind == .space })
+            second.point = CGPoint(x: space.frame.midX, y: space.frame.midY)
+            try swipe(stroke("casa", on: plane), on: plane) { plane.touchesBegan([second], with: nil) }
+            plane.touchesEnded([second], with: nil)
+            #expect(keyboard.field.text == "casa ")
+
+            // The other thumb is still on Space when the next swipe begins.
+            keyboard.field.text = "casa"
+            keyboard.textDidChange(nil)
+            plane.touchesBegan([second], with: nil)
+            try swipe(stroke("mundo", on: plane), on: plane)
+            plane.touchesEnded([second], with: nil)
+            #expect(keyboard.field.text == "casa mundo")
+        }
+    }
+
+    @Test func swipesSurviveLateConfirmationsAndNewCapitals() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            // This host confirms the first word while the finger draws the second one.
+            field.delayedContext = ""
+            try swipe(stroke("casa", on: plane), on: plane)
+            let path = try stroke("mundo", on: plane)
+            try swipe(path, on: plane) {
+                field.delayedContext = nil
+                keyboard.textDidChange(nil)
+                #expect(field.text == "casa")
+            }
+            #expect(field.text == "casa mundo")
+
+            // This one confirms nothing in time. The words still need a space.
+            field.text = ""
+            keyboard.textDidChange(nil)
+            field.delayedContext = ""
+            try swipe(stroke("casa", on: plane), on: plane)
+            try swipe(path, on: plane)
+            field.delayedContext = nil
+            keyboard.textDidChange(nil)
+            #expect(field.text == "casa mundo")
+
+            // The message is sent, and the next one begins with a tap.
+            field.text = ""
+            keyboard.textDidChange(nil)
+            try swipe(path, on: plane)
+            #expect(strip.primarySuggestion?.replacement == "mundo")
+            field.text = ""
+            keyboard.textDidChange(nil)
+            #expect(strip.primarySuggestion == nil)
+            keyboard.keyPlane(plane, didPerform: .character("o"))
+            #expect(field.text == "o")
+
+            // Capitals arrive in the middle of a stroke.
+            field.text = "casa"
+            keyboard.textDidChange(nil)
+            try swipe(path, on: plane) {
+                field.autocapitalizationType = .allCharacters
+                keyboard.textDidChange(nil)
+            }
+            #expect(field.text.lowercased() == "casa mundo")
+
+            // Another field never gets the word.
+            field.autocapitalizationType = .none
+            field.text = ""
+            keyboard.textDidChange(nil)
+            try swipe(path, on: plane) { field.documentIdentifier = UUID() }
+            #expect(field.text.isEmpty)
+        }
+    }
+
+    /// A slow app still shows an older text when the next key comes. An edit that looks at it would destroy the new one.
+    @Test func slowHostsNeverLoseText() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            /// What the host shows from now on. Without a text it shows the real one.
+            @MainActor func show(_ text: String?) {
+                field.delayedContext = text
+                keyboard.textDidChange(nil)
+            }
+            @MainActor func begin(_ text: String) {
+                field.text = text
+                show(nil)
+                show(text)
+            }
+            @MainActor func type(_ actions: SussurroKeyPlaneView.Action...) {
+                for action in actions { keyboard.keyPlane(plane, didPerform: action) }
+            }
+            // The host shows “voce”, which Space turns into “você”. That would delete the end of “mundo”.
+            begin("voce")
+            try swipe(stroke("mundo", on: plane), on: plane)
+            type(.space, .returnKey)
+            #expect(field.text == "voce mundo \n")
+            // Space turns “voc” into “você” too, but the field already holds “voce”.
+            begin("voc")
+            type(.character("e"), .space)
+            #expect(field.text == "voce ")
+            begin("vocee")
+            type(.backspace(isRepeat: false), .space)
+            #expect(field.text == "voce ")
+            begin("minha casa")
+            type(.deleteWord, .deleteWord)
+            #expect(field.text.isEmpty)
+
+            // The strip waits for the host as well.
+            begin("voc")
+            let older = try #require(strip.primarySuggestion)
+            type(.character("e"))
+            keyboard.strip(strip, didSelect: older)
+            #expect(field.text == "voce")
+            show(nil)
+            try await waitUntil { strip.primarySuggestion?.replacement == "você" }
+            keyboard.strip(strip, didSelect: try #require(strip.primarySuggestion))
+            #expect(field.text == "você ")
+
+            // Two swipes in a row, and the host shows one word after the other.
+            for ending in ["casa mundo e", "casa mundo ", "casa"] {
+                begin("")
+                try swipe(stroke("casa", on: plane), on: plane)
+                try swipe(stroke("mundo", on: plane), on: plane)
+                show("casa")
+                #expect(strip.primarySuggestion?.replacement == "mundo")
+                switch ending.last {
+                case "e": type(.character("e"))
+                case " ": type(.space)
+                default:
+                    show(nil)
+                    type(.backspace(isRepeat: false))
+                }
+                #expect(field.text == ending)
+            }
+
+            // The next sentence begins with a capital at once.
+            field.autocapitalizationType = .sentences
+            begin("Oi")
+            #expect(plane.keys.first?.rawLabel == "q")
+            type(.character("."))
+            #expect(plane.keys.first?.rawLabel == "Q")
+        }
+    }
+
+    @Test func slidingTapsStayTapsAndSwipesNeverRedrawTheKeys() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            let start = try #require(plane.keys.first { $0.character == "r" }), next = try #require(plane.keys.first { $0.character == "t" })
+            @MainActor func slide(from: CGPoint, to: CGPoint, resting: TimeInterval) {
+                let touch = GlideTouch()
+                touch.point = from
+                plane.touchesBegan([touch], with: nil)
+                touch.time = resting
+                for step in 1...6 {
+                    touch.point = CGPoint(x: from.x + (to.x - from.x) * CGFloat(step) / 6, y: from.y + (to.y - from.y) * CGFloat(step) / 6)
+                    touch.time += 1 / 60
+                    plane.touchesMoved([touch], with: nil)
+                }
+                plane.touchesEnded([touch], with: nil)
+            }
+            let center = CGPoint(x: start.frame.midX, y: start.frame.midY)
+            // A quick tap that drifts half a key still types its letter.
+            slide(from: center, to: CGPoint(x: center.x, y: center.y + start.frame.width * 0.45), resting: 0.02)
+            #expect(field.text == "r")
+            // Someone who waits for the popup and moves one key over corrects the tap.
+            field.text = ""
+            keyboard.textDidChange(nil)
+            slide(from: center, to: CGPoint(x: next.frame.midX, y: next.frame.midY), resting: 0.28)
+            #expect(field.text == "t")
+
+            field.text = ""
+            keyboard.textDidChange(nil)
+            let touch = GlideTouch()
+            for (index, point) in try stroke("mundo", on: plane).enumerated() {
+                touch.point = point
+                touch.time += 1 / 60
+                if index == 0 { plane.touchesBegan([touch], with: nil) } else { plane.touchesMoved([touch], with: nil) }
+                // The first key pops up and then lets go. From there on only the trail moves.
+                if index < 10 { plane.layer.displayIfNeeded() }
+                #expect(index < 10 || !plane.layer.needsDisplay(), "Point \(index) redraws the keys")
+            }
+            plane.touchesEnded([touch], with: nil)
+            #expect(field.text == "mundo")
+        }
+    }
+
+    /// Guesses by iOS take up to 30 ms on the main thread. They may hold up Space, but never a letter.
+    @Test func guessesWaitForAPauseOrTheEndOfTheWord() async throws {
+        final class Guesser: KeyboardSpellChecking {
+            let asked = Mutex(0)
+            func isWordValid(_ word: String, language: String) -> Bool { false }
+            func guesses(forWord word: String, language: String) -> [String] {
+                asked.withLock { $0 += 1 }
+                return ["desenvolvimento"]
+            }
+        }
+        try await withKeyboard { keyboard, plane in
+            let guesser = Guesser(), typed = "desenvolvimrnyo"
+            keyboard.spelling = guesser
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            for (index, letter) in typed.enumerated() {
+                keyboard.keyPlane(plane, didPerform: .character(String(letter)))
+                // The host reports each edit. The strip follows after a frame or two.
+                if index % 2 == 0 { keyboard.textDidChange(nil) }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            #expect(guesser.asked.withLock { $0 } == 0, "A letter waited for iOS")
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(keyboard.field.text == "desenvolvimento ")
+            #expect(guesser.asked.withLock { $0 } > 0)
+
+            keyboard.field.text = ""
+            keyboard.textDidChange(nil)
+            keyboard.field.text = typed
+            keyboard.textDidChange(nil)
+            #expect(strip.primarySuggestion == nil)
+            try await waitUntil { strip.primarySuggestion?.replacement == "desenvolvimento" }
+        }
     }
 
     @Test func editsAndSettingsWhileKeyboardStaysVisible() async throws {

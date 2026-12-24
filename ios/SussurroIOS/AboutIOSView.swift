@@ -56,9 +56,11 @@ struct AboutIOSView: View {
                         LabeledContent("Feanor Labs · Kirinki-110M", value: "CC BY 4.0 / Apache 2.0")
                     }
                     LabeledContent("anomalyco/hex", value: "MIT")
-                    Link(destination: URL(string: "https://github.com/mneves75/sussurro/blob/main/THIRD_PARTY_NOTICES.md#glide-word-indexes")!) {
+                    Link(destination: URL(string: "https://github.com/mneves75/sussurro/blob/main/THIRD_PARTY_NOTICES.md#keyboard-word-lists")!) {
                         LabeledContent("Hermit Dave · FrequencyWords", value: "CC BY-SA 4.0")
                     }
+                    LabeledContent("Robyn Speer · wordfreq", value: "CC BY-SA 4.0")
+                    LabeledContent("Leipzig Corpora · ParlaIbero", value: "CC BY 4.0")
                 } header: {
                     Text(L10n.acknowledgements(uiLanguage))
                 } footer: {
