@@ -151,7 +151,10 @@ def modern(language, word):
 
 
 def glide_index(language, common):
-    """Group words by first and last letter for the swipe decoder."""
+    """Group words by first and last letter for the swipe decoder.
+
+    A lone hexadecimal digit starts the words of that frequency octave: `ho 5 hello 9 hero`.
+    """
     def is_usable(word):
         keys = fold(word)
         return 2 <= len(word) <= 18 and word.isalpha() and len(keys) == len(word) and len(set(keys)) > 1
@@ -161,13 +164,19 @@ def glide_index(language, common):
         raise ValueError(f"Unsupported {language} terms: {unsupported}")
     ranked = islice(filter(is_usable, common), LIMIT)
     # Candidates keep their original ranking. Add missing everyday terms last.
-    words = dict.fromkeys([*(modern(language, word) for word in ranked), *everyday])
+    ranks = {}
+    for rank, word in enumerate(ranked, 1):
+        ranks.setdefault(modern(language, word), rank)
+    for word in everyday:
+        ranks.setdefault(word, EVERYDAY_RANK)
     buckets = {}
-    for word in words:
+    for word, rank in ranks.items():
         keys = fold(word)
-        buckets.setdefault(keys[0] + keys[-1], []).append(word)
-    print(language, len(words), "swipe words,", len(buckets), "endpoint pairs")
-    return "".join(f"{key} {' '.join(words)}\n" for key, words in sorted(buckets.items()))
+        octaves = buckets.setdefault(keys[0] + keys[-1], {})
+        octaves.setdefault(f"{rank.bit_length() - 1:x}", []).append(word)
+    print(language, len(ranks), "swipe words,", len(buckets), "endpoint pairs")
+    lines = {key: " ".join(f"{octave} {' '.join(words)}" for octave, words in octaves.items()) for key, octaves in buckets.items()}
+    return "".join(f"{key} {line}\n" for key, line in sorted(lines.items()))
 
 
 def lexicon(language, common, hidden):

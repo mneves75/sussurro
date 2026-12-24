@@ -123,14 +123,16 @@ struct HillclimbBaselineTests {
                 centers[letter] = CGPoint(x: CGFloat(x), y: CGFloat(26 + 52 * row))
             }
         }
-        let glideDecoder = KeyboardGlideDecoder()
+        let hidden = Data("Pf hidden\n".utf8)
         let path = "ditado".compactMap { centers[$0] }
-        let candidates = (0..<200).map { "palavra\($0)" } + ["ditado", "teclado", "sussurro", "coração"]
+        let fillers = (0..<200).map { "d" + String(repeating: "ei", count: $0 % 7 + 1) + "ro" }
+        let glideDecoder = KeyboardGlideDecoder(portuguese: Data(("do 5 " + (fillers + ["ditado", "dourado"]).joined(separator: " ")).utf8), english: Data(),
+                                                lexicon: KeyboardLexicon(portuguese: hidden, english: hidden))
 
         let glideStart = clock.now
         var suggestions: [String] = []
         for _ in 0..<25 {
-            suggestions = glideDecoder.suggestions(path: path, centers: centers, candidates: candidates)
+            suggestions = glideDecoder.suggestions(path: path, centers: centers, language: .pt)
         }
         let glideElapsed = clock.now - glideStart
         let glideMs = Double(glideElapsed.components.seconds) * 1000.0 + Double(glideElapsed.components.attoseconds) / 1e15

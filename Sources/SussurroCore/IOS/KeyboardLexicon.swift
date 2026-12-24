@@ -232,7 +232,7 @@ struct RankedWords: Sendable {
     }
 
     /// The next lowercase Latin-1 letter. UTF-8 stores À to ÿ as 0xC3 and one more byte.
-    private static func letter(in word: UnsafeRawBufferPointer, at index: inout Int) -> UInt8? {
+    static func letter(in word: UnsafeRawBufferPointer, at index: inout Int) -> UInt8? {
         guard index < word.count else { return nil }
         var letter = word[index]
         index += 1

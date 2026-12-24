@@ -2087,8 +2087,7 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
                                       kind: index == 0 ? .primary(autoReplace: false) : .secondary)
         }
         guard let word = choices.first?.replacement else {
-            KeyboardDiagnostics.event("glide.drop", "reason=decoderEmpty id=\(stroke) language=\(language.rawValue) "
-                + glideVocabulary.diagnose(path: path, centers: centers, language: language))
+            KeyboardDiagnostics.event("glide.drop", "reason=decoderEmpty id=\(stroke) language=\(language.rawValue)")
             return
         }
         KeyboardDiagnostics.event("glide.ok", "id=\(stroke) n=\(choices.count)"
