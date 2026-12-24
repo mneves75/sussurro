@@ -1,5 +1,111 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## Swipes and typing in build 31
+
+Measured on December 23 and 24, 2026 for version 0.12.0, on an M5 Pro Mac and in an iPhone 18 Pro simulator with iOS 27.3. The recorded swipes come from other people's phones. No finger touched a physical iPhone with this build.
+
+### Recorded swipes
+
+Both versions decoded the same strokes, moved key by key onto the layout of an iPhone 18 Pro Max. [How We Swipe](https://osf.io/sj67f/) has English swipes from 1,338 people. The weights were fitted on about 70% of them, and the table uses the others. The second set is the test part of [swipe.futo.org](https://huggingface.co/datasets/futo-org/swipe.futo.org), which played no part in the fitting. Only words that both versions know count.
+
+| | How We Swipe, 7,124 swipes by 402 people | FUTO, 7,340 swipes by 103 people |
+| --- | ---: | ---: |
+| Nothing inserted | 22.6% → 0.0% | 12.8% → 0.0% |
+| Right word inserted | 52.4% → 82.2% | 60.8% → 88.7% |
+| Right word inserted or on the strip | 62.0% → 91.6% | 72.6% → 97.0% |
+
+The old decoder rejected a word when one point of the stroke was too far from its ideal line, and it only considered words that began and ended on the keys next to the finger. “Flamengo” often failed both tests. The new one scores those distances instead. See [how it works](ios-architecture.md#swipe-typing).
+
+One swipe takes 9 ms of processor time on the Mac (95th percentile 15 to 16 ms). An iPhone was not measured.
+
+`python3 Scripts/keyboard-replay/swipes.py` decodes 500 of the unseen strokes with the code and lists in the repository. The right word comes first for 84.6% and among three for 92.0%. No stroke comes back empty.
+
+### Swipes in Portuguese
+
+Both sets are in English. They cannot show whether “você” works, because no key has an accent. Nobody has published Portuguese swipes, so this check draws a stroke for each of the 3,000 most common words. The strokes miss their keys by as much as the recorded ones do.
+
+| | Words | Strokes per word | Right word first | Among three |
+| --- | ---: | ---: | ---: | ---: |
+| No accents | 2,307 | 1 | 87.5% | 98.4% |
+| Last letter accented, such as “você” | 54 | 40 | 76.9% | 94.8% |
+| Other accents, such as “coração” | 537 | 4 | 89.9% | 98.2% |
+| Names, such as “Flamengo” | 102 | 20 | 90.5% | 97.9% |
+
+No stroke came back empty.
+
+### Tap or swipe
+
+Neighboring keys are one key width apart, so a swipe for “as” looks like a tap that slid. The table shows how far the finger got from its first point in recorded swipes for words whose keys all lie next to the first one, in key widths.
+
+| Share of swipes that stay below | 1% | 5% | 10% | 25% | 50% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| How We Swipe, 180 swipes | 0.97 | 1.07 | 1.18 | 1.50 | 1.75 |
+| FUTO, 201 swipes | 0.83 | 1.02 | 1.13 | 1.35 | 1.60 |
+
+At the start of a word the limit is 0.85 of the way to the nearest key. Of these swipes, 99.4% and 98.0% go further. In landscape and on an iPad the nearest key is in the next row, because keys are wider than high. The UIKit test draws a stroke between every pair of neighboring keys on five screens. A tap that drifts by 0.45 key widths still types its letter.
+
+### In another app
+
+The UIKit tests hand strokes straight to the key plane. This check sends touches through iOS to the installed keyboard in a small test app. It swiped 40 everyday words, such as “reunião”, “amanhã” and “Flamengo”, each with its own errors. All 40 came out right.
+
+The first run of this check lost “obrigado”. iOS had delivered the whole stroke in one slow frame, the word ends on its first key, and the keyboard only looked at the last point. It now looks at every point, and `aSlowFrameLosesNoSwipe` replays the case.
+
+Half of the strokes had to be repeated, because the touch tool sends each one within a few milliseconds. When the Mac is busy, the simulator then drops points before any app gets them and logs `Digitizer event dropped`. That hit 16 strokes. If the lift gets lost too, iOS glues the stroke to the next one, which spoiled four more. Decoded on their own these four give the right word, and glued to the start of the stroke before they give exactly the wrong word that had appeared, such as “confuso” for “obrigado”.
+
+The keyboard reads the text before the cursor to choose spaces, capitals and corrections. A small test keyboard typed, deleted and replaced text in a native field and in a web page, with 10, 40 and 120 ms between keys. Both apps also ran with 60 ms of extra work per change. iOS showed every edit at once, and no older text came back. Only after a cursor movement did the web page show the old position, for 14 ms.
+
+### Portuguese words
+
+| Words missing from the lists | 0.11.0 | Build 31 |
+| --- | ---: | ---: |
+| 1,020 everyday words, written down before looking at any list | 194 | 0 |
+| Words in 132,373 [shop reviews](https://github.com/americanas-tech/b2w-reviews01) | 4.74% | 2.18% |
+| Words in 400 [Tatoeba](https://tatoeba.org) sentences that nobody had read | 3.33% | 0.90% |
+
+Only the last row is independent. The everyday words cover food, football, family, health, work, places and slang, and they showed what was missing. The reviews added a few dozen words too. Of the 2.18% that the reviews still miss, 0.89 points only lack an accent, which Space restores. The rest is mostly misspellings, words typed together and brands.
+
+The Portuguese list grew from 30,644 to 112,425 words, plus 744 vulgar ones that stay hidden (352 before). The English list kept its words and nearly all of their order. It hides 56 more.
+
+### Typing
+
+The replay is the one described [below](#build-29-and-0110-on-the-same-sentences), with 400 sentences per language that nobody had read or used for tuning. Each cell shows 0.11.0, then build 31. “First” is the dictionary the user put first.
+
+| | Portuguese text, Portuguese first | Portuguese text, English first | English text, English first | English text, Portuguese first |
+| --- | ---: | ---: | ---: | ---: |
+| Letters saved | 36.7% → 37.9% | 35.6% → 37.1% | 41.2% → 41.2% | 40.6% → 40.8% |
+| Correct words changed | 1 → 1 of 2,386 | 1 → 1 of 2,386 | 1 → 1 of 2,797 | 1 → 1 of 2,797 |
+| Slips fixed | 67.9% → 68.3% | 67.5% → 68.1% | 74.2% → 73.9% | 74.0% → 73.7% |
+| Slips with the right word only on the strip | 16.3% → 16.4% | 16.5% → 16.6% | 11.3% → 11.6% | 11.3% → 11.7% |
+| Slips that became another wrong word | 183 → 171 of 5,686 | 185 → 171 of 5,686 | 190 → 181 of 4,725 | 194 → 183 of 4,725 |
+
+Corrections are as good as before, although the longer list has more words to confuse. Slips in Portuguese words of three or four letters pay for it: 59.9% are fixed instead of 61.7%, and 34 instead of 29 of 689 become another word. The gain is in the words themselves. Three times as many can be suggested and swiped.
+
+### Whole classes of words
+
+Averages hide a class of words that always fails, so these checks type every word of a class.
+
+- With the iOS dictionaries, none of the 92,869 ordinary Portuguese words became another word. Of 24,010 English ones only “thats”, “whats”, “hows”, “shes” and “theres” changed, because they lack an apostrophe.
+- Without the iOS dictionaries all 139,429 entries of both lists stayed, with either language first.
+- Of 19,184 names typed in lowercase with Portuguese first, 9 became another word, such as “razer” → “fazer”. With English first it was 2 of 4,432.
+- Of 17,845 Portuguese words typed without their accents, Space restores 15,652 and the strip offers 2,149 more. 25 become another word, such as “meis” → “mais”. With English first the numbers are 15,337, 2,419 and 38.
+- Neither the lists nor iOS know every diminutive, and “levinho” looks like a slip in “Kevinho”. A listed word therefore vouches for its diminutive. Of 317 diminutives that shoppers wrote and the lists lack, 35 change. Most of those are misspelled, such as “barulinho”. In 0.11.0 it was 106.
+- The same goes for feminine forms. Of 15,827 unlisted words in the reviews, 14 change to the other gender, such as “resposto” → “resposta”.
+- iOS guesses vulgar words and slurs. The lists now hide 448 more, so a guess cannot show them. They stay as typed.
+
+### Time per key
+
+A letter no longer waits for guesses by iOS. In the replay iOS was asked in the middle of 0.8% of the Portuguese and 1.4% of the English keys, such as “conhecimen”. One answer took 10 to 13 ms of processor time (95th percentile up to 29 ms), which is more than a frame on a 120 Hz screen. The strip now asks after a pause of 300 ms, and Space asks at once. Everything else takes 0.2 to 0.3 ms at the median and 2.5 ms at the 95th percentile on the Mac.
+
+UIKit tests check the other changes to touch handling. A swipe redraws nothing but its trail. A second finger ends the swipe and types its word first. `CADisableMinimumFrameDurationOnPhone` allows 120 Hz in the app and the keyboard. Apple [requires the key](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays) on iPhone, but the rate of a keyboard extension can only be seen on a phone.
+
+### Known limits
+
+- Latency under a real finger, 120 Hz and memory on a physical iPhone remain unmeasured. iOS 26 was not tested.
+- The Portuguese swipes are drawn. People in both recorded sets were asked to swipe given words, and everyday swiping is faster and sloppier.
+- Phonetic misspellings such as “geito” and “serto” can still become another word. One Backspace restores them.
+- Two slips in one word are only fixed when iOS guesses the word.
+- A swipe goes where the cursor is when the finger lifts. If the app moves the cursor in between, the word goes to the new place.
+
 ## 0.11.0 (build 30) keyboard dictionary
 
 Measured on December 23, 2026 on an M5 Pro Mac, in an iPhone 18 Pro simulator with iOS 27.3. Nothing here was measured on a physical iPhone.

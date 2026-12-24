@@ -1,6 +1,6 @@
 # Keyboard decoding v2: swipe and bilingual autocorrect
 
-Status: proposed on 2026-12-13 after build 17 failed on device. Owner decisions are recorded in §9. The measurements below describe the original baseline. Build 22 added a [bounded typed-word lookup](../docs/ios-architecture.md#bilingual-typing), including “irmaos” and other missing accents. Version 0.11.0 replaced that lookup with [ranked word lists for both languages](../docs/ios-architecture.md#bilingual-typing), checked on held-out sentences. The gesture harness, touch model and swipe decoder remain separate work and need a session on the phone.
+Status: proposed on 2026-12-13 after build 17 failed on device. Owner decisions are recorded in §9. The measurements below describe the original baseline. Build 22 added a [bounded typed-word lookup](../docs/ios-architecture.md#bilingual-typing), including “irmaos” and other missing accents. Version 0.11.0 replaced that lookup with [ranked word lists for both languages](../docs/ios-architecture.md#bilingual-typing), checked on held-out sentences. Version 0.12.0 shipped Phase 1 and the swipe half of Phase 2: one lexicon for taps and swipes, and a [decoder fitted on recorded swipes](../docs/ios-architecture.md#swipe-typing). On held-out How We Swipe users with the plain mapping it inserts nothing for 0.0% of swipes, the right word first for 82% and among three for 92%. The owner asked to fix and ship it without waiting for the guided session, so Phase 0, the touch model for taps and every criterion measured on iMarcus remain open.
 
 Swipe failed on the iPhone after two fix rounds (builds 16 and 17), even though every simulator check passed. Those checks drew paths through key centres, which never happens with a real finger. This plan starts from real touches, measures before changing anything, and ships in two stages.
 
@@ -261,7 +261,7 @@ Start only after Phase 0 has produced its loss table on the device.
 
 ## 7. Constraints carried forward
 
-- **Strict concurrency.** No `@unchecked Sendable`. The binary loads off the main actor, like `GlideVocabulary.readIndexes`.
+- **Strict concurrency.** No `@unchecked Sendable`. The lists load off the main actor in `KeyboardLexicon.load`.
 - **TLA+ models.** None of the seven models mentions glide promotion today. If Phase 1 changes when a touch commits, check `KeyboardInteraction` and `KeyboardPlane` against their Swift traces with `everystate conform`.
 - **Attribution.** New CC BY-SA and MIT material goes in About and THIRD_PARTY_NOTICES.md.
 - **Release gates.** The `mneves-security` waiver ended with build 17. Every later build runs the full gate.
