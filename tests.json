@@ -25,6 +25,13 @@
       "distinctStates": 5042,
       "checker": "0.4.14"
     },
+    "web": {
+      "scenarios": 16,
+      "widthsAtATime": 1,
+      "layoutShifts": 0,
+      "recentInputShifts": 0,
+      "medianInitialResponseBytes": 46821
+    },
     "keyboardDictionary": {
       "words": {
         "ptBR": 112425,

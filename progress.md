@@ -8,7 +8,7 @@ Swiping finds “Flamengo”, “você” and most other words, the Portuguese l
 - Typing whole classes of words found errors that averages hide: diminutives, feminine forms and rare names became their neighbors. With the iOS dictionaries none of 92,869 ordinary Portuguese words changes now.
 - Real touches on the installed keyboard lost “obrigado”. iOS had delivered the whole stroke in one slow frame, and the keyboard only looked at the last point. A UIKit test failed before the fix and passes now. The next run got all 40 everyday words right, after repeating 20 strokes that the busy simulator had cut or joined.
 - A review by another model found text loss in apps that confirm edits late, vulgar relatives of hidden words and a swipe limit that was too high in landscape. All are fixed.
-- `./init.sh check` passed 240 tests in 34 suites and 15 models with 5,042 distinct states. Both iOS suites passed, 39 tests in total, on an iPhone 18 Pro simulator, and the keyboard images were inspected.
+- `./init.sh check` passed 240 tests in 34 suites and 15 models with 5,042 distinct states. Both iOS suites passed, 39 tests in total, on an iPhone 18 Pro simulator, and the keyboard images were inspected. The site replay had no layout shifts in 16 scenarios.
 - Not verified: a finger on a physical iPhone, which includes latency, 120 Hz and memory. iOS 26 was not tested. Phonetic misspellings such as “geito” can still become another word.
 
 # Sussurro 0.11.0 (build 30) · 2026-12-23
