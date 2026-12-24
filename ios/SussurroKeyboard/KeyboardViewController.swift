@@ -1120,7 +1120,15 @@ class KeyboardViewController: UIInputViewController {
     private func handleReturn() {
         dismissTransientChips()
         KeyboardDiagnostics.event("mark.return")
-        commitWordBoundary("\n")
+        if (textDocumentProxy.returnKeyType ?? .default) == .default {
+            commitWordBoundary("\n")
+        } else {
+            // An app takes only a lone Return for Search or Send. iOS would join it with a correction, and on a later turn it can
+            // overtake the corrected word in a web page.
+            hostText.insertText("\n")
+            lastAutocorrection = nil
+            suppressedAutocorrectWord = nil
+        }
         refreshAfterEdit()
     }
 
@@ -1149,7 +1157,8 @@ class KeyboardViewController: UIInputViewController {
 
     private func deleteWordBackward() {
         let context = hostText.read()
-        if !context.target.selectedText.isEmpty {
+        // The app may have refused the last word, so only one letter is sure to be there.
+        if !context.isConfirmed || !context.target.selectedText.isEmpty {
             hostText.deleteBackward()
             lastAutocorrection = nil
             suppressedAutocorrectWord = nil

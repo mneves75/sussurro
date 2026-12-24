@@ -32,8 +32,9 @@ def main():
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         tool = build(Path(folder))
-        report = subprocess.run([tool, KEYBOARD, options.strokes, options.first, str(options.limit)], capture_output=True, text=True, check=True).stdout
-    print("\n".join(line for line in report.splitlines() if options.examples or not line.startswith("miss\t")))
+        run = subprocess.run([tool, KEYBOARD, options.strokes, options.first, str(options.limit)], stdout=subprocess.PIPE, text=True)
+    print("\n".join(line for line in run.stdout.splitlines() if options.examples or not line.startswith("miss\t")))
+    raise SystemExit(run.returncode)
 
 
 if __name__ == "__main__":

@@ -44,8 +44,9 @@ final class HostText: NSObject, UIKeyInput {
 
     func read() -> TypingContext {
         let shown = TypingContext(proxy())
-        if let written, written.target != shown.target, let index = older.firstIndex(of: shown.target) {
-            // It shows the edits in order, so the texts before this one are over.
+        if let written, let index = older.firstIndex(of: shown.target) {
+            // It shows the edits in order, so the texts before this one are over. A letter and a Backspace lead back to an older
+            // text, so that one proves nothing even if it is the last one too.
             older.removeFirst(index)
             return written
         }
@@ -61,6 +62,8 @@ final class HostText: NSObject, UIKeyInput {
     }
 
     func insertText(_ text: String) {
+        // A quick host shows the last deletion by now. Otherwise “mensage” would look old when it replaces “mensagem”.
+        if !older.isEmpty { _ = read() }
         expect(replacing: 0, with: text)
         proxy().insertText(text)
     }

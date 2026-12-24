@@ -143,7 +143,7 @@ final class SussurroKeyPlaneView: UIView {
     private static let backspaceInitialDelayMS = 420
     private static let lingerMS = 60
     private static let calloutLingerMS = 45
-    // Measured on recorded swipes, in key widths and seconds. “De” and “as” are only one key long.
+    // Measured on recorded swipes, in keys and seconds. “De” and “as” are only one key long.
     private static let swipeDistance: CGFloat = 0.85
     private static let doubtfulSwipeDistance: CGFloat = 1.65
     private static let longestRestBeforeSwipe: TimeInterval = 0.25
@@ -553,15 +553,15 @@ final class SussurroKeyPlaneView: UIView {
     private func trackGlide(_ record: inout TrackedTouch, id: ObjectIdentifier, samples: [UITouch]) -> Bool {
         guard !record.committed, record.glideTarget != nil, var previous = record.path.last,
               let width = keys.first?.frame.width, let metrics else { return false }
-        // In landscape and on an iPad the next row is closer than the next key in the same row.
-        let toNextKey = width + metrics.gap, toNearestKey = min(toNextKey, metrics.keyHeight + metrics.rowGap)
+        // In landscape and on an iPad the next row is closer than the next key in the same row, so each direction has its own scale.
+        let toNextKey = width + metrics.gap, toNextRow = min(toNextKey, metrics.keyHeight + metrics.rowGap)
         // After a slow frame the finger can be back at its first key, as in “obrigado”.
         var reach: CGFloat = 0
         for sample in samples {
             let point = sample.location(in: self)
-            let fromStart = hypot(point.x - record.startPoint.x, point.y - record.startPoint.y)
+            let fromStart = hypot((point.x - record.startPoint.x) / toNextKey, (point.y - record.startPoint.y) / toNextRow)
             reach = max(reach, fromStart)
-            if fromStart > 0.4 * toNearestKey, record.left == nil { record.left = sample.timestamp }
+            if fromStart > 0.4, record.left == nil { record.left = sample.timestamp }
             let distance = hypot(point.x - previous.x, point.y - previous.y)
             guard distance >= 3, record.path.count < 2048 else { continue }
             record.path.append(point)
@@ -572,7 +572,7 @@ final class SussurroKeyPlaneView: UIView {
             guard let left = record.left else { return false }
             // Inside a word a short slide is a sloppy tap. After a wait for the popup it corrects one.
             let isDoubtful = record.isInsideWord || left - record.began > Self.longestRestBeforeSwipe
-            guard reach > (isDoubtful ? Self.doubtfulSwipeDistance * toNextKey : Self.swipeDistance * toNearestKey) else { return false }
+            guard reach > (isDoubtful ? Self.doubtfulSwipeDistance : Self.swipeDistance) else { return false }
             record.mode = .glide
             touchTasks.removeValue(forKey: id)?.cancel()
             if calloutOwner == id { hideKeyCallout() }

@@ -29,21 +29,32 @@ private func plain(_ word: String) -> String {
         var centers: [Character: CGPoint] = [:]
         var strokes: [(word: String, path: [CGPoint])] = [], unlisted = 0
         for line in try String(contentsOfFile: arguments[2], encoding: .utf8).split(separator: "\n") where strokes.count < limit {
-            let fields = line.split(separator: "\t"), values = fields[2].split(separator: " ")
-            func point(_ text: Substring) -> CGPoint {
-                let numbers = text.split(separator: ",").compactMap { Double($0) }
-                return CGPoint(x: numbers[0], y: numbers[1])
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false), isLayout = fields.first == "keys"
+            let values = fields.count == 3 ? fields[2].split(separator: " ") : []
+            let points = values.compactMap { value -> CGPoint? in
+                if isLayout, value.dropFirst().first != "=" { return nil }
+                let pair = value.dropFirst(isLayout ? 2 : 0).split(separator: ",", omittingEmptySubsequences: false)
+                guard pair.count == 2, let x = Double(pair[0]), let y = Double(pair[1]),
+                      x.isFinite, y.isFinite else { return nil }
+                return CGPoint(x: x, y: y)
             }
-            if fields[0] == "keys" {
-                for value in values { centers[value.first!] = point(value.dropFirst(2)) }
+            guard !points.isEmpty, points.count == values.count, !fields[0].isEmpty, !fields[1].isEmpty else {
+                print("Invalid swipe or keyboard layout")
+                exit(65)
+            }
+            if isLayout {
+                for (value, point) in zip(values, points) { centers[value.first!] = point }
             } else if listed.contains(plain(String(fields[1]))) {
-                strokes.append((String(fields[1]), values.map(point)))
+                strokes.append((String(fields[1]), points))
             } else {
                 unlisted += 1
             }
         }
         print("\(unlisted) swipes left out, because no list offers their word")
-        guard !strokes.isEmpty else { exit(65) }
+        guard !strokes.isEmpty, !centers.isEmpty else {
+            print("Found \(strokes.count) swipes and \(centers.count) key centers")
+            exit(65)
+        }
         let layout = centers, recorded = strokes
         let decode: @Sendable (Int) -> [String] = { index in
             KeyboardGlideDecoder().words(along: recorded[index].path, centers: layout, lexicon: lexicon, primary: first)

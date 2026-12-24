@@ -33,6 +33,8 @@ private struct Seeded: RandomNumberGenerator {
 private final class TypingProxy: NSObject, UITextDocumentProxy {
     var text = ""
     var delayedContext: String?
+    /// A full field refuses more letters.
+    var limit = Int.max
     var reads = 0
     var documentContextBeforeInput: String? {
         reads += 1
@@ -50,6 +52,7 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
     }
     var spellCheckingType = UITextSpellCheckingType.default
     var keyboardType = UIKeyboardType.default
+    var returnKeyType = UIReturnKeyType.default
     var isSecureTextEntry = false
     var autocorrectionType = UITextAutocorrectionType.yes
     var autocapitalizationType = UITextAutocapitalizationType.sentences
@@ -57,7 +60,9 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
     func adjustTextPosition(byCharacterOffset offset: Int) {}
     func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
     func unmarkText() {}
-    func insertText(_ string: String) { text += string }
+    func insertText(_ string: String) {
+        if text.count + string.count <= limit { text += string }
+    }
     func deleteBackward() { if !text.isEmpty { text.removeLast() } }
 }
 
@@ -554,7 +559,29 @@ struct KeyboardControllerTests {
             #expect(field.text == "voce ")
             begin("minha casa")
             type(.deleteWord, .deleteWord)
-            #expect(field.text.isEmpty)
+            #expect(field.text == "minha")
+            // A letter and a Backspace lead back to the text that the host still shows.
+            begin("a voc")
+            type(.character("e"), .backspace(isRepeat: false))
+            show("a voce")
+            type(.space)
+            #expect(field.text == "a voc ")
+            // The field is full, so the host refuses the swiped word. What stands before it must stay.
+            field.limit = 10
+            begin("minha casa")
+            try swipe(stroke("mundo", on: plane), on: plane)
+            type(.backspace(isRepeat: false), .deleteWord)
+            #expect(field.text == "minha ca")
+            field.limit = .max
+            // Taking back “mensagem” deletes it letter by letter, and “mensage” is one of the steps. The strip must not wait.
+            begin("mensage")
+            show(nil)
+            type(.space)
+            #expect(field.text == "mensagem ")
+            type(.backspace(isRepeat: false))
+            #expect(field.text == "mensage")
+            keyboard.strip(strip, didSelect: try #require(strip.primarySuggestion))
+            #expect(field.text == "mensagem ")
 
             // The strip waits for the host as well.
             begin("voc")
@@ -798,6 +825,36 @@ struct KeyboardControllerTests {
         keyboard.keyPlane(plane, didPerform: .returnKey)
         field.delayedContext = nil
         #expect(field.text == "Agora faça \n")
+    }
+
+    @Test func fullFieldKeepsTheWordWhenItRejectsSpace() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            field.text = "a voce"
+            field.limit = field.text.count
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "a você")
+        }
+    }
+
+    /// iOS joins all insertions of one turn, and an app takes only a lone Return for Search or Send.
+    @Test func returnSearchesWithoutCorrecting() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            for (key, result) in [(UIReturnKeyType.default, "oi você\n"), (.search, "oi voce\n"), (.send, "oi voce\n")] {
+                field.returnKeyType = key
+                field.text = "oi voce"
+                keyboard.textDidChange(nil)
+                keyboard.keyPlane(plane, didPerform: .returnKey)
+                #expect(field.text == result)
+            }
+            // Return says nothing about the word, so Space still corrects it.
+            field.text = "oi voce"
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "oi você ")
+        }
     }
 
     @Test func typingAndRepeatedHostNotifications() async throws {

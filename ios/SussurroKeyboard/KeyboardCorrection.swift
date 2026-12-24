@@ -115,7 +115,9 @@ extension KeyboardSuggestion {
               target.documentID != nil, target == current, current.selectedText.isEmpty, !current.cursorInsideWord,
               current.beforeInputTail.hasSuffix(token), let before, before.hasSuffix(token) else { return nil }
         for _ in token { input.deleteBackward() }
-        input.insertText(replacement + boundary)
+        // A full field may accept the word but refuse the extra space. Keep both edits in this turn.
+        input.insertText(replacement)
+        if !boundary.isEmpty { input.insertText(boundary) }
         return PendingKeyboardCorrection(
             edit: LastAutocorrection(originalWord: token, correctedWord: replacement, trailingText: boundary),
             expected: KeyboardDocumentSnapshot(documentID: target.documentID,

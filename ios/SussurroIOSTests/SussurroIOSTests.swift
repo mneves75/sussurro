@@ -164,6 +164,8 @@ struct SussurroIOSTests {
     @MainActor @Test(arguments: [
         KeyboardMetrics.Environment(isPad: false, isFloating: false, isLandscape: false, containerWidth: 390, screenMaxDimension: 844),
         .init(isPad: false, isFloating: false, isLandscape: true, containerWidth: 852, screenMaxDimension: 852),
+        .init(isPad: false, isFloating: false, isLandscape: true, containerWidth: 932, screenMaxDimension: 932),
+        .init(isPad: false, isFloating: false, isLandscape: true, containerWidth: 956, screenMaxDimension: 956),
         .init(isPad: true, isFloating: false, isLandscape: false, containerWidth: 1024, screenMaxDimension: 1366),
         .init(isPad: true, isFloating: false, isLandscape: true, containerWidth: 1366, screenMaxDimension: 1366),
         .init(isPad: true, isFloating: true, isLandscape: false, containerWidth: 320, screenMaxDimension: 1366)

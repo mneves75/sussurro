@@ -42,7 +42,7 @@ Neighboring keys are one key width apart, so a swipe for “as” looks like a t
 | How We Swipe, 180 swipes | 0.97 | 1.07 | 1.18 | 1.50 | 1.75 |
 | FUTO, 201 swipes | 0.83 | 1.02 | 1.13 | 1.35 | 1.60 |
 
-At the start of a word the limit is 0.85 of the way to the nearest key. Of these swipes, 99.4% and 98.0% go further. In landscape and on an iPad the nearest key is in the next row, because keys are wider than high. The UIKit test draws a stroke between every pair of neighboring keys on five screens. A tap that drifts by 0.45 key widths still types its letter.
+At the start of a word the limit is 0.85 of the way to the next key. Of these swipes, 99.4% and 98.0% go further. In landscape and on an iPad keys are wider than high, so up and down the limit counts in rows. The UIKit test draws a stroke between every pair of neighboring keys on seven screens. A tap that drifts sideways by 0.45 key widths still types its letter.
 
 ### In another app
 
@@ -52,7 +52,11 @@ The first run of this check lost “obrigado”. iOS had delivered the whole str
 
 Half of the strokes had to be repeated, because the touch tool sends each one within a few milliseconds. When the Mac is busy, the simulator then drops points before any app gets them and logs `Digitizer event dropped`. That hit 16 strokes. If the lift gets lost too, iOS glues the stroke to the next one, which spoiled four more. Decoded on their own these four give the right word, and glued to the start of the stroke before they give exactly the wrong word that had appeared, such as “confuso” for “obrigado”.
 
-The keyboard reads the text before the cursor to choose spaces, capitals and corrections. A small test keyboard typed, deleted and replaced text in a native field and in a web page, with 10, 40 and 120 ms between keys. Both apps also ran with 60 ms of extra work per change. iOS showed every edit at once, and no older text came back. Only after a cursor movement did the web page show the old position, for 14 ms.
+The keyboard reads the text before the cursor to choose spaces, capitals and corrections. A small test keyboard typed, deleted and replaced text in a native field and in a web page, with 10, 40 and 120 ms between keys. Both apps also ran with 60 ms of extra work per change. iOS showed every edit at once, and no older text came back. Only after a cursor movement did the web page show the old place again, for 8 to 27 ms, 65 ms with the extra work and once 280 ms. A key pressed in that time looks at the old place.
+
+The same keyboard corrected “voce” and pressed Return. In one turn iOS joined both, and neither a search field nor a chat field took it as Return. With Return one turn later, both native fields searched or sent in all 20 rounds. A search form and a chat in a web page did so before the corrected word had arrived, in all 20 rounds each. Return now takes the word as typed where the key says Search, Send, Go or Done.
+
+Space also corrected “12345 voce” in fields with room for ten characters. The native field refused the change as a whole and kept “voce”. A page with `maxlength` took “você” without the space. A page that puts the old text back by script lost the word, as with earlier builds.
 
 ### Portuguese words
 
@@ -105,6 +109,8 @@ UIKit tests check the other changes to touch handling. A swipe redraws nothing b
 - Phonetic misspellings such as “geito” and “serto” can still become another word. One Backspace restores them.
 - Two slips in one word are only fixed when iOS guesses the word.
 - A swipe goes where the cursor is when the finger lifts. If the app moves the cursor in between, the word goes to the new place.
+- Some fields send on Return although the key does not say so. There the first Return still only corrects the last word, and the second one sends.
+- iOS does not tell a keyboard that a web page has refused text. In a full field there, one Backspace after a swipe can delete letters in front of it. If a script sets the limit instead of `maxlength`, Space can also remove the word that it corrects.
 
 ## 0.11.0 (build 30) keyboard dictionary
 
