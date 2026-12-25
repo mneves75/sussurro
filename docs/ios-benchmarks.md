@@ -44,6 +44,8 @@ Neighboring keys are one key width apart, so a swipe for “as” looks like a t
 
 At the start of a word the limit is 0.85 of the way to the next key. Of these swipes, 99.4% and 98.0% go further. In landscape and on an iPad keys are wider than high, so up and down the limit counts in rows. The UIKit test draws a stroke between every pair of neighboring keys on seven screens. A tap that drifts sideways by 0.45 key widths still types its letter.
 
+In build 31 a swipe could not be cancelled. If the finger went up to the suggestions or off the side before it lifted, the keyboard still wrote a word. Since build 32 it writes nothing when the finger lifts more than half a key off the keyboard, and at least 20 points. One of the 500 recorded swipes in the repository ends that far away, a “no” 44 points above the plane.
+
 ### In another app
 
 The UIKit tests hand strokes straight to the key plane. This check sends touches through iOS to the installed keyboard in a small test app. It swiped 40 everyday words, such as “reunião”, “amanhã” and “Flamengo”, each with its own errors. All 40 came out right.

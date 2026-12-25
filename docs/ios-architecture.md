@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.12.0 (build 31) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
+**Status:** v0.12.1 (build 32) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -83,7 +83,7 @@ The keyboard checks the last 256 characters for links, email addresses, paths, `
 
 A keyboard extension has no public API for handing a stroke to Apple's QuickPath, so the full keyboard has its own recognizer. It takes swipes in prose fields without a content type.
 
-**Tap or swipe.** A touch becomes a swipe once the finger has gone 0.85 of the way to the next key. “As” and “oi” are only one key long, and 98% or more of the recorded swipes for such words go that far. Right after a tapped letter, or when the finger rested on its key for more than 0.25 seconds, the limit is 1.65 keys. In landscape and on an iPad keys are wider than high, so up and down both limits count in rows. A shorter slide then moves the tap to that key, as before. After a slow frame one event brings many points at once. All of them count, because the finger may already be back at its first key, as in “obrigado”. A second finger ends the swipe and commits its word first, so fast typing loses nothing.
+**Tap or swipe.** A touch becomes a swipe once the finger has gone 0.85 of the way to the next key. “As” and “oi” are only one key long, and 98% or more of the recorded swipes for such words go that far. Right after a tapped letter, or when the finger rested on its key for more than 0.25 seconds, the limit is 1.65 keys. In landscape and on an iPad keys are wider than high, so up and down both limits count in rows. A shorter slide then moves the tap to that key, as before. After a slow frame one event brings many points at once. All of them count, because the finger may already be back at its first key, as in “obrigado”. A second finger ends the swipe and commits its word first, so fast typing loses nothing. A swipe that is lifted more than half a key off the keyboard writes nothing, like a tap. The margin is at least 20 points. A quick finger that only flies past the top row stays within that.
 
 **Decoding.** `KeyboardGlideDecoder` compares the stroke with the straight line through the keys of every listed word that starts and ends within about two keys of the finger. A quick pass keeps the closest hundred, and a careful one ranks them by the shape and distance of both paths, the letter the finger missed by most, the distance at both ends, how rare the word is and which language the last words suggest. No single distance rejects a word, because people cut corners and overshoot. Every stroke in reach of a listed word therefore inserts one, and Backspace removes it. The weights were fitted on recorded swipes and checked on other people. See the [results](ios-benchmarks.md#swipes-and-typing-in-build-31).
 
