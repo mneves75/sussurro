@@ -1,184 +1,189 @@
+import CoreGraphics
 import Foundation
 
-/// Matches a finger trace to words using the current keyboard's key positions.
+/// Turns the path of a finger into the words it most likely spells.
+///
+/// Every listed word is compared with the straight line through its keys. A quick pass keeps the closest hundred and a
+/// careful one ranks them. People cut corners, overshoot and miss keys, so no single distance rejects a word.
+/// The weights were fitted on recorded swipes. `Scripts/keyboard-replay/swipes.py` checks them on other people.
 public struct KeyboardGlideDecoder: Sendable {
+    typealias Point = SIMD2<Float>
+
+    private static let samples = 32
+    private static let poolSize = 100
+    /// What each halving of a word's use costs, next to distances of about one key.
+    private static let rarity: Float = 0.6
+    /// What each halving costs that the word owes to its language alone.
+    private static let otherLanguage: Float = 1.2
+    /// The user's own words rank like the two thousandth word of a list.
+    private static let personalRank: Float = 11
+
     public init() {}
 
-    /// Candidates are in preference order. Return their original spelling, including accents.
-    public func suggestions(path: [CGPoint], centers: [Character: CGPoint], candidates: [String]) -> [String] {
-        var ignored: [String: Int]?
-        return rank(path: path, centers: centers, candidates: candidates, rejections: &ignored)
+    /// Up to three words, likeliest first. `context` is the text before the cursor, whose language counts.
+    public func words(along path: [CGPoint], centers: [Character: CGPoint], lexicon: KeyboardLexicon, after context: String = "",
+                      primary: SupportedLanguage, personal: [String] = []) -> [String] {
+        guard lexicon.isReady, path.count > 1, let keys = Keys(centers) else { return [] }
+        let stroke = path.map(keys.place)
+        var search = Search(trace: Self.resample(stroke, Self.samples), keys: keys)
+        let ranking = lexicon.ranking(after: context[...], primary: primary)
+        lexicon.visitWords(startingWith: search.starts, ranking: ranking) { bytes, handicap, rank in
+            search.consider(prior: Self.otherLanguage * handicap, rank: rank,
+                            spell: { RankedWords.spell(bytes, into: &$0) }, word: { String(decoding: bytes, as: UTF8.self) })
+        }
+        for word in personal {
+            guard let letters = TypingDistance.keys(word), !letters.contains(UInt8(ascii: " ")) else { continue }
+            search.consider(prior: 0, rank: { Self.personalRank }, spell: { $0 += letters }, word: { word })
+        }
+        let detail = Self.resample(stroke, Self.samples * 2)
+        let ranked = search.pool.map { candidate in
+            let letters = candidate.letters.map { keys.centers[Int($0)] }
+            return (word: candidate.word, cost: candidate.prior + Self.distance(search.trace, detail, letters))
+        }.sorted { $0.cost < $1.cost }
+        var words: [String] = []
+        for (word, _) in ranked where words.count < 3 {
+            let isRepeated = words.contains { $0.lowercased() == word.lowercased() }
+            if !isRepeated, lexicon.allowsSuggestion(word) { words.append(word) }
+        }
+        return words
     }
 
-    /// Diagnostics only: counts each candidate's first failing guard without changing the ranking.
-    public func rejections(path: [CGPoint], centers: [Character: CGPoint], candidates: [String]) -> [String: Int] {
-        var counts: [String: Int]? = [:]
-        _ = rank(path: path, centers: centers, candidates: candidates, rejections: &counts)
-        return counts ?? [:]
+    /// How far a stroke is from the straight lines between `letters`.
+    private static func distance(_ trace: [Point], _ detail: [Point], _ letters: [Point]) -> Float {
+        let ideal = resample(letters, samples)
+        // Corners come early or late, so each point may wait for the other path.
+        let band = 5
+        var last = [Float](repeating: .infinity, count: samples), row = last
+        for i in 0..<samples {
+            for j in 0..<samples { row[j] = .infinity }
+            for j in max(0, i - band)...min(samples - 1, i + band) {
+                var least = i == 0 && j == 0 ? 0 : last[j]
+                if j > 0 { least = min(least, last[j - 1], row[j - 1]) }
+                row[j] = least + squared(trace[i] - ideal[j])
+            }
+            swap(&last, &row)
+        }
+        let warped = last[samples - 1] / Float(samples)
+        // The same word drawn too high, too wide or too small keeps its shape.
+        let shape = zip(normalized(trace), normalized(ideal)).reduce(0) { $0 + squared($1.0 - $1.1) } / Float(samples)
+        let missed = letters.dropFirst().dropLast().map { letter in detail.map { squared($0 - letter) }.min() ?? 0 }.max() ?? 0
+        let start = squared(trace[0] - letters[0]), end = squared(trace[samples - 1] - letters[letters.count - 1])
+        return 12 * warped.squareRoot() + 3.5 * shape.squareRoot() + 2.5 * missed.squareRoot() + 5 * start.squareRoot() + 2 * end.squareRoot()
     }
 
-    private func rank(path: [CGPoint], centers: [Character: CGPoint], candidates: [String],
-                      rejections: inout [String: Int]?) -> [String] {
-        guard (3...1024).contains(path.count), !candidates.isEmpty,
-              let q = centers["q"], let w = centers["w"] else { rejections?["input", default: 0] += 1; return [] }
-        let pitch = hypot(w.x - q.x, w.y - q.y)
-        guard pitch.isFinite, pitch > 0, let trace = Trace(path, pitch: pitch) else {
-            rejections?["traceLength", default: 0] += 1
-            return []
-        }
+    @inline(__always) private static func squared(_ vector: Point) -> Float { (vector * vector).sum() }
 
-        let endpointMaxDistSq = (pitch * 0.95) * (pitch * 0.95)
-        let invPitchSq = 1.0 / (pitch * pitch)
-        var matches: [(word: String, score: CGFloat)] = []
-        var seen = Set<String>()
-        seen.reserveCapacity(min(candidates.count, 512))
-
-        var points: [CGPoint] = []
-        points.reserveCapacity(64)
-        var scratchVertices: [CGPoint] = []
-        scratchVertices.reserveCapacity(64)
-        var scratchDistances: [CGFloat] = []
-        scratchDistances.reserveCapacity(64)
-        var idealSamples = [CGPoint](repeating: .zero, count: 32)
-
-        for word in candidates {
-            guard word.utf8.count <= 64 else { continue }
-            let spelling = word.lowercased()
-            let keys = spelling.utf8.allSatisfy { $0 < 128 }
-                ? spelling
-                : spelling.folding(options: .diacriticInsensitive, locale: nil)
-            guard let first = keys.first, let last = keys.last,
-                  let start = centers[first], let end = centers[last] else { continue }
-            guard trace.accepts(start, end, maxDistSq: endpointMaxDistSq) else {
-                rejections?["endpoint", default: 0] += 1
-                continue
-            }
-            guard seen.insert(spelling).inserted else { continue }
-
-            points.removeAll(keepingCapacity: true)
-            var validPoints = true
-            for ch in keys {
-                guard let pt = centers[ch] else { validPoints = false; break }
-                points.append(pt)
-            }
-            guard validPoints,
-                  let idealLength = Trace.resample(
-                      points,
-                      pitch: pitch,
-                      vertices: &scratchVertices,
-                      distances: &scratchDistances,
-                      samples: &idealSamples
-                  ) else { continue }
-            guard let score = trace.score(
-                againstSamples: idealSamples,
-                idealLength: idealLength,
-                invPitchSq: invPitchSq,
-                reject: { rejections?[$0, default: 0] += 1 }
-            ) else { continue }
-            // Collinear keys can produce identical paths (olá / olha). Quantize tiny
-            // floating-point differences so the stable sort honors dictionary order.
-            matches.append((word, (score * 10_000).rounded()))
-        }
-        rejections?["scored", default: 0] += matches.count
-        return matches.sorted { $0.score < $1.score }.prefix(3).map(\.word)
+    /// The same path centered and in one size.
+    private static func normalized(_ path: [Point]) -> [Point] {
+        let center = path.reduce(.zero, +) / Float(path.count)
+        let size = (path.reduce(0) { $0 + squared($1 - center) } / Float(path.count)).squareRoot()
+        return path.map { ($0 - center) / max(size, 0.25) }
     }
 
-    /// Equal distances along the path make sampling independent of typing speed.
-    private struct Trace {
-        let samples: [CGPoint]
-        let length: CGFloat
+    /// Points at equal distances along a path.
+    static func resample(_ path: [Point], _ count: Int) -> [Point] {
+        var walk = Walk(length: zip(path, path.dropFirst()).reduce(0) { $0 + squared($1.1 - $1.0).squareRoot() }, count: count)
+        return (0..<count).map { walk.point($0, count: path.count) { path[$0] } }
+    }
 
-        init?(_ points: [CGPoint], pitch: CGFloat) {
-            var vertices: [CGPoint] = []
-            var distances: [CGFloat] = []
-            var resampled = [CGPoint](repeating: .zero, count: 32)
-            guard let total = Self.resample(
-                points,
-                pitch: pitch,
-                vertices: &vertices,
-                distances: &distances,
-                samples: &resampled
-            ) else { return nil }
-            self.length = total
-            self.samples = resampled
+    /// Steps along the corners of a path.
+    private struct Walk {
+        let step: Float
+        private var corner = 1
+        private var start: Float = 0
+
+        init(length: Float, count: Int) { step = length / Float(count - 1) }
+
+        @inline(__always) mutating func point(_ index: Int, count: Int, corners: (Int) -> Point) -> Point {
+            let target = step * Float(index)
+            while true {
+                let from = corners(corner - 1), line = corners(corner) - from
+                let length = squared(line).squareRoot()
+                if target > start + length, corner < count - 1 {
+                    start += length
+                    corner += 1
+                    continue
+                }
+                return length > 0 ? from + line * min(1, (target - start) / length) : from
+            }
+        }
+    }
+
+    /// The letters of a keyboard, stretched to the proportions of the phone that the weights were fitted on.
+    private struct Keys {
+        let centers: [Point]
+        /// Between every two letters.
+        let distances: [Float]
+        private let scale: Point
+
+        init?(_ centers: [Character: CGPoint]) {
+            guard let q = centers["q"], let w = centers["w"], let a = centers["a"], w.x > q.x, a.y > q.y else { return nil }
+            let scale = Point(0.88 / Float(w.x - q.x), 1.137 / Float(a.y - q.y))
+            let points = "abcdefghijklmnopqrstuvwxyz".compactMap { centers[$0] }.map { Point(Float($0.x), Float($0.y)) * scale }
+            guard points.count == 26 else { return nil }
+            self.scale = scale
+            self.centers = points
+            distances = points.flatMap { from in points.map { squared($0 - from).squareRoot() } }
         }
 
-        static func resample(
-            _ points: [CGPoint],
-            pitch: CGFloat,
-            vertices: inout [CGPoint],
-            distances: inout [CGFloat],
-            samples: inout [CGPoint]
-        ) -> CGFloat? {
-            guard var previous = points.first else { return nil }
-            vertices.removeAll(keepingCapacity: true)
-            distances.removeAll(keepingCapacity: true)
-            vertices.append(previous)
-            distances.append(0)
-            let jitterLimit = pitch * 0.08
-            var total: CGFloat = 0
-            for point in points.dropFirst() {
-                let step = hypot(point.x - previous.x, point.y - previous.y)
-                guard step.isFinite else { return nil }
-                // Ignore stationary jitter and consecutive repeated letters.
-                if step < jitterLimit { continue }
-                total += step
-                vertices.append(point)
-                distances.append(total)
-                previous = point
-            }
-            guard total.isFinite, (1.25...80).contains(total / pitch) else { return nil }
+        func place(_ point: CGPoint) -> Point { Point(Float(point.x), Float(point.y)) * scale }
+    }
 
-            let intervals = 31
-            var next = 1
-            samples[0] = vertices[0]
-            for index in 1..<intervals {
-                let target = total * (CGFloat(index) / CGFloat(intervals))
-                while next + 1 < distances.count, distances[next] < target { next += 1 }
-                let start = distances[next - 1]
-                let fraction = (target - start) / (distances[next] - start)
-                let a = vertices[next - 1]
-                let b = vertices[next]
-                samples[index] = CGPoint(x: a.x + fraction * (b.x - a.x), y: a.y + fraction * (b.y - a.y))
-            }
-            samples[intervals] = previous
-            return total
+    /// The quick pass: mean distance at equal lengths along both paths, plus how rare the word is.
+    private struct Search {
+        struct Candidate {
+            let word: String
+            let letters: [UInt8]
+            let prior: Float
+            let score: Float
         }
 
-        @inline(__always)
-        func accepts(_ start: CGPoint, _ end: CGPoint, maxDistSq: CGFloat) -> Bool {
-            let first = samples[0]
-            let last = samples[31]
-            let dx0 = first.x - start.x
-            let dy0 = first.y - start.y
-            guard dx0 * dx0 + dy0 * dy0 <= maxDistSq else { return false }
-            let dx1 = last.x - end.x
-            let dy1 = last.y - end.y
-            return dx1 * dx1 + dy1 * dy1 <= maxDistSq
+        let trace: [Point]
+        private let keys: Keys
+        /// Letters close enough to where the finger landed and lifted.
+        let starts: [Bool]
+        private let ends: [Bool]
+        private(set) var pool: [Candidate] = []
+        private var limit: Float = .infinity
+        private var spelled: [UInt8] = []
+
+        init(trace: [Point], keys: Keys) {
+            self.trace = trace
+            self.keys = keys
+            starts = keys.centers.map { squared($0 - trace[0]) < 2.2 * 2.2 }
+            ends = keys.centers.map { squared($0 - trace[trace.count - 1]) < 2.6 * 2.6 }
+            pool.reserveCapacity(poolSize * 2)
+            spelled.reserveCapacity(64)
         }
 
-        func score(
-            againstSamples idealSamples: [CGPoint],
-            idealLength: CGFloat,
-            invPitchSq: CGFloat,
-            reject: (String) -> Void
-        ) -> CGFloat? {
-            let ratio = length / idealLength
-            guard (0.55...1.6).contains(ratio) else { reject("ratio"); return nil }
-            var error: CGFloat = 0
-            let maxMeanSquaredError: CGFloat = 0.64 * 32.0
-            for i in 0..<32 {
-                let a = samples[i]
-                let b = idealSamples[i]
-                let dx = a.x - b.x
-                let dy = a.y - b.y
-                let squared = (dx * dx + dy * dy) * invPitchSq
-                guard squared <= 4 else { reject("samplePeak"); return nil }
-                error += squared
-                guard error < maxMeanSquaredError else { reject("meanSquared"); return nil }
+        /// No key has an accent. The finger rests on doubled letters and skips apostrophes and hyphens.
+        @inline(__always) mutating func consider(prior: Float, rank: () -> Float, spell: (inout [UInt8]) -> Void, word: () -> String) {
+            spelled.removeAll(keepingCapacity: true)
+            spell(&spelled)
+            var count = 0
+            for index in spelled.indices {
+                let letter = TypingDistance.plain(spelled[index])
+                guard (97...122).contains(letter), count == 0 || spelled[count - 1] != letter - 97 else { continue }
+                spelled[count] = letter - 97
+                count += 1
             }
-            let meanSquared = error / 32.0
-            return meanSquared + 0.25 * abs(1 - ratio)
+            guard count > 1, starts[Int(spelled[0])], ends[Int(spelled[count - 1])] else { return }
+            var length: Float = 0
+            for i in 1..<count { length += keys.distances[Int(spelled[i - 1]) * 26 + Int(spelled[i])] }
+            let prior = prior + KeyboardGlideDecoder.rarity * rank()
+            var walk = Walk(length: length, count: samples), sum: Float = 0
+            for i in 0..<samples {
+                sum += squared(trace[i] - walk.point(i, count: count) { keys.centers[Int(spelled[$0])] }).squareRoot()
+                if i % 8 == 7, prior + sum * 11 / Float(samples) >= limit { return }
+            }
+            pool.append(Candidate(word: word(), letters: Array(spelled[..<count]), prior: prior, score: prior + sum * 11 / Float(samples)))
+            if pool.count == poolSize * 2 { shrink() }
+        }
+
+        private mutating func shrink() {
+            pool.sort { $0.score < $1.score }
+            pool.removeLast(pool.count - poolSize)
+            limit = pool[poolSize - 1].score
         }
     }
 }

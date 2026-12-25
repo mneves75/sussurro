@@ -1,3 +1,25 @@
+# Sussurro 0.12.1 (build 32) · 2026-12-25
+
+Brings the keyboard work of build 31 to `main` and lets a swipe be cancelled. The decoder and the word lists are the ones of build 31.
+
+- `aSwipeLiftedFarOffTheKeysWritesNothing` failed on CI before the fix and passes after it. The replay of 500 recorded swipes is unchanged: 84.6% first, 92.0% among three, 0.0% empty.
+- `./init.sh check` passed 241 tests in 34 suites and 15 models with 5,042 distinct states. CI passed 41 iOS tests on commit `bb65c1c`, including the lift far off the keys that failed before the fix.
+- Still open: a script-capped web field that is full can drop the word that Space corrects. Marcus accepted this for internal TestFlight until December 29, 2026.
+- Not verified: a finger on a physical iPhone, swipes that people drew in Portuguese, and iOS 26.
+
+# Sussurro 0.12.0 (build 31) · 2026-12-24
+
+Swiping finds “Flamengo”, “você” and most other words, the Portuguese list is 3.7 times as long, and a key answers before the keyboard does anything else. Numbers, method and limits are in the [iOS report](docs/ios-benchmarks.md#swipes-and-typing-in-build-31).
+
+- On recorded swipes that no weight was fitted on, the right word is inserted for 82.2% of 7,124 How We Swipe strokes (52.4% in 0.11.0) and for 88.7% of 7,340 FUTO strokes (60.8%). None comes back empty (22.6% and 12.8%). Both sets are in English. The Portuguese strokes are drawn.
+- The Portuguese list grew from 30,644 to 112,425 words. Of 1,020 everyday words written down before looking at any list, 0.11.0 lacked 194 and this version lacks none. In sentences that nobody had read, 0.90% of the words are missing (3.33%).
+- On 400 unread sentences per language, the strip saves 37.9% of the letters in Portuguese (36.7%) and 41.2% in English (41.2%). Slips that became another wrong word fell from 183 to 171 of 5,686 and from 190 to 181 of 4,725. One correct word changed in each language, as before.
+- Typing whole classes of words found errors that averages hide: diminutives, feminine forms and rare names became their neighbors. With the iOS dictionaries none of 92,869 ordinary Portuguese words changes now.
+- Real touches on the installed keyboard lost “obrigado”. iOS had delivered the whole stroke in one slow frame, and the keyboard only looked at the last point. A UIKit test failed before the fix and passes now. The next run got all 40 everyday words right, after repeating 20 strokes that the busy simulator had cut or joined.
+- A review by another model found text loss in apps that confirm edits late, vulgar relatives of hidden words and a swipe limit that was too high in landscape. All are fixed.
+- `./init.sh check` passed 240 tests in 34 suites and 15 models with 5,042 distinct states. Both iOS suites passed, 39 tests in total, on an iPhone 18 Pro simulator, and the keyboard images were inspected. The site replay had no layout shifts in 16 scenarios.
+- Not verified: a finger on a physical iPhone, which includes latency, 120 Hz and memory. iOS 26 was not tested. Phonetic misspellings such as “geito” can still become another word.
+
 # Sussurro 0.11.0 (build 30) · 2026-12-23
 
 The iOS keyboard has a new Portuguese and English dictionary. In TestFlight 1.0 (29) the 804 bundled completions only filled slots that iOS left empty, and autocorrect could change correct words such as “friday”, “joão” and “iphone”. Two ranked lists of about 30,000 words each now supply the strip and the corrections, and iOS judges them. Numbers, method and limits are in the [iOS report](docs/ios-benchmarks.md#0110-build-30-keyboard-dictionary).

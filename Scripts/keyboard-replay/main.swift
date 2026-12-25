@@ -2,7 +2,7 @@ import SussurroCore
 import UIKit
 
 // Types sentences through the shipped keyboard engine with the real iOS spell checker. replay.py builds and runs it.
-// usage: replay <lists folder> <sentences.txt> <first language: pt|en> <sentence limit> <modern|old> [strip]
+// usage: replay <lists folder> <sentences.txt> <first language: pt|en> <sentence limit> <modern|old> [strip|unknown]
 
 @MainActor private let checker = UITextChecker()
 @MainActor private var loaded: Set<String> = []
@@ -91,11 +91,20 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
         }
         guard isLoaded("pt_BR"), isLoaded("en_US"), isModern == (arguments[5] == "modern") else { exit(75) }
 
-        let vocabulary = await GlideVocabulary.readIndexes(in: bundle)
+        if arguments.contains("unknown") {
+            let code = first == .en ? "en_US" : "pt_BR"
+            for word in lines.map(String.init) where !spelling.isWordValid(word, language: code) {
+                let name = word.prefix(1).uppercased() + word.dropFirst()
+                print(spelling.isWordValid(name, language: code) ? name : word)
+            }
+            return
+        }
+
+        let lexicon = await KeyboardLexicon.load(from: bundle)
         var engine = KeyboardAutocorrectEngine()
         func strip(_ text: String) -> [KeyboardSuggestion] {
             engine.suggestions(contextBefore: text, primaryLanguage: first, checker: spelling, learnedWords: [], personalVocabulary: [],
-                               replacementRules: [], lexiconTerms: [], lexicon: vocabulary.lexicon)
+                               replacementRules: [], lexiconTerms: [], lexicon: lexicon)
         }
         if arguments.contains("strip") {
             for line in lines {

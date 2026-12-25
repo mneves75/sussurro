@@ -1,9 +1,12 @@
 """Type sentences through the keyboard's suggestion engine on an iOS simulator and count what Space would do.
 
-usage: replay.py <folder> [--sentences 120] [--simulator booted] [--state modern|old] [--examples] [--accents] [--strip TEXT ...]
+usage: replay.py <folder> [--sentences 120] [--simulator booted] [--state modern|old] [--examples] [--accents] [--strip TEXT ...] [--unknown]
 
 <folder> holds pt.txt and en.txt, one correct sentence per line. The simulator must be booted. iOS may keep its old
 Portuguese dictionary for the life of a process, so the runner starts new processes until it gets the requested one.
+
+--unknown reads one word per line instead and writes Scripts/Unknown-*.txt: the words that iOS rejects. A capital
+means that iOS knows the word only as a name.
 """
 import argparse
 import json
@@ -25,6 +28,7 @@ import Foundation
 public struct SyncTombstone: Codable, Hashable, Sendable { public var id: UUID; public var deletedAt = Date() }
 """
 WRONG_DICTIONARY = 75
+PROCESSES = 6
 
 
 def build(folder):
@@ -33,7 +37,7 @@ def build(folder):
     (folder / "Stub.swift").write_text(STUB, encoding="utf-8")
     subprocess.run([*swiftc, "-wmo", "-module-name", "SussurroCore", "-emit-module", "-emit-library", "-static", "-emit-module-path",
                     folder / "SussurroCore.swiftmodule", "-o", folder / "libSussurroCore.a", *ENGINE, folder / "Stub.swift"], check=True)
-    subprocess.run([*swiftc, "-I", folder, "-L", folder, "-lSussurroCore", KEYBOARD / "GlideVocabulary.swift", HERE / "main.swift",
+    subprocess.run([*swiftc, "-I", folder, "-L", folder, "-lSussurroCore", HERE / "main.swift",
                     "-o", folder / "replay"], check=True)
 
 
@@ -58,6 +62,25 @@ def describe(typed, first, report, examples):
             print("    " + ", ".join(count["examples"][:40]))
 
 
+def write_unknown(options, tool, folder):
+    """Ask several processes at once, because iOS needs about half a millisecond per word."""
+    questions = {}
+    for first in ("pt", "en"):
+        words = (options.folder / f"{first}.txt").read_text(encoding="utf-8").split()
+        for number in range(PROCESSES):
+            questions[first, number] = folder / f"{first}-{number}.txt"
+            questions[first, number].write_text("\n".join(words[number::PROCESSES]) + "\n", encoding="utf-8")
+    with ThreadPoolExecutor(len(questions)) as pool:
+        answers = list(pool.map(lambda key: spawn(options, tool, questions[key], key[0], 0, options.state, "unknown").split(), questions))
+    for first, name in (("pt", "pt_br"), ("en", "en")):
+        lines = {}
+        for word in sorted(word for (language, _), answer in zip(questions, answers) if language == first for word in answer):
+            lines.setdefault(without_accents(word)[0].lower(), []).append(word)
+        text = "".join(" ".join(line) + "\n" for _, line in sorted(lines.items()))
+        (HERE.parent / f"Unknown-{name}.txt").write_text(text, encoding="utf-8")
+        print(name, len(text.split()), "words unknown to iOS")
+
+
 def without_accents(word):
     return normalize("NFD", word).encode("ascii", "ignore").decode()
 
@@ -65,14 +88,15 @@ def without_accents(word):
 def accented_words():
     """Each listed Portuguese word that has an accent, by its form without one. Forms that a list has too are left out."""
     lines = {name: (KEYBOARD / f"Lexicon-{name}.txt").read_text(encoding="utf-8").splitlines() for name in ("pt_br", "en")}
-    listed = {word.lower() for name in lines for line in lines[name] for word in line.split(" ")[1:]}
+    listed = {word.lower() for name in lines for line in lines[name] for word in line[3:].split(" ")}
     words = {}
     for line in lines["pt_br"]:
-        key, *entries = line.split(" ")
-        for word in map(str.lower, entries):
+        # Octave f holds the vulgar words. They stay as typed, like the words after a question mark.
+        if line[1] == "f" or line[2] == "?":
+            continue
+        for word in map(str.lower, line[3:].split(" ")):
             typed = without_accents(word)
-            # Octave f holds the vulgar words, which stay as typed.
-            if key[1] != "f" and typed not in listed:
+            if typed not in listed:
                 words.setdefault(typed, word)
     return words
 
@@ -101,11 +125,15 @@ def main():
     parser.add_argument("--examples", action="store_true", help="list the wrong corrections")
     parser.add_argument("--accents", action="store_true", help="type every listed Portuguese word that has an accent without it")
     parser.add_argument("--strip", nargs="+", metavar="TEXT", help="only show the suggestions for these texts; * marks what Space inserts")
+    parser.add_argument("--unknown", action="store_true", help="list the words that iOS does not know")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         build(folder)
         tool = folder / "replay"
+        if options.unknown:
+            write_unknown(options, tool, folder)
+            return
         if options.strip or options.accents:
             words = accented_words()
             (folder / "texts.txt").write_text("\n".join(options.strip or words) + "\n", encoding="utf-8")

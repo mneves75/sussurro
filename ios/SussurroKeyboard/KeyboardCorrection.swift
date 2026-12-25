@@ -1,4 +1,5 @@
 import SussurroCore
+import Synchronization
 import UIKit
 
 /// Single lazily-allocated `UITextChecker` reused across keystrokes and evicted on memory warning.
@@ -78,6 +79,27 @@ struct UITextCheckerBridge: KeyboardSpellChecking {
     }
 }
 
+/// Answers without guesses and remembers whether the engine wanted one. iOS takes 10 to 30 ms for a guess, and the next
+/// key must not wait that long.
+final class QuickSpelling: KeyboardSpellChecking {
+    private let system: any KeyboardSpellChecking
+    private let skipped = Mutex(false)
+    var skippedGuesses: Bool { skipped.withLock { $0 } }
+
+    init(_ system: any KeyboardSpellChecking) {
+        self.system = system
+    }
+
+    func isWordValid(_ word: String, language: String) -> Bool {
+        system.isWordValid(word, language: language)
+    }
+
+    func guesses(forWord word: String, language: String) -> [String] {
+        skipped.withLock { $0 = true }
+        return []
+    }
+}
+
 extension KeyboardDocumentSnapshot {
     var cursorInsideWord: Bool {
         guard let next = afterInputHead.first else { return false }
@@ -93,10 +115,11 @@ extension KeyboardSuggestion {
               target.documentID != nil, target == current, current.selectedText.isEmpty, !current.cursorInsideWord,
               current.beforeInputTail.hasSuffix(token), let before, before.hasSuffix(token) else { return nil }
         for _ in token { input.deleteBackward() }
-        input.insertText(replacement + boundary)
+        // A full field may accept the word but refuse the extra space. Keep both edits in this turn.
+        input.insertText(replacement)
+        if !boundary.isEmpty { input.insertText(boundary) }
         return PendingKeyboardCorrection(
             edit: LastAutocorrection(originalWord: token, correctedWord: replacement, trailingText: boundary),
-            original: target,
             expected: KeyboardDocumentSnapshot(documentID: target.documentID,
                 beforeInput: String(before.dropLast(token.count)) + replacement + boundary,
                 selectedText: nil, afterInput: target.afterInputHead)
@@ -104,9 +127,15 @@ extension KeyboardSuggestion {
     }
 }
 
+/// The word of the last swipe, while the strip offers its other readings.
+struct SwipedWord {
+    let expected: KeyboardDocumentSnapshot
+    let inserted: String
+    let choices: [KeyboardSuggestion]
+}
+
 struct PendingKeyboardCorrection {
     let edit: LastAutocorrection
-    let original: KeyboardDocumentSnapshot
     let expected: KeyboardDocumentSnapshot
 
     func canRevert(at current: KeyboardDocumentSnapshot, before: String?) -> Bool {

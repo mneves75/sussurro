@@ -1,5 +1,15 @@
 # Landing page measurements
 
+## 0.12.1 (build 32) release label
+
+On December 25, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` passed all 16 scenarios on an M4 Mac mini with zero layout shifts, including zero after recent input. Both films loaded on request in every scenario. The median initial response was 46,825 B, 4 B more than build 31. Median largest contentful paint was 1,222 ms (1,072–1,492). Only the version changed on the page.
+
+## 0.12.0 (build 31) release label and keyboard copy
+
+On December 24, 2026, the Mac was busy with other builds, and 16 browsers at once did not start in time. The replay therefore ran one width after the other: `PROBE=1 WIDTHS=375 node Scripts/measure_web.mjs working`, then 390, 768 and 1440. Chrome still missed its 12 s start limit in some scenarios, and two browsers hung at a screenshot until they were stopped. Those scenarios ran again, the last two with one browser at a time. All 16 passed with zero layout shifts, including zero after recent input. Both films loaded on request in every scenario. The median initial response was 46,821 B, 9 B more than build 30. Only text changed. The time to the largest contentful paint is left out, because the other builds slowed it down.
+
+The new release label stays on one line at 320, 375 and 390 px in both languages, and the page does not scroll sideways. This was measured separately in Chrome.
+
 ## 0.11.0 (build 30) release label and keyboard copy
 
 On December 23, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` passed all 16 scenarios with zero layout shifts, including zero after recent input. Both films loaded on request in every scenario. The median initial response was 46,812 B, 46 B more than build 29, because the keyboard paragraph is one sentence longer. Median largest contentful paint was 1,150 ms (1,000–1,308). Only text changed on the page, so the difference from build 29 is noise between runs.

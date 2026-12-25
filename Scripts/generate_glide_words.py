@@ -1,23 +1,48 @@
-"""Regenerate the CC BY-SA 4.0 swipe and completion word lists. See THIRD_PARTY_NOTICES.md."""
+"""Regenerate the word lists for swipes, completions and corrections. See THIRD_PARTY_NOTICES.md.
+
+usage: generate_glide_words.py [--candidates FOLDER]
+
+--candidates only writes the words that need a verdict from iOS, as pt.txt and en.txt. Pass that folder to
+Scripts/keyboard-replay/replay.py --unknown, which rewrites Scripts/Unknown-*.txt.
+"""
+import argparse
+import gzip
+import math
 import re
+import struct
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
-from itertools import islice
 from pathlib import Path
 from unicodedata import normalize
 from urllib.request import urlopen
 
-REVISION = "525f9b560de45753a5ea01069454e72e9aa541c6"
+GITHUB = "https://raw.githubusercontent.com"
+SUBTITLES = f"{GITHUB}/hermitdave/FrequencyWords/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018"
+WEB = f"{GITHUB}/rspeer/wordfreq/912caf64b657478d1dff1138efdc078947d54bb1/wordfreq/data"
+NEWS = f"{GITHUB}/anomalyco/hex/2baf27306a740465bf9f664111dd1347b7c515d4/ios/HEXKeyboard/TypingModel"
 SOURCES = {
-    "pt_br": "a61d6f2ede97c5daad5fb3907b72a228f0aff12668be6d24da590d20804fa611",
-    "en": "5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458",
+    "pt_br": (f"{SUBTITLES}/pt_br/pt_br_50k.txt", "a61d6f2ede97c5daad5fb3907b72a228f0aff12668be6d24da590d20804fa611"),
+    "en": (f"{SUBTITLES}/en/en_50k.txt", "5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458"),
+    "web": (f"{WEB}/large_pt.msgpack.gz", "7d764586bca6262f554d5fa77ad8e6841ef42534776e70558065140853660ce2"),
+    "news": (f"{NEWS}/pt.hextm", "47d62f6ea99e8b716dc4e3d944d8c2856fd0ff472e5bb54e09673480ffd72fcf"),
+    "rarer news": (f"{NEWS}/pt.valid", "fcb18162dca10b3c0d4d6436c7174c1984a4b9197cda963fa2d09def4ba01dd9"),
+    "capitals": (f"{NEWS}/pt.capitals", "b73bd79c8ec16f073c8624d72b0a9bff594a9bbb9c395feab27c0221efbdd9f4"),
 }
 SCRIPTS = Path(__file__).resolve().parent
 OUTPUT = SCRIPTS.parent / "ios" / "SussurroKeyboard"
+OUTPUTS = ("pt_br", "en")
+# Subtitles sound like speech, the web like messages and news like writing. This mix came closest to the word
+# frequencies of Brazilian shop reviews and Tatoeba sentences.
+WEIGHTS = {"pt_br": 0.6, "web": 0.3, "news": 0.1}
+# How many subtitle words count as known without another source.
 LIMIT = 30_000
+LAST_OCTAVE = 14  # Octave 15 holds the vulgar words.
 # Everyday terms rank at least this high, because film subtitles rarely mention invoices.
 EVERYDAY_RANK = 3_000
 # Names rank low, so “julia” is not forced into “Júlia”.
 NAME_RANK = 20_000
+# News writes these percent of a name's uses with a capital. 94 also stands for a rare word that never lacks it.
+NAME_SHARE = 94
 SINGLE_LETTERS = {"pt_br": {"a", "e", "o", "é", "à"}, "en": {"a", "i"}}
 
 # Subtitles split “don't” into “don” and “'t”. Give the count back to the whole word.
@@ -62,7 +87,8 @@ NOISE = """adn aish alexx allo als amaar andi ans aoi arr ayn bein bly bok bren 
 # iOS rejects these or “corrects” them into other words. Listing them protects the spelling.
 SHARED = """iPhone iPad iPod iMac AirPod AirPods iCloud FaceTime iMessage iOS macOS watchOS WhatsApp TikTok LinkedIn YouTube GitHub ChatGPT OpenAI
     Figma Canva Trello OneDrive PayPal eBay Xiaomi HBO Deezer BMW CEO CTO CFO KPI KPIs OKR OKRs ROI SaaS Linux HDMI FAQ CRM ERP NYC FBI MBA PDF
-    API APIs URL HTML DNS GPT NFT NFTs USB GPS NBA NFL NSA CNN MTV IRS NGO EMT MMA UFC CPR MRI OCD TSA IMF"""
+    API APIs URL HTML DNS GPT NFT NFTs USB GPS NBA NFL NSA CNN MTV IRS NGO EMT MMA UFC CPR MRI OCD TSA IMF
+    iPhones iPads iPods"""
 SHORTHAND = {
     "pt_br": """tb tbm tbem pq pqê prq oq oque rs rsrs kkk hj qm qq qnd qdo qto qnt qts qlqr nd nda td tds tdo tda bj bjo bjos bjao abç abçs att
         mt mta mto mts mn msm msma sv tp tlg tmj kd jg nn vlw vlws flw flws fmz obg obgd obgda pfv pfvr zapzap aff affs amnh mds sdd sdds sla
@@ -71,10 +97,12 @@ SHORTHAND = {
         arre oxente dae daê noix tamos demorô parça parças parca mangar cerva sextou sabadou mitou mitar tranks tlgd msg msgs fdds findi findis
         finde ndd amg amgs miga migas mamis papis mozão mô namo namô niver nivers aniver bdia btarde bnoite sáb obs adm adms prof profa profas
         profs tranqui tranquis bugar bugou bugado bugada lacrar lacrou hypado shippo stalkeando printei postei deletei googlar farmar upar mlk
-        mlks brigadão brigadinho simbora bóra topzera corote whats
+        mlks brigadão brigadinho simbora bóra topzera corote whats qndo porq soh loko loka lokos valew csgo ips
         CPF CNPJ CNH IPVA IPTU INSS FGTS IRPF ENEM USP PUC UFRJ UFRN FGV SENAI SENAC SESI ONU EUA STF STJ STM PGR CVM BNDES IBGE IBAMA OAB
         CLT ISS IPCA COFINS CSLL CDB DANFE SAMU UBS TDAH EAD MST RG RH RJ SP BH
-        iFood Nubank Itaú PicPay PagSeguro Shopee Magalu Globoplay Sebrae Selic OLX Renner""",
+        PIB PEC PSDB PMDB MDB PSB PSOL PCdoB PDT LGBT CBF MPB SBT UOL OMS ESPN TSE TCU ICMS UFMG UFRGS UFSC UFPR UFBA UERJ CNPq FHC
+        iFood Nubank Itaú PicPay PagSeguro Shopee Magalu Globoplay Sebrae Selic OLX Renner
+        LEDs HDR DDR AMD Casio Inspiron Marinex""",
     "en": """ngl dms dm icymi wip pov pto eow lmk tbh idk idc istg hmu imo btw brb thx ty rn irl fr ofc fomo afk tho sus simp cringe cringey yeet finna
         periodt grats cis devs NASA DIY SSN CST GMT HIIT Maxx Lyft Venmo Publix Sephora Ulta""",
 }
@@ -83,7 +111,7 @@ SHORTHAND = {
 NAMES = {
     "pt_br": """Coreia Troia Crimeia Judeia Galileia Pompeia Órion DNA HIV Brasília Bahia Goiás Paraná Ceará Sergipe Alagoas Maranhão Piauí
         Rondônia Roraima Tocantins Amapá Paraíba Pernambuco Goiânia Curitiba Manaus Maceió Aracaju Cuiabá Teresina Florianópolis Floripa
-        Olinda Niterói Campinas Guarulhos Sorocaba Uberlândia Uberaba Paraty Copacabana Ipanema Leblon
+        Olinda Niterói Guarulhos Sorocaba Uberlândia Uberaba Paraty Copacabana Ipanema Leblon
         Antônio Sebastião Fábio Fabiano Fabiana Márcio Márcia Sérgio Cláudio Cláudia Vinícius Otávio Benício Cauã Kauã Kauan Vitor Murilo Gael
         Ravi Enzo Davi Heitor Thiago Tiago Matheus Mateus Eduarda Eliane Cristiane Cristiano Tatiane Priscila Débora Isabela Rafaela Natália
         Letícia Jéssica Júlia Sônia Mônica Valéria Flávia Flávio Heloísa Cecília Lívia Maitê Giovana Giovanna Luana Juliana Juliano Fernanda
@@ -92,18 +120,21 @@ NAMES = {
         Siqueira Queiroz Azevedo Cavalcanti Cavalcante Peixoto Macedo Brito Fonseca Medeiros Andrade Barbosa Cardoso Teixeira Moreira Corrêa
         Duarte Borges Moraes Vasconcelos Bittencourt Figueiredo Coutinho Dantas Lacerda Menezes Nóbrega Pacheco Paiva Pimentel Sampaio Santana
         Saraiva Toledo Valadares Vargas Xavier Braga Camargo Damasceno Galvão Guedes Henriques Maciel Mattos Meireles Mello Muniz Rangel
-        Rezende Resende Salles Seixas Veloso Vidal Vilela Dutra Goulart Drummond Ferreira Monteiro Melo Leandro Edson Bruna Antonella Mirella""",
+        Rezende Resende Salles Seixas Veloso Vidal Vilela Dutra Goulart Drummond Ferreira Monteiro Melo Leandro Edson Bruna Antonella Mirella
+        Flamengo Corinthians Botafogo Coritiba Paysandu Athletico Neymar Pelé Brasileirão Maracanã Morumbi Pacaembu
+        Brasil Canadá Polônia Croácia Angola Moçambique Austrália Malásia Guiné Florença Cairo Vaticano Moscou
+        Ivo Nei Ney Edu Gui Sá Itu Rafael Bruno Daniel David Guilherme César Helena Catarina Mauro Celso Tomé
+        Almeida Martins Silveira Abreu Petrobras Bolsonaro Dilma Anvisa Unicamp Unesp""",
     "en": "",
 }
-# Many of these are ordinary words too: “they march”, “500 mg”. The keyboard only offers the capital.
+# Many of these are ordinary words too: “they march”, “500 mg”, “eu caio”. The keyboard only offers the capital.
 CAPITALIZED = {
-    "pt_br": """Deus John Jesus David TV Paul Max Steve Paris Adam Nick Maria Cristo França Anna Kate Taylor China CIA Índia
-        Bíblia Canadá Flórida César Brasil Hércules Dana Twitter Moscou Austrália Helena Facebook SMS CD Einstein Suíça Marina
-        Páscoa Marcos DVD Napoleão Polônia Google Júpiter Moisés Atlântico Vênus Vaticano Judas Florença Apple YouTube Mercúrio
-        Ártico Genebra Síria Salomão Cairo Filipinas Mediterrâneo PC Recife Nilo Islã Gales Arábia Bretanha Amazonas Augusto
-        Patrícia Guiné Galileu Andrômeda Alcorão Plutão Malásia Himalaia Almeida Líbia Meca Kremlin Antártica Guilherme Croácia
-        Pérsia Coliseu Angola PlayStation Vasco Microsoft SUS MEC UPA CRAS CREA ITA ONG ONGs MG POA BSB
-        Ribeiro Barros Cunha Moura Nogueira""",
+    "pt_br": """Deus John Jesus TV Paul Max Steve Paris Adam Nick Maria Cristo França Anna Kate Taylor China CIA Índia Bíblia Flórida Hércules
+        Dana Twitter Facebook SMS CD Einstein Suíça Marina Páscoa Marcos DVD Napoleão Google Júpiter Moisés Atlântico Vênus
+        Judas Apple YouTube Mercúrio Ártico Genebra Síria Salomão Mediterrâneo PC Recife Nilo Islã Gales Arábia Bretanha
+        Patrícia Galileu Andrômeda Alcorão Plutão Himalaia Líbia Meca Kremlin Antártica Pérsia Coliseu PlayStation Vasco
+        Microsoft SUS MEC UPA CRAS CREA ITA ONG ONGs MG POA BSB Ribeiro Barros Cunha Moura Nogueira
+        Caio Rui Augusto Cuba Campinas Amazonas Filipinas Indonésia Argentina Armênia Sérvia Gana Adidas Adobe Yahoo Orkut Correios WordPress MotoGP Nutella Safari LED""",
     "en": """I God OK Mr John Jack Sam David TV Joe Mike Tom Peter Ben English French Mrs Christ Henry Harry Bob Jimmy Tony Lee
         German Johnny Martin Roger Dr Anna Kate Dave Smith China Jenny Carl Christian Carter Ted Eve Japan Taylor Jones Robin
         Hitler Terry Molly Carol Sally Jean Roman Bruce Roy Germans Parker Kong Betty Bible Jewish Ken Jews Greek Maya Latin
@@ -117,15 +148,33 @@ CAPITALIZED = {
         Dec Tues Thu Thurs Fri""",
 }
 
+# News writes these with a capital because of a person, a place or a title, or iOS only knows them that way. People also use
+# them as ordinary words. All other names that iOS accepts in lowercase were read and are rare as words.
+ORDINARY = set("""unidos santa copa câmara senado congresso globo minas constituição grosso supremo rocha coelho cruzeiro machado latina duque
+    barão dourados planalto pires pinheiro pinheiros falcão carneiro marechal rosário imperatriz chapada cascavel gaga martini magazine cine
+    gazeta alvorada castor campina timão margarida ratinho jaguar leitão nenê visconde santíssima pinho arcanjo condor albino pontifícia ribeira
+    laranjeiras esplanada araucária metodista barreiro formoso jota desportos rosinha garças pontal garrido cravinhos pestana serrinha mol pita
+    pezão vargem betão chapadão negrão limoeiro azulão parreira copinha boqueirão mariquinha círio gameleira carreiro dália difusora medianeira
+    acácias telégrafos rasca sextante cocal luxa compadecida frutal globinho sapão roncador calafate macuco jaguara mosqueiro açucena hosana
+    vivendas pimenteiras bruaca lapas riozinho promissão conservatória belgo mistral lampreia diorama telhada palmeirinha lavor rocas pedregal
+    mariquita moreia marreca canelinha vargens testinha jaguares ginástico repartimento gigantinho gigantão bodinho rêmora loteca jarrão laranjão
+    tourão fuminho coqueirinho moscardo algodoal sabadinho congro peta estopinha caporal lomba estiva miradouro sapucaia fazendão berilo cambraia
+    sr srs sra dr dra ribeirão aparecida bale biz tab record
+    república defensoria covas caldas catar correia liceu ananás coser concórdia defraudações expedicionária fricote gorgulho interamericano
+    intersindical metabologia moreninhas pinacoteca politécnica presbiteriana rodagens santíssimo sismológico temporão tisiologia transpacífico
+    tchê rupias azeri azeris imaculados imaculadas letão evangelístico hobbits zapatista dalit dashboards kpop safaris dinos trojans cajon
+    ayatollah estelas""".split())
+
 # Never suggest these. The lists keep them under octave f, so nothing replaces one that was typed.
 HIDDEN = {language: re.compile(pattern) for language, pattern in {
-    "pt_br": r"caralh|porras?$|porrad|merd|fod[aeiu]|fud[aeiou]|put[ao]s?$|putinh|putari|puteir|prostitut|bucet|bocet|cus?$|cuz[ao]"
-             r"|cacete$|piroc|bost[ae]|cag[aou](?!e$)|mij[aeo]|vadi[ao]|vagabund|arrombad|babac|retardad|sapatao|crioul|punhet|boquet"
-             r"|chup[aeo]|trep[ao]|tesao|tesud|goz[aeo]|bund(?:as?$|ao|inh|oes)|rabo$|xoxot|xot|xerec|siriric|brox[ae]|esperm|penis"
-             r"|vagin|porno|orgasm|erec[ao]|masturb|estupr|escrot|cornos?$|cretin|imbecil|idiot|canalh|safad|piranh|viad(?:o|inh)"
-             r"|veado|bichas?$|bichinha|sacan|bordel|cafetao|cafetoes|peit(?:os|oes|inho)|paus?$|pica$|pintos?$|aleijad|transa(?!c)"
-             r"|peid|maricas?$|babaq|negao|neguinh|negrinh|bastard|anus$|c[ou]lhoes$|cabrao$|cabroes$|clitor|semen$|pentelh"
-             r"|transou|otari|desgracad|nazi|suicid|pedofil|macaca|pta$|pila$",
+    "pt_br": r"caralh|porras?$|porrad|merd|fod[aeiou]|fud[aeiou]|put[ao]s?$|putinh|putari|puteir|prosti[bt]|bucet|bocet|cus?$|cuz[ao]"
+             r"|cacete$|piroc|bost[aei]|cag[aou](?!e$)|mij[aeo]|vadi[ao]|vagabund|arrombad|babac|retardad|sapatao|crioul|mulat|punhet|boquet"
+             r"|chup[aeo]|trep[aeo]|tesao|tesud|goz[aeo]|bund(?:as?$|ao|inh|oes)|rab(?:os?|inhos?)$|xoxot|xot|xerec|siriric|brox[ae]|esporr|esperm|penis"
+             r"|vagin|porn|orgasm|erec[ao]|masturb|estupr|escrot|corn[ao]s?$|cretin|imbeci|idiot|canalh|safad|piranh|viad(?:o|inh)"
+             r"|vead(?:o|inh)|bichas?$|bichinha|biscates?$|sacan|bordel|cafetao|cafetoes|peit(?:os|oes|inho)|paus?$|pic(?:a|ao|oes)$|pintos?$|aleijad|transa(?!c)"
+             r"|peid|maricas?$|babaq|neg(?:ao|ona)|neguinh|negrinh|bastard|anus$|c[ou]lhoes$|cabrao$|cabroes$|clitor|semen$|pentelh"
+             r"|trans(?:ou|ei|o|em)$|otari|desgracad|nazi|suicid|pedofil|macaca|pta$|pila$|mamad(?:as?|inhas?)$|xan(?:a$|inh)|grel(?:ho|os?$)|vibrador|suruba|orgi[ao]s?$|bacana(?:l|is)$"
+             r"|boiola|baitola|quenga|cabac(?:o|inho)|traveco|incest|zoofil|necrofil|ejacul|felacao|tet(?:as?|inhas?)$|tarad|meretriz|bundud|rabud|fdp$|pqp$|vsf$|vtnc$|krlh?$",
     "en": r".*(?:fuck|shit(?!a))|motherf|bullsh|bitch|asshol|arse(?:s?$|hole)|ass(?:es)?$|(?:dumb|jack|bad|smart|kick)ass|cunt|cocks?$|cocksuck"
           r"|cock(?:ed|ing)$|dick(?:s?$|head|ie|y)|pricks?$|puss(?:y|ies)$|whor|slut|nigg|fag|dyke|bastard|tits?$|titt|boob|porn"
           r"|penis|vagin|cum$|jizz|jerk(?:s|ing|ed)?$|blowjob|handjob|wank|twat|bollock|bugger|goddam|damn|crap|piss|retard|spics?$"
@@ -134,6 +183,23 @@ HIDDEN = {language: re.compile(pattern) for language, pattern in {
           r"|idiot|moron|suicid|molest|pa?edophil|incest|fart(?:s|ed|ing)?$|douche|merde$|boner|milf|org(?:y|ies)$|poof$|poon$|mong$"
           r"|tosser|spunk$|pubes$|threesome|shag(?:s|ged|ging)?$|sodding|humping$|hoe?s?$|honky$|wop$|japs?$|krauts?$|midgets?$|nipples?$",
 }.items()}
+# iOS guesses these too, although most are missing from the sources above.
+HIDDEN_WORDS = {
+    "pt_br": """qualira boga furico brioco xexeca xavasca baitolagem bichona bichice biba sapatões sapatona fanchona quengo rameira marafona michê
+        putona meretrizes prostíbulo bordéis bosteiro cuzinho bucetão caceta chupadora tesões esporra esporrar esporrada bunduda rabão rabuda
+        rabudo peituda enrabar enrabado enrabada cornudo cornuda chifrudo chifruda escrotidão mongoloide debiloide galinhagem cafetina gigolô
+        zoófilo necrófilo sodomia sodomita sodomizar felação cunilíngua pentelha pentelhar pentelhudo cagona caganeira lazarento carcamano
+        broxar broxou broxada brochada chota pinguelo cabaço cabaçudo lambisgoia mocreia baranga tribufu aidético aidética sirigaita rampeira
+        fiofó viadagem grelo culhão bimba bilau piriguete periguete biscate mulata mulato crica tição bugre bugres""",
+    "en": """asshat whorish lesbo trannies sissy sissies rimjob spick negress pickaninny honkey honkies redskin squaw mulatto mulattos spastic spaz
+        spazzes mongoloid cretin vibrator scrotal pedophilia sodomy sodomize sodomite fellatio cunnilingus bestiality necrophilia zoophilia
+        bukkake smut smutty slapper bellend nympho nymphomaniac floozy floozies strumpet harlot trollop bimbo weenie nutsack ballsack gonads
+        crackhead dammit sambo injun quim hussy""",
+}
+
+# The patterns above also match these harmless words.
+HARMLESS = set("""maricá transamazônica transamazônico transalvador transamérica xote xotes babaçu aleijadinho trepadeira trepadeiras cágado
+    cágados transatlântico transatlânticos transatlântica transatlânticas treponema babaçulândia nazireu espermatozoide espermatozoides""".split())
 
 
 def fold(word):
@@ -150,58 +216,189 @@ def modern(language, word):
     return word
 
 
-def glide_index(language, common):
-    """Group words by first and last letter for the swipe decoder."""
-    def is_usable(word):
-        keys = fold(word)
-        return 2 <= len(word) <= 18 and word.isalpha() and len(keys) == len(word) and len(set(keys)) > 1
-
-    everyday = [term.lower() for term in terms(f"Everyday-{language}")]
-    if unsupported := [term for term in everyday if not is_usable(term)]:
-        raise ValueError(f"Unsupported {language} terms: {unsupported}")
-    ranked = islice(filter(is_usable, common), LIMIT)
-    # Candidates keep their original ranking. Add missing everyday terms last.
-    words = dict.fromkeys([*(modern(language, word) for word in ranked), *everyday])
-    buckets = {}
-    for word in words:
-        keys = fold(word)
-        buckets.setdefault(keys[0] + keys[-1], []).append(word)
-    print(language, len(words), "swipe words,", len(buckets), "endpoint pairs")
-    return "".join(f"{key} {' '.join(words)}\n" for key, words in sorted(buckets.items()))
-
-
-def lexicon(language, common, hidden):
-    """Group words by first letter and by the power of two at or below their frequency rank."""
-    counts = {}
-    for word, count in common.items():
-        word = modern(language, word)
-        counts[word] = counts.get(word, 0) + count
-    counts = dict(sorted(counts.items(), key=lambda item: -item[1]))
-    accented = {}
-    for word in counts:
-        accented.setdefault(fold(word), word)  # The first spelling is the most frequent one.
-    unlisted = hidden.union(NOISE.split(), UNLISTED[language].split())
-    ranks = {}
+def merged(language, counts):
+    """Modern spellings, most frequent first."""
+    result = {}
     for word, count in counts.items():
-        keys = fold(word)
-        usable = len(word) <= 18 and word.isalpha() and len(keys) == len(word) and max(word) <= "ÿ" and word not in unlisted
-        if not usable or (len(word) == 1 and word not in SINGLE_LETTERS[language]):
-            continue
-        # Drop bare misspellings such as “nao”, but keep real pairs such as “esta” and “está”.
-        if word == keys and count < 0.1 * counts[accented[keys]]:
-            continue
-        ranks[CONTRACTIONS.get(word, word) if language == "en" else word] = len(ranks) + 1
-        if len(ranks) == LIMIT:
-            break
-    # iOS may know only the old spellings, and its Portuguese dictionary misses many everyday words.
-    reformed = {modern(language, word) for word in common if modern(language, word) != word}
-    known = reformed.union(terms("Reviewed-pt_br") if language == "pt_br" else [])
-    reviewed = {word: word for word in known if word in ranks}
-    reviewed.update({word: word for word in CONTRACTIONS.values()})
-    capitalized = {word.lower(): word for word in CAPITALIZED[language].split()}
-    for word in capitalized:
-        ranks.setdefault(word, EVERYDAY_RANK)
-    for names, rank in ((JOINED[language].split(), JOINED_RANK), (terms(f"Everyday-{language}"), EVERYDAY_RANK),
+        word = modern(language, normalize("NFC", word.lower()))
+        result[word] = result.get(word, 0) + count
+    return dict(sorted(result.items(), key=lambda item: -item[1]))
+
+
+def read_subtitles(data):
+    return {word: int(count) for word, count in (line.split() for line in data.decode().splitlines())}
+
+
+def read_web(data):
+    """Wordfreq stores one list of words per hundredth of a power of ten, in gzipped MessagePack."""
+    data, at = gzip.decompress(data), 0
+
+    def number(size):
+        nonlocal at
+        at += size
+        return int.from_bytes(data[at - size:at])
+
+    def value():
+        nonlocal at
+        kind = number(1)
+        if kind < 0x80:
+            return kind
+        if kind < 0x90:
+            return {value(): value() for _ in range(kind & 15)}
+        if kind < 0xA0 or kind in (0xDC, 0xDD):
+            return [value() for _ in range(kind & 15 if kind < 0xA0 else number(2 if kind == 0xDC else 4))]
+        size = kind & 31 if kind < 0xC0 else number({0xD9: 1, 0xDA: 2}[kind])
+        at += size
+        return data[at - size:at].decode()
+
+    _, *buckets = value()
+    return {word: 10 ** (-hundredths / 100) for hundredths, words in enumerate(buckets) for word in words}
+
+
+def read_news(data):
+    """Hex's model starts with its words and their costs in eighths of a nat. The word pairs that follow are not used."""
+    magic, version, count, _, _, alphabet = struct.unpack_from("<6I", data)
+    if (magic, version) != (0x4D545848, 3):
+        raise ValueError("Unknown news model")
+    letters = {code: chr(scalar) for scalar, code in struct.iter_unpack("<IB3x", data[28:28 + 8 * alphabet])}
+    starts = 28 + 8 * alphabet
+    offsets = struct.unpack_from(f"<{count + 1}I", data, starts)
+    costs = data[starts + 4 * (count + 1):][:count]
+    text = data[-offsets[-1]:]
+    return {"".join(letters[code] for code in text[offsets[i]:offsets[i + 1]]): math.exp(-costs[i] / 8) for i in range(count)}
+
+
+def read_table(data):
+    return {word: int(value) for word, value in (line.split("\t") for line in data.decode().splitlines())}
+
+
+READERS = {"web": read_web, "news": read_news, "rarer news": read_table, "capitals": read_table}
+
+
+def download(name):
+    url, checksum = SOURCES[name]
+    with urlopen(url, timeout=40) as response:
+        data = response.read()
+    if sha256(data).hexdigest() != checksum:
+        raise ValueError(f"Upstream checksum changed for {name}")
+    return data
+
+
+def is_spelled(language, word):
+    return (word.isalpha() and len(fold(word)) == len(word) <= 20 and max(word) <= "ÿ"
+            and (len(word) > 1 or word in SINGLE_LETTERS.get(language, ())))
+
+
+def without_bare_twins(words, counts):
+    """Drop misspellings such as “nao”, but keep real pairs such as “esta” and “está”."""
+    twins = {}
+    for word in words:
+        twins[fold(word)] = max(twins.get(fold(word), 0), counts[word])
+    return [word for word in words if word != fold(word) or counts[word] >= 0.1 * twins[word]]
+
+
+def conjugations(infinitive):
+    """What people write about themselves and others with a regular verb. Brazilians rarely write “tu” forms."""
+    stem, vowel = infinitive[:-2], infinitive[-2]
+    if vowel == "a":
+        soft = {"c": stem[:-1] + "qu", "g": stem + "u", "ç": stem[:-1] + "c"}.get(stem[-1], stem)
+        return {soft + ending for ending in "ei e em emos".split()} | {stem + ending for ending in """o a amos am ou aram ava avam ávamos
+            arei ará aremos arão aria ariam aríamos asse assem ássemos armos arem ando ado ada ados adas""".split()}
+    past = "eu" if vowel == "e" else "iu"
+    return {stem + ending for ending in f"i {past} ia iam íamos {vowel}mos ido ida idos idas e em o a am amos".split()} | {
+        stem + vowel + ending for ending in "ram rei rá remos rão ria riam ríamos sse ssem rmos rem ndo".split()}
+
+
+def diminutive_bases(word):
+    """“Rapidinho” comes from “rápido” and “cafezinho” from “café”, both without their accents."""
+    ending = re.search(r"z?inh[ao]s?$", word)
+    if not ending or ending.start() < 3:
+        return set()
+    stem = fold(word[:ending.start()])
+    hard = re.sub(r"qu$", "c", re.sub(r"gu$", "g", stem))
+    return {stem, *(root + vowel for root in (stem, hard) for vowel in ("", "a", "o", "e"))}
+
+
+def derived(words, web):
+    """Regular verb forms and diminutives that people use on the web but newspapers do not."""
+    forms = set().union(*(conjugations(word) for word in words if len(word) > 4 and word.endswith(("ar", "er", "ir"))))
+    bases = {fold(word) for word in words}
+    return [word for word in web if word not in words and (word in forms or diminutive_bases(word) & bases)]
+
+
+def candidates(sources):
+    """The words that may enter each list with their frequencies, and the vulgar words that people use."""
+    spoken = {language: merged(language, sources[language]) for language in OUTPUTS}
+    web, news = merged("pt_br", sources["web"]), merged("pt_br", sources["news"])
+    mixed = {}
+    for name, source in (("pt_br", spoken["pt_br"]), ("web", web), ("news", news)):
+        total = sum(source.values())
+        for word, count in source.items():
+            mixed[word] = mixed.get(word, 0) + WEIGHTS[name] * count / total
+    written = [word for word in dict.fromkeys([*news, *sources["rarer news"]]) if word in web and len(word) > 3]
+    ordinary = [word for word in written if sources["capitals"].get(word, 0) < NAME_SHARE]
+    written += derived({*ordinary, *list(spoken["pt_br"])[:LIMIT]}, web)
+    used = {"pt_br": [*spoken["pt_br"], *written], "en": [*spoken["en"]]}
+    # Brazilian subtitles hold English words too, and the other way around.
+    hidden = {word for language, words in used.items() for word in words if HIDDEN[language].match(fold(word))} - HARMLESS
+    hidden.update(*(words.split() for words in HIDDEN_WORDS.values()))
+    vulgar = {language: [word for word in dict.fromkeys([*words, *HIDDEN_WORDS[language].split()]) if word in hidden and word.isalpha()]
+              for language, words in used.items()}
+    listed = {}
+    for language, words in (*spoken.items(), ("written", written)):
+        unlisted = hidden.union(NOISE.split(), UNLISTED.get(language, UNLISTED["pt_br"]).split())
+        words = [word for word in words if is_spelled(language, word) and word not in unlisted]
+        listed[language] = without_bare_twins(words, spoken.get(language, mixed))
+    spoken = {language: {word: spoken[language][word] for word in listed[language][:LIMIT]} for language in OUTPUTS}
+    return {"pt_br": {word: mixed[word] for word in [*spoken["pt_br"], *listed["written"]]}, "en": spoken["en"]}, spoken, vulgar
+
+
+def verdicts(language):
+    """How iOS writes the words that it rejects in lowercase, or None for those that it does not know at all."""
+    forms = {word.lower(): word for word in terms(f"Unknown-{language}")}
+    return {word: None if form == word else form for word, form in forms.items()}
+
+
+def spellings(found, spoken, sources):
+    """How the keyboard writes each word. None marks one that nobody vouches for: it only stays as typed."""
+    portuguese, english, shares = verdicts("pt_br"), verdicts("en"), sources["capitals"]
+    ranks = {language: {word: rank for rank, word in enumerate(sorted(words, key=lambda word: -words[word]), 1)}
+             for language, words in found.items()}
+    reviewed = {*terms("Reviewed-pt_br"), *terms("Everyday-pt_br")}
+    result = {"pt_br": {}, "en": {word: english.get(word, word) for word in found["en"]}}
+    for word, rank in ranks["pt_br"].items():
+        spelling, share = portuguese.get(word, word), shares.get(word, 0)
+        is_name = share >= NAME_SHARE and word not in ORDINARY
+        if word in reviewed:
+            spelling = word
+        elif word in found["en"] and (
+                spelling is None or (is_name and word not in english) or (spelling != word and not share)
+                or (share and 2 * ranks["en"][word] < rank)):
+            continue  # The English list has these: “Management”, “Artie”, “Everything”.
+        elif is_name:
+            spelling = word.capitalize()
+        elif spelling is None and (word not in spoken["pt_br"] or word not in sources["web"]):
+            continue  # Misspellings such as “simplismente” and the nicknames of subtitle writers.
+        elif spelling not in (None, word):
+            # iOS takes this for a name only. The news decides, if it has the word: “safáris” is none.
+            if len(word) < 4:
+                spelling = None
+            elif word in ORDINARY or (word in sources["news"] and share < 75):
+                spelling = word
+        result["pt_br"][word] = spelling
+    return result
+
+
+def lexicon(language, found, spelling, vulgar):
+    """Group words by first letter and by the power of two at or below their frequency rank."""
+    ordered = sorted(spelling, key=lambda word: -found[word])
+    ranks = {CONTRACTIONS.get(word, word) if language == "en" else word: rank for rank, word in enumerate(ordered, 1)}
+    spelling = {**spelling, **{word.lower(): word for word in CAPITALIZED[language].split()}}
+    for word in CAPITALIZED[language].split():
+        ranks.setdefault(word.lower(), EVERYDAY_RANK)
+    reviewed = {word: word for word in CONTRACTIONS.values() if word in ranks}
+    for names, rank in ((terms("Reviewed-pt_br") if language == "pt_br" else [], NAME_RANK), (JOINED[language].split(), JOINED_RANK),
+                        (terms(f"Everyday-{language}"), EVERYDAY_RANK),
                         (" ".join((SHARED, SHORTHAND[language], RARER_JOINED[language])).split(), EVERYDAY_RANK),
                         (NAMES[language].split(), NAME_RANK)):
         for term in names:
@@ -210,36 +407,35 @@ def lexicon(language, common, hidden):
             reviewed[word] = term
     lines = {}
     for word, rank in sorted(ranks.items(), key=lambda item: item[1]):
-        # A capital key marks spellings reviewed here. The keyboard checks the others with iOS.
-        letter = fold(word)[0].upper() if word in reviewed else fold(word)[0]
-        lines.setdefault(f"{letter}{rank.bit_length() - 1:x}", []).append(reviewed.get(word) or capitalized.get(word, word))
-    for word in filter(str.isalpha, counts):
-        if word in hidden:
-            lines.setdefault(fold(word)[0].upper() + "f", []).append(word)
-    print(language, len(ranks), "completion words,", len(lines), "lines")
-    return "".join(f"{key} {' '.join(words)}\n" for key, words in sorted(lines.items()))
+        # A capital key marks spellings reviewed here. A question mark follows the key of words that are never offered.
+        letter, octave = fold(word)[0], min(rank.bit_length() - 1, LAST_OCTAVE)
+        written = reviewed.get(word) or spelling[word]
+        lines.setdefault(f"{letter.upper() if word in reviewed else letter}{octave:x}{' ' if written else '?'}", []).append(written or word)
+    for word in vulgar:
+        lines.setdefault(fold(word)[0].upper() + "f ", []).append(word)
+    print(language, len(ranks), "words,", len(lines), "lines")
+    return "".join(f"{key}{' '.join(words)}\n" for key, words in sorted(lines.items()))
 
 
 def main():
-    common = {}
-    for language, checksum in SOURCES.items():
-        url = f"https://raw.githubusercontent.com/hermitdave/FrequencyWords/{REVISION}/content/2018/{language}/{language}_50k.txt"
-        with urlopen(url, timeout=40) as response:
-            data = response.read()
-        if sha256(data).hexdigest() != checksum:
-            raise ValueError(f"Upstream checksum changed for {language}")
-        common[language] = {}
-        for word, count in (line.split() for line in data.decode().splitlines()):
-            common[language].setdefault(normalize("NFC", word.lower()), int(count))
-    # Brazilian subtitles hold English words too, and the other way around.
-    hidden = {modern(language, word) for language, words in common.items() for word in words if HIDDEN[language].match(fold(word))}
-    files = {}
-    # Validate both languages before replacing any checked-in list.
-    for language, words in common.items():
-        files[f"Glide-{language}.txt"] = glide_index(language, words)
-        files[f"Lexicon-{language}.txt"] = lexicon(language, words, hidden)
-    for name, content in files.items():
-        (OUTPUT / name).write_text(content, encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--candidates", type=Path, metavar="FOLDER")
+    options = parser.parse_args()
+    with ThreadPoolExecutor() as pool:
+        sources = {name: READERS.get(name, read_subtitles)(data) for name, data in zip(SOURCES, pool.map(download, SOURCES))}
+    found, spoken, vulgar = candidates(sources)
+    shares = sources["capitals"]
+    if options.candidates:
+        # The news already tells the names apart, unless English has the same word.
+        words = {"pt": [word for word in found["pt_br"] if word in found["en"] or shares.get(word, 0) < NAME_SHARE], "en": found["en"]}
+        for name in words:
+            (options.candidates / f"{name}.txt").write_text("\n".join(sorted(words[name])) + "\n", encoding="utf-8")
+        return
+    spelling = spellings(found, spoken, sources)
+    # Finish both languages before replacing a checked-in list.
+    files = {language: lexicon(language, found[language], spelling[language], vulgar[language]) for language in OUTPUTS}
+    for language, content in files.items():
+        (OUTPUT / f"Lexicon-{language}.txt").write_text(content, encoding="utf-8")
 
 
 if __name__ == "__main__":

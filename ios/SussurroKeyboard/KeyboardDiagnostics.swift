@@ -19,8 +19,8 @@ enum KeyboardDiagnostics {
     static let enabled = true
     private static let log = Logger(subsystem: "dev.mneves.sussurro.diag", category: "keyboard")
     private static let defaults = UserDefaults(suiteName: suiteName)
-    /// A forgotten diagnostic install stops logging on 2026-12-15 03:00 UTC.
-    private static let expiry = Date(timeIntervalSince1970: 1_797_303_600)
+    /// A forgotten diagnostic install stops logging on 2027-01-31 03:00 UTC.
+    private static let expiry = Date(timeIntervalSince1970: 1_801_364_400)
     private static var sequence = 0
     private static var counts: [String: Int] = [:]
     private static var probedSpelling = false
