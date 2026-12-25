@@ -114,12 +114,13 @@ jobs:
             DEBUG_INFORMATION_FORMAT=dwarf
             ONLY_ACTIVE_ARCH=YES
           )
+          # After a failure, collecting simulator diagnostics outlived the job's time limit and hid the result.
           if [[ -z "$destination" ]]; then
             echo "::error::No iOS 26+ iPhone simulator available for UIKit tests."
             exit 1
           else
             xcodebuild test "${args[@]}" -destination "platform=iOS Simulator,id=$destination" \
-              -parallel-testing-enabled NO -only-testing:SussurroIOSTests \
+              -parallel-testing-enabled NO -collect-test-diagnostics never -only-testing:SussurroIOSTests \
               -skip-testing:'SussurroIOSTests/SussurroIOSTests/phase0DeviceTelemetryAndBenchmarks()' \
               -resultBundlePath "$RUNNER_TEMP/keyboard.xcresult"
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/keyboard.xcresult" |
