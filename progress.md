@@ -1,3 +1,12 @@
+# Sussurro 0.12.1 (build 32) · 2026-12-25
+
+Brings the keyboard work of build 31 to `main` and lets a swipe be cancelled. The decoder and the word lists are the ones of build 31.
+
+- `aSwipeLiftedFarOffTheKeysWritesNothing` failed on CI before the fix and passes after it. The replay of 500 recorded swipes is unchanged: 84.6% first, 92.0% among three, 0.0% empty.
+- `./init.sh check` passed 241 tests in 34 suites and 15 models with 5,042 distinct states. CI_RESULT
+- Still open: a script-capped web field that is full can drop the word that Space corrects. Marcus accepted this for internal TestFlight until December 29, 2026.
+- Not verified: a finger on a physical iPhone, swipes that people drew in Portuguese, and iOS 26.
+
 # Sussurro 0.12.0 (build 31) · 2026-12-24
 
 Swiping finds “Flamengo”, “você” and most other words, the Portuguese list is 3.7 times as long, and a key answers before the keyboard does anything else. Numbers, method and limits are in the [iOS report](docs/ios-benchmarks.md#swipes-and-typing-in-build-31).

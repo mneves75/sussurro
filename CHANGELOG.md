@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-25
+
+Source build 32. TestFlight shows it as 1.0 (32). It has everything in 0.12.0, which was only on internal TestFlight as build 31. The Mac app has no user-visible changes.
+
+### Keyboard
+
+- **You can cancel a swipe.** Move your finger well off the keys, over the suggestions or past the side, and lift it there. Build 31 still wrote a word. A finger that flies a little past the top row, as it does after “Flamengo”, still writes its word.
+
+**Known limit.** Some web pages cap the length of a field with a script. When such a field is full and Space corrects the last word, the page can drop that word. Earlier versions do this too.
+
+### Tests and CI
+
+- A failed iOS test now ends the CI job within minutes. Xcode used to collect simulator diagnostics until the job ran out of time.
+
 ## [0.12.0] - 2026-12-24
 
 Source build 31. TestFlight shows it as 1.0 (31). The Mac app has no user-visible changes.
