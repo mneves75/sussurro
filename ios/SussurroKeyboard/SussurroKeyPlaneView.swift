@@ -586,7 +586,8 @@ final class SussurroKeyPlaneView: UIView {
 
     private func finishGlide(_ record: TrackedTouch, at point: CGPoint, time: TimeInterval) {
         trail.opacity = 0
-        guard let target = record.glideTarget else { return }
+        // A quick finger flies a little past the top row. Farther off the keys it cancels the swipe, like a tap.
+        guard let target = record.glideTarget, bounds.insetBy(dx: -20, dy: -20).contains(point) else { return }
         var centers: [Character: CGPoint] = [:]
         for key in keys {
             guard let letter = key.character?.lowercased().first, letter.isLetter else { continue }
