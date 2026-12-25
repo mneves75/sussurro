@@ -3,7 +3,7 @@
 Brings the keyboard work of build 31 to `main` and lets a swipe be cancelled. The decoder and the word lists are the ones of build 31.
 
 - `aSwipeLiftedFarOffTheKeysWritesNothing` failed on CI before the fix and passes after it. The replay of 500 recorded swipes is unchanged: 84.6% first, 92.0% among three, 0.0% empty.
-- `./init.sh check` passed 241 tests in 34 suites and 15 models with 5,042 distinct states. CI_RESULT
+- `./init.sh check` passed 241 tests in 34 suites and 15 models with 5,042 distinct states. CI passed 41 iOS tests on commit `bb65c1c`, including the lift far off the keys that failed before the fix.
 - Still open: a script-capped web field that is full can drop the word that Space corrects. Marcus accepted this for internal TestFlight until December 29, 2026.
 - Not verified: a finger on a physical iPhone, swipes that people drew in Portuguese, and iOS 26.
 

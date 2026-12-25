@@ -56,7 +56,7 @@ Half of the strokes had to be repeated, because the touch tool sends each one wi
 
 The keyboard reads the text before the cursor to choose spaces, capitals and corrections. A small test keyboard typed, deleted and replaced text in a native field and in a web page, with 10, 40 and 120 ms between keys. Both apps also ran with 60 ms of extra work per change. iOS showed every edit at once, and no older text came back. Only after a cursor movement did the web page show the old place again, for 8 to 27 ms, 65 ms with the extra work and once 280 ms. A key pressed in that time looks at the old place.
 
-The same keyboard corrected “voce” and pressed Return. In one turn iOS joined both, and neither a search field nor a chat field took it as Return. With Return one turn later, both native fields searched or sent in all 20 rounds. A search form and a chat in a web page did so before the corrected word had arrived, in all 20 rounds each. Return now takes the word as typed where the key says Search, Send, Go or Done.
+The same keyboard corrected “voce” and pressed Return. In one turn iOS joined both, and neither a search field nor a chat field took it as Return. With Return one turn later, both native fields searched or sent in all 20 rounds. A search form and a chat in a web page did so before the corrected word had arrived, in all 20 rounds each. Return now takes the word as typed wherever the key names an action, such as Search, Send, Go, Next or Done.
 
 Space also corrected “12345 voce” in fields with room for ten characters. The native field refused the change as a whole and kept “voce”. A page with `maxlength` took “você” without the space. A page that puts the old text back by script lost the word, as with earlier builds.
 

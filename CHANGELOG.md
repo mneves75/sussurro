@@ -18,7 +18,7 @@ Source build 32. TestFlight shows it as 1.0 (32). It has everything in 0.12.0, w
 
 ### Tests and CI
 
-- A failed iOS test now ends the CI job within minutes. Xcode used to collect simulator diagnostics until the job ran out of time.
+- After a failed iOS test, CI no longer collects simulator diagnostics. That took until the job ran out of time and hid the result.
 
 ## [0.12.0] - 2026-12-24
 

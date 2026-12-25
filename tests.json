@@ -9,7 +9,7 @@
       "suites": 34,
       "seconds": 20.365
     },
-    "iosSimulator": "CI_RESULT",
+    "iosSimulator": "41 tests in 2 suites passed on CI at bb65c1c (run 51814396064)",
     "specs": {
       "passed": 15,
       "distinctStates": 5042,
