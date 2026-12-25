@@ -426,6 +426,27 @@ struct KeyboardControllerTests {
             path.append(CGPoint(x: path[path.count - 1].x + 4, y: -16))
             try swipe(path, on: plane)
             #expect(keyboard.field.text == "Flamengo")
+            // No finger types “don’t” with its apostrophe.
+            keyboard.field.text = ""
+            keyboard.textDidChange(nil)
+            try swipe(stroke("dont", on: plane), on: plane)
+            #expect(keyboard.field.text == "don't")
+        }
+    }
+
+    /// Like a tap, a swipe that the finger takes far off the keys before it lifts writes nothing.
+    @Test func aSwipeLiftedFarOffTheKeysWritesNothing() async throws {
+        try await withKeyboard { keyboard, plane in
+            let path = try stroke("casa", on: plane)
+            for away in [CGPoint(x: plane.bounds.midX, y: -40), CGPoint(x: plane.bounds.maxX + 40, y: plane.bounds.midY)] {
+                keyboard.field.text = "minha"
+                keyboard.textDidChange(nil)
+                try swipe(path + [away], on: plane)
+                #expect(keyboard.field.text == "minha")
+                // The finger may come back before it lifts.
+                try swipe(path + [away] + path.suffix(1), on: plane)
+                #expect(keyboard.field.text != "minha")
+            }
         }
     }
 
