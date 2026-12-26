@@ -74,9 +74,9 @@ Measured on December 26, 2026 with a small test keyboard and a web page in an iP
 
 The page logged its input events. If it was still busy with the deletions, the next typed letter arrived before the corrected text. So it seems that iOS holds text back after a deletion and sends a letter that comes alone at once. A page that answers at once was right with both builds, even with a key every 40 ms.
 
-The keyboard itself then typed “voce tambem nao vai amanha ” four times into the same page, with a key every 90 ms and swiping and correction on. The test pressed the keys inside the extension, so everything but the finger was real. Build 33 wrote all 20 words correctly in two runs with 50 ms per change. Build 32 wrote “você também vnão ai amanhã tvocêtambém vanão i amanhã …” in both. On a page that answers at once, both builds were right. Backspace after “você ” brought back “voce” in both.
+The keyboard itself then typed “voce tambem nao vai amanha ” four times into the same page, with a key every 90 ms and swiping and correction on. The test handed each key to the keyboard inside the extension, after the touch handling, in a debug build. Build 33 wrote all 20 words correctly in two runs with 50 ms per change. Build 32 wrote “você também vnão ai amanhã tvocêtambém vanão i amanhã …” in both. On a page that answers at once, both builds were right. Backspace after “você ” brought back “voce” in both.
 
-At 80 ms per change and a key every 90 ms, build 33 got 5 of 24 words right and build 32 got 8. The page falls behind while the word is still being typed, so both fail there.
+At 80 ms per change and a key every 90 ms, both edits fail in the table above. The new one got 5 of 24 words right and the old one 8. Such a page probably falls behind while the word is still being typed.
 
 The second test corrects “12345 voce” with Space in a field that holds ten characters:
 

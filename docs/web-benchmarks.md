@@ -2,7 +2,7 @@
 
 ## 0.12.2 (build 33) release label
 
-On December 26, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` passed all 16 scenarios on an M4 Mac mini with zero layout shifts, including zero after recent input. Both films loaded on request in every scenario. The median initial response was 46,826 B, 1 B more than build 32. Median largest contentful paint was 1,430 ms (1,316–1,708), while the test suite ran on the same Mac. Only the version changed on the page.
+On December 26, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` passed all 16 scenarios on an M4 Mac mini with zero layout shifts, including zero after recent input. Both films loaded on request in every scenario. The median initial response was 46,821 B, 4 B less than build 32. Median largest contentful paint was 1,502 ms (1,084–2,088), while a secret scan ran on the same Mac. Only the version and the release label changed on the page.
 
 ## 0.12.1 (build 32) release label
 

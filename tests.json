@@ -60,8 +60,8 @@
       "scenarios": 16,
       "layoutShifts": 0,
       "recentInputShifts": 0,
-      "medianInitialResponseBytes": 46826,
-      "medianLcpMs": 1430,
+      "medianInitialResponseBytes": 46821,
+      "medianLcpMs": 1502,
       "busyMac": true
     }
   },
