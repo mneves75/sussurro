@@ -47,6 +47,13 @@
           2,
           3
         ]
+      },
+      "keyboardItself": {
+        "pageMs": 50,
+        "keyMs": 90,
+        "words": 40,
+        "build33Right": 40,
+        "build32": "scrambled in both runs"
       }
     },
     "web": {

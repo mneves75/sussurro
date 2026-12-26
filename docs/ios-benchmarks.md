@@ -74,6 +74,10 @@ Measured on December 26, 2026 with a small test keyboard and a web page in an iP
 
 The page logged its input events. If it was still busy with the deletions, the next typed letter arrived before the corrected text. So it seems that iOS holds text back after a deletion and sends a letter that comes alone at once. A page that answers at once was right with both builds, even with a key every 40 ms.
 
+The keyboard itself then typed “voce tambem nao vai amanha ” four times into the same page, with a key every 90 ms and swiping and correction on. The test pressed the keys inside the extension, so everything but the finger was real. Build 33 wrote all 20 words correctly in two runs with 50 ms per change. Build 32 wrote “você também vnão ai amanhã tvocêtambém vanão i amanhã …” in both. On a page that answers at once, both builds were right. Backspace after “você ” brought back “voce” in both.
+
+At 80 ms per change and a key every 90 ms, build 33 got 5 of 24 words right and build 32 got 8. The page falls behind while the word is still being typed, so both fail there.
+
 The second test corrects “12345 voce” with Space in a field that holds ten characters:
 
 | Field | Build 32 | Build 33 |
@@ -136,7 +140,7 @@ UIKit tests check the other changes to touch handling. A swipe redraws nothing b
 - Two slips in one word are only fixed when iOS guesses the word.
 - A swipe goes where the cursor is when the finger lifts. If the app moves the cursor in between, the word goes to the new place.
 - Some fields send on Return although the key does not say so. There the first Return still only corrects the last word, and the second one sends.
-- iOS does not tell a keyboard that a web page has refused text. In a full field there, one Backspace after a swipe can delete letters in front of it. If a script sets the limit instead of `maxlength`, Space can also remove the letters that it corrects. Up to build 32 it removed the whole word.
+- iOS does not tell a keyboard that a web page has refused text. In a full field there, one Backspace after a swipe or a correction can delete letters in front of it. If a script sets the limit instead of `maxlength`, Space can also remove the letters that it corrects. Up to build 32 it removed the whole word.
 
 ## 0.11.0 (build 30) keyboard dictionary
 
