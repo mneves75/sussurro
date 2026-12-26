@@ -58,7 +58,35 @@ The keyboard reads the text before the cursor to choose spaces, capitals and cor
 
 The same keyboard corrected “voce” and pressed Return. In one turn iOS joined both, and neither a search field nor a chat field took it as Return. With Return one turn later, both native fields searched or sent in all 20 rounds. A search form and a chat in a web page did so before the corrected word had arrived, in all 20 rounds each. Return now takes the word as typed wherever the key names an action, such as Search, Send, Go, Next or Done.
 
-Space also corrected “12345 voce” in fields with room for ten characters. The native field refused the change as a whole and kept “voce”. A page with `maxlength` took “você” without the space. A page that puts the old text back by script lost the word, as with earlier builds.
+Space also corrected “12345 voce” in fields with room for ten characters. The native field refused the change as a whole and kept “voce”. A page with `maxlength` took “você” without the space. A page that puts the old text back by script lost the word, as with earlier builds. Build 33 [changed that](#corrections-in-web-pages-build-33).
+
+### Corrections in web pages (build 33)
+
+Measured on December 26, 2026 with a small test keyboard and a web page in an iPhone 18 Pro simulator with iOS 27.3. The page wastes a fixed time after every change. The keyboard types “voce ” 12 times without a break and corrects each one. Build 32 deletes four letters and inserts “você ”. Build 33 deletes one and inserts “ê ”. Every run was made twice.
+
+| Page needs | One key every | Right with build 32 | Right with build 33 |
+| ---: | ---: | ---: | ---: |
+| 50 ms | 90 ms | 4 and 4 of 12 | 12 and 12 |
+| 50 ms | 130 ms | 12 and 12 | 12 and 12 |
+| 80 ms | 90 ms | 4 and 4 | 2 and 3 |
+| 80 ms | 130 ms | 2 and 5 | 12 and 12 |
+| 80 ms | 200 ms | 12 and 12 | 12 and 12 |
+
+The page logged its input events. If it was still busy with the deletions, the next typed letter arrived before the corrected text. So it seems that iOS holds text back after a deletion and sends a letter that comes alone at once. A page that answers at once was right with both builds, even with a key every 40 ms.
+
+The keyboard itself then typed “voce tambem nao vai amanha ” four times into the same page, with a key every 90 ms and swiping and correction on. The test handed each key to the keyboard inside the extension, after the touch handling, in a debug build. Build 33 wrote all 20 words correctly in two runs with 50 ms per change. Build 32 wrote “você também vnão ai amanhã tvocêtambém vanão i amanhã …” in both. On a page that answers at once, both builds were right. Backspace after “você ” brought back “voce” in both.
+
+At 80 ms per change and a key every 90 ms, both edits fail in the table above. The new one got 5 of 24 words right and the old one 8. Such a page probably falls behind while the word is still being typed.
+
+The second test corrects “12345 voce” with Space in a field that holds ten characters:
+
+| Field | Build 32 | Build 33 |
+| --- | --- | --- |
+| Web page, limit by script | `12345 ` | `12345 voc` |
+| Web page, `maxlength` | `12345 você` | `12345 você` |
+| Native text field or text view | `12345 voce` | `12345 voce` |
+
+The page never tells the keyboard that it refused the text. Only moving the cursor shows the real one, and that would be visible and slow. Two other ways would have kept “você” in the first row, but they do harm elsewhere. A space sent 16 ms later overtakes the letter on a slow page and splits ordinary words. A space sent as marked text does too, and it puts an eleventh character into native fields with ten.
 
 ### Portuguese words
 
@@ -112,7 +140,7 @@ UIKit tests check the other changes to touch handling. A swipe redraws nothing b
 - Two slips in one word are only fixed when iOS guesses the word.
 - A swipe goes where the cursor is when the finger lifts. If the app moves the cursor in between, the word goes to the new place.
 - Some fields send on Return although the key does not say so. There the first Return still only corrects the last word, and the second one sends.
-- iOS does not tell a keyboard that a web page has refused text. In a full field there, one Backspace after a swipe can delete letters in front of it. If a script sets the limit instead of `maxlength`, Space can also remove the word that it corrects.
+- iOS does not tell a keyboard that a web page has refused text. In a full field there, one Backspace after a swipe or a correction can delete letters in front of it. If a script sets the limit instead of `maxlength`, Space can also remove the letters that it corrects. Up to build 32 it removed the whole word.
 
 ## 0.11.0 (build 30) keyboard dictionary
 

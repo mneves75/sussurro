@@ -13,7 +13,7 @@
     "nav.architecture": "Architecture",
     "nav.triggers": "Shortcuts",
     "nav.install": "Install",
-    "hero.release": "More accurate swiping",
+    "hero.release": "A more accurate keyboard",
     "hero.title": "Your voice.<br><span>Your text.</span>",
     "hero.lead": "Dictate or transcribe offline in 14 languages on Mac, iPhone, and iPad. Click a word to hear the original audio.",
     "hero.ctaInstall": "How to install",

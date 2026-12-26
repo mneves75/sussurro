@@ -1216,8 +1216,7 @@ class KeyboardViewController: UIInputViewController {
             hostText.insertText(" ")
             lastAutocorrection = nil
         case .primary, .secondary:
-            for _ in autocorrectEngine.currentWordPrefix(in: context.before) { hostText.deleteBackward() }
-            hostText.insertText(suggestion.replacement + " ")
+            hostText.replace(autocorrectEngine.currentWordPrefix(in: context.before), with: suggestion.replacement + " ")
             lastAutocorrection = nil
         case .nextWord:
             hostText.insertText(autocorrectEngine.nextWordInsertion(suggestion.replacement, contextBefore: context.before))

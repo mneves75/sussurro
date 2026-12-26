@@ -1,3 +1,13 @@
+# Sussurro 0.12.2 (build 33) · 2026-12-26
+
+A correction changes only the letters that differ. That keeps fast typing in order on slow web pages and keeps the word in a full field with a script limit.
+
+- `fullWebFieldsKeepTheWord` failed before the fix and passes after it. All 42 iOS tests pass in an iPhone 18 Pro simulator with iOS 27.3.
+- `./init.sh check` passed 241 tests in 34 suites and 15 models with 5,042 distinct states.
+- In the simulator, the keyboard itself wrote 40 of 40 words correctly into a page that needs 50 ms per change, at one key every 90 ms. Build 32 scrambled them. See the [measurement](docs/ios-benchmarks.md#corrections-in-web-pages-build-33).
+- Still open: in a full web field with a script limit, the letters that a correction changes can go missing, and Backspace right after it can delete letters in front of the word. A page that needs 80 ms per change still scrambles a key every 90 ms.
+- Not verified: a finger on a physical iPhone, including undo by Backspace in an ordinary field, swipes that people drew in Portuguese, and iOS 26.
+
 # Sussurro 0.12.1 (build 32) · 2026-12-25
 
 Brings the keyboard work of build 31 to `main` and lets a swipe be cancelled. The decoder and the word lists are the ones of build 31.

@@ -35,6 +35,10 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
     var delayedContext: String?
     /// A full field refuses more letters.
     var limit = Int.max
+    /// What a web page really holds. Its script puts the old text back above `limit`, and iOS never tells the keyboard. iOS
+    /// joins the insertions of one turn.
+    var page: String?
+    private var joined = ""
     var reads = 0
     var documentContextBeforeInput: String? {
         reads += 1
@@ -61,9 +65,23 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
     func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
     func unmarkText() {}
     func insertText(_ string: String) {
-        if text.count + string.count <= limit { text += string }
+        guard page != nil else {
+            if text.count + string.count <= limit { text += string }
+            return
+        }
+        text += string
+        joined += string
+        DispatchQueue.main.async { self.landInsertion() }
     }
-    func deleteBackward() { if !text.isEmpty { text.removeLast() } }
+    func deleteBackward() {
+        landInsertion()
+        if !text.isEmpty { text.removeLast() }
+        if page?.isEmpty == false { page?.removeLast() }
+    }
+    func landInsertion() {
+        if let page, page.count + joined.count <= limit { self.page = page + joined }
+        joined = ""
+    }
 }
 
 @MainActor
@@ -545,6 +563,41 @@ struct KeyboardControllerTests {
             keyboard.textDidChange(nil)
             try swipe(path, on: plane) { field.documentIdentifier = UUID() }
             #expect(field.text.isEmpty)
+        }
+    }
+
+    /// Nobody tells the keyboard that a page has put the old text back. Only the letters that a correction changes may go missing.
+    @Test func fullWebFieldsKeepTheWord() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            @MainActor func begin(_ text: String) async throws {
+                field.landInsertion()
+                (field.text, field.page) = (text, text)
+                keyboard.textDidChange(nil)
+                try await waitUntil { strip.primarySuggestion != nil }
+            }
+            field.limit = 10
+            try await begin("12345 voce")
+            keyboard.keyPlane(plane, didPerform: .space)
+            field.landInsertion()
+            #expect(field.page == "12345 voc")
+            keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
+            field.landInsertion()
+            // The undo deletes “ê ”, which the page never took.
+            #expect(field.page == "12345 ve")
+
+            try await begin("12345 voce")
+            keyboard.strip(strip, didSelect: try #require(strip.primarySuggestion))
+            field.landInsertion()
+            #expect(field.page == "12345 voc")
+
+            // With room to spare the page gets the whole correction.
+            field.limit = 11
+            try await begin("12345 voce")
+            keyboard.keyPlane(plane, didPerform: .space)
+            field.landInsertion()
+            #expect(field.page == "12345 você ")
         }
     }
 

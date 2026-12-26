@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-26
+
+Source build 33. TestFlight shows it as 1.0 (33). The Mac app has no user-visible changes.
+
+### Keyboard
+
+- **Fast typing on slow web pages keeps its order.** When Space corrected a word there, your next letters could land inside it, and “voce” became something like “vovoc”. The keyboard now changes only the letters that differ, so the page is done sooner. On a test page that needs 50 ms per change, with a key every 90 ms, “voce tambem nao vai amanha” came out right in all eight tries. Build 32 wrote “tvocêtambém vnão ai amanhã”.
+- **A full web field keeps your word.** Some pages limit a field with a script. When it was full, Space or a tapped suggestion could drop the word. Now only the letters that the correction changes can go missing, which is the last “e” of “voce”.
+
+**Known limits.** On a page that needs 80 ms per change, typing a key every 90 ms still scrambles corrected words. In a full field with a script limit, a short word that changes from its first letter, such as “im” to “I'm”, can still disappear. Backspace right after such a correction can also delete letters in front of it, though fewer than before.
+
 ## [0.12.1] - 2026-12-25
 
 Source build 32. TestFlight shows it as 1.0 (32). It has everything in 0.12.0, which was only on internal TestFlight as build 31. The Mac app has no user-visible changes.

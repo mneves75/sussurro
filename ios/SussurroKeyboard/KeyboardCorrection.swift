@@ -107,6 +107,16 @@ extension KeyboardDocumentSnapshot {
     }
 }
 
+extension UIKeyInput {
+    /// Turns `old`, which ends at the cursor, into `new`. Only the letters after their common start are edited: a full web field
+    /// may refuse the insertion without telling the keyboard, and a slow one lets the next key overtake a long edit.
+    @MainActor func replace(_ old: String, with new: String) {
+        let kept = zip(old, new).prefix { $0 == $1 }.count
+        for _ in old.dropFirst(kept) { deleteBackward() }
+        if new.count > kept { insertText(String(new.dropFirst(kept))) }
+    }
+}
+
 extension KeyboardSuggestion {
     @MainActor
     func commit(token: String, boundary: String, target: KeyboardDocumentSnapshot,
@@ -114,9 +124,8 @@ extension KeyboardSuggestion {
         guard willAutoReplace, !token.isEmpty, token != replacement,
               target.documentID != nil, target == current, current.selectedText.isEmpty, !current.cursorInsideWord,
               current.beforeInputTail.hasSuffix(token), let before, before.hasSuffix(token) else { return nil }
-        for _ in token { input.deleteBackward() }
+        input.replace(token, with: replacement)
         // A full field may accept the word but refuse the extra space. Keep both edits in this turn.
-        input.insertText(replacement)
         if !boundary.isEmpty { input.insertText(boundary) }
         return PendingKeyboardCorrection(
             edit: LastAutocorrection(originalWord: token, correctedWord: replacement, trailingText: boundary),
@@ -145,8 +154,8 @@ struct PendingKeyboardCorrection {
     @MainActor
     func revert(at current: KeyboardDocumentSnapshot, before: String?, keepBoundary: Bool, input: any UIKeyInput) -> Bool {
         guard canRevert(at: current, before: before) else { return false }
-        for _ in edit.correctedWord + edit.trailingText { input.deleteBackward() }
-        input.insertText(keepBoundary ? edit.originalWord + edit.trailingText : edit.originalWord)
+        input.replace(edit.correctedWord + edit.trailingText,
+                      with: keepBoundary ? edit.originalWord + edit.trailingText : edit.originalWord)
         return true
     }
 }
