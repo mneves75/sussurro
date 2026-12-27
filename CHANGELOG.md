@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-27
+
+Source build 34 targets App Store version 1.0. Builds 31–33 were restricted to internal TestFlight. This build carries the same keyboard as 33, including the web field limitations below. The Mac app is unchanged.
+
 ## [0.12.2] - 2026-12-26
 
 Source build 33. TestFlight shows it as 1.0 (33). The Mac app has no user-visible changes.

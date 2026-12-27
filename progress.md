@@ -1,3 +1,7 @@
+# Sussurro 0.12.3 (build 34) · 2026-12-27
+
+App Store candidate 1.0 (34) uses the same runtime as 33. All 241 Swift tests, 15 state models and 43 iOS simulator tests passed. The site passed 16 scenarios. Physical typing and iOS 26 remain unverified. The web limits below still apply.
+
 # Sussurro 0.12.2 (build 33) · 2026-12-26
 
 A correction changes only the letters that differ. That keeps fast typing in order on slow web pages and keeps the word in a full field with a script limit.

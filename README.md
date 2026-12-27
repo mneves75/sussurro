@@ -6,11 +6,11 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.12.2** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 33). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0122---2026-12-26).
+> **Sussurro v0.12.3** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 34). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0123---2026-12-27).
 
 ## iOS keyboard beta
 
-Source **0.12.2 (33)** uses **1.0 (33)** on TestFlight. The keyboard knows 112,000 Brazilian Portuguese and 30,000 US English words, whether you tap or swipe. It suggests the most common ones first and follows the language of your sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. Names, slang and brands stay yours: `joão` becomes **João**, and `kkkk` stays `kkkk`. Backspace undoes the last correction.
+Source **0.12.3 (34)** targets **1.0 (34)** on the App Store. The keyboard is unchanged from internal TestFlight build 33. The keyboard knows 112,000 Brazilian Portuguese and 30,000 US English words, whether you tap or swipe. It suggests the most common ones first and follows the language of your sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. Names, slang and brands stay yours: `joão` becomes **João**, and `kkkk` stays `kkkk`. Backspace undoes the last correction.
 
 ## Find your way around
 
