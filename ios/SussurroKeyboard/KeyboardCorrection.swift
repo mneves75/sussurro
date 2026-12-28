@@ -8,6 +8,10 @@ final class SharedUITextCheckerBox {
     static let shared = SharedUITextCheckerBox()
 
     private var checker: UITextChecker?
+    /// Bounded validity memo (Hex's `SystemTextChecker` pattern): repeated context/prefix queries
+    /// for the same words must not cross to `UITextChecker` on every keystroke.
+    private var validityCache: [String: Bool] = [:]
+    private static let maxCachedValidities = 2_048
     /// Dictionaries that rejected the probe word. A missing one may still load, so keep asking about it.
     private var loadedLanguages: Set<String> = []
     private(set) var isWarmed = false
@@ -21,6 +25,7 @@ final class SharedUITextCheckerBox {
 
     func handleMemoryWarning() {
         checker = nil
+        validityCache.removeAll()
         loadedLanguages.removeAll()
         isWarmed = false
     }
@@ -28,6 +33,8 @@ final class SharedUITextCheckerBox {
     func isWordValid(_ word: String, language: String) -> Bool {
         let isProbe = word == KeyboardAutocorrectEngine.healthProbeWord
         if isProbe, loadedLanguages.contains(language) { return false }
+        let cacheKey = "\(language.utf8.count):\(language)\(word)"
+        if !isProbe, let cached = validityCache[cacheKey] { return cached }
         let length = (word as NSString).length
         guard length > 0 else { return false }
         let misspelled = ensureChecker().rangeOfMisspelledWord(
@@ -38,8 +45,23 @@ final class SharedUITextCheckerBox {
             language: language
         )
         let valid = misspelled.location == NSNotFound
-        if isProbe, !valid { loadedLanguages.insert(language) }
+        if isProbe {
+            if !valid { loadedLanguages.insert(language) }
+        } else {
+            if validityCache.count >= Self.maxCachedValidities { validityCache.removeAll() }
+            validityCache[cacheKey] = valid
+        }
         return valid
+    }
+
+    func completions(forPartialWord word: String, language: String) -> [String] {
+        let length = (word as NSString).length
+        guard length > 0 else { return [] }
+        return ensureChecker().completions(
+            forPartialWordRange: NSRange(location: 0, length: length),
+            in: word,
+            language: language
+        ) ?? []
     }
 
     func guesses(forWord word: String, language: String) -> [String] {
@@ -75,6 +97,12 @@ struct UITextCheckerBridge: KeyboardSpellChecking {
     func guesses(forWord word: String, language: String) -> [String] {
         MainActor.assumeIsolated {
             SharedUITextCheckerBox.shared.guesses(forWord: word, language: language)
+        }
+    }
+
+    func completions(forPartialWord word: String, language: String) -> [String] {
+        MainActor.assumeIsolated {
+            SharedUITextCheckerBox.shared.completions(forPartialWord: word, language: language)
         }
     }
 }

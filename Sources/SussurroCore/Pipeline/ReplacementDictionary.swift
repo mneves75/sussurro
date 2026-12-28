@@ -12,14 +12,26 @@ public enum ProtectedSpanScanner {
         pattern: #"`+"#,
         options: []
     )
+    private static let simNaoBytes = Array("sim/nao".utf8)
 
     /// Whether the text ends inside a link, an email address, code, a path or a name like “@joao”, “#sao” and “valor_nao”.
     static func protectsEnd(of text: String) -> Bool {
         let start = text.lastIndex(where: \.isWhitespace).map(text.index(after:)) ?? text.startIndex
         let chunk = text[start...]
         // A leading underscore only starts WhatsApp italics, and “sim/nao” is neither a link nor a path.
-        if chunk.contains(where: { "@#$\\".contains($0) }) || chunk.dropFirst().contains("_")
-            || (chunk.contains("/") && chunk.lowercased() != "sim/nao") { return true }
+        // Byte checks avoid Foundation String.range per character on every keystroke.
+        let bytes = chunk.utf8
+        var hasMarker = false, hasSlash = false, isSimNao = bytes.count == 7, hasUnderAfterFirst = false
+        for (i, b) in bytes.enumerated() {
+            if b == 64 || b == 35 || b == 36 || b == 92 { hasMarker = true }
+            if b == 47 { hasSlash = true }
+            if i > 0, b == 95 { hasUnderAfterFirst = true }
+            if isSimNao {
+                let folded = (b >= 65 && b <= 90) ? b + 32 : b
+                if folded != Self.simNaoBytes[i] { isSimNao = false }
+            }
+        }
+        if hasMarker || hasUnderAfterFirst || (hasSlash && !isSimNao) { return true }
         // Each remaining span requires a period (www), colon (scheme) or backtick.
         // Avoid running both regular expressions on plain prose.
         guard text.utf8.contains(where: {

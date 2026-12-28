@@ -1,7 +1,9 @@
+import CoreGraphics
 import Foundation
+import Synchronization
 
 /// Brazilian Portuguese and US English words in order of use, for completions and corrections.
-public struct KeyboardLexicon: Sendable {
+public final class KeyboardLexicon: Sendable {
     struct Candidate {
         let word: String
         /// False for a word that nobody vouches for. It only stays as typed.
@@ -20,8 +22,10 @@ public struct KeyboardLexicon: Sendable {
         /// Words that extend `typed` or spell it with other accents, likeliest first.
         func completions(for typed: String) -> [Candidate] {
             // An accent finishes the word, so “ta” offers “tá” next to the more common “também”.
-            func order(_ candidate: Candidate) -> Float { candidate.rank - (candidate.word.count == typed.count ? 2 : 0) }
-            return candidates(for: typed) { $0.completions(for: $1, limit: 8) }.sorted { order($0) < order($1) }
+            let items = candidates(for: typed) { $0.completions(for: $1, limit: 8) }.map {
+                (key: $0.rank - ($0.word.count == typed.count ? 2 : 0), candidate: $0)
+            }
+            return items.sorted { $0.key < $1.key }.map(\.candidate)
         }
 
         /// Words at most one slip away from `typed`, including the word itself, in no particular order.
@@ -31,30 +35,59 @@ public struct KeyboardLexicon: Sendable {
 
         /// The rank of `word` in the language that uses it more.
         func rank(of word: String) -> Float {
-            candidates(for: word) { words, keys in words.match(keys).map { [$0] } ?? [] }.map(\.rank).min() ?? RankedWords.unlisted
+            guard let keys = TypingDistance.keys(word), !keys.isEmpty else { return RankedWords.unlisted }
+            var best = Float.infinity
+            for language in KeyboardLexicon.languages(first: first) {
+                guard let m = lexicon.words(in: language).match(keys), !m.isVulgar, allowsSuggestion(m.word) else { continue }
+                let r = m.rank + handicap(of: language)
+                if r < best { best = r }
+            }
+            return best.isInfinite ? RankedWords.unlisted : best
         }
 
         func allowsSuggestion(_ word: String) -> Bool { lexicon.allowsSuggestion(word) }
 
         /// How far the other language is behind, in halvings of use.
-        fileprivate func handicap(of language: SupportedLanguage) -> Float { language == first ? 0 : isClear ? 4 : 2 }
+        func handicap(of language: SupportedLanguage) -> Float { language == first ? 0 : isClear ? 4 : 2 }
 
         private func candidates(for typed: String, find: (RankedWords, [UInt8]) -> [RankedWords.Match]) -> [Candidate] {
             guard let keys = TypingDistance.keys(typed), !keys.isEmpty else { return [] }
             // The likelier language comes first, so it also wins ties.
-            return KeyboardLexicon.languages(first: first).flatMap { language in
-                find(lexicon.words(in: language), keys).filter { !$0.isVulgar && allowsSuggestion($0.word) }.map {
-                    Candidate(word: $0.word, isOffered: $0.isOffered, rank: $0.rank + handicap(of: language))
+            var result: [Candidate] = []
+            result.reserveCapacity(24)
+            for language in KeyboardLexicon.languages(first: first) {
+                let handicap = handicap(of: language)
+                for m in find(lexicon.words(in: language), keys) where !m.isVulgar && allowsSuggestion(m.word) {
+                    result.append(Candidate(word: m.word, isOffered: m.isOffered, rank: m.rank + handicap))
                 }
             }
+            return result
         }
     }
 
     private let portuguese: RankedWords
     private let english: RankedWords
+    private let hiddenHashes: [UInt64]
 
-    /// Reads the bundled lists away from the main thread. They stay mapped, and only words that match become strings.
+    private final class SharedLoadBox: Sendable {
+        let tasks = Mutex<[String: Task<KeyboardLexicon, Never>]>([:])
+    }
+    private static let sharedLoads = SharedLoadBox()
+
+    /// Bundled lists and their indexes are immutable for the process lifetime. Share one background build
+    /// across keyboard instances (and recover instantly after a memory warning instead of rebuilding).
     @concurrent public static func load(from bundle: Bundle) async -> KeyboardLexicon {
+        let key = bundle.bundleURL.path
+        let task: Task<KeyboardLexicon, Never> = sharedLoads.tasks.withLock { cache in
+            if let existing = cache[key] { return existing }
+            let created = Task.detached(priority: .userInitiated) { Self.loadUncached(from: bundle) }
+            cache[key] = created
+            return created
+        }
+        return await task.value
+    }
+
+    private static func loadUncached(from bundle: Bundle) -> KeyboardLexicon {
         func file(_ name: String) -> Data {
             bundle.url(forResource: name, withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data()
         }
@@ -64,6 +97,42 @@ public struct KeyboardLexicon: Sendable {
     public init(portuguese: Data, english: Data) {
         self.portuguese = RankedWords(portuguese)
         self.english = RankedWords(english)
+        var hashes = Set<UInt64>()
+        for w in self.portuguese.hidden { hashes.insert(Self.fnv64(w)) }
+        for w in self.english.hidden { hashes.insert(Self.fnv64(w)) }
+        self.hiddenHashes = hashes.sorted()
+    }
+
+    @inline(__always)
+    private static func fnv64(_ s: String) -> UInt64 {
+        var h: UInt64 = 0xcbf29ce484222325
+        for b in s.utf8 {
+            h ^= UInt64(b)
+            h = h &* 0x100000001b3
+        }
+        return h
+    }
+
+    /// Spatial beam candidates for touch decoding: offered words only (never vulgar or `?`-marked
+    /// words), filtered by `allowsSuggestion`, with each language's rank handicap applied just as
+    /// `Ranking` does for classic candidates. Sorted by unigram rank; the decoder scores channel cost.
+    func touchBeamCandidates(taps: [CGPoint], token: String, ranking: Ranking, centers: [Character: CGPoint],
+                             parameters: TouchBeamParameters) -> (literalSpatial: Double, matches: [TouchBeamMatch]) {
+        var literalSpatial = 0.0
+        var matches: [TouchBeamMatch] = []
+        var seen = Set<String>()
+        for language in Self.languages(first: ranking.first) {
+            let decoded = TouchBeamDecoder.decode(index: words(in: language).beamIndex, typedLower: token.lowercased(),
+                                                  taps: taps, centers: centers, parameters: parameters, limit: 12)
+            if matches.isEmpty { literalSpatial = decoded.literalSpatial }
+            let handicap = ranking.handicap(of: language)
+            for m in decoded.matches where allowsSuggestion(m.word) {
+                guard seen.insert(m.word.lowercased()).inserted else { continue }
+                matches.append(TouchBeamMatch(word: m.word, rank: m.rank + handicap, spatialCost: m.spatialCost,
+                                              changedPeakCost: m.changedPeakCost))
+            }
+        }
+        return (literalSpatial, matches)
     }
 
     /// Both exclusion lists must be available before any external source can offer a word.
@@ -72,7 +141,46 @@ public struct KeyboardLexicon: Sendable {
     public func allowsSuggestion(_ text: String) -> Bool {
         guard isReady else { return false }
         func hidden(_ word: String) -> Bool {
-            portuguese.hidden.contains(word) || english.hidden.contains(word)
+            // Swift Set<String> compares canonically (NFC/NFD). Only use byte-hash prefilter for pure ASCII keys.
+            guard word.utf8.allSatisfy({ $0 < 0x80 }) else {
+                return portuguese.hidden.contains(word) || english.hidden.contains(word)
+            }
+            // Fast 64-bit hash binary search over sorted hashes; exact Set lookup only on a hash hit.
+            let h = Self.fnv64(word)
+            let arr = hiddenHashes
+            var lo = 0, hi = arr.count
+            while lo < hi {
+                let mid = (lo + hi) >> 1
+                if arr[mid] < h { lo = mid + 1 } else { hi = mid }
+            }
+            if lo < arr.count, arr[lo] == h {
+                return portuguese.hidden.contains(word) || english.hidden.contains(word)
+            }
+            return false
+        }
+        // Fast path for a single ASCII-letter word (the usual candidate from the bundled lists):
+        // no `split` array allocation and no Unicode binary-property lookup per character.
+        var allAsciiLetters = !text.isEmpty, hasUpper = false, lastByte: UInt8 = 0, secondLastByte: UInt8 = 0
+        for b in text.utf8 {
+            if b >= 97 && b <= 122 {
+                secondLastByte = lastByte; lastByte = b
+                continue
+            }
+            if b >= 65 && b <= 90 {
+                hasUpper = true
+                secondLastByte = lastByte; lastByte = b
+                continue
+            }
+            allAsciiLetters = false
+            break
+        }
+        if allAsciiLetters {
+            let word = hasUpper ? text.lowercased() : text
+            if hidden(word) { return false }
+            if (lastByte | 0x20) == UInt8(ascii: "s"), !((secondLastByte | 0x20) == UInt8(ascii: "s") && text.count >= 2) {
+                return !hidden(String(word.dropLast()))
+            }
+            return true
         }
         return text.split(whereSeparator: { !$0.isLetter }).allSatisfy { part in
             let word = part.lowercased()
@@ -102,9 +210,40 @@ public struct KeyboardLexicon: Sendable {
 
     /// The last two words outweigh the configured language when they clearly belong to one of the two.
     func ranking(after text: Substring, primary: SupportedLanguage) -> Ranking {
-        let words = text.suffix(48).split { !$0.isLetter && $0 != "'" && $0 != "’" }.suffix(2)
-        let lead = words.compactMap { TypingDistance.keys($0) }.reduce(0) {
-            $0 + english.rank(of: $1, anyAccent: true) - portuguese.rank(of: $1, anyAccent: true)
+        let tail = text.suffix(48)
+        var lastTwo: [String] = []
+        if tail.utf8.allSatisfy({ $0 < 0x80 }) {
+            // Backward byte scan over ASCII suffix for up to two letter/apostrophe runs (no split array).
+            let u = tail.utf8
+            var idx = u.endIndex
+            while idx > u.startIndex, lastTwo.count < 2 {
+                // Skip separator bytes first so `idx` strictly decreases on every outer iteration.
+                while idx > u.startIndex {
+                    let p = u.index(before: idx)
+                    let b = u[p]
+                    if (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 39 { break }
+                    idx = p
+                }
+                let end = idx
+                while idx > u.startIndex {
+                    let p = u.index(before: idx)
+                    let b = u[p]
+                    if !((b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 39) { break }
+                    idx = p
+                }
+                if end > idx {
+                    // String.UTF8View indices are String.Index positions of `tail`; slice directly via utf8 indices.
+                    lastTwo.append(String(decoding: u[idx..<end], as: UTF8.self))
+                }
+            }
+        } else {
+            lastTwo = tail.split { !$0.isLetter && $0 != "'" && $0 != "’" }.suffix(2).reversed().map(String.init)
+        }
+        var lead: Float = 0
+        for w in lastTwo {
+            if let keys = TypingDistance.keys(w) {
+                lead += english.rank(of: keys, anyAccent: true) - portuguese.rank(of: keys, anyAccent: true)
+            }
         }
         let isClear = abs(lead) >= 4
         return Ranking(lexicon: self, first: isClear ? (lead > 0 ? .pt : .en) : Self.languages(first: primary)[0], isClear: isClear)
@@ -126,9 +265,28 @@ public struct KeyboardLexicon: Sendable {
     /// `isWord` tells whether it is right in lowercase too.
     func spelling(of word: String) -> (match: RankedWords.Match?, isWord: Bool) {
         guard let keys = TypingDistance.keys(word) else { return (nil, false) }
-        let matches = [portuguese, english].compactMap { $0.match(keys) }.filter(\.isOffered)
-        func isName(_ match: RankedWords.Match) -> Bool { match.word != match.word.lowercased() }
-        return (matches.first(where: \.isReviewed) ?? matches.first(where: isName), !matches.allSatisfy(isName))
+        let ma = portuguese.match(keys)
+        let mb = english.match(keys)
+        let a = ma.flatMap { $0.isOffered ? $0 : nil }
+        let b = mb.flatMap { $0.isOffered ? $0 : nil }
+        func isName(_ m: RankedWords.Match) -> Bool {
+            let u = m.word.utf8
+            if u.allSatisfy({ $0 < 0x80 }) {
+                for byte in u where byte >= 65 && byte <= 90 { return true }
+                return false
+            }
+            return m.word != m.word.lowercased()
+        }
+        let chosen: RankedWords.Match?
+        if let a, a.isReviewed { chosen = a }
+        else if let b, b.isReviewed { chosen = b }
+        else if let a, isName(a) { chosen = a }
+        else if let b, isName(b) { chosen = b }
+        else { chosen = nil }
+        var isWord = false
+        if let a, !isName(a) { isWord = true }
+        if let b, !isName(b) { isWord = true }
+        return (chosen, isWord)
     }
 
     private func words(in language: SupportedLanguage) -> RankedWords { language == .en ? english : portuguese }
@@ -146,7 +304,7 @@ struct RankedWords: Sendable {
     /// The rank of a word that is not listed.
     static let unlisted: Float = 17
     /// The octave that holds the vulgar words.
-    private static let vulgar = 15
+    static let vulgar = 15
 
     struct Match {
         let word: String
@@ -175,6 +333,7 @@ struct RankedWords: Sendable {
     }
     private let lines: [UInt8: [Line]]
     private(set) var hidden: Set<String> = []
+    let beamIndex: WordBeamIndex
 
     init(_ data: Data) {
         var lines: [UInt8: [Line]] = [:]
@@ -200,9 +359,33 @@ struct RankedWords: Sendable {
             }
         }
         self.lines = lines.mapValues { $0.sorted { $0.octave < $1.octave } }
+        self.beamIndex = WordBeamIndex(lines: self.lines)
     }
 
     func completions(for typed: [UInt8], limit: Int) -> [Match] {
+        guard limit > 0, !typed.isEmpty else { return [] }
+        guard let range = beamIndex.triePrefixRange(of: typed), range.0 < range.1 else { return [] }
+        let lo = range.0, hi = range.1
+        if hi - lo <= 256 {
+            // First `limit` offered matches in exact `scan` visit order (`scanRank`).
+            var best: [(order: UInt32, entry: Int)] = []
+            for w in lo..<hi where beamIndex.isOffered(w) && beamIndex.hasPrefix(w, of: typed) {
+                let sr = beamIndex.scanRankOf(w)
+                if best.count < limit || sr < best[best.count - 1].order {
+                    var pos = 0
+                    while pos < best.count, best[pos].order < sr { pos += 1 }
+                    if pos < limit {
+                        best.insert((sr, w), at: pos)
+                        if best.count > limit { best.removeLast() }
+                    }
+                }
+            }
+            return best.map { item in
+                let m = beamIndex.matchInfo(item.entry)
+                return Match(word: m.word, rank: m.rank, isReviewed: m.isReviewed, isOffered: true)
+            }
+        }
+        // Short common prefix with many matches: linear scan stops after `limit` words.
         var found: [Match] = []
         scan(typed[0], onlyOffered: true) { bytes, line, index in
             if Self.length(of: typed, in: bytes, anyAccent: true) != nil { found.append(line.match(bytes, index)) }
@@ -212,20 +395,19 @@ struct RankedWords: Sendable {
     }
 
     func neighbors(of typed: [UInt8]) -> [Match] {
-        var found: [Match] = []
-        var letters: [UInt8] = []
-        scan(typed[0]) { bytes, line, index in
-            // An accented letter takes two bytes, so a listed word can be a little longer.
-            if (-1...4).contains(bytes.count - typed.count) {
-                Self.spell(bytes, into: &letters)
-                if TypingDistance.isOneSlip(typed, letters) { found.append(line.match(bytes, index)) }
-            }
-            return true
+        // Exact edit-1 words from the indexed automaton, then wrong-start variants reusing one mutable buffer.
+        var result = beamIndex.oneSlipNeighbors(of: typed)
+        guard typed.count > 2 else { return result }
+        var alt = typed
+        alt.swapAt(0, 1)
+        if let m = match(alt, anyAccent: true) { result.append(m) }
+        alt.swapAt(0, 1)
+        for nb in TypingDistance.neighbors(of: typed[0]) {
+            alt[0] = nb
+            if let m = match(alt, anyAccent: true) { result.append(m) }
         }
-        // “hte” and “wuando” start with the wrong letter, so look those up directly.
-        guard typed.count > 2 else { return found }
-        let starts = [[typed[1], typed[0]] + typed[2...]] + TypingDistance.neighbors(of: typed[0]).map { [$0] + typed[1...] }
-        return found + (starts.map { match($0, anyAccent: true) } + [derived(typed)]).compactMap { $0 }
+        if let d = derived(typed) { result.append(d) }
+        return result
     }
 
     /// Endings of diminutives and of nouns such as “cacheador”, and what the word they come from has instead.
@@ -233,7 +415,7 @@ struct RankedWords: Sendable {
 
     /// iOS rejects many plurals and diminutives, such as “iPhones” and “levinho”, so a listed word vouches for them.
     /// They rank below every listed word. “Frances” is still “francês” and not several times “France”.
-    private func derived(_ typed: [UInt8]) -> Match? {
+    func derived(_ typed: [UInt8]) -> Match? {
         let isPlural = typed.last == UInt8(ascii: "s")
         var stem = Array(isPlural ? typed.dropLast() : typed[...])
         // “Viagem”, “sinal” and “voz” change their ending. Shorter stems are too often slips, except in “USBs”.
@@ -268,13 +450,7 @@ struct RankedWords: Sendable {
     }
 
     func match(_ word: [UInt8], anyAccent: Bool = false) -> Match? {
-        guard let first = word.first else { return nil }
-        var match: Match?
-        scan(first) { bytes, line, index in
-            if Self.length(of: word, in: bytes, anyAccent: anyAccent) == bytes.count { match = line.match(bytes, index) }
-            return match == nil
-        }
-        return match
+        beamIndex.match(word, anyAccent: anyAccent)
     }
 
     /// Visits the words with this first letter in order of use until `visit` returns false.
@@ -313,7 +489,7 @@ struct RankedWords: Sendable {
     }
 
     /// The next lowercase Latin-1 letter. UTF-8 stores À to ÿ as 0xC3 and one more byte.
-    private static func letter(in word: UnsafeRawBufferPointer, at index: inout Int) -> UInt8? {
+    static func letter(in word: UnsafeRawBufferPointer, at index: inout Int) -> UInt8? {
         guard index < word.count else { return nil }
         var letter = word[index]
         index += 1

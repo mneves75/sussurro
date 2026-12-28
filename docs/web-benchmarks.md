@@ -1,5 +1,9 @@
 # Landing page measurements
 
+## 0.13.0 (build 35) release label
+
+On December 28, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` passed all 16 scenarios in pt-BR and en-US, light and dark, on an M5 Pro Mac with zero layout shifts, including zero after recent input (`shiftSum=0`, `recentShifts=0`). Both films loaded on request in every scenario (`filmRequests: 2`). Median wire response was 46,815 B (46,046 B encoded body) and median LCP 1,060 ms (1,004–1,408 ms). Only the version label, release link anchor and meta descriptions changed on the page.
+
 ## 0.12.3 (build 34) release label
 
 On December 27, 2026, the working tree passed all 16 Chrome scenarios in both languages and themes at 375, 390, 768 and 1440 px. Both films loaded on request. Layout shifts and shifts after recent input were zero.

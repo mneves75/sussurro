@@ -984,4 +984,161 @@ struct KeyboardControllerTests {
         keyboard.selectionDidChange(nil)
         #expect(strip.primarySuggestion == nil)
     }
+
+    private struct SilentSpelling: KeyboardSpellChecking {
+        var guessesByWord: [String: [String]] = [:]
+        func isWordValid(_ word: String, language: String) -> Bool { false }
+        func guesses(forWord word: String, language: String) -> [String] {
+            guessesByWord[word.lowercased()] ?? []
+        }
+    }
+
+    /// Taps a point closer to `hit`'s key center than `intended`'s (60% of the way from intended to hit),
+    /// still inside `hit`'s key frame, using a real `UITouch` lifecycle on the key plane.
+    private func tapBorderLetter(_ intended: String, hitting hit: String, on plane: SussurroKeyPlaneView) throws {
+        let iKey = try #require(plane.keys.first { $0.character?.lowercased() == intended })
+        let hKey = try #require(plane.keys.first { $0.character?.lowercased() == hit })
+        let point = CGPoint(x: 0.40 * iKey.frame.midX + 0.60 * hKey.frame.midX,
+                            y: 0.40 * iKey.frame.midY + 0.60 * hKey.frame.midY)
+        #expect(SussurroKeyboardLayout.key(at: point, in: plane.keys)?.character?.lowercased() == hit)
+        let touch = GlideTouch()
+        touch.point = point
+        touch.time = ProcessInfo.processInfo.systemUptime
+        plane.touchesBegan([touch], with: nil)
+        plane.touchesEnded([touch], with: nil)
+    }
+
+    private func tapCenterLetter(_ letter: String, on plane: SussurroKeyPlaneView) throws {
+        let key = try #require(plane.keys.first { $0.character?.lowercased() == letter })
+        let touch = GlideTouch()
+        touch.point = CGPoint(x: key.frame.midX, y: key.frame.midY)
+        touch.time = ProcessInfo.processInfo.systemUptime
+        plane.touchesBegan([touch], with: nil)
+        plane.touchesEnded([touch], with: nil)
+    }
+
+    @Test func borderTapsFixMultiSubstitutionTyposEndToEnd() async throws {
+        try await withKeyboard { keyboard, plane in
+            keyboard.spelling = SilentSpelling()
+            let field = keyboard.field
+
+            // Without touch evidence, the same nearest-key string is not a 1-slip neighbor of "mundo".
+            field.text = ""
+            keyboard.textDidChange(nil)
+            for ch in "nindo" { keyboard.keyPlane(plane, didPerform: .character(String(ch))) }
+            #expect(field.text == "nindo")
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "nindo ")
+
+            // Real border taps: m's tap lands inside n, u's tap inside i; finger near m and u decodes "mundo".
+            field.text = ""
+            keyboard.textDidChange(nil)
+            try tapBorderLetter("m", hitting: "n", on: plane)
+            try tapBorderLetter("u", hitting: "i", on: plane)
+            try tapCenterLetter("n", on: plane)
+            try tapCenterLetter("d", on: plane)
+            try tapCenterLetter("o", on: plane)
+            #expect(field.text == "nindo")
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "mundo ")
+
+            // Three border substitutions: t->y, e->r, c->x, rest centered -> typed "yrxlado", meant "teclado".
+            field.text = ""
+            keyboard.textDidChange(nil)
+            try tapBorderLetter("t", hitting: "y", on: plane)
+            try tapBorderLetter("e", hitting: "r", on: plane)
+            try tapBorderLetter("c", hitting: "x", on: plane)
+            for letter in ["l", "a", "d", "o"] { try tapCenterLetter(letter, on: plane) }
+            #expect(field.text == "yrxlado")
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "teclado ")
+        }
+    }
+
+    @Test func deadCenterTapsDoNotAutoRewriteUnknownNamesInUIKit() async throws {
+        try await withKeyboard { keyboard, plane in
+            keyboard.spelling = SilentSpelling(guessesByWord: ["fadil": ["fazer", "fácil"]])
+            let field = keyboard.field
+            for letter in ["f", "a", "d", "i", "l"] { try tapCenterLetter(letter, on: plane) }
+            #expect(field.text == "fadil")
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "fadil ")
+        }
+    }
+
+    @Test func doubleSpaceDoesNotInsertPeriodInURLOrEmailFields() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            for kind in [UIKeyboardType.URL, UIKeyboardType.emailAddress] {
+                field.keyboardType = kind
+                field.text = "exemplo"
+                keyboard.textDidChange(nil)
+                keyboard.keyPlane(plane, didPerform: .space)
+                keyboard.keyPlane(plane, didPerform: .space)
+                #expect(field.text == "exemplo  ", "No auto-period in URL/email fields")
+            }
+            field.keyboardType = .default
+            field.text = "exemplo"
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .space)
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "exemplo. ")
+        }
+    }
+
+    @Test func repeatedRevertsPersistPairRejectionAndRespectPrivacy() async throws {
+        try await withKeyboard { keyboard, plane in
+            keyboard.spelling = SilentSpelling()
+            let field = keyboard.field
+            let store = LearnedWordsStore(suiteName: keyboard.suite)
+            let pair = RejectedCorrectionPair(typed: "mensage", correction: "mensagem")
+
+            field.text = "mensage"
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "mensagem ")
+            keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
+            #expect(field.text == "mensage")
+            store.reload()
+            #expect(store.rejectedPairs().isEmpty, "First revert must not hard-block in future sessions")
+
+            // Next word Space clears the single-word session suppression, like continued typing does.
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "mensage ")
+            field.text = "mensage"
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "mensagem ")
+            keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
+            #expect(field.text == "mensage")
+            store.reload()
+            #expect(store.rejectedPairs().contains(pair), "Second rejection of the same pair persists")
+            #expect(LearnedWordsStore(suiteName: keyboard.suite).rejectedPairs().contains(pair))
+
+            // Clear session suppression with a boundary, then type the token fresh: persisted rejection still blocks.
+            keyboard.keyPlane(plane, didPerform: .space)
+            field.text = "mensage"
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "mensage ")
+        }
+
+        // Same repeated reverts in a sensitive/non-prose field must never persist.
+        try await withKeyboard { keyboard, plane in
+            keyboard.spelling = SilentSpelling()
+            let field = keyboard.field
+            field.textContentType = .emailAddress
+            for _ in 0..<2 {
+                field.text = "mensage"
+                keyboard.textDidChange(nil)
+                keyboard.keyPlane(plane, didPerform: .space)
+                keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
+                #expect(field.text == "mensage")
+                keyboard.keyPlane(plane, didPerform: .space)
+            }
+            let defaults = try #require(keyboard.keyboardDefaults)
+            #expect(defaults.data(forKey: LearnedWordsStore.rejectionsKey) == nil)
+            #expect(LearnedWordsStore(suiteName: keyboard.suite).rejectedPairs().isEmpty)
+        }
+    }
 }

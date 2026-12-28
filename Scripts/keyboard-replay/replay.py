@@ -21,6 +21,7 @@ REPO = HERE.parents[1]
 CORE = REPO / "Sources/SussurroCore"
 KEYBOARD = REPO / "ios/SussurroKeyboard"
 ENGINE = [CORE / "IOS/KeyboardAutocorrectEngine.swift", CORE / "IOS/KeyboardLexicon.swift", CORE / "IOS/TypingDistance.swift",
+          CORE / "IOS/TouchAutocorrectDecoder.swift",
           CORE / "IOS/KeyboardGlideDecoder.swift", CORE / "Pipeline/ReplacementDictionary.swift", CORE / "Models/TranscriptionTypes.swift"]
 # The settings file mentions this type, which lives next to the CloudKit code. The swipe decoder needs the import.
 STUB = """import CoreGraphics
@@ -124,6 +125,7 @@ def main():
     parser.add_argument("--state", choices=("modern", "old"), default="modern")
     parser.add_argument("--examples", action="store_true", help="list the wrong corrections")
     parser.add_argument("--accents", action="store_true", help="type every listed Portuguese word that has an accent without it")
+    parser.add_argument("--taps", action="store_true", help="compare classic vs touch-coordinate decoding on noisy Gaussian taps")
     parser.add_argument("--strip", nargs="+", metavar="TEXT", help="only show the suggestions for these texts; * marks what Space inserts")
     parser.add_argument("--unknown", action="store_true", help="list the words that iOS does not know")
     options = parser.parse_args()
@@ -133,6 +135,21 @@ def main():
         tool = folder / "replay"
         if options.unknown:
             write_unknown(options, tool, folder)
+            return
+        if options.taps:
+            for first in ("pt", "en"):
+                raw = spawn(options, tool, options.folder / f"{first}.txt", first, options.sentences, options.state, "taps")
+                report = json.loads(raw)
+                n = max(report["tries"], 1)
+                pct = lambda k: f"{100 * report[k] / n:.1f}%"
+                print(f"\n{first} text, {first} first taps (sigma=0.30 pitch): {report['tries']} mistyped trials")
+                print(f"  classic: {pct('classicRight')} right ({report['classicRight']}), {pct('classicOffered')} offered, {pct('classicWrong')} wrong ({report['classicWrong']})")
+                print(f"  touch  : {pct('touchRight')} right ({report['touchRight']}), {pct('touchOffered')} offered, {pct('touchWrong')} wrong ({report['touchWrong']})")
+                print(f"  touch-only right: {report['touchOnlyRight']}, classic-only right: {report['classicOnlyRight']}, dead-center name rewrites: {report['deadCenterNameRewrites']}/{report['deadCenterNames']}")
+                if options.examples:
+                    print("  " + ", ".join(report["examples"][:30]))
+                if report["deadCenterNameRewrites"]:
+                    raise SystemExit("Dead-center unknown names were auto-rewritten in tap replay")
             return
         if options.strip or options.accents:
             words = accented_words()

@@ -1,5 +1,57 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## Touch autocorrect, fluidity and lookup speed (build 35, source 0.13.0)
+
+Measured on December 28, 2026 on an M5 Pro Mac (shared with other agent workloads, `loadavg` varying from ~20 to ~500 during measurement) and an iPhone 18 Pro simulator (`45E686C2-B01C-4022-8B55-DE344866A9EF`, iOS 27.3, Xcode 27.3). No physical iPhone finger input, physical keyboard memory or physical extension microphone was tested.
+
+### Exact equivalence of indexed lookups
+
+A standalone `-O` differential verifier (`VerifyExact` during this work, mirrored permanently in `Tests/SussurroCoreTests/RankedWordsIndexTests.swift`) compared `WordBeamIndex.match` (both `anyAccent` false and true), `completions(limit: 8)` and ordered `neighbors` against the original brute-force linear `scan` algorithm on the shipped `Lexicon-pt_br.txt` and `Lexicon-en.txt`: **23,663 / 23,663 checks matched with 0 differences** (12,000 match, 6,000 completion, 5,663 ordered neighbor checks).
+
+### Engine thread CPU (`CLOCK_THREAD_CPUTIME_ID`, synthetic checker)
+
+A synthetic in-memory `KeyboardSpellChecking` stub (identical `validPerKey` ≈ 6.20 and `guessPerKey` ≈ 0.27 for `HEAD` and build 35, so speedups do not come from making fewer checker calls) ran interleaved `HEAD` (`63959d4`) and build 35 pairs with identical pre-shuffled contexts. Results on this shared host vary with external load/cache pressure; medians across 6-pair runs were consistently **~43–48× mean**, **~43–47× p50** and **~49–55× p95**, and quiet-window pairs exceeded **50× mean** (best single pair **57.9× mean / 53.7× p50 / 70.3× p95**). The final release-tree 6-pair run measured:
+
+| Metric (thread CPU per key) | `HEAD` (`63959d4`) | Build 35 | Median paired ratio |
+| --- | ---: | ---: | ---: |
+| Mean | 563.6 µs (range 546.6–587.7 µs) | 13.46 µs (range 11.50–13.67 µs) | **43.7×** (pairs 40.6×–49.0×) |
+| Median (`p50`) | 524.5 µs | 12.71 µs | **43.1×** |
+| 95th percentile (`p95`) | 1,209 µs | 26.17 µs | **49.1×** (pairs 44.2×–54.1×) |
+
+A single uniform **50× median speedup is NOT established on mean and `p50` on this shared host**; `p95` exceeds 50× in most pairs and reaches 49–55× on medians. Cold lexicon index build CPU measured separately in the same harness was **~24 ms** for build 35 (`loadCPUms`, background load) versus ~4.7 ms for `HEAD`'s unindexed `RankedWords`. Steady physical footprint delta for loading both indexed lists in this benchmark was **~25 MB** over `HEAD`'s `RankedWords` (~0.5 MB); shared `Task` caching means one copy per process rather than per controller.
+
+### Simulator replay with real `UITextChecker` (`replay.py` on 400 unseen Tatoeba sentences per language)
+
+| Metric | Baseline (`HEAD` before changes) | Build 35 |
+| --- | ---: | ---: |
+| Holdout accuracy (letters saved; right/offered/wrong per class) | Baseline | **Identical cell-for-cell** on all 4 language/priority rows, both modern and `--state old` dictionaries |
+| Accent class (`--accents`, 17,845 unaccented forms) | pt: 15,652 restored, 2,149 offered, 25 wrong; en: 15,337, 2,419, 38 | **Identical** (pt 15,652 / 2,149 / 25; en 15,337 / 2,419 / 38) |
+| Simulator per-key time, pt text pt first (median / p95) | 0.50 ms / 8.6 ms | **0.03 ms / 1.1 ms** |
+| Simulator per-key time, pt text en first (median / p95) | 0.50 ms / 8.2 ms | **0.03 ms / 1.1 ms** |
+| Simulator per-key time, en text en first (median / p95) | 0.69 ms / 8.2 ms | **0.05 ms / 1.0 ms** |
+| Simulator per-key time, en text pt first (median / p95) | 0.69 ms / 8.6 ms | **0.05 ms / 1.2 ms** |
+
+Replay runs use the existing `Scripts/keyboard-replay/replay.py` driver (with `--taps` added for spatial replay; replay exercises `suggestions` directly with the system checker, not UIKit touch routing). On a load spike run earlier in the day the same holdout read 0.04 ms median / 1.4 ms p95; treat sub-0.1 ms medians on the simulator as host-cache sensitive, while per-class accuracy counts were invariant.
+
+### Synthetic Gaussian tap replay (`replay.py --taps`)
+
+Seeded Box–Muller Gaussian tap offsets (`σ = 0.30` key pitch) around intended key centers derive both the letter the key plane writes (nearest key center to each tap) and the `TouchTrace` points. Classic (no trace) and touch-enabled `suggestions` are compared on the **same** trials (`touchTrace` is supplied directly to the engine as on full passes):
+
+| Language | Trials | Classic right / offered / wrong | Touch right / offered / wrong | Touch-only right / classic-only right | Dead-center unknown name rewrites |
+| --- | ---: | --- | --- | ---: | ---: |
+| Portuguese | 730 | 59.6% (435) / 1.5% / 5.2% (38) | **59.3% (433)** / **30.5%** / **1.1% (8)** | 127 / 129 | **0 / 5** |
+| English | 849 | 60.4% (513) / 0.8% / 4.4% (37) | **61.1% (519)** / **25.2%** / **0.5% (4)** | 130 / 124 | **0 / 5** |
+
+Traced missing-ending coverage (1,086 pt and 1,222 en words with last letter dropped) matched classic exactly (230 and 364 right in both). On a separate synthetic block of accented words typed at noisy base letters (`σ = 0.22` pitch), touch full-pass replacement right counts were slightly below classic (pt 217 vs 224 of 591; en 48 vs 64 of 258), and touch wrong auto-rewrites overall were 4.5–5× lower than classic. Recorded swipe replay (`Scripts/keyboard-replay/swipes.py`) is unchanged: **500 swipes, 84.6% first, 92.0% top-3, 0.0% empty**.
+
+### Automated gates
+
+- `./init.sh check`: passed **255 tests in 36 suites**, all 15 TLA+ `everystate` models and trace conformance, and the `@unchecked Sendable` / `SUSSURRO_DIAGNOSTICS` checks.
+- iPhone 18 Pro simulator (`xcodebuild test`, CI filter `SussurroIOSTests` excluding `phase0DeviceTelemetryAndBenchmarks()`, `-parallel-testing-enabled NO`): **46 passed, 0 failed**, including the four new UIKit tests (`borderTapsFixMultiSubstitutionTyposEndToEnd`, `deadCenterTapsDoNotAutoRewriteUnknownNamesInUIKit`, `doubleSpaceDoesNotInsertPeriodInURLOrEmailFields`, `repeatedRevertsPersistPairRejectionAndRespectPrivacy`).
+- Unoptimized (`-Onone`) full lexicon index build measured **~0.75–1.0 s CPU** locally (versus ~2.9 s before the raw-pointer/packed-key build rewrite), and `KeyboardLexicon.load` shares one detached `userInitiated` task per bundle path per process so multiple controllers do not rebuild indexes concurrently.
+
+**Known limits.** Synthetic Gaussian taps and UIKit proxy tests do not establish real finger behavior on a physical iPhone. Physical keyboard extension Jetsam headroom with the ~25 MB index, physical microphone routing and device latency at 120 Hz remain unmeasured. Spatial decoding runs on Space/pause only, and touch `automatic` gates are intentionally conservative, so multi-substitution border slips that fail those gates stay as typed or as tappable alternatives. The 0.12.2 web-field limits below are unchanged.
+
 ## Swipes and typing in build 31
 
 Measured on December 23 and 24, 2026 for version 0.12.0, on an M5 Pro Mac and in an iPhone 18 Pro simulator with iOS 27.3. The recorded swipes come from other people's phones. No finger touched a physical iPhone with this build.

@@ -96,6 +96,9 @@ final class SussurroKeyPlaneView: UIView {
     var feedback = Feedback()
 
     private(set) var keys: [KeyboardKeyModel] = []
+    /// Non-nil only during synchronous delivery of a real finger's `.character` action, carrying the
+    /// landing point in view coordinates. Never set for synthetic, slide-to-menu or accent commits.
+    private(set) var currentLetterTouchPoint: CGPoint?
     private var metrics: KeyboardMetrics?
     private var shiftState: ShiftState = .lower
     private var spaceLabel = ""
@@ -684,7 +687,7 @@ final class SussurroKeyPlaneView: UIView {
                 logUnpromoted(record, outcome: record.committed ? "none" : "tap")
                 if !record.committed, let key, !isGlobe,
                    bounds.insetBy(dx: -20, dy: -20).contains(touch.location(in: self)) {
-                    commit(key)
+                    commit(key, point: touch.location(in: self))
                 }
                 if calloutOwner == id { hideKeyCallout(lingers: true) }
                 if let key, key.isFunction || key.kind == .space, keyModel(withID: key.id)?.kind == key.kind {
@@ -749,16 +752,23 @@ final class SussurroKeyPlaneView: UIView {
                 tracked.removeValue(forKey: id)
                 invalidateKey(key)
                 if calloutOwner == id { hideKeyCallout() }
-                commit(key)
+                commit(key, point: record.lastPoint)
             default:
                 continue
             }
         }
     }
 
-    private func commit(_ key: KeyboardKeyModel) {
+    private func commit(_ key: KeyboardKeyModel, point: CGPoint? = nil) {
         switch key.kind {
-        case let .character(value): emit(.character(value))
+        case let .character(value):
+            if let point, value.count == 1, let lower = value.lowercased().first, lower >= "a", lower <= "z" {
+                currentLetterTouchPoint = point
+            } else {
+                currentLetterTouchPoint = nil
+            }
+            defer { currentLetterTouchPoint = nil }
+            emit(.character(value))
         case .space: emit(.space)
         case .returnKey: emit(.returnKey)
         case let .layerSwitch(layer): emit(.layerSwitch(layer))

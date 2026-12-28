@@ -102,14 +102,129 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
 
         let lexicon = await KeyboardLexicon.load(from: bundle)
         var engine = KeyboardAutocorrectEngine()
-        func strip(_ text: String) -> [KeyboardSuggestion] {
+        func strip(_ text: String, _ trace: TouchTrace? = nil) -> [KeyboardSuggestion] {
             engine.suggestions(contextBefore: text, primaryLanguage: first, checker: spelling, learnedWords: [], personalVocabulary: [],
-                               replacementRules: [], lexiconTerms: [], lexicon: lexicon)
+                               replacementRules: [], lexiconTerms: [], lexicon: lexicon, touchTrace: trace)
         }
         if arguments.contains("strip") {
             for line in lines {
                 print(line, "→", strip(String(line)).dropFirst().map { $0.replacement + ($0.willAutoReplace ? "*" : "") }.joined(separator: " | "))
             }
+            return
+        }
+
+        if arguments.contains("taps") {
+            struct TapStats: Encodable {
+                var tries = 0, classicRight = 0, touchRight = 0, classicOffered = 0, touchOffered = 0
+                var classicWrong = 0, touchWrong = 0, touchOnlyRight = 0, classicOnlyRight = 0
+                var deadCenterNames = 0, deadCenterNameRewrites = 0
+                var missEndTries = 0, missEndClassicRight = 0, missEndTouchRight = 0
+                var accentTries = 0, accentClassicRight = 0, accentTouchRight = 0
+                var examples: [String] = []
+            }
+            var centers: [Character: CGPoint] = [:]
+            for (y, (row, offset)) in [("qwertyuiop", 0.0), ("asdfghjkl", 0.35), ("zxcvbnm", 0.85)].enumerated() {
+                for (x, letter) in row.enumerated() {
+                    centers[letter] = CGPoint(x: Double(x) + offset, y: Double(y))
+                }
+            }
+            func gaussian(_ r: inout Seeded) -> Double {
+                let u1 = max(Double(r.next() >> 11) * (1.0 / 9_007_199_254_740_992.0), 1e-12)
+                let u2 = Double(r.next() >> 11) * (1.0 / 9_007_199_254_740_992.0)
+                return (-2.0 * log(u1)).squareRoot() * cos(2.0 * Double.pi * u2)
+            }
+            func nearestLetter(_ p: CGPoint) -> Character {
+                centers.min { a, b in
+                    let da = pow(p.x - a.value.x, 2) + pow(p.y - a.value.y, 2)
+                    let db = pow(p.x - b.value.x, 2) + pow(p.y - b.value.y, 2)
+                    return da < db
+                }!.key
+            }
+            var stats = TapStats()
+            var rng = Seeded(state: 0x7A25_2026_1234)
+            for sentence in lines.prefix(limit) {
+                var before = ""
+                for piece in sentence.split(separator: " ") {
+                    defer { before += piece + " " }
+                    let word = String(piece.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?")))
+                    guard word.count >= 3, word.count <= 20, word.allSatisfy({ $0 >= "a" && $0 <= "z" }) else { continue }
+                    var letters: [Character] = [], points: [CGPoint] = []
+                    let sigma = 0.30
+                    for ch in word {
+                        let c = centers[ch]!
+                        let p = CGPoint(x: c.x + sigma * gaussian(&rng), y: c.y + sigma * gaussian(&rng))
+                        letters.append(nearestLetter(p))
+                        points.append(p)
+                    }
+                    let typed = String(letters)
+                    guard typed != word else { continue }
+                    let trace = TouchTrace(letters: letters, points: points, centers: centers)
+                    let classic = strip(before + typed)
+                    let touch = strip(before + typed, trace)
+                    let cr = classic.first(where: \.willAutoReplace)?.replacement ?? typed
+                    let tr = touch.first(where: \.willAutoReplace)?.replacement ?? typed
+                    stats.tries += 1
+                    if cr == word { stats.classicRight += 1 }
+                    if tr == word { stats.touchRight += 1 }
+                    if cr != typed, cr != word {
+                        stats.classicWrong += 1
+                        stats.examples.append("classic \(typed)→\(cr) (\(word))")
+                    } else if cr == typed, classic.contains(where: { $0.replacement == word }) {
+                        stats.classicOffered += 1
+                    }
+                    if tr != typed, tr != word {
+                        stats.touchWrong += 1
+                        if stats.examples.count < 40 { stats.examples.append("touch \(typed)→\(tr) (\(word))") }
+                    } else if tr == typed, touch.contains(where: { $0.replacement == word }) {
+                        stats.touchOffered += 1
+                    }
+                    if tr == word, cr != word { stats.touchOnlyRight += 1 }
+                    if cr == word, tr != word { stats.classicOnlyRight += 1 }
+                }
+            }
+            for sentence in lines.prefix(limit) {
+                for piece in sentence.split(separator: " ") {
+                    let word = String(piece.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?")))
+                    guard word.count >= 3, word.count <= 20 else { continue }
+                    // Missing-ending traced coverage (drop last letter, clean taps at remaining key centers).
+                    let plain = word.folding(options: .diacriticInsensitive, locale: nil).lowercased()
+                    if plain == word, word.count >= 4, word.allSatisfy({ $0 >= "a" && $0 <= "z" }) {
+                        let stem = String(word.dropLast())
+                        let letters = Array(stem)
+                        let trace = TouchTrace(letters: letters, points: letters.map { centers[$0]! }, centers: centers)
+                        let cr = strip(stem).first(where: \.willAutoReplace)?.replacement ?? stem
+                        let tr = strip(stem, trace).first(where: \.willAutoReplace)?.replacement ?? stem
+                        stats.missEndTries += 1
+                        if cr == word { stats.missEndClassicRight += 1 }
+                        if tr == word { stats.missEndTouchRight += 1 }
+                    }
+                    // Accented words typed via base-letter traces (σ=0.22 pitch).
+                    if plain != word, plain.count == word.count, plain.allSatisfy({ $0 >= "a" && $0 <= "z" }) {
+                        var letters: [Character] = [], points: [CGPoint] = []
+                        for ch in plain {
+                            let c = centers[ch]!
+                            let p = CGPoint(x: c.x + 0.22 * gaussian(&rng), y: c.y + 0.22 * gaussian(&rng))
+                            letters.append(nearestLetter(p))
+                            points.append(p)
+                        }
+                        let typedA = String(letters)
+                        let trace = TouchTrace(letters: letters, points: points, centers: centers)
+                        let cr = strip(typedA).first(where: \.willAutoReplace)?.replacement ?? typedA
+                        let tr = strip(typedA, trace).first(where: \.willAutoReplace)?.replacement ?? typedA
+                        stats.accentTries += 1
+                        if cr == word { stats.accentClassicRight += 1 }
+                        if tr == word { stats.accentTouchRight += 1 }
+                    }
+                }
+            }
+            for name in ["fadil", "jannis", "karima", "zulmira", "taiane"] {
+                let letters = Array(name)
+                let trace = TouchTrace(letters: letters, points: letters.map { centers[$0]! }, centers: centers)
+                stats.deadCenterNames += 1
+                let touch = strip(name, trace)
+                if touch.contains(where: \.willAutoReplace) { stats.deadCenterNameRewrites += 1 }
+            }
+            print(String(decoding: try JSONEncoder().encode(stats), as: UTF8.self))
             return
         }
 

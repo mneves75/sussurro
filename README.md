@@ -6,11 +6,11 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.12.3** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 34). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0123---2026-12-27).
+> **Sussurro v0.13.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 35). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0130---2026-12-28).
 
 ## iOS keyboard beta
 
-Source **0.12.3 (34)** targets **1.0 (34)** on the App Store. The keyboard is unchanged from internal TestFlight build 33. The keyboard knows 112,000 Brazilian Portuguese and 30,000 US English words, whether you tap or swipe. It suggests the most common ones first and follows the language of your sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. Names, slang and brands stay yours: `joão` becomes **João**, and `kkkk` stays `kkkk`. Backspace undoes the last correction.
+Source **0.13.0 (35)** is distributed on TestFlight as **1.0 (35)**. App Store review continues with **1.0 (34)** unchanged in the review queue. Build 35 adds spatial touch-coordinate autocorrection on Space, private negative learning from repeated Backspace reverts, and a faster indexed suggestion engine. The keyboard knows 112,000 Brazilian Portuguese and 30,000 US English words, whether you tap or swipe. It suggests the most common ones first and follows the language of your sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. Names, slang and brands stay yours: `joão` becomes **João**, and `kkkk` stays `kkkk`. Backspace undoes the last correction.
 
 ## Find your way around
 

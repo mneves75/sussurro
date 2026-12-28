@@ -17,20 +17,120 @@ enum TypingDistance {
     }()
 
     /// Lowercase Latin-1 letters, or nil when the text has anything beyond words, spaces and hyphens.
-    static func keys(_ text: some StringProtocol) -> [UInt8]? {
-        var keys: [UInt8] = []
-        for scalar in text.lowercased().precomposedStringWithCanonicalMapping.unicodeScalars {
-            switch scalar {
-            case "’": keys.append(UInt8(ascii: "'"))
-            case "a"..."z", "à"..."ÿ", "'", "-", " ": keys.append(UInt8(scalar.value))
-            default: return nil
+    static func keys(_ text: String) -> [UInt8]? {
+        var out: [UInt8] = []
+        return keys(text, into: &out) ? out : nil
+    }
+
+    static func keys(_ text: Substring) -> [UInt8]? {
+        var out: [UInt8] = []
+        return keys(text, into: &out) ? out : nil
+    }
+
+    static func keys(_ text: String, into out: inout [UInt8]) -> Bool {
+        var local = text
+        return local.withUTF8 { raw in keysBytes(raw, into: &out) }
+    }
+
+    static func keys(_ text: Substring, into out: inout [UInt8]) -> Bool {
+        var local = text
+        return local.withUTF8 { raw in keysBytes(raw, into: &out) }
+    }
+
+    /// One-pass pointer loop over contiguous UTF-8 bytes (no generic StringProtocol witnesses, no per-byte String.Index math).
+    @inline(__always)
+    private static func keysBytes(_ raw: UnsafeBufferPointer<UInt8>, into out: inout [UInt8]) -> Bool {
+        out.removeAll(keepingCapacity: true)
+        let count = raw.count
+        out.reserveCapacity(count)
+        var asciiOnly = true
+        for i in 0..<count {
+            let b = raw[i]
+            if b < 0x80 {
+                if b >= 65 && b <= 90 {
+                    out.append(b + 32)
+                } else if (b >= 97 && b <= 122) || b == 39 || b == 45 || b == 32 {
+                    out.append(b)
+                } else {
+                    out.removeAll(keepingCapacity: true)
+                    return false
+                }
+            } else {
+                asciiOnly = false
+                break
             }
         }
-        return keys
+        if asciiOnly { return true }
+
+        // Non-ASCII: decode via Swift lowercase (NFC unless combining marks present).
+        out.removeAll(keepingCapacity: true)
+        let textBytes = String(decoding: raw, as: UTF8.self)
+        let lower = textBytes.lowercased()
+        var hasCombining = false
+        for scalar in lower.unicodeScalars where scalar.value >= 0x300 && scalar.value <= 0x36F {
+            hasCombining = true
+            break
+        }
+        let scalars = hasCombining ? lower.precomposedStringWithCanonicalMapping.unicodeScalars : lower.unicodeScalars
+        for scalar in scalars {
+            switch scalar {
+            case "’": out.append(UInt8(ascii: "'"))
+            case "a"..."z", "à"..."ÿ", "'", "-", " ": out.append(UInt8(scalar.value))
+            default:
+                out.removeAll(keepingCapacity: true)
+                return false
+            }
+        }
+        return !out.isEmpty
     }
 
     static func plain(_ letter: UInt8) -> UInt8 {
         letter >= 0xE0 ? unaccented[Int(letter) - 0xE0] : letter
+    }
+
+    /// Early-exit variant of `accentedForms` in the exact same order, stopping at the first match so
+    /// common hits do not allocate dozens of intermediate arrays and strings on every keystroke.
+    static func firstAccentedForm(of text: String, limit: Int = .max, where predicate: (String) -> Bool) -> String? {
+        let typed = Array(text.lowercased())
+        guard !typed.isEmpty else { return nil }
+        for ch in typed where !(ch == "a" || ch == "b" || ch == "c" || ch == "d" || ch == "e" || ch == "f" || ch == "g"
+                               || ch == "h" || ch == "i" || ch == "j" || ch == "k" || ch == "l" || ch == "m" || ch == "n"
+                               || ch == "o" || ch == "p" || ch == "q" || ch == "r" || ch == "s" || ch == "t" || ch == "u"
+                               || ch == "v" || ch == "w" || ch == "x" || ch == "y" || ch == "z") {
+            return nil
+        }
+        var cedillas: [Int] = []
+        for i in typed.indices.dropLast() {
+            let n = typed[i + 1]
+            if typed[i] == "c" && (n == "a" || n == "o" || n == "u") { cedillas.append(i) }
+        }
+        var buf = typed
+        var checked = 0
+        for baseIndex in 0...cedillas.count {
+            if baseIndex > 0 {
+                if baseIndex > 1 { buf[cedillas[baseIndex - 2]] = "c" }
+                let cpos = cedillas[baseIndex - 1]
+                buf[cpos] = "ç"
+                checked += 1
+                let bare = String(buf)
+                if predicate(bare) { return bare }
+                if checked >= limit { buf[cpos] = "c"; return nil }
+            }
+            for pos in typed.indices.reversed() {
+                let marks = accents(on: buf[pos], before: buf[(pos + 1)...])
+                if marks.isEmpty { continue }
+                let orig = buf[pos]
+                for mark in marks {
+                    buf[pos] = mark
+                    checked += 1
+                    let s = String(buf)
+                    if predicate(s) { buf[pos] = orig; return s }
+                    if checked >= limit { buf[pos] = orig; if baseIndex > 0 { buf[cedillas[baseIndex - 1]] = "c" }; return nil }
+                }
+                buf[pos] = orig
+            }
+        }
+        return nil
     }
 
     /// Brazilian spellings that add one accent, one cedilla or both to a plain word: “mostrarão”, “pança”, “alcançará”.
@@ -60,30 +160,50 @@ enum TypingDistance {
         guard let accents = accents[letter] else { return "" }
         let next = rest.first
         // “Irônico” and “câmara”, but “refém” and “reféns” at the end of a word.
-        if next == "m" || next == "n", rest.count > 1, rest.dropFirst() != ["s"] { return accents.beforeNasal }
+        if next == "m" || next == "n", rest.count > 1 {
+            let second = rest[rest.index(after: rest.startIndex)]
+            if !(rest.count == 2 && second == "s") { return accents.beforeNasal }
+        }
         // “Mostrarão”, “mãe” and “lições”.
         return next == "e" || (letter == "a" && next == "o") ? accents.inDiphthong : accents.usual
     }
 
-    /// Letters on the keys that touch this one.
+    /// Letters on the keys that touch this one (precomputed once; COW array return avoids per-key filtering).
+    private static let neighborTable: [[UInt8]] = (97...122).map { l in
+        (97...122).filter { $0 != l && substitutionTableValue(UInt8(l), UInt8($0)) <= neighborCost }
+    }
+
     static func neighbors(of letter: UInt8) -> [UInt8] {
-        (97...122).filter { $0 != letter && substitution(letter, $0) <= neighborCost }
+        guard letter >= 97, letter <= 122 else { return [] }
+        return neighborTable[Int(letter) - 97]
     }
 
     /// How many letters `word` adds to the end of `typed`, or 0 when it changes any other. Accents do not count.
     static func missingEnding(of typed: [UInt8], in word: [UInt8]) -> Int {
-        word.map(plain).starts(with: typed.map(plain)) ? word.count - typed.count : 0
+        guard word.count >= typed.count else { return 0 }
+        for i in 0..<typed.count where plain(typed[i]) != plain(word[i]) { return 0 }
+        return word.count - typed.count
     }
 
     /// Whether at most one swapped, missing, extra or wrong letter separates the words. Accents do not count.
     static func isOneSlip(_ typed: [UInt8], _ word: [UInt8]) -> Bool {
-        let shorter = min(typed.count, word.count)
-        let longer = max(typed.count, word.count)
+        typed.withUnsafeBufferPointer { t in
+            word.withUnsafeBufferPointer { w in
+                guard let tp = t.baseAddress, let wp = w.baseAddress else { return false }
+                return isOneSlipRaw(tp, t.count, wp, w.count)
+            }
+        }
+    }
+
+    @inline(__always) static func isOneSlipRaw(_ typed: UnsafePointer<UInt8>, _ typedCount: Int,
+                                               _ word: UnsafePointer<UInt8>, _ wordCount: Int) -> Bool {
+        let shorter = min(typedCount, wordCount)
+        let longer = max(typedCount, wordCount)
         guard longer - shorter < 2 else { return false }
         var head = 0
         while head < shorter, plain(typed[head]) == plain(word[head]) { head += 1 }
         var tail = 0
-        while tail < shorter - head, plain(typed[typed.count - 1 - tail]) == plain(word[word.count - 1 - tail]) { tail += 1 }
+        while tail < shorter - head, plain(typed[typedCount - 1 - tail]) == plain(word[wordCount - 1 - tail]) { tail += 1 }
         if longer - head - tail < 2 { return true }
         return shorter == longer && longer - head - tail == 2
             && plain(typed[head]) == plain(word[head + 1]) && plain(typed[head + 1]) == plain(word[head])
@@ -91,6 +211,15 @@ enum TypingDistance {
 
     /// Weighted Damerau–Levenshtein distance. Neighboring keys and lost accents cost less than distant keys.
     static func cost(_ typed: [UInt8], _ word: [UInt8]) -> Double {
+        var a: [Double] = []
+        var b: [Double] = []
+        var c: [Double] = []
+        return cost(typed, word, scratchA: &a, scratchB: &b, scratchC: &c)
+    }
+
+    /// Allocation-free overload reusing caller-provided row buffers for hot per-keystroke ranking loops.
+    static func cost(_ typed: [UInt8], _ word: [UInt8], scratchA: inout [Double], scratchB: inout [Double],
+                     scratchC: inout [Double]) -> Double {
         guard !typed.isEmpty, !word.isEmpty else { return Double(max(typed.count, word.count)) }
         // “Woul” is more likely “would” than “soul”.
         if missingEnding(of: typed, in: word) == 1 { return smallestSlip }
@@ -101,24 +230,57 @@ enum TypingDistance {
             let i = short.indices.first { short[$0] != long[$0] } ?? short.count
             if i > 0, long[i - 1] == long[i], short[i...] == long[(i + 1)...] { return smallestSlip }
         }
-        var beforeLast: [Double] = []
-        var last = (0...word.count).map(Double.init)
-        for i in 1...typed.count {
-            var row = [Double(i)]
-            for j in 1...word.count {
-                var best = min(last[j] + 1, row[j - 1] + 1, last[j - 1] + substitution(typed[i - 1], word[j - 1]))
-                if i > 1, j > 1, typed[i - 1] == word[j - 2], typed[i - 2] == word[j - 1] {
-                    // A transposition preserves both letters, unlike a neighboring key substitution.
-                    best = min(best, beforeLast[j - 2] + 0.5)
+        let width = word.count + 1
+        if scratchA.count < width { scratchA = [Double](repeating: 0, count: max(width, 32)) }
+        if scratchB.count < width { scratchB = [Double](repeating: 0, count: max(width, 32)) }
+        if scratchC.count < width { scratchC = [Double](repeating: 0, count: max(width, 32)) }
+        var result = 0.0
+        scratchA.withUnsafeMutableBufferPointer { bufA in
+            scratchB.withUnsafeMutableBufferPointer { bufB in
+                scratchC.withUnsafeMutableBufferPointer { bufC in
+                    var beforeLast = bufA
+                    var last = bufB
+                    var row = bufC
+                    for j in 0..<width { last[j] = Double(j) }
+                    subTable.withUnsafeBufferPointer { subBuf in
+                    let subP = subBuf.baseAddress!
+                    for i in 1...typed.count {
+                        row[0] = Double(i)
+                        let tRow = Int(typed[i - 1]) << 8
+                        for j in 1...word.count {
+                            var best = min(last[j] + 1, row[j - 1] + 1, last[j - 1] + subP[tRow | Int(word[j - 1])])
+                            if i > 1, j > 1, typed[i - 1] == word[j - 2], typed[i - 2] == word[j - 1] {
+                                best = min(best, beforeLast[j - 2] + 0.5)
+                            }
+                            row[j] = best
+                        }
+                        (beforeLast, last, row) = (last, row, beforeLast)
+                    }
+                    }
+                    result = last[word.count]
                 }
-                row.append(best)
             }
-            (beforeLast, last) = (last, row)
         }
-        return last[word.count]
+        return result
     }
 
+    /// Precomputed exact substitution costs indexed by [typed << 8 | word] bytes (512 KB shared process-wide,
+    /// bit-identical to the original formula and removes hypot/sqrt from the DP inner loop).
+    private static let subTable: [Double] = {
+        var t = [Double](repeating: 1, count: 65_536)
+        for a in 0..<256 {
+            for b in 0..<256 {
+                t[a * 256 + b] = substitutionTableValue(UInt8(a), UInt8(b))
+            }
+        }
+        return t
+    }()
+
     private static func substitution(_ typed: UInt8, _ intended: UInt8) -> Double {
+        subTable[Int(typed) * 256 + Int(intended)]
+    }
+
+    private static func substitutionTableValue(_ typed: UInt8, _ intended: UInt8) -> Double {
         if typed == intended { return 0 }
         let (a, b) = (plain(typed), plain(intended))
         // Accents are often left out. Typing one is deliberate.

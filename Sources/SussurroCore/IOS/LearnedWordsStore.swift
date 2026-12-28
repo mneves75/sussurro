@@ -14,6 +14,7 @@ public final class LearnedWordsStore {
     public static let shortWordKeepsToLearn = 2
     public static let maxPending = 300
     public static let pendingDays = 60
+    public static let rejectionsKey = "sussurro.keyboard.rejections"
 
     public struct PendingWord: Codable, Equatable, Sendable {
         public var sessions: Int
@@ -29,10 +30,27 @@ public final class LearnedWordsStore {
         }
     }
 
+    private struct RejectionEntry: Codable, Equatable {
+        var typed: String
+        var correction: String
+        var soft: Int
+        var hard: Int
+        var lastSoftAt: TimeInterval
+        var lastHardAt: TimeInterval
+    }
+
+    private static let maxRejections = 2_000
+    private static let maxRejectionBytes = 128 * 1024
+    private static let hardDecayDays = 180.0
+
     private let defaults: UserDefaults?
     private var words: [String] = []
     private var lowerSet: Set<String> = []
     private var pending: [String: PendingWord] = [:]
+    private var rejections: [String: RejectionEntry] = [:]
+    private var rejectionsMutation = 0
+    private var cachedRejectionsKey: (mutation: Int, minute: Int)?
+    private var cachedRejectionsValue: Set<RejectedCorrectionPair> = []
     private var hasPersistedPendingBytes = false
 
     public convenience init(suiteName: String? = CohereCoreMLModelStore.appGroupIdentifier) {
@@ -45,10 +63,12 @@ public final class LearnedWordsStore {
     }
 
     public func reload(prunePersisted: Bool = false) {
+        rejectionsMutation &+= 1
         guard let defaults else {
             words = []
             lowerSet = []
             pending = [:]
+            rejections = [:]
             hasPersistedPendingBytes = false
             return
         }
@@ -74,11 +94,20 @@ public final class LearnedWordsStore {
             pending = [:]
         }
         hasPersistedPendingBytes = defaults.object(forKey: Self.pendingKey) != nil
+
+        if let data = defaults.data(forKey: Self.rejectionsKey),
+           let decoded = try? JSONDecoder().decode([String: RejectionEntry].self, from: data) {
+            rejections = decoded
+            pruneRejections(now: Date().timeIntervalSince1970)
+            if prunePersisted, rejections != decoded { saveRejections() }
+        } else {
+            rejections = [:]
+        }
     }
 
     public var count: Int { words.count }
     public var pendingCount: Int { pending.count }
-    public var hasStoredData: Bool { !words.isEmpty || !pending.isEmpty || hasPersistedPendingBytes }
+    public var hasStoredData: Bool { !words.isEmpty || !pending.isEmpty || hasPersistedPendingBytes || defaults?.object(forKey: Self.rejectionsKey) != nil }
 
     public func allWords() -> [String] {
         words
@@ -167,14 +196,71 @@ public final class LearnedWordsStore {
         save()
     }
 
+    /// Two-tier negative learning modelled on `TextInputCore`'s rejections database: a first revert is
+    /// soft only (session suppression lives in the controller); repeating the rejection of the same
+    /// `(typed, correction)` pair promotes hard rejections that decay logarithmically
+    /// (`days < 4^(hard - 1)` within 180 days, so 1 hard rejection lasts 1 day, 2 last 4, 3 last 16).
+    public func recordCorrectionRejection(typed: String, correction: String, at now: Date = Date()) {
+        let t = typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let c = correction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard t.count >= 2, c.count >= 2, t.utf8.count <= 128, c.utf8.count <= 128, t != c,
+              !t.contains(where: \.isNewline), !c.contains(where: \.isNewline) else { return }
+        let epoch = now.timeIntervalSince1970
+        let key = "\(t.utf8.count):\(t)\(c)"
+        var entry = rejections[key] ?? RejectionEntry(typed: t, correction: c, soft: 0, hard: 0, lastSoftAt: 0, lastHardAt: 0)
+        if entry.lastSoftAt > 0, epoch - entry.lastSoftAt > Double(Self.pendingDays) * 86_400 {
+            entry = RejectionEntry(typed: t, correction: c, soft: 0, hard: 0, lastSoftAt: 0, lastHardAt: 0)
+        }
+        entry.soft += 1
+        entry.lastSoftAt = epoch
+        if entry.soft >= 2 {
+            entry.hard = min(8, entry.hard + 1)
+            entry.lastHardAt = epoch
+        }
+        rejections[key] = entry
+        pruneRejections(now: epoch)
+        saveRejections()
+    }
+
+    /// Cached view used on the per-keystroke main-actor path (refreshed on any mutation or minute rollover).
+    public func rejectedPairs() -> Set<RejectedCorrectionPair> {
+        let now = Date()
+        let minute = Int(now.timeIntervalSince1970 / 60)
+        if let key = cachedRejectionsKey, key.mutation == rejectionsMutation, key.minute == minute {
+            return cachedRejectionsValue
+        }
+        let value = computeRejectedPairs(at: now.timeIntervalSince1970)
+        cachedRejectionsKey = (rejectionsMutation, minute)
+        cachedRejectionsValue = value
+        return value
+    }
+
+    /// Uncached exact query at a caller-supplied time (used by decay tests and diagnostics).
+    public func rejectedPairs(at now: Date) -> Set<RejectedCorrectionPair> {
+        computeRejectedPairs(at: now.timeIntervalSince1970)
+    }
+
+    private func computeRejectedPairs(at epoch: TimeInterval) -> Set<RejectedCorrectionPair> {
+        var result: Set<RejectedCorrectionPair> = []
+        for entry in rejections.values where entry.hard >= 1 {
+            let days = (epoch - entry.lastHardAt) / 86_400
+            guard days <= Self.hardDecayDays, days < pow(4.0, Double(min(entry.hard, 8) - 1)) else { continue }
+            result.insert(RejectedCorrectionPair(typed: entry.typed, correction: entry.correction))
+        }
+        return result
+    }
+
     public func clearAll() {
         words.removeAll()
         lowerSet.removeAll()
         pending.removeAll()
+        rejections = [:]
+        rejectionsMutation &+= 1
         hasPersistedPendingBytes = false
         if let defaults {
             defaults.removeObject(forKey: Self.defaultsKey)
             defaults.removeObject(forKey: Self.pendingKey)
+            defaults.removeObject(forKey: Self.rejectionsKey)
         }
     }
 
@@ -227,6 +313,35 @@ public final class LearnedWordsStore {
             defaults.set(encoded, forKey: Self.pendingKey)
             hasPersistedPendingBytes = true
         }
+    }
+
+    private func pruneRejections(now: TimeInterval) {
+        rejectionsMutation &+= 1
+        let staleCutoff = now - 86_400
+        let hardCutoff = now - Self.hardDecayDays * 86_400
+        rejections = rejections.filter { _, e in
+            (e.hard >= 1 && e.lastHardAt >= hardCutoff) || (e.soft >= 1 && e.lastSoftAt >= staleCutoff)
+        }
+        if rejections.count > Self.maxRejections {
+            let keep = rejections.sorted { max($0.value.lastHardAt, $0.value.lastSoftAt) > max($1.value.lastHardAt, $1.value.lastSoftAt) }
+                .prefix(Self.maxRejections).map(\.key)
+            rejections = rejections.filter { keep.contains($0.key) }
+        }
+        guard let data = try? JSONEncoder().encode(rejections), data.count > Self.maxRejectionBytes else { return }
+        let keepCount = Int(Double(rejections.count) * 0.5)
+        let newest = rejections.sorted { max($0.value.lastHardAt, $0.value.lastSoftAt) > max($1.value.lastHardAt, $1.value.lastSoftAt) }
+            .prefix(keepCount).map(\.key)
+        let newestSet = Set(newest)
+        rejections = rejections.filter { newestSet.contains($0.key) }
+    }
+
+    private func saveRejections() {
+        guard let defaults else { return }
+        guard !rejections.isEmpty, let data = try? JSONEncoder().encode(rejections) else {
+            defaults.removeObject(forKey: Self.rejectionsKey)
+            return
+        }
+        defaults.set(data, forKey: Self.rejectionsKey)
     }
 
     private func currentEpochDay() -> Int {

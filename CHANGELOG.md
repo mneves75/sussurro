@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-28
+
+Source build 35. Touch decoding and persistent rejection learning justify a minor release. The Mac app bundle is version 0.13.0 (35). On iOS, build `1.0 (35)` is prepared for TestFlight while App Store version `1.0 (34)` stays in its existing review queue (no review withdrawal).
+
+### Keyboard
+
+- **Border taps fix several wrong letters at once.** Taps near a neighboring key can slip on screen. On a full suggestion pass (Space or after a pause), the keyboard now decodes finger tap points with a bounded spatial beam over the bundled lists (`TouchAutocorrectDecoder`), not just letters already typed. In a synthetic Gaussian-tap replay (0.30 key-pitch spread), wrong auto-replacements dropped from **5.2% → 1.1%** in Portuguese and **4.4% → 0.5%** in English on identical trials. Dead-center taps on unknown names (`fadil`, `jannis`, …) are never auto-rewritten, and letter-only classic guesses cannot rewrite an unknown word against its tap coordinates.
+- **Touch decoding never touches the letter critical path.** The immediate per-keystroke quick pass runs without spatial decoding or system spelling guesses. Touch decoding runs on Space or after a 300 ms pause. Verified accent-only fixes and unambiguous listed missing-letter endings (`mensage` → **mensagem**, `woul` → **would**) still auto-correct when touch evidence exists.
+- **Reverted corrections are remembered, privately.** Reverting a correction with Backspace suppresses it for the session. Rejecting the same `(typed, correction)` pair again persists a hard rejection that decays logarithmically (`days < 4^(hard-1)` within 180 days). Only ordinary prose fields that allow learning record rejections; sensitive fields (`textContentType`, secure entry, spellcheck/autocorrect off) never persist them. **Clear typing data** also wipes stored rejections.
+- **Double Space stays two spaces in URLs and email addresses.** Fields with `.url` or `.emailAddress` keyboard type no longer turn double Space into a period.
+- **Faster word lookup.** `match` is O(1) hashed, completions use a packed trie range, and 1-slip neighbors run on a compact slot-deduplicated automaton over `plain` codes instead of scanning ~12,000 words per bucket per keystroke. Typing distance reuses row buffers and a precomputed substitution table, and `KeyboardLexicon` shares one immutable index build per process.
+
 ## [0.12.3] - 2026-12-27
 
 Source build 34 targets App Store version 1.0. Builds 31–33 were restricted to internal TestFlight. This build carries the same keyboard as 33, including the web field limitations below. The Mac app is unchanged.

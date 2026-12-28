@@ -130,6 +130,12 @@ class KeyboardViewController: UIInputViewController {
     private var predictionTask: Task<Void, Never>?
     private var lastAutocorrection: PendingKeyboardCorrection?
     private var expectedAfterSpace: KeyboardDocumentSnapshot?
+    /// Tap points of consecutive real-finger ASCII letters, in pitch units of `tapTraceGeometry`.
+    /// Consumed only through `TouchTrace`'s self-validation against the current token.
+    private var tapTraceLetters: [Character] = []
+    private var tapTracePoints: [CGPoint] = []
+    private var suggestionsIncludeTouch = false
+    private var tapTraceGeometry: TouchGeometry?
     private var suppressedAutocorrectWord: String?
     private var lastDocumentID: UUID?
     private var showEmojiPanel = false
@@ -224,6 +230,8 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func tearDownVisibleSession(touchResetReason: String) {
+        clearTapTrace()
+        suggestionsIncludeTouch = false
         isShown = false
         lastAutocorrection = nil
         expectedAfterSpace = nil
@@ -357,6 +365,7 @@ class KeyboardViewController: UIInputViewController {
             lastAutocorrection = nil
             suppressedAutocorrectWord = nil
             stripTarget = nil
+            clearTapTrace()
             cancelPendingSuggestions()
         }
         syncCapitalization(before: context.before)
@@ -852,6 +861,72 @@ class KeyboardViewController: UIInputViewController {
         pendingSuggestionTarget = nil
     }
 
+    private func clearTapTrace() {
+        tapTraceLetters.removeAll(keepingCapacity: true)
+        tapTracePoints.removeAll(keepingCapacity: true)
+        tapTraceGeometry = nil
+    }
+
+    private func noteTapTrace(for action: SussurroKeyPlaneView.Action, plane: SussurroKeyPlaneView) {
+        if case let .character(value) = action {
+            // Word-ending punctuation commits the word first and clears the trace afterwards.
+            if [".", ",", "!", "?", ":", ";"].contains(value) { return }
+            guard value.count == 1, let ch = value.lowercased().first, ch >= "a", ch <= "z",
+                  let point = plane.currentLetterTouchPoint else {
+                clearTapTrace()
+                return
+            }
+            if tapTraceLetters.count >= 32 { clearTapTrace() }
+            if tapTraceGeometry == nil { tapTraceGeometry = currentTouchGeometry(for: plane) }
+            guard let geometry = tapTraceGeometry, geometry.isUsable else {
+                clearTapTrace()
+                return
+            }
+            tapTraceLetters.append(ch)
+            tapTracePoints.append(geometry.pitchPoint(point))
+            return
+        }
+        switch action {
+        case .space, .shift:
+            break   // Space consumes and clears the trace in commitWordBoundary; Shift leaves token letters unchanged.
+        case .layerSwitch:
+            tapTraceGeometry = nil   // Keep letters for boundary punctuation; recompute geometry on next letter tap.
+        default:
+            clearTapTrace()         // Return, cursor moves, backspace, emoji, globe all end or alter the trace.
+        }
+    }
+
+    private func currentTouchGeometry(for plane: SussurroKeyPlaneView) -> TouchGeometry? {
+        var viewCenters: [Character: CGPoint] = [:]
+        for key in plane.keys {
+            guard let label = key.character, label.count == 1,
+                  let ch = label.lowercased().first, ch >= "a", ch <= "z" else { continue }
+            viewCenters[ch] = CGPoint(x: key.frame.midX, y: key.frame.midY)
+        }
+        guard viewCenters.count == 26, let q = viewCenters["q"] else { return nil }
+        let topRow = viewCenters.values.filter { abs($0.y - q.y) < 1 }.sorted { $0.x < $1.x }
+        var gaps: [CGFloat] = []
+        for pair in zip(topRow, topRow.dropFirst()) {
+            let d = pair.1.x - pair.0.x
+            if d > 1 { gaps.append(d) }
+        }
+        gaps.sort()
+        guard !gaps.isEmpty else { return nil }
+        let pitchW = gaps[gaps.count / 2]
+        let pitchH = viewCenters["a"].map { abs($0.y - q.y) > 1 ? abs($0.y - q.y) : pitchW } ?? pitchW
+        var pitchCenters: [Character: CGPoint] = [:]
+        for (ch, point) in viewCenters {
+            pitchCenters[ch] = CGPoint(x: (point.x - q.x) / pitchW, y: (point.y - q.y) / pitchH)
+        }
+        return TouchGeometry(centers: pitchCenters, origin: q, pitch: CGSize(width: pitchW, height: pitchH))
+    }
+
+    private func currentTouchTrace() -> TouchTrace? {
+        guard !tapTraceLetters.isEmpty, tapTraceLetters.count == tapTracePoints.count,
+              let geometry = tapTraceGeometry, geometry.isUsable else { return nil }
+        return TouchTrace(letters: tapTraceLetters, points: tapTracePoints, centers: geometry.centers)
+    }
+
     /// Fills the strip from the lists. Guesses by iOS follow in a pause, or at once when a word ends.
     private func refreshSuggestions(context supplied: TypingContext? = nil, forcePasteboardCheck: Bool = false,
                                     withGuesses: Bool = false) {
@@ -900,8 +975,11 @@ class KeyboardViewController: UIInputViewController {
             replacementRules: appSettings.replacementRules,
             lexiconTerms: lexiconWords,
             pendingRevert: lastAutocorrection?.edit,
-            lexicon: wordLists
+            lexicon: wordLists,
+            touchTrace: withGuesses ? currentTouchTrace() : nil,
+            rejectedCorrections: learnedWordsStore.rejectedPairs()
         )
+        suggestionsIncludeTouch = withGuesses
         if KeyboardDiagnostics.enabled, KeyboardDiagnostics.practiceActive, !suggestionsToken.isEmpty {
             KeyboardDiagnostics.event("ac.slots", "token=\(suggestionsToken) auto=\(autocorrectEngine.isAutocorrectEnabled) "
                 + currentSuggestions.map { $0.replacement + ($0.willAutoReplace ? "*" : "") }.joined(separator: "|"))
@@ -1014,13 +1092,15 @@ class KeyboardViewController: UIInputViewController {
             hostText.insertText(boundary)
             lastAutocorrection = nil
             suppressedAutocorrectWord = nil
+            clearTapTrace()
             return
         }
         let before = context.before
         let token = autocorrectEngine.currentWordPrefix(in: before)
         if !token.isEmpty, prefs.typing.autocorrection, autocorrectEnabledForField,
            context.target.documentID == lastDocumentID,
-           suggestionTask != nil || (stripTarget != context.target && token != suggestionsToken) {
+           suggestionTask != nil || stripTarget != context.target || token != suggestionsToken
+                || (!suggestionsIncludeTouch && currentTouchTrace() != nil) {
             refreshSuggestions(context: context, withGuesses: true)
         }
         let suppressed = suppressedAutocorrectWord?.lowercased() == token.lowercased()
@@ -1032,6 +1112,7 @@ class KeyboardViewController: UIInputViewController {
            let correction = primary.commit(token: token, boundary: boundary, target: target,
                                            current: currentDocumentSnapshot(), before: before, input: hostText) {
             lastAutocorrection = correction
+            clearTapTrace()
             KeyboardDiagnostics.event("ac.commit", KeyboardDiagnostics.practiceActive ? "from=\(token) to=\(primary.replacement)" : "")
             return
         }
@@ -1046,6 +1127,7 @@ class KeyboardViewController: UIInputViewController {
         }
         hostText.insertText(boundary)
         lastAutocorrection = nil
+        clearTapTrace()
     }
 
     /// Passive learning is limited to ordinary prose fields (see `KeyboardLearningPolicy`).
@@ -1105,11 +1187,17 @@ class KeyboardViewController: UIInputViewController {
         let context = hostText.read()
         if !context.isConfirmed || context.target != expectedAfterSpace { layoutEngine.resetTapSequence() }
         expectedAfterSpace = nil
-        if layoutEngine.handleSpaceTap(contextBefore: context.before, returnToLetters: returnToLetters) {
+        let allowPeriod: Bool
+        switch textDocumentProxy.keyboardType {
+        case .URL?, .emailAddress?: allowPeriod = false
+        default: allowPeriod = true
+        }
+        if layoutEngine.handleSpaceTap(contextBefore: context.before, returnToLetters: returnToLetters, allowPeriod: allowPeriod) {
             hostText.deleteBackward()
             hostText.insertText(". ")
             lastAutocorrection = nil
             suppressedAutocorrectWord = nil
+            clearTapTrace()
         } else {
             commitWordBoundary(" ", context: context)
             expectedAfterSpace = hostText.written?.target
@@ -1118,6 +1206,7 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func handleReturn() {
+        clearTapTrace()
         dismissTransientChips()
         KeyboardDiagnostics.event("mark.return")
         if (textDocumentProxy.returnKeyType ?? .default) == .default {
@@ -1145,6 +1234,10 @@ class KeyboardViewController: UIInputViewController {
            correction.revert(at: context.target, before: context.before, keepBoundary: false, input: hostText) {
             lastAutocorrection = nil
             suppressedAutocorrectWord = correction.edit.originalWord
+            if prefs.typing.autocorrection, canLearnTypedWords {
+                learnedWordsStore.recordCorrectionRejection(typed: correction.edit.originalWord,
+                                                            correction: correction.edit.correctedWord)
+            }
             KeyboardDiagnostics.event("ac.revert", KeyboardDiagnostics.practiceActive ? "to=\(correction.edit.originalWord)" : "")
             refreshAfterEdit()
             stripView.flashConfirmation(KeyboardCopy.reverted(correction.edit.originalWord, uiLanguage))
@@ -1195,6 +1288,7 @@ class KeyboardViewController: UIInputViewController {
             return
         }
         cancelPrediction()
+        clearTapTrace()
         layoutEngine.resetTapSequence()
         dismissTransientChips()
         switch suggestion.kind {
@@ -1207,10 +1301,16 @@ class KeyboardViewController: UIInputViewController {
             }
             if prefs.typing.autocorrection, canLearnTypedWords {
                 learnedWordsStore.recordStandingWord(correction.edit.originalWord, sessionID: keyboardSessionID)
+                learnedWordsStore.recordCorrectionRejection(typed: correction.edit.originalWord,
+                                                            correction: correction.edit.correctedWord)
             }
             lastAutocorrection = nil
         case .keepLiteral:
             if canLearnTypedWords {
+                if let primary = currentSuggestions.first(where: \.willAutoReplace) {
+                    learnedWordsStore.recordCorrectionRejection(typed: suggestion.replacement,
+                                                                correction: primary.replacement)
+                }
                 learnedWordsStore.learnExplicitly(suggestion.replacement)
             }
             hostText.insertText(" ")
@@ -2111,6 +2211,7 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
         if isAIPromptMode, handleAIPromptAction(action) {
             return
         }
+        noteTapTrace(for: action, plane: plane)
         switch action {
         case let .character(value):
             insertCharacter(value)

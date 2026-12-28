@@ -257,6 +257,7 @@ public struct KeyboardLayoutEngine {
     public mutating func handleSpaceTap(
         contextBefore: String?,
         returnToLetters: Bool = true,
+        allowPeriod: Bool = true,
         at now: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) -> Bool {
         lastShiftTapAt = nil
@@ -264,7 +265,7 @@ public struct KeyboardLayoutEngine {
             plane = .lettersLower
         }
         let shouldConvertToPeriod: Bool
-        if let lastSpaceTapAt, (0...0.35).contains(now - lastSpaceTapAt),
+        if allowPeriod, let lastSpaceTapAt, (0...0.35).contains(now - lastSpaceTapAt),
            let before = contextBefore,
            before.hasSuffix(" "),
            let prevChar = before.dropLast().last,
