@@ -327,12 +327,13 @@ public final class LearnedWordsStore {
                 .prefix(Self.maxRejections).map(\.key)
             rejections = rejections.filter { keep.contains($0.key) }
         }
-        guard let data = try? JSONEncoder().encode(rejections), data.count > Self.maxRejectionBytes else { return }
-        let keepCount = Int(Double(rejections.count) * 0.5)
-        let newest = rejections.sorted { max($0.value.lastHardAt, $0.value.lastSoftAt) > max($1.value.lastHardAt, $1.value.lastSoftAt) }
-            .prefix(keepCount).map(\.key)
-        let newestSet = Set(newest)
-        rejections = rejections.filter { newestSet.contains($0.key) }
+        while let data = try? JSONEncoder().encode(rejections), data.count > Self.maxRejectionBytes, !rejections.isEmpty {
+            let keepCount = max(0, min(rejections.count - 1, rejections.count / 2))
+            let newest = rejections.sorted { max($0.value.lastHardAt, $0.value.lastSoftAt) > max($1.value.lastHardAt, $1.value.lastSoftAt) }
+                .prefix(keepCount).map(\.key)
+            let newestSet = Set(newest)
+            rejections = rejections.filter { newestSet.contains($0.key) }
+        }
     }
 
     private func saveRejections() {

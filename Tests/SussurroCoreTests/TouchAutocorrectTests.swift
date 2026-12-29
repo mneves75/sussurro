@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import SussurroCore
+@testable import SussurroCore
 import Testing
 
 @Suite("Touch autocorrect and negative learning")
@@ -252,6 +252,61 @@ struct TouchAutocorrectTests {
         #expect(store.rejectedPairs().isEmpty)
         #expect(!store.hasStoredData)
         #expect(defaults.object(forKey: LearnedWordsStore.rejectionsKey) == nil)
+    }
+
+    @MainActor @Test func rejectionByteBudgetErasureAndRestoreExpiryHold() throws {
+        let suite = "sussurro.tests.rejections.budget.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let nowDate = Date()
+        let now = nowDate.timeIntervalSince1970
+
+        // Synthetic oversized valid dictionary (~>128 KiB serialized) exercises strict multi-step budget loop.
+        var big: [String: [String: Any]] = [:]
+        for i in 0..<1_500 {
+            let t = "p" + String(repeating: "a", count: 50) + "\(i)"
+            let c = "c" + String(repeating: "b", count: 50) + "\(i)"
+            let key = "\(t.utf8.count):\(t)\(c)"
+            big[key] = ["typed": t, "correction": c, "soft": 2, "hard": 1, "lastSoftAt": now, "lastHardAt": now]
+        }
+        defaults.set(try JSONSerialization.data(withJSONObject: big), forKey: LearnedWordsStore.rejectionsKey)
+        let store = LearnedWordsStore(defaults: defaults)
+        store.reload(prunePersisted: true)
+        let persisted = try #require(defaults.data(forKey: LearnedWordsStore.rejectionsKey))
+        #expect(persisted.count <= 128 * 1024, "Serialized rejections exceed 128 KiB budget: \(persisted.count)")
+
+        // Cross-instance visibility and erasure via one shared defaults domain.
+        let writer = LearnedWordsStore(defaults: defaults)
+        writer.clearAll()
+        writer.recordCorrectionRejection(typed: "regio", correction: "régio", at: nowDate)
+        writer.recordCorrectionRejection(typed: "regio", correction: "régio", at: nowDate)
+        let reader = LearnedWordsStore(defaults: defaults)
+        #expect(!reader.rejectedPairs().isEmpty)
+        writer.clearAll()
+        reader.reload()
+        #expect(reader.rejectedPairs().isEmpty, "Second store instance observes erasure after reload")
+        #expect(defaults.object(forKey: LearnedWordsStore.rejectionsKey) == nil)
+
+        // Restored device-backup data whose decay window already elapsed stays ignored at read time.
+        let t = "regio", c = "régio"
+        let staleKey = "\(t.utf8.count):\(t)\(c)"
+        let staleObj: [String: Any] = [
+            staleKey: ["typed": t, "correction": c, "soft": 2, "hard": 1,
+                       "lastSoftAt": now - 5 * 86_400, "lastHardAt": now - 5 * 86_400],
+        ]
+        defaults.set(try JSONSerialization.data(withJSONObject: staleObj), forKey: LearnedWordsStore.rejectionsKey)
+        let restored = LearnedWordsStore(defaults: defaults)
+        restored.reload()
+        #expect(restored.rejectedPairs(at: Date(timeIntervalSince1970: now)).isEmpty,
+                "Restored rejection older than its decay window must never reactivate")
+    }
+
+    @Test func nonAsciiUppercaseTokenLowercasesInSuggestions() {
+        #expect(KeyboardAutocorrectEngine.fastLower("ÉTÉ") == "été")
+        #expect(KeyboardAutocorrectEngine.fastLower("À") == "à")
+        #expect(KeyboardAutocorrectEngine.fastLower("CAÇA") == "caça")
+        #expect(KeyboardAutocorrectEngine.fastLower("casa") == "casa")
+        #expect(KeyboardAutocorrectEngine.fastLower("CASA") == "casa")
     }
 
     @Test func canonicalEquivalenceHasConsistentSuggestionFilter() {

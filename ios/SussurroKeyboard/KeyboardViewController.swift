@@ -382,6 +382,7 @@ class KeyboardViewController: UIInputViewController {
         memoryWarnedAt = Date()
         cancelLaunchWork()
         wordLists = nil
+        KeyboardLexicon.clearSharedLoadCache()
         if isShown { loadWordListsIfNeeded() }
         autocorrectEngine = KeyboardAutocorrectEngine()
         SharedUITextCheckerBox.shared.handleMemoryWarning()

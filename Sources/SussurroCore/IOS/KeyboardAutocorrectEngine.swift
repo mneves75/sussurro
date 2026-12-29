@@ -686,9 +686,14 @@ public struct KeyboardAutocorrectEngine: Sendable {
         return nil
     }
 
-    private static func fastLower(_ text: String) -> String {
-        for b in text.utf8 where b >= 65 && b <= 90 { return text.lowercased() }
-        return text
+    static func fastLower(_ text: String) -> String {
+        var allAscii = true, hasUpperAscii = false
+        for b in text.utf8 {
+            if b >= 0x80 { allAscii = false; break }
+            if b >= 65 && b <= 90 { hasUpperAscii = true }
+        }
+        if allAscii && !hasUpperAscii { return text }
+        return text.lowercased()
     }
 
     private func deterministicCorrection(for token: String) -> String? {

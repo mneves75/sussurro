@@ -74,6 +74,11 @@ public final class KeyboardLexicon: Sendable {
     }
     private static let sharedLoads = SharedLoadBox()
 
+    /// Drops cached load tasks so an idle lexicon can be released on a memory warning before the next load.
+    public static func clearSharedLoadCache() {
+        sharedLoads.tasks.withLock { $0.removeAll() }
+    }
+
     /// Bundled lists and their indexes are immutable for the process lifetime. Share one background build
     /// across keyboard instances (and recover instantly after a memory warning instead of rebuilding).
     @concurrent public static func load(from bundle: Bundle) async -> KeyboardLexicon {

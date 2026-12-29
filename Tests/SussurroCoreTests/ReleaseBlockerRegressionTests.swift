@@ -87,6 +87,16 @@ struct ReleaseBlockerRegressionTests {
         let build = try #require(value("BUILD_NUMBER", in: env))
         #expect(value("MARKETING_VERSION", in: yml) == marketing)
         #expect(value("CURRENT_PROJECT_VERSION", in: yml) == build)
+        let pbx = try String(contentsOf: root.appendingPathComponent("ios/SussurroIOS.xcodeproj/project.pbxproj"), encoding: .utf8)
+        func pbxValues(_ key: String) -> Set<String> {
+            let re = try! NSRegularExpression(pattern: "\\b" + key + "\\s*=\\s*([0-9.]+);")
+            let ns = pbx as NSString
+            return Set(re.matches(in: pbx, range: NSRange(location: 0, length: ns.length)).compactMap {
+                $0.numberOfRanges > 1 ? ns.substring(with: $0.range(at: 1)) : nil
+            })
+        }
+        #expect(pbxValues("MARKETING_VERSION") == Set([marketing]))
+        #expect(pbxValues("CURRENT_PROJECT_VERSION") == Set([build]))
         #expect(!yml.contains("CFBundleShortVersionString: \"1.0.0\""))
         #expect(!yml.contains("CFBundleVersion: \"1\""))
     }

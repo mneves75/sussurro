@@ -1,0 +1,4 @@
+Contact: mailto:contato@conhecendotudo.com.br
+Expires: 2027-12-28T00:00:00Z
+Preferred-Languages: pt-BR, en
+Policy: https://github.com/mneves75/sussurro/blob/main/SECURITY.md

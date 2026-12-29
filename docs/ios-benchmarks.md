@@ -18,20 +18,21 @@ A synthetic in-memory `KeyboardSpellChecking` stub (identical `validPerKey` ≈ 
 | Median (`p50`) | 524.5 µs | 12.71 µs | **43.1×** |
 | 95th percentile (`p95`) | 1,209 µs | 26.17 µs | **49.1×** (pairs 44.2×–54.1×) |
 
-A single uniform **50× median speedup is NOT established on mean and `p50` on this shared host**; `p95` exceeds 50× in most pairs and reaches 49–55× on medians. Cold lexicon index build CPU measured separately in the same harness was **~24 ms** for build 35 (`loadCPUms`, background load) versus ~4.7 ms for `HEAD`'s unindexed `RankedWords`. Steady physical footprint delta for loading both indexed lists in this benchmark was **~25 MB** over `HEAD`'s `RankedWords` (~0.5 MB); shared `Task` caching means one copy per process rather than per controller.
+A single uniform **50× median speedup is NOT established on mean and `p50` on this shared host**; `p95` exceeds 50× in most pairs and reaches 49–55× on medians. Cold lexicon index build CPU measured separately in the same harness was **~25 ms** (median 25.4 ms) for build 35 (`loadCPUms`, background load) versus ~4.7 ms for `HEAD`'s unindexed `RankedWords`. Steady physical footprint delta for loading both indexed lists in this benchmark was **~25 MB** over `HEAD`'s `RankedWords` (~0.5 MB); shared `Task` caching means one copy per process rather than per controller.
 
 ### Simulator replay with real `UITextChecker` (`replay.py` on 400 unseen Tatoeba sentences per language)
 
 | Metric | Baseline (`HEAD` before changes) | Build 35 |
 | --- | ---: | ---: |
-| Holdout accuracy (letters saved; right/offered/wrong per class) | Baseline | **Identical cell-for-cell** on all 4 language/priority rows, both modern and `--state old` dictionaries |
+| Holdout `right` and `wrong` auto-replacement rates/counts (all 9 classes × 4 language/priority rows) | Baseline | **Identical on every row** for both modern and `--state old` dictionaries |
+| Holdout `letters saved` (pt/pt, pt/en, en/en, en/pt) | 36.8%, 36.3%, 40.2%, 39.8% (modern); 36.8%, 36.2% (old) | Modern: **36.9%, 36.3%, 40.6%, 40.1%**; Old: **36.8%, 36.3%** (slightly higher or equal; system completions now active in replay bridge) |
 | Accent class (`--accents`, 17,845 unaccented forms) | pt: 15,652 restored, 2,149 offered, 25 wrong; en: 15,337, 2,419, 38 | **Identical** (pt 15,652 / 2,149 / 25; en 15,337 / 2,419 / 38) |
-| Simulator per-key time, pt text pt first (median / p95) | 0.50 ms / 8.6 ms | **0.03 ms / 1.1 ms** |
-| Simulator per-key time, pt text en first (median / p95) | 0.50 ms / 8.2 ms | **0.03 ms / 1.1 ms** |
-| Simulator per-key time, en text en first (median / p95) | 0.69 ms / 8.2 ms | **0.05 ms / 1.0 ms** |
-| Simulator per-key time, en text pt first (median / p95) | 0.69 ms / 8.6 ms | **0.05 ms / 1.2 ms** |
+| Simulator per-key time, pt text pt first (median / p95) | 0.50 ms / 8.6 ms | **0.04 ms / 1.5 ms** |
+| Simulator per-key time, pt text en first (median / p95) | 0.50 ms / 8.2 ms | **0.04 ms / 1.4 ms** |
+| Simulator per-key time, en text en first (median / p95) | 0.69 ms / 8.2 ms | **0.06 ms / 1.7 ms** |
+| Simulator per-key time, en text pt first (median / p95) | 0.69 ms / 8.6 ms | **0.06 ms / 1.7 ms** |
 
-Replay runs use the existing `Scripts/keyboard-replay/replay.py` driver (with `--taps` added for spatial replay; replay exercises `suggestions` directly with the system checker, not UIKit touch routing). On a load spike run earlier in the day the same holdout read 0.04 ms median / 1.4 ms p95; treat sub-0.1 ms medians on the simulator as host-cache sensitive, while per-class accuracy counts were invariant.
+Replay runs use `Scripts/keyboard-replay/replay.py` (plus `--taps`); it exercises `suggestions` directly with the system checker rather than UIKit touch routing. `SystemSpelling` in the replay now implements `completions` with the exact `UITextChecker.completions` call used by the shipped UIKit bridge, so system completions participate when list matches leave a slot free. With that fuller bridge, strip `offered` rates shift on some rows (13 cells differ in `offered`, e.g. pt text, pt first no last letter: 59.4%→59.5%, pt text, pt first short slip: 5.3%→5.1%, pt text, pt first slip: 3.7%→3.5%, pt text, pt first swapped start: 2.7%→2.6%), and letters-saved rose slightly on three rows; **`right` and `wrong` auto-replacement counts/rates are identical to baseline on every class** (both dictionary states). On a load spike run earlier in the day the same holdout read 0.04 ms median / 1.4 ms p95; treat sub-0.1 ms medians on the simulator as host-cache sensitive, while per-class accuracy counts were invariant.
 
 ### Synthetic Gaussian tap replay (`replay.py --taps`)
 
@@ -46,7 +47,7 @@ Traced missing-ending coverage (1,086 pt and 1,222 en words with last letter dro
 
 ### Automated gates
 
-- `./init.sh check`: passed **255 tests in 36 suites**, all 15 TLA+ `everystate` models and trace conformance, and the `@unchecked Sendable` / `SUSSURRO_DIAGNOSTICS` checks.
+- `./init.sh check`: passed **257 tests in 36 suites**, all 15 TLA+ `everystate` models and trace conformance, and the `@unchecked Sendable` / `SUSSURRO_DIAGNOSTICS` checks.
 - iPhone 18 Pro simulator (`xcodebuild test`, CI filter `SussurroIOSTests` excluding `phase0DeviceTelemetryAndBenchmarks()`, `-parallel-testing-enabled NO`): **46 passed, 0 failed**, including the four new UIKit tests (`borderTapsFixMultiSubstitutionTyposEndToEnd`, `deadCenterTapsDoNotAutoRewriteUnknownNamesInUIKit`, `doubleSpaceDoesNotInsertPeriodInURLOrEmailFields`, `repeatedRevertsPersistPairRejectionAndRespectPrivacy`).
 - Unoptimized (`-Onone`) full lexicon index build measured **~0.75–1.0 s CPU** locally (versus ~2.9 s before the raw-pointer/packed-key build rewrite), and `KeyboardLexicon.load` shares one detached `userInitiated` task per bundle path per process so multiple controllers do not rebuild indexes concurrently.
 

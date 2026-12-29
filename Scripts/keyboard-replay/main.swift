@@ -25,6 +25,14 @@ private struct SystemSpelling: KeyboardSpellChecking {
             checker.guesses(forWordRange: NSRange(location: 0, length: word.utf16.count), in: word, language: language) ?? []
         }
     }
+
+    func completions(forPartialWord word: String, language: String) -> [String] {
+        MainActor.assumeIsolated {
+            let length = (word as NSString).length
+            guard length > 0 else { return [] }
+            return checker.completions(forPartialWordRange: NSRange(location: 0, length: length), in: word, language: language) ?? []
+        }
+    }
 }
 
 /// SplitMix64, so every run makes the same slips.
