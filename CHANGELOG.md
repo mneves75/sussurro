@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-29
+
+### iOS
+
+- Undo personal vocabulary and replacement rule removals in Dictation Settings. The app checks saved settings before confirming a restore.
+- Keep the dictation button stable while recording and transcribing. Show progress for longer operations and report deletion failures in History.
+- Confirm copies in Home and transcript details. Respect Reduce Motion for Home controls and the About sheet.
+
 ## [0.13.0] - 2026-12-29
 
 Source build 36 targets App Store version `1.0 (36)` for iPhone and iPad. The Mac project version is `0.13.0 (36)`. Build 35 was internal TestFlight only.
