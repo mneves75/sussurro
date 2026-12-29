@@ -142,8 +142,12 @@ struct KeyboardControllerTests {
         let bundle = try #require(Bundle(url: plugins.appendingPathComponent("SussurroKeyboard.appex")))
         final class RecoveryController: TypingController {
             override var spellChecker: any KeyboardSpellChecking { Unavailable() }
-            // The simulator reports zero. Model a device that has regained sufficient headroom.
-            override func availableMemoryBytes() -> UInt64 { KeyboardLaunchWork.optionalHeadroomNeeded }
+            private(set) var memoryChecks = 0
+
+            override func availableMemoryBytes() -> UInt64 {
+                memoryChecks += 1
+                return KeyboardLaunchWork.optionalHeadroomNeeded
+            }
         }
         let keyboard = RecoveryController(nibName: nil, bundle: bundle)
         let defaults = try #require(keyboard.keyboardDefaults)
@@ -163,7 +167,13 @@ struct KeyboardControllerTests {
         keyboard.field.text = "porutgues"
         keyboard.textDidChange(nil)
         #expect(strip.primarySuggestion == nil)
+        // Recovery waits a second before checking memory. Observe that check separately
+        // from rebuilding the two indexes and refreshing the pending word.
+        let checksBeforeRecovery = keyboard.memoryChecks
+        try await waitUntil { keyboard.memoryChecks > checksBeforeRecovery }
         try await waitUntil { strip.primarySuggestion?.replacement == "português" }
+        #expect(keyboard.field.text == "porutgues")
+        #expect(strip.primarySuggestion?.willAutoReplace == true)
         #expect(keyboard.glideTarget == nil)
         let plane = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroKeyPlaneView }.first)
         keyboard.keyPlane(plane, didPerform: .space)

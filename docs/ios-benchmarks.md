@@ -10,7 +10,7 @@ A standalone `-O` differential verifier (`VerifyExact` during this work, mirrore
 
 ### Engine thread CPU (`CLOCK_THREAD_CPUTIME_ID`, synthetic checker)
 
-A synthetic in-memory `KeyboardSpellChecking` stub (identical `validPerKey` ≈ 6.20 and `guessPerKey` ≈ 0.27 for `HEAD` and build 35, so speedups do not come from making fewer checker calls) ran interleaved `HEAD` (`63959d4`) and build 35 pairs with identical pre-shuffled contexts. Results on this shared host vary with external load/cache pressure; medians across 6-pair runs were consistently **~43–48× mean**, **~43–47× p50** and **~49–55× p95**, and quiet-window pairs exceeded **50× mean** (best single pair **57.9× mean / 53.7× p50 / 70.3× p95**). The final release-tree 6-pair run measured:
+A synthetic in-memory `KeyboardSpellChecking` stub (identical `validPerKey` ≈ 6.20 and `guessPerKey` ≈ 0.27 for `HEAD` and build 35, so speedups do not come from making fewer checker calls) ran interleaved `HEAD` (`63959d4`) and build 35 pairs with identical pre-shuffled contexts. Results on this shared host vary with external load/cache pressure; medians across 6-pair runs were consistently **~43–48× mean**, **~43–47× p50** and **~49–55× p95**, and quiet-window pairs exceeded **50× mean** (best single pair **57.9× mean / 53.7× p50 / 70.3× p95**). The six-pair run before the final release fixes measured the following times.
 
 | Metric (thread CPU per key) | `HEAD` (`63959d4`) | Build 35 | Median paired ratio |
 | --- | ---: | ---: | ---: |
@@ -40,15 +40,16 @@ Seeded Box–Muller Gaussian tap offsets (`σ = 0.30` key pitch) around intended
 
 | Language | Trials | Classic right / offered / wrong | Touch right / offered / wrong | Touch-only right / classic-only right | Dead-center unknown name rewrites |
 | --- | ---: | --- | --- | ---: | ---: |
-| Portuguese | 730 | 59.6% (435) / 1.5% / 5.2% (38) | **59.3% (433)** / **30.5%** / **1.1% (8)** | 127 / 129 | **0 / 5** |
-| English | 849 | 60.4% (513) / 0.8% / 4.4% (37) | **61.1% (519)** / **25.2%** / **0.5% (4)** | 130 / 124 | **0 / 5** |
+| Portuguese | 730 | 59.6% (435) / 1.5% / 5.2% (38) | **59.3% (433)** / **30.1%** / **1.1% (8)** | 127 / 129 | **0 / 5** |
+| English | 849 | 60.4% (513) / 0.8% / 4.4% (37) | **61.1% (519)** / **24.9%** / **0.5% (4)** | 130 / 124 | **0 / 5** |
 
 Traced missing-ending coverage (1,086 pt and 1,222 en words with last letter dropped) matched classic exactly (230 and 364 right in both). On a separate synthetic block of accented words typed at noisy base letters (`σ = 0.22` pitch), touch full-pass replacement right counts were slightly below classic (pt 217 vs 224 of 591; en 48 vs 64 of 258), and touch wrong auto-rewrites overall were 4.5–5× lower than classic. Recorded swipe replay (`Scripts/keyboard-replay/swipes.py`) is unchanged: **500 swipes, 84.6% first, 92.0% top-3, 0.0% empty**.
 
 ### Automated gates
 
-- `./init.sh check`: passed **257 tests in 36 suites**, all 15 TLA+ `everystate` models and trace conformance, and the `@unchecked Sendable` / `SUSSURRO_DIAGNOSTICS` checks.
-- iPhone 18 Pro simulator (`xcodebuild test`, CI filter `SussurroIOSTests` excluding `phase0DeviceTelemetryAndBenchmarks()`, `-parallel-testing-enabled NO`): **46 passed, 0 failed**, including the four new UIKit tests (`borderTapsFixMultiSubstitutionTyposEndToEnd`, `deadCenterTapsDoNotAutoRewriteUnknownNamesInUIKit`, `doubleSpaceDoesNotInsertPeriodInURLOrEmailFields`, `repeatedRevertsPersistPairRejectionAndRespectPrivacy`).
+- `./init.sh check`: passed **262 tests in 37 suites** on `f44612f`, all 15 TLA+ `everystate` models and trace conformance, and the `@unchecked Sendable` / `SUSSURRO_DIAGNOSTICS` checks.
+- iPhone 18 Pro simulator (`xcodebuild test`, CI filter `SussurroIOSTests` excluding `phase0DeviceTelemetryAndBenchmarks()`, `-parallel-testing-enabled NO`): **46 passed, 0 failed** locally on `f44612f`, including the four new UIKit tests (`borderTapsFixMultiSubstitutionTyposEndToEnd`, `deadCenterTapsDoNotAutoRewriteUnknownNamesInUIKit`, `doubleSpaceDoesNotInsertPeriodInURLOrEmailFields`, `repeatedRevertsPersistPairRejectionAndRespectPrivacy`).
+- Two GitHub runs on `f44612f` timed out waiting for the pending word after a memory warning. The recovery test now checks the memory probe and the resulting suggestion separately. It also verifies the host keeps the original word until Space.
 - Unoptimized (`-Onone`) full lexicon index build measured **~0.75–1.0 s CPU** locally (versus ~2.9 s before the raw-pointer/packed-key build rewrite), and `KeyboardLexicon.load` shares one detached `userInitiated` task per bundle path per process so multiple controllers do not rebuild indexes concurrently.
 
 **Known limits.** Synthetic Gaussian taps and UIKit proxy tests do not establish real finger behavior on a physical iPhone. Physical keyboard extension Jetsam headroom with the ~25 MB index, physical microphone routing and device latency at 120 Hz remain unmeasured. Spatial decoding runs on Space/pause only, and touch `automatic` gates are intentionally conservative, so multi-substitution border slips that fail those gates stay as typed or as tappable alternatives. The 0.12.2 web-field limits below are unchanged.
