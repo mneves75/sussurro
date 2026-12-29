@@ -326,6 +326,45 @@ struct TouchAutocorrectTests {
         #expect(KeyboardAutocorrectEngine.fastLower("CASA") == "casa")
     }
 
+    @MainActor @Test func clearInvalidatesLearnedAndPendingWordsAcrossWritersAndRestores() throws {
+        let suite = "sussurro.tests.vocabulary.\(UUID().uuidString)"
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        func open(_ folder: String = "original") -> LearnedWordsStore {
+            LearnedWordsStore(defaults: defaults, namespace: suite, generationDirectory: root.appendingPathComponent(folder))
+        }
+        let host = open()
+        host.learnExplicitly("SyntheticVocabulary")
+        host.recordStandingWord("syntheticpending", sessionID: 1)
+        let backup = try #require(defaults.persistentDomain(forName: suite))
+        let keyboard = open()
+        let observer = open()
+        #expect(keyboard.contains("SyntheticVocabulary"))
+        #expect(keyboard.pendingCount == 1)
+        let blocked = root.appendingPathComponent("blocked")
+        try Data().write(to: blocked)
+        open("blocked").learnExplicitly("CannotSave")
+        #expect(open().allWords() == ["SyntheticVocabulary"])
+        #expect(open().pendingCount == 1)
+        host.clearAll()
+        #expect(!observer.contains("SyntheticVocabulary"))
+        #expect(observer.count == 0)
+        #expect(observer.pendingCount == 0)
+        keyboard.learnExplicitly("AfterClear")
+        #expect(open().allWords() == ["AfterClear"])
+        #expect(open().pendingCount == 0)
+        defaults.setPersistentDomain(backup, forName: suite)
+        for restored in [open(), open("freshDevice")] {
+            #expect(restored.allWords().isEmpty)
+            #expect(restored.pendingCount == 0)
+            #expect(restored.hasStoredData)
+        }
+    }
+
     @MainActor @Test func erasedBackupSnapshotNeverReactivatesAndStaleWriterCannotRevive() throws {
         let suite = "sussurro.tests.rejections.gen.\(UUID().uuidString)"
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rej-epoch-" + UUID().uuidString, isDirectory: true)
@@ -423,14 +462,18 @@ struct TouchAutocorrectTests {
 
         let blockedSameNS = LearnedWordsStore(defaults: defaults, namespace: suite, generationDirectory: blocker)
         #expect(blockedSameNS.rejectedPairs().isEmpty, "Lock failure must not expose unverified persisted rejections")
-        blockedSameNS.clearAll()
+        #expect(!blockedSameNS.clearAll(), "A failed clear must tell the host to retry")
         #expect(defaults.object(forKey: LearnedWordsStore.rejectionsKey) == nil, "Clear learned removes defaults even when lock fails")
         #expect(blockedSameNS.rejectedPairs().isEmpty)
 
         // Restore pre-erase envelope, then make epoch file path a non-empty directory so rotation cannot write.
         defaults.set(snapshot, forKey: LearnedWordsStore.rejectionsKey)
         let storeB = makeA()
-        #expect(storeB.rejectedPairs().contains(oldPair), "Control: envelope with matching token is active before rotation failure")
+        #expect(storeB.rejectedPairs().isEmpty, "The next available writer must complete the pending clear")
+        storeB.recordCorrectionRejection(typed: "regio", correction: "régio", at: now)
+        storeB.recordCorrectionRejection(typed: "regio", correction: "régio", at: now)
+        #expect(storeB.rejectedPairs().contains(oldPair))
+        let currentSnapshot = try #require(defaults.data(forKey: LearnedWordsStore.rejectionsKey))
         let epochFiles = try fm.contentsOfDirectory(at: dirA, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.hasSuffix(".json") }
         let epochURL = try #require(epochFiles.first)
@@ -438,13 +481,14 @@ struct TouchAutocorrectTests {
         let nested = epochURL.appendingPathComponent("keepdirnonempty")
         try fm.createDirectory(at: nested, withIntermediateDirectories: true)
 
-        storeB.clearAll() // Epoch rotation write fails -> sentinel token, defaults keys still removed inside lock.
+        #expect(!storeB.clearAll())
+        #expect(fm.fileExists(atPath: nested.path))
         #expect(storeB.rejectedPairs().isEmpty)
         // Stale writer writes a brand-new pair after failed rotation; erased pair must never revive.
         storeA.recordCorrectionRejection(typed: "novoterm", correction: "novo termo", at: now)
         storeA.recordCorrectionRejection(typed: "novoterm", correction: "novo termo", at: now)
         #expect(!makeA().rejectedPairs().contains(oldPair), "Failed epoch rotation must never reactivate erased pair")
-        defaults.set(snapshot, forKey: LearnedWordsStore.rejectionsKey)
+        defaults.set(currentSnapshot, forKey: LearnedWordsStore.rejectionsKey)
         #expect(!makeA().rejectedPairs().contains(oldPair), "Backup restored over failed-rotation state must stay inactive")
     }
 

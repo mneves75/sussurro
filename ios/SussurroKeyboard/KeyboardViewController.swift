@@ -500,8 +500,15 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         let previous = prefs
         let settings = appSettings
         reloadPreferences()
-        learnedWordsStore.reload()
-        guard previous != prefs || settings != appSettings else { return }
+        if learnedWordsStore.reload() {
+            lastGlide = nil
+            currentSuggestions = []
+            stripView.setSuggestions([])
+        }
+        guard previous != prefs || settings != appSettings else {
+            refreshSuggestions()
+            return
+        }
         if previous.showNumberRow != prefs.showNumberRow || previous.showEmojiKey != prefs.showEmojiKey
             || previous.presentationMode != prefs.presentationMode || previous.typing.swipeTyping != prefs.typing.swipeTyping {
             keyPlane.resetTouches(reason: "prefsChanged")
@@ -969,18 +976,19 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         autocorrectEngine.isAutocorrectEnabled = prefs.typing.autocorrection && autocorrectEnabledForField
             && suppressedAutocorrectWord?.lowercased() != suggestionsToken.lowercased()
         let quick = QuickSpelling(spellChecker)
+        let learned = learnedWordsStore.suggestionSnapshot()
         currentSuggestions = autocorrectEngine.suggestions(
             contextBefore: before,
             primaryLanguage: language,
             checker: withGuesses ? spellChecker : quick,
-            learnedWords: learnedWordsStore.allWords(),
+            learnedWords: learned.words,
             personalVocabulary: appSettings.personalVocabulary,
             replacementRules: appSettings.replacementRules,
             lexiconTerms: lexiconWords,
             pendingRevert: lastAutocorrection?.edit,
             lexicon: wordLists,
             touchTrace: withGuesses ? currentTouchTrace() : nil,
-            rejectedCorrections: learnedWordsStore.rejectedPairs()
+            rejectedCorrections: learned.rejections
         )
         suggestionsIncludeTouch = withGuesses
         if KeyboardDiagnostics.enabled, KeyboardDiagnostics.practiceActive, !suggestionsToken.isEmpty {

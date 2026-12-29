@@ -1097,6 +1097,28 @@ struct KeyboardControllerTests {
         }
     }
 
+    @Test func clearingLearnedWordsRefreshesTheVisibleStrip() async throws {
+        try await withKeyboard { keyboard, _ in
+            keyboard.spelling = SilentSpelling()
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            let store = LearnedWordsStore(suiteName: keyboard.suite)
+            let word = "zqxvelora"
+            store.learnExplicitly(word)
+            keyboard.field.text = "zqxvel"
+            keyboard.textDidChange(nil)
+            func offersWord() -> Bool {
+                strip.subviews.contains { !$0.isHidden && $0.accessibilityLabel == word }
+            }
+            let bridge = KeyboardBridgeStore()
+            bridge.postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
+            try await waitUntil { offersWord() }
+            #expect(store.clearAll())
+            bridge.postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
+            try await waitUntil { !offersWord() }
+            #expect(keyboard.field.text == "zqxvel")
+        }
+    }
+
     @Test func repeatedRevertsPersistPairRejectionAndRespectPrivacy() async throws {
         try await withKeyboard { keyboard, plane in
             keyboard.spelling = SilentSpelling()

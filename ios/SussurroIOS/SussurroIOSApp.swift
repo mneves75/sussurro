@@ -1044,13 +1044,14 @@ final class AppModel {
         persistSettings()
     }
 
-    func clearLearnedWords() {
-        learnedWordsStore.clearAll()
+    func clearLearnedWords() -> Bool {
+        let completed = learnedWordsStore.clearAll()
         learnedWordsCount = 0
         pendingLearnedWordsCount = 0
-        hasStoredLearnedWords = false
+        hasStoredLearnedWords = !completed
         bridge.postDarwinNotification(KeyboardBridgeStore.presenceChangedNotification)
         bridge.postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
+        return completed
     }
 
     private func startIOSLivePreviewAndAFM(language: SupportedLanguage, mode: TranscriptMode) {

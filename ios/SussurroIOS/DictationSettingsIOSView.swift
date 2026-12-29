@@ -8,6 +8,7 @@ struct DictationSettingsIOSView: View {
     @State private var newReplace = ""
     @State private var newVocabularyWord = ""
     @State private var showClearLearnedConfirm = false
+    @State private var clearIncomplete = false
 
     private var trimmedNewVocabularyWord: String {
         newVocabularyWord.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -233,6 +234,12 @@ struct DictationSettingsIOSView: View {
             .accessibilityLabel(L10n.learnedWordsTitle(l))
             .accessibilityValue(L10n.learnedWordsCountA11y(l, count: model.learnedWordsCount, pending: model.pendingLearnedWordsCount))
 
+            if clearIncomplete && model.hasStoredLearnedWords {
+                Text(l.resolvedIsPortuguese
+                     ? "Não foi possível concluir a exclusão. Tente novamente."
+                     : "Couldn’t finish clearing learned words. Try again.")
+                    .foregroundStyle(.secondary)
+            }
             Button(L10n.clearLearnedWords(l), role: .destructive) {
                 showClearLearnedConfirm = true
             }
@@ -244,7 +251,7 @@ struct DictationSettingsIOSView: View {
                 titleVisibility: .visible
             ) {
                 Button(L10n.clearLearnedWords(l), role: .destructive) {
-                    model.clearLearnedWords()
+                    clearIncomplete = !model.clearLearnedWords()
                 }
                 Button(L10n.cancel(l), role: .cancel) {}
             } message: {

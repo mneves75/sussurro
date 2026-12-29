@@ -240,7 +240,13 @@ struct ReleaseBlockerRegressionTests {
             "staleword": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: 1, lastSessionID: 1),
             "freshword": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: currentDay, lastSessionID: 2),
         ]
-        let mixedData = try JSONEncoder().encode(mixed)
+        // Age a record written by the real store, preserving its installation generation.
+        let seed = LearnedWordsStore(suiteName: suite)
+        seed.recordStandingWord("freshword", sessionID: 2)
+        typealias Pending = LearnedWordsStore.Generation<[String: LearnedWordsStore.PendingWord]>
+        let initial = try #require(defaults.data(forKey: LearnedWordsStore.pendingKey))
+        let generation = try JSONDecoder().decode(Pending.self, from: initial).gen
+        let mixedData = try JSONEncoder().encode(Pending(gen: generation, entries: mixed))
         defaults.set(mixedData, forKey: LearnedWordsStore.pendingKey)
 
         // Read-only observer reload() prunes expired items in memory without writing UserDefaults cross-process.
@@ -252,14 +258,14 @@ struct ReleaseBlockerRegressionTests {
         // Keyboard extension reload(prunePersisted: true) updates UserDefaults safely.
         store.reload(prunePersisted: true)
         let updatedData = try #require(defaults.data(forKey: LearnedWordsStore.pendingKey))
-        let decodedUpdated = try JSONDecoder().decode([String: LearnedWordsStore.PendingWord].self, from: updatedData)
+        let decodedUpdated = try JSONDecoder().decode(Pending.self, from: updatedData).entries
         #expect(decodedUpdated["staleword"] == nil)
         #expect(decodedUpdated["freshword"] != nil)
 
         let onlyExpired: [String: LearnedWordsStore.PendingWord] = [
             "expiredonly": LearnedWordsStore.PendingWord(sessions: 1, keeps: 0, lastSeenDay: 1, lastSessionID: 3),
         ]
-        defaults.set(try JSONEncoder().encode(onlyExpired), forKey: LearnedWordsStore.pendingKey)
+        defaults.set(try JSONEncoder().encode(Pending(gen: generation, entries: onlyExpired)), forKey: LearnedWordsStore.pendingKey)
         store.reload(prunePersisted: false)
         #expect(store.pendingCount == 0)
         #expect(store.hasStoredData == true)
@@ -270,7 +276,11 @@ struct ReleaseBlockerRegressionTests {
         #expect(defaults.object(forKey: LearnedWordsStore.defaultsKey) == nil)
         #expect(defaults.object(forKey: LearnedWordsStore.pendingKey) == nil)
 
-        defaults.set(try JSONEncoder().encode(onlyExpired), forKey: LearnedWordsStore.pendingKey)
+        store.recordStandingWord("freshword", sessionID: 3)
+        let newData = try #require(defaults.data(forKey: LearnedWordsStore.pendingKey))
+        let next = try JSONDecoder().decode(Pending.self, from: newData).gen
+        #expect(next != generation)
+        defaults.set(try JSONEncoder().encode(Pending(gen: next, entries: onlyExpired)), forKey: LearnedWordsStore.pendingKey)
         store.reload(prunePersisted: true)
         #expect(store.pendingCount == 0)
         #expect(store.hasStoredData == false)
