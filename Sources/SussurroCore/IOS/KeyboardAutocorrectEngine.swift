@@ -439,61 +439,40 @@ public struct KeyboardAutocorrectEngine: Sendable {
             return completionSlots(token, matches: completions())
         }
 
-        // 4. Find the likeliest slip. When self-valid touch coordinates exist, decode taps with a spatial
-        // beam over offered words so multi-substitution slips are found before any system guess runs.
+        // Finger positions can resolve adjacent keys, but they don't explain a skipped,
+        // repeated or transposed letter. Rank those edits even when all taps were centered.
         let fixes = corrections(for: token, ranking: ranking, dictionaries: dictionaries)
-        let hasTouchEvidence = touchTrace?.points(for: token) != nil
-        let step4Limit = token.count == 3 ? 1.5 : 1.2 + 0.15 * Double(token.count)
-        var classicAccentFix: Correction?
-        var classicEndingFix: Correction?
-        if let b = fixes.first {
-            let l = fixes.dropFirst().first.map { $0.score - b.score } ?? 1
-            if isAccentOnlyFix(b.word, token: token), !b.isDoubtful, isAutocorrectEnabled, token.count >= 3, b.score <= step4Limit {
-                classicAccentFix = b
-            } else if b.missingEnding == 1, b.isListed, l >= 0.4, isAutocorrectEnabled, token.count >= 3, b.score <= step4Limit {
-                classicEndingFix = b
-            }
+        let trace = touchTrace.flatMap { $0.points(for: token) == nil ? nil : $0 }
+        let limit = token.count == 3 ? 1.5 : 1.2 + 0.15 * Double(token.count)
+        if let best = fixes.first, !best.isDoubtful, token.count >= 3, best.score <= limit,
+           isAccentOnlyFix(best.word, token: token) {
+            return correctionSlots(token, replacement: best.word, automatic: true,
+                                   alternative: completions(besides: best.word).first, rejectedTargets: rejectedTargets)
         }
-        // Finger positions cannot tell accented and unaccented letters apart: a verified accent-only fix wins.
-        if let accentFix = classicAccentFix,
-           !rejectedTargets.contains(accentFix.word.lowercased()) {
-            let touchAlt = touchDecision(for: token, trace: touchTrace, lexicon: lexicon, ranking: ranking)?.replacement
-            return correctionSlots(token, replacement: accentFix.word, automatic: true,
-                                   alternative: touchAlt ?? completions(besides: accentFix.word).first,
+        let touch = touchDecision(for: token, trace: trace, lexicon: lexicon, ranking: ranking)
+        if let touch, touch.automatic, isAutocorrectEnabled, !rejectedTargets.contains(touch.replacement.lowercased()) {
+            return correctionSlots(token, replacement: touch.replacement, automatic: true,
+                                   alternative: touch.alternatives.first ?? completions(besides: touch.replacement).first,
                                    rejectedTargets: rejectedTargets)
         }
-        let touchWords: [String]
-        if let touch = touchDecision(for: token, trace: touchTrace, lexicon: lexicon, ranking: ranking) {
-            if isAutocorrectEnabled, touch.automatic, !rejectedTargets.contains(touch.replacement.lowercased()) {
-                let alternative = touch.alternatives.first ?? completions(besides: touch.replacement).first
-                return correctionSlots(token, replacement: touch.replacement, automatic: true,
-                                       alternative: alternative, rejectedTargets: rejectedTargets)
-            }
-            touchWords = [touch.replacement] + touch.alternatives
-        } else {
-            touchWords = []
-        }
-        if hasTouchEvidence {
-            // Finger coordinates block letter-only substitutions against the taps, but an unambiguous listed
-            // missing-ending fix already passed the classic gates above.
-            if let best = classicEndingFix, !rejectedTargets.contains(best.word.lowercased()) {
-                return correctionSlots(token, replacement: best.word, automatic: true,
-                                       alternative: completions(besides: best.word).first,
-                                       rejectedTargets: rejectedTargets)
-            }
-            return completionSlots(token, matches: deduplicatedPreservingOrder(completions() + touchWords + fixes.map(\.word)))
-        }
+        let touchWords = touch.map { [$0.replacement] + $0.alternatives } ?? []
         guard let best = fixes.first, best.word != token else {
-            return completionSlots(token, matches: touchWords.isEmpty ? completions() : deduplicatedPreservingOrder(completions() + touchWords))
+            return completionSlots(token, matches: deduplicatedPreservingOrder(completions() + touchWords))
         }
-        // Space adds a missing last letter only if one listed word clearly fits. “Mensage” is “mensagem”, but “filh” can
-        // be “filho” or “filha”. Longer endings always need a tap.
         let lead = fixes.dropFirst().first.map { $0.score - best.score } ?? 1
-        let isCertain = (best.missingEnding == 0 && !best.isDoubtful) || (best.missingEnding < 2 && best.isListed && lead >= 0.4)
-        // A longer word leaves less doubt. Names and slang nobody listed would otherwise turn into rare words.
-        let limit = token.count == 3 ? 1.5 : 1.2 + 0.15 * Double(token.count)
-        guard isAutocorrectEnabled, isCertain, token.count >= 3, best.score <= limit else {
-            return completionSlots(token, matches: deduplicatedPreservingOrder(completions() + touchWords + fixes.map(\.word)))
+        // A longer ending always needs a tap. Even one last letter must win clearly.
+        let certain = (best.missingEnding == 0 && !best.isDoubtful) || (best.missingEnding < 2 && best.isListed && lead >= 0.4)
+        // A tap-only ending like "straw" or "stray" must not turn "stra" into "star".
+        let unfinished = trace != nil && best.missingEnding == 0 && rankedCompletions().contains {
+            $0.word.count == token.count + 1
+        }
+        guard isAutocorrectEnabled, certain, !unfinished, token.count >= 3, best.score <= limit,
+              trace == nil || best.isConfidentTypedEdit(of: token, lead: lead, dictionaries: dictionaries) else {
+            var matches = completions()
+            if trace != nil, best.isSlip, best.score <= limit, !best.isDoubtful {
+                matches.insert(best.word, at: min(1, matches.count))
+            }
+            return completionSlots(token, matches: deduplicatedPreservingOrder(matches + touchWords + fixes.map(\.word)))
         }
         // The middle slot shows what Space will insert. An unfinished word needs the other one.
         return correctionSlots(token, replacement: best.word, automatic: true,
@@ -542,11 +521,18 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let alternatives: [String]
     }
 
-    private func touchDecision(for token: String, trace: TouchTrace?, lexicon: KeyboardLexicon?,
-                               ranking: KeyboardLexicon.Ranking, parameters: TouchBeamParameters = .default) -> TouchDecision? {
-        guard let trace, let taps = trace.points(for: token), let lexicon, token.count >= 3, token.count <= 24 else { return nil }
-        let (literalSpatial, matches) = lexicon.touchBeamCandidates(taps: taps, token: token, ranking: ranking,
-                                                                    centers: trace.centers, parameters: parameters)
+    private func touchDecision(for token: String, trace: TouchTrace?, lexicon: KeyboardLexicon?, ranking: KeyboardLexicon.Ranking,
+                               parameters: TouchBeamParameters = .default) -> TouchDecision? {
+        guard let trace, let lexicon, trace.points.count >= 3 else { return nil }
+        // Run the spatial search only when at least one finger landed outside the
+        // central half of its key. Interior taps offer no evidence for another key.
+        let nearEdge = zip(trace.letters, trace.points).contains { letter, tap in
+            guard let center = trace.centers[letter] else { return false }
+            return abs(tap.x - center.x) > 0.25 || abs(tap.y - center.y) > 0.25
+        }
+        guard nearEdge else { return nil }
+        let (literalSpatial, matches) = lexicon.touchBeamCandidates(taps: trace.points, token: token, ranking: ranking,
+                                                                   centers: trace.centers, parameters: parameters)
         guard !matches.isEmpty else { return nil }
         var seen: Set<String> = []
         var scored: [(word: String, match: TouchBeamMatch, score: Double)] = []
@@ -578,19 +564,20 @@ public struct KeyboardAutocorrectEngine: Sendable {
         var seen: [String] = [shown?.lowercased() ?? ""]
         seen.reserveCapacity(6)
         var matches: [String] = []
-        matches.reserveCapacity(2)
-        for item in customMatches where matches.count < 2 {
+        let limit = shown == nil ? 2 : 1
+        matches.reserveCapacity(limit)
+        for item in customMatches where matches.count < limit {
             let key = item.lowercased()
             if !seen.contains(key) { seen.append(key); matches.append(item) }
         }
-        for candidate in ranked where matches.count < 2 {
+        for candidate in ranked where matches.count < limit {
             // “Usa” is a word, so “USA” only competes for a slot with “usar”.
             let word = applyCaseShape(candidate.word, matching: token)
             let key = word.lowercased()
             if word != token, !seen.contains(key) { seen.append(key); matches.append(word) }
         }
-        if matches.count < 2 {
-            for word in system() where matches.count < 2 {
+        if matches.count < limit {
+            for word in system() where matches.count < limit {
                 let key = word.lowercased()
                 if word != token, !seen.contains(key) { seen.append(key); matches.append(word) }
             }
@@ -807,7 +794,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         private let lexicon: KeyboardLexicon?
         private var codeA = ""
         private var codeB = ""
-        private var hasPortuguese = false
+        private(set) var hasPortuguese = false
         private var missingA: SupportedLanguage?
         private var missingB: SupportedLanguage?
 
@@ -883,6 +870,31 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let isSlip: Bool
         /// Whether it changes the letters of a rare name or splits a word. “Novadigital” is a brand.
         let isDoubtful: Bool
+
+        func isConfidentTypedEdit(of token: String, lead: Double, dictionaries: Dictionaries) -> Bool {
+            guard !isDoubtful else { return false }
+            if missingEnding == 1 { return true }
+            // The system sometimes suggests unrelated words. Require the dictionary
+            // to confirm its guess, and use the same one-edit check as for listed words.
+            guard isListed || (token.count >= 7 && lead >= 0.4 && dictionaries.accept(word)) else { return false }
+            // Don't turn an unfamiliar name into another name. A known name with
+            // only a case change has already been handled before ranking slips.
+            guard !(word.first?.isUppercase == true && token.first?.isLowercase == true),
+                  let typed = TypingDistance.keys(token), let intended = TypingDistance.keys(word),
+                  TypingDistance.isOneSlip(typed, intended) else { return false }
+            if typed.count != intended.count { return typed.count >= 4 && lead >= 0.1 }
+            var changed: Int?
+            for i in typed.indices where TypingDistance.plain(typed[i]) != TypingDistance.plain(intended[i]) {
+                // Under the one-slip constraint, two changed positions must be a swap.
+                if changed != nil { return true }
+                changed = i
+            }
+            // A substitution contradicts a centered tap. Require a clear winner and
+            // more context than for a swap. Keep short unknown spellings like fadil.
+            guard let index = changed, typed.count >= 5, lead >= 0.2 else { return false }
+            if typed.count >= 8 { return true }
+            return intended.allSatisfy { $0 < 128 } && TypingDistance.neighbors(of: typed[index]).contains(intended[index])
+        }
     }
 
     /// The words the user may have meant, likeliest first.
@@ -894,7 +906,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         }
         let near = rank(ranking.neighbors(of: token), areListed: true, for: token)
         // The lists miss rarer words. “Mostrarao” lacks an accent, so it is “mostrarão” rather than a slip for “mostraram”.
-        if near.first?.isSlip != false,
+        if dictionaries.hasPortuguese, near.first?.isSlip != false,
            let rawAccent = TypingDistance.firstAccentedForm(of: token, where: { form in
                dictionaries.acceptInPortuguese(applyCaseShape(form, matching: token))
            }) {
@@ -950,6 +962,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
     /// True only when `word` changes accents/diacritics of `token` rather than capitalization or another letter.
     private func isAccentOnlyFix(_ word: String, token: String) -> Bool {
+        if word.utf8.allSatisfy({ $0 < 128 }), token.utf8.allSatisfy({ $0 < 128 }) { return false }
         let lowerW = word.lowercased(), lowerT = token.lowercased()
         guard lowerW != lowerT else { return false }
         return Self.accentFoldedKey(lowerW) == Self.accentFoldedKey(lowerT)

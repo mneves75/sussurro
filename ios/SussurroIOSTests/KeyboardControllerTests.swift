@@ -350,7 +350,7 @@ struct KeyboardControllerTests {
         ] {
             field.text = ""
             keyboard.textDidChange(nil)
-            for ch in typed { keyboard.keyPlane(plane, didPerform: .character(String(ch))) }
+            for ch in typed { try tapCenterLetter(String(ch), on: plane) }
             keyboard.keyPlane(plane, didPerform: .space)
             #expect(field.text == expected + " ", "Typed \(typed)")
         }
@@ -1026,6 +1026,48 @@ struct KeyboardControllerTests {
         touch.time = ProcessInfo.processInfo.systemUptime
         plane.touchesBegan([touch], with: nil)
         plane.touchesEnded([touch], with: nil)
+    }
+
+    @Test func typedCorrectionMatchesStripAndUndo() async throws {
+        try await withKeyboard { keyboard, plane in
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            let field = keyboard.field
+            for (typed, expected) in [("keybaord", "keyboard"), ("tomorow", "tomorrow"), ("mensgaem", "mensagem")] {
+                field.text = ""
+                keyboard.textDidChange(nil)
+                for ch in typed { try tapCenterLetter(String(ch), on: plane) }
+                try await waitUntil { strip.primarySuggestion?.replacement == expected }
+                #expect(strip.primarySuggestion?.willAutoReplace == true)
+                #expect(field.text == typed)
+                keyboard.keyPlane(plane, didPerform: .space)
+                #expect(field.text == expected + " ")
+                keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
+                #expect(field.text == typed)
+                keyboard.keyPlane(plane, didPerform: .space)
+                #expect(field.text == typed + " ")
+            }
+        }
+    }
+
+    @Test func systemCompletionAfterPause() async throws {
+        struct SystemOnly: KeyboardSpellChecking {
+            func isWordValid(_ word: String, language: String) -> Bool { word == "zztrans" }
+            func guesses(forWord word: String, language: String) -> [String] { [] }
+            func completions(forPartialWord word: String, language: String) -> [String] {
+                word == "zztrans" ? ["zztransmit"] : []
+            }
+        }
+        try await withKeyboard { keyboard, plane in
+            keyboard.spelling = SystemOnly()
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            for ch in "zztrans" { try tapCenterLetter(String(ch), on: plane) }
+            try await waitUntil { strip.primarySuggestion?.replacement == "zztransmit" }
+            let completion = try #require(strip.primarySuggestion)
+            #expect(!completion.willAutoReplace)
+            #expect(keyboard.field.text == "zztrans")
+            keyboard.strip(strip, didSelect: completion)
+            #expect(keyboard.field.text == "zztransmit ")
+        }
     }
 
     @Test func borderTapsFixMultiSubstitutionTyposEndToEnd() async throws {

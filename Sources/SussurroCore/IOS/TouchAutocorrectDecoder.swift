@@ -48,10 +48,10 @@ public struct TouchTrace: Sendable, Equatable {
     }
 
     public func points(for token: String) -> [CGPoint]? {
-        let lower = token.lowercased()
-        guard !lower.isEmpty, lower.count == letters.count, letters.count == points.count,
+        let lower = KeyboardAutocorrectEngine.fastLower(token)
+        guard !lower.isEmpty, lower.utf8.count == letters.count, letters.count == points.count,
               lower.utf8.allSatisfy({ $0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "z") }),
-              String(letters) == lower else { return nil }
+              letters.elementsEqual(lower) else { return nil }
         return points
     }
 }

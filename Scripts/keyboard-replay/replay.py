@@ -53,9 +53,10 @@ def spawn(options, tool, *arguments):
     raise SystemExit(f"iOS never loaded its {options.state} Portuguese dictionary")
 
 
-def describe(typed, first, report, examples):
+def describe(typed, first, report, examples, traced=False):
+    unit = "traced typo" if traced else "key"
     print(f"\n{typed} text, {first} first: {100 * report['saved'] / report['letters']:.1f}% of letters saved, "
-          f"{report['medianMS']:.2f} ms median and {report['p95MS']:.1f} ms p95 per key")
+          f"{report['medianMS']:.3f} ms median and {report['p95MS']:.3f} ms p95 per {unit}")
     for kind, count in sorted(report["kinds"].items()):
         right, offered, wrong = (f"{100 * count[name] / count['tries']:.1f}%" for name in ("right", "offered", "wrong"))
         print(f"  {kind:14} {count['tries']:5} words  {right:>6} right  {offered:>6} offered  {wrong:>6} wrong ({count['wrong']})")
@@ -126,6 +127,7 @@ def main():
     parser.add_argument("--examples", action="store_true", help="list the wrong corrections")
     parser.add_argument("--accents", action="store_true", help="type every listed Portuguese word that has an accent without it")
     parser.add_argument("--taps", action="store_true", help="compare classic vs touch-coordinate decoding on noisy Gaussian taps")
+    parser.add_argument("--typed", action="store_true", help="supply centered taps for the typed letters and time misspelled word boundaries")
     parser.add_argument("--strip", nargs="+", metavar="TEXT", help="only show the suggestions for these texts; * marks what Space inserts")
     parser.add_argument("--unknown", action="store_true", help="list the words that iOS does not know")
     options = parser.parse_args()
@@ -163,9 +165,10 @@ def main():
             return
         pairs = [("pt", "pt"), ("pt", "en"), ("en", "en"), ("en", "pt")]
         with ThreadPoolExecutor(len(pairs)) as pool:
-            replays = pool.map(lambda pair: spawn(options, tool, options.folder / f"{pair[0]}.txt", pair[1], options.sentences, options.state), pairs)
+            mode = "typed" if options.typed else "normal"
+            replays = pool.map(lambda pair: spawn(options, tool, options.folder / f"{pair[0]}.txt", pair[1], options.sentences, options.state, mode), pairs)
             for (typed, first), text in zip(pairs, replays):
-                describe(typed, first, json.loads(text), options.examples)
+                describe(typed, first, json.loads(text), options.examples, options.typed)
 
 
 if __name__ == "__main__":

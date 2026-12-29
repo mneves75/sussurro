@@ -107,15 +107,18 @@ struct UITextCheckerBridge: KeyboardSpellChecking {
     }
 }
 
-/// Answers without guesses and remembers whether the engine wanted one. iOS takes 10 to 30 ms for a guess, and the next
-/// key must not wait that long.
+/// Defer slow system requests while typing. A boundary needs guesses for an
+/// unresolved correction, but never a list of tap-only completions.
 final class QuickSpelling: KeyboardSpellChecking {
     private let system: any KeyboardSpellChecking
-    private let skipped = Mutex(false)
-    var skippedGuesses: Bool { skipped.withLock { $0 } }
+    private let allowGuesses: Bool
+    private let skipped = Mutex((guesses: false, completions: false))
+    var skippedGuesses: Bool { skipped.withLock { $0.guesses } }
+    var needsFollowUp: Bool { skipped.withLock { $0.guesses || $0.completions } }
 
-    init(_ system: any KeyboardSpellChecking) {
+    init(_ system: any KeyboardSpellChecking, allowGuesses: Bool) {
         self.system = system
+        self.allowGuesses = allowGuesses
     }
 
     func isWordValid(_ word: String, language: String) -> Bool {
@@ -123,7 +126,13 @@ final class QuickSpelling: KeyboardSpellChecking {
     }
 
     func guesses(forWord word: String, language: String) -> [String] {
-        skipped.withLock { $0 = true }
+        if allowGuesses { return system.guesses(forWord: word, language: language) }
+        skipped.withLock { $0.guesses = true }
+        return []
+    }
+
+    func completions(forPartialWord word: String, language: String) -> [String] {
+        skipped.withLock { $0.completions = true }
         return []
     }
 }
