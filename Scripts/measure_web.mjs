@@ -161,6 +161,8 @@ async function measure({ width, height, mobile, lang, theme }) {
       assert.equal(await evaluate(`document.querySelector('meta[name="apple-itunes-app"]').content`), "app-id=6846757434");
       assert.equal(await evaluate(`document.querySelector('[data-i18n="rel.tap"]').textContent`), lang === "pt-BR" ? "Com um toque" : "Tap a suggestion");
       assert.match(await evaluate(`document.querySelector('[data-i18n="inst.keyboard"]').textContent`), lang === "pt-BR" ? /Ajustes/ : /Settings/);
+      assert.equal(await evaluate("document.querySelectorAll('.reqs > div > dt + dd:not(:empty)').length"), 4);
+      assert.match(await evaluate(`document.querySelector('[data-i18n="inst.reqToolsVal"]').textContent`), /Xcode 27.*XcodeGen/);
     }
     assert.ok(initial.every(row => !row.path.endsWith(".mp4")), "video moved to cold load");
     assert.equal(await evaluate("document.documentElement.scrollWidth"), width);

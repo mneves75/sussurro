@@ -141,7 +141,7 @@
     "inst.reqSystem": "System",
     "inst.reqSystemVal": "macOS 26+ (Apple Silicon) · iOS &amp; iPadOS 26+",
     "inst.reqTools": "To build",
-    "inst.reqToolsVal": "Xcode 27 or later (+ xcodegen for iOS)",
+    "inst.reqToolsVal": "Xcode 27 or later and XcodeGen for iOS",
     "inst.reqModel": "Model",
     "inst.reqModelVal": "Cohere Transcribe 2.0 Nano, with 871 MB on Mac and 463 MB bundled in the iOS app",
     "inst.reqLicense": "License",
