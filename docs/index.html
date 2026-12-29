@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; object-src 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
+  <meta name="apple-itunes-app" content="app-id=6846757434">
   <meta name="color-scheme" content="light dark">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sussurro · Ditado e transcrição offline para macOS e iOS</title>
@@ -15,7 +16,7 @@
   <meta property="og:site_name" content="Sussurro">
   <meta property="og:url" content="https://mneves75.github.io/sussurro/">
   <meta property="og:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
-  <meta property="og:description" content="Dictate and transcribe in 14 languages offline. Sussurro 0.13.0 brings spatial touch autocorrect and faster suggestions to the iPhone keyboard.">
+  <meta property="og:description" content="Dictate offline in 14 languages. Type in English and Portuguese on iPhone and iPad, then undo a correction with one tap.">
   <meta property="og:image" content="https://mneves75.github.io/sussurro/assets/og-card.jpg?v=21">
   <meta property="og:image:secure_url" content="https://mneves75.github.io/sussurro/assets/og-card.jpg?v=21">
   <meta property="og:image:type" content="image/jpeg">
@@ -27,13 +28,13 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:creator" content="@mneves75">
   <meta name="twitter:title" content="Sussurro · Offline dictation &amp; transcription for macOS and iOS">
-  <meta name="twitter:description" content="Dictate and transcribe in 14 languages offline. Sussurro 0.13.0 brings spatial touch autocorrect and faster suggestions to the iPhone keyboard.">
+  <meta name="twitter:description" content="Dictate offline in 14 languages. Type in English and Portuguese on iPhone and iPad, then undo a correction with one tap.">
   <meta name="twitter:image" content="https://mneves75.github.io/sussurro/assets/og-card.jpg?v=21">
   <meta name="twitter:image:alt" content="Sussurro no Mac, iPhone e iPad. O teclado mostra “Quero que você faça” e oferece desfazer a correção.">
   <link rel="preload" as="image" href="./assets/filmes/festa.avif" fetchpriority="high" type="image/avif">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316213e'/%3E%3Cpath d='M9 16h2.5M14 10v12M18 7v18M22 12v8' stroke='%23e85a50' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="apple-touch-icon" href="./assets/icon-180.png">
-  <link rel="stylesheet" href="./styles.css?v=0.9.0-24">
+  <link rel="stylesheet" href="./styles.css?v=0.13.0-36">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="ui.skip">Pular para o conteúdo</a>
@@ -72,9 +73,9 @@
     <section class="hero" id="top">
       <div class="container hero-inner">
         <div class="pitch">
-          <a class="release-link" href="https://github.com/mneves75/sussurro/blob/main/CHANGELOG.md#0130---2026-12-28"><strong>0.13.0</strong> <span data-i18n="hero.release">Teclado mais preciso</span> <span aria-hidden="true">↗</span></a>
+          <a class="release-link" href="https://github.com/mneves75/sussurro/blob/main/CHANGELOG.md#0130---2026-12-29"><strong>0.13.0</strong> <span data-i18n="hero.release">Correção em dois idiomas</span> <span aria-hidden="true">↗</span></a>
           <h1 data-i18n="hero.title">Sua voz.<br><span>Seu texto.</span></h1>
-          <p class="lead" data-i18n="hero.lead">Dite ou transcreva em 14 idiomas no Mac, iPhone e iPad, mesmo offline. Clique em uma palavra para ouvir o trecho original.</p>
+          <p class="lead" data-i18n="hero.lead">Dite ou transcreva em 14 idiomas, mesmo offline. No iPhone e no iPad, digite em português e inglês com o mesmo teclado.</p>
           <div class="cta-row">
             <a class="btn btn-primary" href="#install"><span data-i18n="hero.ctaInstall">Como instalar</span><span aria-hidden="true">↓</span></a>
             <a class="btn btn-secondary" href="https://github.com/mneves75/sussurro"><span data-i18n="hero.ctaGithub">Ver no GitHub</span><span aria-hidden="true">↗</span></a>
@@ -268,9 +269,14 @@
         <h2 id="release-title" class="section-title" data-i18n="rel.title">Do iPhone ao Mac</h2>
         <div class="release-grid">
           <article class="release-item">
-            <h3 data-i18n="rel.kbdTitle">Deslize, digite ou dite (com Kirinki em inglês)</h3>
-            <p data-i18n="rel.kbdText">Digite em português e inglês na mesma frase. O teclado acompanha o idioma e sugere primeiro as palavras mais usadas. Em inglês, o Kirinki-110M opcional (download de 74 MB) pode remover hesitações e formatar números ditados sem conexão. Os outros idiomas continuam no Cohere.</p>
-            <p class="detail" data-i18n="rel.kbdDetail">O deslize funciona no aparelho. Para ditar, permita o uso do microfone e o Acesso Total.</p>
+            <h3 data-i18n="rel.kbdTitle">Você decide o que fica</h3>
+            <p data-i18n="rel.kbdText">O teclado considera a frase e onde seu dedo tocou. Pressione espaço para aceitar a correção em destaque ou toque uma vez em Apagar para desfazê-la.</p>
+            <dl class="typing-examples">
+              <div><dt data-i18n="rel.space">Com espaço</dt><dd lang="pt-BR">meu pais <span>→</span> <strong>meu país</strong></dd></div>
+              <div><dt data-i18n="rel.kept">Sem alteração</dt><dd lang="pt-BR">meus pais <span>→</span> <strong>meus pais</strong></dd></div>
+              <div><dt data-i18n="rel.tap">Com um toque</dt><dd lang="pt-BR">transcri <span>→</span> <strong>transcrição</strong></dd></div>
+            </dl>
+            <p class="detail" data-i18n="rel.kbdDetail">As correções ficam no aparelho. Se você desfizer a mesma troca várias vezes, o teclado evita repeti-la. Para apagar esse histórico, abra Ditado e toque em <strong>Limpar aprendidas</strong>.</p>
           </article>
           <article class="release-item">
             <h3 data-i18n="rel.srbTitle">Use o Mac para transcrever</h3>
@@ -417,11 +423,12 @@
       <div class="container install-grid">
         <div class="install-intro">
           <h2 id="install-title" class="section-title" data-i18n="inst.title">Como instalar</h2>
-          <p class="lead-small" data-i18n="inst.lead">O Sussurro é distribuído como código-fonte. Um script instala no Mac, e o XcodeGen gera o projeto assinado para iOS e iPadOS.</p>
+          <p class="lead-small" data-i18n="inst.lead">A versão 1.0 para iPhone e iPad depende da aprovação da Apple. Depois da publicação, procure <strong>Sussurro</strong> na App Store. Para compilar o app no Mac, siga as etapas desta seção.</p>
+          <p class="lead-small" data-i18n="inst.keyboard">Depois de instalar, abra <strong>Ajustes › Geral › Teclado › Teclados › Adicionar Novo Teclado</strong> e escolha Sussurro. Para trocar de teclado, mantenha pressionada a tecla do globo. Para ditar pelo teclado, permita o Acesso Total e o uso do microfone.</p>
           <dl class="reqs">
             <div><dt data-i18n="inst.reqSystem">Sistema</dt><dd data-i18n="inst.reqSystemVal">macOS 26+ (Apple Silicon) · iOS e iPadOS 26+</dd></div>
-            <div><dt data-i18n="inst.reqTools">Ferramentas</dt><dd data-i18n="inst.reqToolsVal">Xcode 27 ou mais recente (+ xcodegen para iOS)</dd></div>
-            <div><dt data-i18n="inst.reqModel">Modelo</dt><dd data-i18n="inst.reqModelVal">Baixa o Cohere Transcribe 2.0 Nano: 871 MB no Mac e 463 MB Q8/Q4 embutidos no iOS</dd></div>
+            <div><dt data-i18n="inst.reqTools">Para compilar</dd></div>
+            <div><dt data-i18n="inst.reqModel">Modelo</dt><dd data-i18n="inst.reqModelVal">Cohere Transcribe 2.0 Nano, com 871 MB no Mac e 463 MB já incluídos no app para iOS</dd></div>
             <div><dt data-i18n="inst.reqLicense">Licença</dt><dd data-i18n="inst.reqLicenseVal">MIT. Pesos do modelo sob Apache 2.0, da Cohere Labs.</dd></div>
           </dl>
         </div>
@@ -455,7 +462,7 @@ python3 -m venv /tmp/cohere-metal/.venv &amp;&amp; /tmp/cohere-metal/.venv/bin/p
             </div>
           </li>
           <li class="step">
-            <h3 data-i18n="inst.s4Title">Compile no iPhone e iPad</h3>
+            <h3 data-i18n="inst.s4Title">Compile para iPhone e iPad</h3>
             <p data-i18n="inst.s4Text">Deixe os pesos de 463 MB em <code>ios/BundledModel/</code> e gere o projeto do Xcode com App Host, Teclado, Share e Widgets.</p>
             <div class="code-block">
               <pre id="cmd-ios"><code>./Scripts/stage_ios_bundled_model.sh
@@ -481,6 +488,6 @@ open ios/SussurroIOS.xcodeproj</code></pre>
   </footer>
 
   <p class="sr-only" id="live-region" aria-live="polite"></p>
-  <script defer src="./app.js?v=0.13.0-35"></script>
+  <script defer src="./app.js?v=0.13.0-36"></script>
 </body>
 </html>

@@ -158,6 +158,9 @@ async function measure({ width, height, mobile, lang, theme }) {
       const { pins } = JSON.parse(await readFile("Package.resolved", "utf8"));
       const pin = pins.find(pin => pin.identity === "cohere-metal");
       assert.equal(await evaluate(`document.querySelector('[data-i18n="inst.s1Text"] > code').textContent`), pin.state.revision.slice(0, 7));
+      assert.equal(await evaluate(`document.querySelector('meta[name="apple-itunes-app"]').content`), "app-id=6846757434");
+      assert.equal(await evaluate(`document.querySelector('[data-i18n="rel.tap"]').textContent`), lang === "pt-BR" ? "Com um toque" : "Tap a suggestion");
+      assert.match(await evaluate(`document.querySelector('[data-i18n="inst.keyboard"]').textContent`), lang === "pt-BR" ? /Ajustes/ : /Settings/);
     }
     assert.ok(initial.every(row => !row.path.endsWith(".mp4")), "video moved to cold load");
     assert.equal(await evaluate("document.documentElement.scrollWidth"), width);
@@ -339,6 +342,12 @@ async function measure({ width, height, mobile, lang, theme }) {
       await playFilm("film", 45);
     }
     assert.equal(await evaluate("document.documentElement.scrollWidth"), width);
+    if (revision === "working") {
+      for (const section of ["release", "install"]) {
+        await evaluate(`document.getElementById("${section}").scrollIntoView({behavior: "instant"})`);
+        await screenshot(section);
+      }
+    }
     await sleep(400);
     const page = await evaluate('({ actions, shifts, clockChanges,' +
       'resources: ["navigation", "resource"].flatMap(type => performance.getEntriesByType(type)' +
