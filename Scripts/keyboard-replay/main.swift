@@ -121,6 +121,12 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
             return
         }
 
+        var centers: [Character: CGPoint] = [:]
+        for (y, (row, offset)) in [("qwertyuiop", 0.0), ("asdfghjkl", 0.35), ("zxcvbnm", 0.85)].enumerated() {
+            for (x, letter) in row.enumerated() {
+                centers[letter] = CGPoint(x: Double(x) + offset, y: Double(y))
+            }
+        }
         if arguments.contains("taps") {
             struct TapStats: Encodable {
                 var tries = 0, classicRight = 0, touchRight = 0, classicOffered = 0, touchOffered = 0
@@ -129,12 +135,6 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
                 var missEndTries = 0, missEndClassicRight = 0, missEndTouchRight = 0
                 var accentTries = 0, accentClassicRight = 0, accentTouchRight = 0
                 var examples: [String] = []
-            }
-            var centers: [Character: CGPoint] = [:]
-            for (y, (row, offset)) in [("qwertyuiop", 0.0), ("asdfghjkl", 0.35), ("zxcvbnm", 0.85)].enumerated() {
-                for (x, letter) in row.enumerated() {
-                    centers[letter] = CGPoint(x: Double(x) + offset, y: Double(y))
-                }
             }
             func gaussian(_ r: inout Seeded) -> Double {
                 let u1 = max(Double(r.next() >> 11) * (1.0 / 9_007_199_254_740_992.0), 1e-12)
@@ -237,10 +237,20 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
         }
 
         var report = Report()
+        let traced = arguments.contains("typed")
+        var times: [Double] = []
         var random: [String: Seeded] = [:]
         /// What Space would do to `typed`, compared with the word the sentence has.
         func attempt(_ kind: String, _ before: String, _ typed: String, _ word: String) {
-            let choices = strip(before + typed)
+            let letters = Array(typed.lowercased())
+            let points = letters.compactMap { centers[$0] }
+            let trace = traced && letters.count == points.count
+                ? TouchTrace(letters: letters, points: points, centers: centers) : nil
+            let start = ContinuousClock.now
+            let choices = strip(before + typed, trace)
+            if traced, trace != nil, kind != "correct" {
+                times.append(Double(start.duration(to: .now).components.attoseconds) / 1e15)
+            }
             let result = choices.first(where: \.willAutoReplace)?.replacement ?? typed
             report.kinds[kind, default: Outcomes()].tries += 1
             if result == word {
@@ -258,7 +268,6 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
             if typed != plain, typed != word { attempt(kind, before, typed, word) }
         }
 
-        var times: [Double] = []
         for sentence in lines.prefix(limit) {
             var before = ""
             for piece in sentence.split(separator: " ") {
@@ -294,7 +303,7 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
                     let typed = String(plain.prefix(length))
                     let start = ContinuousClock.now
                     let choices = strip(before + typed)
-                    times.append(Double(start.duration(to: .now).components.attoseconds) / 1e15)
+                    if !traced { times.append(Double(start.duration(to: .now).components.attoseconds) / 1e15) }
                     if offered == nil, choices.dropFirst().contains(where: { $0.replacement.lowercased() == word.lowercased() }) { offered = length }
                 }
                 if let offered { report.saved += word.count - offered }

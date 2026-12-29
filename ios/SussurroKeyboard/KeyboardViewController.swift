@@ -134,7 +134,7 @@ class KeyboardViewController: UIInputViewController {
     /// Consumed only through `TouchTrace`'s self-validation against the current token.
     private var tapTraceLetters: [Character] = []
     private var tapTracePoints: [CGPoint] = []
-    private var suggestionsIncludeTouch = false
+    private var needsBoundaryGuess = false
     private var tapTraceGeometry: TouchGeometry?
     private var suppressedAutocorrectWord: String?
     private var lastDocumentID: UUID?
@@ -231,7 +231,7 @@ class KeyboardViewController: UIInputViewController {
 
     private func tearDownVisibleSession(touchResetReason: String) {
         clearTapTrace()
-        suggestionsIncludeTouch = false
+        needsBoundaryGuess = false
         isShown = false
         lastAutocorrection = nil
         expectedAfterSpace = nil
@@ -930,9 +930,10 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         return TouchTrace(letters: tapTraceLetters, points: tapTracePoints, centers: geometry.centers)
     }
 
-    /// Fills the strip from the lists. Guesses by iOS follow in a pause, or at once when a word ends.
+    private enum SpellingPass { case typing, pause, boundary }
+
     private func refreshSuggestions(context supplied: TypingContext? = nil, forcePasteboardCheck: Bool = false,
-                                    withGuesses: Bool = false) {
+                                    pass: SpellingPass = .typing) {
         cancelPendingSuggestions()
         cancelPrediction()
         guard !keyPlane.isTrackpadActive else { return }
@@ -968,21 +969,21 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         suggestionsToken = autocorrectEngine.currentWordPrefix(in: before)
         autocorrectEngine.isAutocorrectEnabled = prefs.typing.autocorrection && autocorrectEnabledForField
             && suppressedAutocorrectWord?.lowercased() != suggestionsToken.lowercased()
-        let quick = QuickSpelling(spellChecker)
+        let quick = QuickSpelling(spellChecker, allowGuesses: pass == .boundary)
         currentSuggestions = autocorrectEngine.suggestions(
             contextBefore: before,
             primaryLanguage: language,
-            checker: withGuesses ? spellChecker : quick,
+            checker: pass == .pause ? spellChecker : quick,
             learnedWords: learnedWordsStore.allWords(),
             personalVocabulary: appSettings.personalVocabulary,
             replacementRules: appSettings.replacementRules,
             lexiconTerms: lexiconWords,
             pendingRevert: lastAutocorrection?.edit,
             lexicon: wordLists,
-            touchTrace: withGuesses ? currentTouchTrace() : nil,
+            touchTrace: currentTouchTrace(),
             rejectedCorrections: learnedWordsStore.rejectedPairs()
         )
-        suggestionsIncludeTouch = withGuesses
+        needsBoundaryGuess = quick.skippedGuesses && !currentSuggestions.contains(where: \.willAutoReplace)
         if KeyboardDiagnostics.enabled, KeyboardDiagnostics.practiceActive, !suggestionsToken.isEmpty {
             KeyboardDiagnostics.event("ac.slots", "token=\(suggestionsToken) auto=\(autocorrectEngine.isAutocorrectEnabled) "
                 + currentSuggestions.map { $0.replacement + ($0.willAutoReplace ? "*" : "") }.joined(separator: "|"))
@@ -991,11 +992,13 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         let initialPredictions = (before ?? "").isEmpty && currentSuggestions.allSatisfy { $0.kind == .nextWord }
         stripView.setSuggestions(initialPredictions ? [] : currentSuggestions)
         updatePasteChip(target: target, forceCheck: forcePasteboardCheck)
-        if quick.skippedGuesses {
+        if pass == .typing, quick.needsFollowUp {
             suggestionTask = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-                guard let self, self.isShown else { return }
-                self.refreshSuggestions(withGuesses: true)
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                guard let self, self.isShown, !Task.isCancelled else { return }
+                let current = self.hostText.read()
+                guard current.target == target else { return }
+                self.refreshSuggestions(context: current, pass: .pause)
             }
         }
         guard prefs.typing.predictWithAppleIntelligence, suggestionsToken.isEmpty,
@@ -1076,13 +1079,12 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             return
         }
 
-        // Let UIKit draw the key first. A boundary flushes the last edit synchronously.
+        // Coalesce edits in this turn. Don't hold the selection back by a fixed timer.
         cancelPrediction()
         suggestionTask?.cancel()
         pendingSuggestionTarget = context.target
         suggestionTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
-            guard let self, self.isShown else { return }
+            guard !Task.isCancelled, let self, self.isShown else { return }
             self.refreshSuggestions()
         }
     }
@@ -1102,9 +1104,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         let token = autocorrectEngine.currentWordPrefix(in: before)
         if !token.isEmpty, prefs.typing.autocorrection, autocorrectEnabledForField,
            context.target.documentID == lastDocumentID,
-           suggestionTask != nil || stripTarget != context.target || token != suggestionsToken
-                || (!suggestionsIncludeTouch && currentTouchTrace() != nil) {
-            refreshSuggestions(context: context, withGuesses: true)
+           pendingSuggestionTarget != nil || stripTarget != context.target || token != suggestionsToken || needsBoundaryGuess {
+            refreshSuggestions(context: context, pass: .boundary)
         }
         let suppressed = suppressedAutocorrectWord?.lowercased() == token.lowercased()
         suppressedAutocorrectWord = nil

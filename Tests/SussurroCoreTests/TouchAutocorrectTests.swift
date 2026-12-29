@@ -117,6 +117,28 @@ struct TouchAutocorrectTests {
         }
     }
 
+    @Test(arguments: [SupportedLanguage.pt, .en])
+    func typedSlipsStillRespectRejectionsAndLongCompletions(_ language: SupportedLanguage) {
+        var engine = KeyboardAutocorrectEngine()
+        func choices(_ typed: String, rejecting: Set<RejectedCorrectionPair> = []) -> [KeyboardSuggestion] {
+            engine.suggestions(contextBefore: typed, primaryLanguage: language, checker: NarrowChecker(),
+                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
+                               lexicon: Self.lexicon, touchTrace: Self.centerTrace(typed), rejectedCorrections: rejecting)
+        }
+        for (typed, intended) in [("porutgues", "português"), ("tomorow", "tomorrow"),
+                                  ("writting", "writing"), ("keyboarf", "keyboard")] {
+            #expect(choices(typed).first(where: \.willAutoReplace)?.replacement == intended)
+            let rejected = choices(typed, rejecting: [RejectedCorrectionPair(typed: typed, correction: intended)])
+            #expect(rejected.contains { $0.replacement == intended })
+            #expect(rejected.allSatisfy { !$0.willAutoReplace })
+        }
+        let partial = choices("transcri")
+        #expect(partial.contains { $0.replacement == (language == .pt ? "transcrição" : "transcript") })
+        #expect(partial.allSatisfy { !$0.willAutoReplace })
+        engine.isAutocorrectEnabled = false
+        #expect(choices("tomorow").allSatisfy { !$0.willAutoReplace })
+    }
+
     @Test func touchBeamDoesNotUseCoordinatesWhenHostTextDiffersFromTrace() {
         var engine = KeyboardAutocorrectEngine()
         let checker = NarrowChecker()
@@ -126,6 +148,21 @@ struct TouchAutocorrectTests {
                                       learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
                                       lexicon: Self.lexicon, touchTrace: trace)
         #expect(slots.first(where: \.willAutoReplace)?.replacement != "mundo")
+    }
+
+    @Test func tracedSystemGuessNeedsDictionaryConfirmation() {
+        let lists = KeyboardLexicon(portuguese: Data("m0 mesa\nXf xpto".utf8), english: Data("Xf xyz".utf8))
+        var engine = KeyboardAutocorrectEngine()
+        func replacement(known: Set<String>) -> String? {
+            let checker = NarrowChecker(valid: known, guessesByWord: ["keybaord": ["keyboard"]])
+            return engine.suggestions(contextBefore: "keybaord", primaryLanguage: .en, checker: checker,
+                                      learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
+                                      lexicon: lists, touchTrace: Self.centerTrace("keybaord"))
+                .first(where: \.willAutoReplace)?.replacement
+        }
+        #expect(replacement(known: ["keyboard"]) == "keyboard")
+        #expect(replacement(known: []) == nil)
+        #expect(replacement(known: ["keybaord", "keyboard"]) == nil)
     }
 
     @MainActor @Test func repeatedRejectionsPersistWithAppleStyleDecayAndClearAll() throws {
