@@ -50,8 +50,11 @@ private struct LexiconOnlyChecker: KeyboardSpellChecking {
 struct SussurroIOSTests {
     @MainActor @Test func sharingRecordsOnlyTheSurfaceAndSystemOutcome() throws {
         let marker = "SyntheticTranscript-" + UUID().uuidString
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(marker + ".txt")
+        try Data(marker.utf8).write(to: file, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: file) }
         let home = TranscriptShare.home(marker).activityController()
-        let history = TranscriptShare.history(URL(filePath: "/tmp/" + marker + ".txt")).activityController()
+        let history = TranscriptShare.history(file).activityController()
         let textDone = try #require(home.completionWithItemsHandler)
         let fileDone = try #require(history.completionWithItemsHandler)
         textDone(nil, true, nil, nil)

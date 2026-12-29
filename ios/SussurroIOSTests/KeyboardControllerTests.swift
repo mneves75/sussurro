@@ -1148,8 +1148,11 @@ struct KeyboardControllerTests {
             store.learnExplicitly(word)
             keyboard.field.text = "zqxvel"
             keyboard.textDidChange(nil)
-            func offersWord() -> Bool {
-                strip.subviews.contains { !$0.isHidden && $0.accessibilityLabel == word }
+            @MainActor func offersWord() -> Bool {
+                for view in strip.subviews where !view.isHidden {
+                    if view.accessibilityLabel == word { return true }
+                }
+                return false
             }
             let bridge = KeyboardBridgeStore()
             bridge.postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
