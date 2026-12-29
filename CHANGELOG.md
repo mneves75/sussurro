@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.13.0] - 2026-12-28
+## [0.13.0] - 2026-12-29
 
-Source build 35. Touch decoding and persistent rejection learning justify a minor release. The Mac app bundle is version 0.13.0 (35). On iOS, build `1.0 (35)` is prepared for TestFlight while App Store version `1.0 (34)` stays in its existing review queue (no review withdrawal).
+Source build 36 targets App Store version `1.0 (36)` for iPhone and iPad. The Mac project version is `0.13.0 (36)`. Build 35 was internal TestFlight only.
 
 ### Keyboard
 
@@ -19,7 +19,8 @@ Source build 35. Touch decoding and persistent rejection learning justify a mino
 - **Faster word lookup.** `match` is O(1) hashed, completions use a packed trie range, and 1-slip neighbors run on a compact slot-deduplicated automaton over `plain` codes instead of scanning ~12,000 words per bucket per keystroke. Typing distance reuses row buffers and a precomputed substitution table, and `KeyboardLexicon` shares one immutable index build per process.
 
 ### Security & release
-- **Local security-event audit trail.** Companion pairing (Mac server and client), server token revocation, client Unpair and consent changes, and Mac transcript file exports record redacted local audit events with `timestamp`, `action`, `outcome`, `actor` and `origin`. Labels are sanitized to bounded ASCII tokens, never include pairing codes, bearer tokens or transcript text, and stay `.private` in unified logging (`actor`/`origin`) in a local bounded ring (500 events).
+- **Clear learned.** Erasing keyboard data invalidates learned words, pending words and rejected corrections on an open keyboard and after a backup restore. The app tells you when to retry. Unversioned keyboard learning from older test builds stays inactive. Your manually entered personal vocabulary and replacement rules are separate.
+- **Local security events.** Pairing, unpairing, consent, revocation, Mac exports and iOS sharing record the time, action, role, source and outcome. The log accepts only predefined labels. It contains no device names, addresses, transcripts or credentials.
 - **Machine-readable vulnerability disclosure.** `security.txt` carries RFC 9116 `Canonical` at the project-scoped Pages URL and `SECURITY.md` names the responding security owner.
 
 ## [0.12.3] - 2026-12-27

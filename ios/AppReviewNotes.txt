@@ -15,7 +15,7 @@ A user can pair the app with their own Mac running Sussurro and use it for recog
 Cancel sends nothing. Local On-Device Only turns off recognition on the Mac, and Unpair removes the pairing. A pairing saved without this consent stays off until the user confirms it.
 Users can also copy, share or export their own transcripts through iOS.
 
-WHERE TO SEE THIS IN BUILD 34
+WHERE TO SEE THIS IN BUILD 36
 1. First onboarding screen: data notice and Privacy Policy link.
 2. Home > info button (About Sussurro): data notice and Privacy Policy link.
 3. Home > Privacy & Sync: data notice, Privacy Policy link and Mac pairing.
@@ -27,3 +27,4 @@ Privacy Policy: https://github.com/mneves75/sussurro/blob/main/SECURITY.md
 HOW TO TEST
 1. Open Sussurro, allow the microphone, tap Dictate, speak, tap Stop, then open History.
 2. Settings > General > Keyboard > Keyboards > Add New Keyboard > Sussurro. Hold the globe key in a text field and choose Sussurro. Type "Quero que voce faca" and a space, then "Preciso de uma faca". Typing does not need Full Access. Keyboard dictation and shared features do.
+3. To undo a keyboard correction, tap Backspace once. In Sussurro, open Dictation and choose Clear learned to erase learned words, pending words and rejected corrections. Personal vocabulary and replacement rules have their own controls.
