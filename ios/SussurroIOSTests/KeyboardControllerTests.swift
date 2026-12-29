@@ -91,6 +91,7 @@ private class TypingController: KeyboardViewController {
     var spelling: (any KeyboardSpellChecking)?
     override var spellChecker: any KeyboardSpellChecking { spelling ?? super.spellChecker }
     override var keyboardDefaults: UserDefaults? { UserDefaults(suiteName: suite) }
+    override var learningDefaultsNamespace: String { suite }
     override var textDocumentProxy: any UITextDocumentProxy { field }
     override var hasFullAccess: Bool { false }
     override var needsInputModeSwitchKey: Bool { false }

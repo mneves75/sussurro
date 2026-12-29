@@ -130,11 +130,17 @@ struct TouchAutocorrectTests {
 
     @MainActor @Test func repeatedRejectionsPersistWithAppleStyleDecayAndClearAll() throws {
         let suite = "sussurro-tests.rejections.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rej-epoch-" + UUID().uuidString, isDirectory: true)
+        defer {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        func makeStore() -> LearnedWordsStore {
+            LearnedWordsStore(suiteName: suite, namespace: suite, generationDirectory: dir)
+        }
 
-        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-        let store = LearnedWordsStore(suiteName: suite)
+        let t0 = Date()
+        let store = makeStore()
         store.recordCorrectionRejection(typed: "Regio", correction: "Régio", at: t0)
         #expect(store.rejectedPairs(at: t0.addingTimeInterval(3600)).isEmpty,
                 "A single revert is a soft rejection and must not hard-block across sessions")
@@ -143,23 +149,18 @@ struct TouchAutocorrectTests {
         let t1 = t0.addingTimeInterval(3600)
         let pair = RejectedCorrectionPair(typed: "regio", correction: "régio")
         #expect(store.rejectedPairs(at: t1).contains(pair))
-        #expect(LearnedWordsStore(suiteName: suite).rejectedPairs(at: t1).contains(pair),
-                "Rejections must persist to a fresh store instance")
+        #expect(makeStore().rejectedPairs(at: t1).contains(pair), "Rejections must persist to a fresh store instance")
 
-        // Apple's decay for hardCount == 1: days < 4^0 = 1 day. After a third rejection (hardCount == 2): days < 4^1 = 4 days.
         #expect(store.rejectedPairs(at: t1.addingTimeInterval(0.9 * 86_400)).contains(pair))
-        #expect(!store.rejectedPairs(at: t1.addingTimeInterval(1.1 * 86_400)).contains(pair),
-                "First hard rejection should expire after ~1 day without repeats")
+        #expect(!store.rejectedPairs(at: t1.addingTimeInterval(1.1 * 86_400)).contains(pair))
 
         store.recordCorrectionRejection(typed: "regio", correction: "régio", at: t1.addingTimeInterval(2 * 86_400))
         let t2 = t1.addingTimeInterval(2 * 86_400)
-        #expect(store.rejectedPairs(at: t2.addingTimeInterval(3.5 * 86_400)).contains(pair),
-                "Second hard rejection should extend decay window to ~4 days")
+        #expect(store.rejectedPairs(at: t2.addingTimeInterval(3.5 * 86_400)).contains(pair))
 
         store.clearAll()
         #expect(store.rejectedPairs(at: t2).isEmpty)
-        #expect(LearnedWordsStore(suiteName: suite).rejectedPairs(at: t2).isEmpty,
-                "Clearing learned words in Settings must clear stored rejections too")
+        #expect(makeStore().rejectedPairs(at: t2).isEmpty)
     }
 
     @Test func engineHonorsRejectedPairsByKeepingAutoReplaceOffAndStillOffering() {
@@ -226,10 +227,17 @@ struct TouchAutocorrectTests {
 
     @MainActor @Test func rejectionCacheInvalidatesOnReloadAndHasStoredDataTracksBytes() throws {
         let suite = "sussurro.tests.rejections.\(UUID().uuidString)"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rej-epoch-" + UUID().uuidString, isDirectory: true)
         let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let store = LearnedWordsStore(defaults: defaults)
+        defer {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let now = Date()
+        func makeStore() -> LearnedWordsStore {
+            LearnedWordsStore(defaults: defaults, namespace: suite, generationDirectory: dir)
+        }
+        let store = makeStore()
 
         store.recordCorrectionRejection(typed: "regio", correction: "régio", at: now)
         #expect(store.rejectedPairs(at: now).isEmpty, "First rejection is soft only")
@@ -237,13 +245,11 @@ struct TouchAutocorrectTests {
         #expect(!store.rejectedPairs().isEmpty, "Second rejection promotes hard pair into cache")
         #expect(store.hasStoredData, "Persisted rejection bytes count as stored typing history")
 
-        // Simulate a cross-process removal and reload: cached set must not serve stale entries.
         defaults.removeObject(forKey: LearnedWordsStore.rejectionsKey)
         store.reload()
         #expect(store.rejectedPairs().isEmpty, "reload must invalidate minute cache of rejections")
         #expect(!store.hasStoredData)
 
-        // Undecodable persisted bytes: in-memory set empties, persisted bytes still flag hasStoredData so clearAll can wipe them.
         defaults.set(Data("{not-json".utf8), forKey: LearnedWordsStore.rejectionsKey)
         store.reload()
         #expect(store.rejectedPairs().isEmpty)
@@ -256,12 +262,26 @@ struct TouchAutocorrectTests {
 
     @MainActor @Test func rejectionByteBudgetErasureAndRestoreExpiryHold() throws {
         let suite = "sussurro.tests.rejections.budget.\(UUID().uuidString)"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rej-epoch-" + UUID().uuidString, isDirectory: true)
         let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        defer {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
         let nowDate = Date()
         let now = nowDate.timeIntervalSince1970
+        func makeStore() -> LearnedWordsStore {
+            LearnedWordsStore(defaults: defaults, namespace: suite, generationDirectory: dir)
+        }
+        func writeEnvelope(_ entries: [String: [String: Any]]) throws {
+            let seed = makeStore()
+            seed.recordCorrectionRejection(typed: "sementepalavra", correction: "semente")
+            let seedData = try #require(defaults.data(forKey: LearnedWordsStore.rejectionsKey))
+            var obj = try #require(try JSONSerialization.jsonObject(with: seedData) as? [String: Any])
+            obj["entries"] = entries
+            defaults.set(try JSONSerialization.data(withJSONObject: obj), forKey: LearnedWordsStore.rejectionsKey)
+        }
 
-        // Synthetic oversized valid dictionary (~>128 KiB serialized) exercises strict multi-step budget loop.
         var big: [String: [String: Any]] = [:]
         for i in 0..<1_500 {
             let t = "p" + String(repeating: "a", count: 50) + "\(i)"
@@ -269,36 +289,33 @@ struct TouchAutocorrectTests {
             let key = "\(t.utf8.count):\(t)\(c)"
             big[key] = ["typed": t, "correction": c, "soft": 2, "hard": 1, "lastSoftAt": now, "lastHardAt": now]
         }
-        defaults.set(try JSONSerialization.data(withJSONObject: big), forKey: LearnedWordsStore.rejectionsKey)
-        let store = LearnedWordsStore(defaults: defaults)
+        try writeEnvelope(big)
+        let store = makeStore()
         store.reload(prunePersisted: true)
         let persisted = try #require(defaults.data(forKey: LearnedWordsStore.rejectionsKey))
         #expect(persisted.count <= 128 * 1024, "Serialized rejections exceed 128 KiB budget: \(persisted.count)")
 
-        // Cross-instance visibility and erasure via one shared defaults domain.
-        let writer = LearnedWordsStore(defaults: defaults)
+        let writer = makeStore()
         writer.clearAll()
         writer.recordCorrectionRejection(typed: "regio", correction: "régio", at: nowDate)
         writer.recordCorrectionRejection(typed: "regio", correction: "régio", at: nowDate)
-        let reader = LearnedWordsStore(defaults: defaults)
+        let reader = makeStore()
         #expect(!reader.rejectedPairs().isEmpty)
         writer.clearAll()
         reader.reload()
         #expect(reader.rejectedPairs().isEmpty, "Second store instance observes erasure after reload")
         #expect(defaults.object(forKey: LearnedWordsStore.rejectionsKey) == nil)
 
-        // Restored device-backup data whose decay window already elapsed stays ignored at read time.
         let t = "regio", c = "régio"
         let staleKey = "\(t.utf8.count):\(t)\(c)"
-        let staleObj: [String: Any] = [
+        let staleObj: [String: [String: Any]] = [
             staleKey: ["typed": t, "correction": c, "soft": 2, "hard": 1,
                        "lastSoftAt": now - 5 * 86_400, "lastHardAt": now - 5 * 86_400],
         ]
-        defaults.set(try JSONSerialization.data(withJSONObject: staleObj), forKey: LearnedWordsStore.rejectionsKey)
-        let restored = LearnedWordsStore(defaults: defaults)
+        try writeEnvelope(staleObj)
+        let restored = makeStore()
         restored.reload()
-        #expect(restored.rejectedPairs(at: Date(timeIntervalSince1970: now)).isEmpty,
-                "Restored rejection older than its decay window must never reactivate")
+        #expect(restored.rejectedPairs(at: Date(timeIntervalSince1970: now)).isEmpty)
     }
 
     @Test func nonAsciiUppercaseTokenLowercasesInSuggestions() {
@@ -307,6 +324,140 @@ struct TouchAutocorrectTests {
         #expect(KeyboardAutocorrectEngine.fastLower("CAÇA") == "caça")
         #expect(KeyboardAutocorrectEngine.fastLower("casa") == "casa")
         #expect(KeyboardAutocorrectEngine.fastLower("CASA") == "casa")
+    }
+
+    @MainActor @Test func erasedBackupSnapshotNeverReactivatesAndStaleWriterCannotRevive() throws {
+        let suite = "sussurro.tests.rejections.gen.\(UUID().uuidString)"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rej-epoch-" + UUID().uuidString, isDirectory: true)
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        func makeStore() -> LearnedWordsStore {
+            LearnedWordsStore(defaults: defaults, namespace: suite, generationDirectory: dir)
+        }
+        let storeA = makeStore()
+        let now = Date()
+
+        storeA.recordCorrectionRejection(typed: "regio", correction: "régio", at: now)
+        storeA.recordCorrectionRejection(typed: "regio", correction: "régio", at: now)
+        // Create storeB AFTER storeA persists so its cache genuinely holds the learned pair.
+        let storeB = makeStore()
+        #expect(!storeB.rejectedPairs().isEmpty)
+        let preEraseBackupSnapshot = try #require(defaults.data(forKey: LearnedWordsStore.rejectionsKey))
+        let erasedPair = RejectedCorrectionPair(typed: "regio", correction: "régio")
+
+        storeA.clearAll()
+        #expect(storeB.rejectedPairs().isEmpty, "Active store instance must not serve erased pairs on next read without reload")
+
+        storeB.recordCorrectionRejection(typed: "novoterm", correction: "novo termo", at: now)
+        storeB.recordCorrectionRejection(typed: "novoterm", correction: "novo termo", at: now)
+        let cPairs = makeStore().rejectedPairs()
+        #expect(!cPairs.contains(erasedPair), "Stale writer must never revive erased rejection pair")
+        #expect(cPairs.contains(RejectedCorrectionPair(typed: "novoterm", correction: "novo termo")))
+
+        defaults.set(preEraseBackupSnapshot, forKey: LearnedWordsStore.rejectionsKey)
+        let restored = makeStore()
+        #expect(restored.rejectedPairs().isEmpty, "Restored pre-erasure backup snapshot must never reactivate rejected pairs")
+        #expect(restored.hasStoredData, "Restored bytes still flag hasStoredData so Clear learned can wipe them")
+        restored.clearAll()
+        #expect(!restored.hasStoredData)
+
+        let keepStore = makeStore()
+        keepStore.recordCorrectionRejection(typed: "outro", correction: "outro c", at: now)
+        keepStore.recordCorrectionRejection(typed: "outro", correction: "outro c", at: now)
+        #expect(makeStore().rejectedPairs().contains(RejectedCorrectionPair(typed: "outro", correction: "outro c")))
+
+        // Storage unavailable (`defaults == nil`) on Clear: epoch rotation still invalidates normal instances sharing the namespace.
+        let nilNS = suite
+        let normalPeer = LearnedWordsStore(defaults: defaults, namespace: nilNS, generationDirectory: dir)
+        normalPeer.recordCorrectionRejection(typed: "persistida", correction: "persistente", at: now)
+        normalPeer.recordCorrectionRejection(typed: "persistida", correction: "persistente", at: now)
+        let nilPair = RejectedCorrectionPair(typed: "persistida", correction: "persistente")
+        #expect(makeStore().rejectedPairs().contains(RejectedCorrectionPair(typed: "outro", correction: "outro c")), "Control: shared defaults intact")
+        #expect(normalPeer.rejectedPairs().contains(nilPair), "Control: pair persisted before nil-defaults clear")
+        let noDefaults = LearnedWordsStore(defaults: nil, namespace: nilNS, generationDirectory: dir)
+        noDefaults.clearAll()
+        #expect(noDefaults.rejectedPairs().isEmpty && noDefaults.allWords().isEmpty)
+        #expect(normalPeer.rejectedPairs().isEmpty, "nil-defaults clearAll must rotate durable epoch and invalidate normal peers")
+
+        // Fresh-install durability: a token written on first use survives creating a new store instance.
+        let first = LearnedWordsStore(defaults: defaults, namespace: "fresh-durability", generationDirectory: dir)
+        first.recordCorrectionRejection(typed: "duravel", correction: "durável", at: now)
+        first.recordCorrectionRejection(typed: "duravel", correction: "durável", at: now)
+        let second = LearnedWordsStore(defaults: defaults, namespace: "fresh-durability", generationDirectory: dir)
+        #expect(!second.rejectedPairs().isEmpty, "First-use epoch token must be durable across instances/restarts")
+    }
+
+    @MainActor @Test func lockFailureFailsClosedAndFailedEpochRotationStillErases() throws {
+        let fm = FileManager.default
+        let suite = "sussurro.tests.rejections.failclosed.\(UUID().uuidString)"
+        let rootDir = fm.temporaryDirectory.appendingPathComponent("rej-fc-" + UUID().uuidString, isDirectory: true)
+        defer {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? fm.removeItem(at: rootDir)
+        }
+        try fm.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let dirA = rootDir.appendingPathComponent("ok", isDirectory: true)
+        func makeA() -> LearnedWordsStore {
+            LearnedWordsStore(defaults: defaults, namespace: suite, generationDirectory: dirA)
+        }
+        let now = Date()
+        let storeA = makeA()
+        storeA.recordCorrectionRejection(typed: "regio", correction: "régio", at: now)
+        storeA.recordCorrectionRejection(typed: "regio", correction: "régio", at: now)
+        let oldPair = RejectedCorrectionPair(typed: "regio", correction: "régio")
+        #expect(storeA.rejectedPairs().contains(oldPair))
+        let snapshot = try #require(defaults.data(forKey: LearnedWordsStore.rejectionsKey))
+
+        // 1) Lock directory path blocked by a regular file: reads fail closed (empty), writes are skipped,
+        //    and Clear learned still clears persisted keys and memory.
+        let blocker = rootDir.appendingPathComponent("blocked-as-file")
+        try Data("file".utf8).write(to: blocker)
+        let blockedStore = LearnedWordsStore(defaults: defaults, namespace: "other-ns", generationDirectory: blocker)
+        blockedStore.recordCorrectionRejection(typed: "outro", correction: "outro b", at: now)
+        #expect(blockedStore.rejectedPairs().isEmpty, "Lock failure must fail closed, never serve stale rejections")
+        #expect(defaults.data(forKey: LearnedWordsStore.rejectionsKey) == snapshot, "Lock failure must not write stale data")
+
+        let blockedSameNS = LearnedWordsStore(defaults: defaults, namespace: suite, generationDirectory: blocker)
+        #expect(blockedSameNS.rejectedPairs().isEmpty, "Lock failure must not expose unverified persisted rejections")
+        blockedSameNS.clearAll()
+        #expect(defaults.object(forKey: LearnedWordsStore.rejectionsKey) == nil, "Clear learned removes defaults even when lock fails")
+        #expect(blockedSameNS.rejectedPairs().isEmpty)
+
+        // Restore pre-erase envelope, then make epoch file path a non-empty directory so rotation cannot write.
+        defaults.set(snapshot, forKey: LearnedWordsStore.rejectionsKey)
+        let storeB = makeA()
+        #expect(storeB.rejectedPairs().contains(oldPair), "Control: envelope with matching token is active before rotation failure")
+        let epochFiles = try fm.contentsOfDirectory(at: dirA, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasSuffix(".json") }
+        let epochURL = try #require(epochFiles.first)
+        try fm.removeItem(at: epochURL)
+        let nested = epochURL.appendingPathComponent("keepdirnonempty")
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+
+        storeB.clearAll() // Epoch rotation write fails -> sentinel token, defaults keys still removed inside lock.
+        #expect(storeB.rejectedPairs().isEmpty)
+        // Stale writer writes a brand-new pair after failed rotation; erased pair must never revive.
+        storeA.recordCorrectionRejection(typed: "novoterm", correction: "novo termo", at: now)
+        storeA.recordCorrectionRejection(typed: "novoterm", correction: "novo termo", at: now)
+        #expect(!makeA().rejectedPairs().contains(oldPair), "Failed epoch rotation must never reactivate erased pair")
+        defaults.set(snapshot, forKey: LearnedWordsStore.rejectionsKey)
+        #expect(!makeA().rejectedPairs().contains(oldPair), "Backup restored over failed-rotation state must stay inactive")
+    }
+
+    @Test func hostAndKeyboardEntitlementsShareAppGroupContainer() throws {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let group = CohereCoreMLModelStore.appGroupIdentifier
+        for rel in ["ios/SussurroIOS/SussurroIOS.entitlements", "ios/SussurroKeyboard/SussurroKeyboard.entitlements"] {
+            let url = root.appending(path: rel)
+            let data = try Data(contentsOf: url)
+            let plist = try #require(try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any])
+            let groups = try #require(plist["com.apple.security.application-groups"] as? [String])
+            #expect(groups.contains(group), "\(rel) must declare shared App Group \(group)")
+        }
     }
 
     @Test func canonicalEquivalenceHasConsistentSuggestionFilter() {

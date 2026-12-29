@@ -64,7 +64,7 @@ class KeyboardViewController: UIInputViewController {
     private let historyStore: HistoryStore
     private let dictationEngine = KeyboardDictationEngine()
     private let companionClient = CompanionClient()
-    private lazy var learnedWordsStore = LearnedWordsStore(defaults: keyboardDefaults)
+    private lazy var learnedWordsStore = LearnedWordsStore(defaults: keyboardDefaults, namespace: learningDefaultsNamespace)
     private var autocorrectEngine = KeyboardAutocorrectEngine()
     var spellChecker: any KeyboardSpellChecking { UITextCheckerBridge() }
 
@@ -477,6 +477,7 @@ class KeyboardViewController: UIInputViewController {
     }
 
     var keyboardDefaults: UserDefaults? { bridge.sharedDefaults }
+var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifier }
 
     private func reloadPreferences() {
         if let defaults = keyboardDefaults {
@@ -499,6 +500,7 @@ class KeyboardViewController: UIInputViewController {
         let previous = prefs
         let settings = appSettings
         reloadPreferences()
+        learnedWordsStore.reload()
         guard previous != prefs || settings != appSettings else { return }
         if previous.showNumberRow != prefs.showNumberRow || previous.showEmojiKey != prefs.showEmojiKey
             || previous.presentationMode != prefs.presentationMode || previous.typing.swipeTyping != prefs.typing.swipeTyping {

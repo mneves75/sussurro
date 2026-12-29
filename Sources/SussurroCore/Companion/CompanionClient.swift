@@ -113,39 +113,47 @@ public actor CompanionClient: TranscriptionEngine {
     ) async throws -> CompanionPairingRecord {
         // Unpairing or starting another pairing calls `configure(with:)`, which must also stop this request.
         let expectedEpoch = configEpoch
-        let pairReq = CompanionPairRequest(
-            pairingToken: payload.pairingToken,
-            clientDeviceName: clientDeviceName
-        )
-        let body = try JSONEncoder().encode(pairReq)
-        let (code, data) = try await sendHTTP(
-            host: payload.host,
-            port: payload.port,
-            method: "POST",
-            path: "/pair",
-            bearerToken: nil,
-            pinnedCertSHA256: payload.certSHA256,
-            body: body,
-            expectedEpoch: expectedEpoch,
-            replyTimeoutSeconds: timeoutSeconds
-        )
-        if code == 401 { throw CompanionClientError.unauthorized }
-        guard code == 200 else {
-            throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
+        do {
+            let pairReq = CompanionPairRequest(
+                pairingToken: payload.pairingToken,
+                clientDeviceName: clientDeviceName
+            )
+            let body = try JSONEncoder().encode(pairReq)
+            let (code, data) = try await sendHTTP(
+                host: payload.host,
+                port: payload.port,
+                method: "POST",
+                path: "/pair",
+                bearerToken: nil,
+                pinnedCertSHA256: payload.certSHA256,
+                body: body,
+                expectedEpoch: expectedEpoch,
+                replyTimeoutSeconds: timeoutSeconds
+            )
+            if code == 401 { throw CompanionClientError.unauthorized }
+            guard code == 200 else {
+                throw CompanionClientError.httpError(code, String(decoding: data, as: UTF8.self))
+            }
+            let resp = try JSONDecoder().decode(CompanionPairResponse.self, from: data)
+            let paired = CompanionPairingRecord(
+                host: payload.host,
+                port: payload.port,
+                tailscaleHost: payload.tailscaleHost,
+                certSHA256: payload.certSHA256,
+                bearerToken: resp.bearerToken,
+                serverName: resp.serverName
+            )
+            if configureOnSuccess {
+                configure(with: paired)
+            }
+            SecurityAuditLog.shared.record(.companionClientPair, outcome: .success, actor: clientDeviceName, origin: payload.host)
+            return paired
+        } catch {
+            let outcome: SecurityAuditOutcome
+            if case CompanionClientError.unauthorized = error { outcome = .denied } else { outcome = .failure }
+            SecurityAuditLog.shared.record(.companionClientPair, outcome: outcome, actor: clientDeviceName, origin: payload.host)
+            throw error
         }
-        let resp = try JSONDecoder().decode(CompanionPairResponse.self, from: data)
-        let paired = CompanionPairingRecord(
-            host: payload.host,
-            port: payload.port,
-            tailscaleHost: payload.tailscaleHost,
-            certSHA256: payload.certSHA256,
-            bearerToken: resp.bearerToken,
-            serverName: resp.serverName
-        )
-        if configureOnSuccess {
-            configure(with: paired)
-        }
-        return paired
     }
 
     public func healthCheck() async throws -> CompanionHealthResponse {
@@ -660,6 +668,7 @@ public final class CompanionSessionController {
         guard preference != newPreference else { return }
         let previouslyWanted = wantedRecord
         preference = newPreference
+        SecurityAuditLog.shared.record(.companionConsentChanged, outcome: newPreference == .localOnly ? .revoked : .success, actor: "local-user", origin: "companion-controller")
         if newPreference == .localOnly && isPairing {
             newestOperation &+= 1
             isPairing = false
@@ -725,8 +734,10 @@ public final class CompanionSessionController {
         newestOperation &+= 1
         isPairing = false
         hasConfirmedConsent = false
+        let previousServerName = pairedRecord?.serverName ?? "local-user"
         let deleted = (try? deleteRecord()) != nil
         if deleted { pairedRecord = nil }
+        SecurityAuditLog.shared.record(.companionClientUnpair, outcome: deleted ? .revoked : .failure, actor: previousServerName, origin: "companion-controller")
         syncClient()
         onStateChange?()
         return deleted

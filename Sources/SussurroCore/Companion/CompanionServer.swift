@@ -91,6 +91,7 @@ public actor CompanionServer {
     public func revokeAllTokens() {
         revokePairingToken()
         issuedBearerTokens.removeAll()
+        SecurityAuditLog.shared.record(.companionServerTokensRevoked, outcome: .revoked, actor: serverName, origin: "companion-server")
     }
 
     private func revokePairingToken() {
@@ -322,10 +323,13 @@ public actor CompanionServer {
             return (200, "OK", "application/json", data)
 
         case ("POST", "/pair"):
+            let pairOrigin = isLoopbackPeer ? "loopback" : "lan-tls"
             guard let pairReq = try? JSONDecoder().decode(CompanionPairRequest.self, from: req.body) else {
+                SecurityAuditLog.shared.record(.companionServerPair, outcome: .failure, actor: serverName, origin: pairOrigin)
                 return (400, "Bad Request", "application/json", Data("{\"error\":\"invalid_pair_request\"}".utf8))
             }
             guard let expected = pendingPairingToken, CompanionAuth.constantTimeEquals(expected, pairReq.pairingToken) else {
+                SecurityAuditLog.shared.record(.companionServerPair, outcome: .denied, actor: pairReq.clientDeviceName, origin: pairOrigin)
                 return (401, "Unauthorized", "application/json", Data("{\"error\":\"invalid_pairing_token\"}".utf8))
             }
             // One-time secret: consume immediately so replay fails.
@@ -336,6 +340,7 @@ public actor CompanionServer {
             issuedBearerTokens.insert(bearer)
             let resp = CompanionPairResponse(bearerToken: bearer, serverName: serverName)
             let data = (try? JSONEncoder().encode(resp)) ?? Data()
+            SecurityAuditLog.shared.record(.companionServerPair, outcome: .success, actor: pairReq.clientDeviceName, origin: pairOrigin)
             return (200, "OK", "application/json", data)
 
         case ("POST", "/transcribe"):

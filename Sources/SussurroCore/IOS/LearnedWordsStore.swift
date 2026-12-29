@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Bounded persistent personal learned-words store inspired by Hex's `LearnedWordsStore` (MIT).
@@ -39,36 +40,167 @@ public final class LearnedWordsStore {
         var lastHardAt: TimeInterval
     }
 
+    private struct RejectionEnvelope: Codable {
+        var gen: String
+        var entries: [String: RejectionEntry]
+    }
+
+    /// Durable per-namespace epoch token in a no-backup file inside the shared App Group container
+    /// (`group.dev.mneves.sussurro` is declared in host and keyboard entitlements). Cross-process commits
+    /// are serialized by `flock`. Lock failures or epoch-write failures fail closed and never restamp a
+    /// stale write with a newly rotated token.
+    private final class EpochStore {
+        let directory: URL?
+        let fileName: String
+
+        init(directory: URL?, namespace: String) {
+            self.directory = directory
+            self.fileName = "rejections-epoch-\(String(Self.fnvHex(namespace), radix: 16)).json"
+        }
+
+        static func fnvHex(_ s: String) -> UInt64 {
+            var h: UInt64 = 0xcbf29ce484222325
+            for b in s.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
+            return h
+        }
+
+        @discardableResult
+        func ensureDir() -> Bool {
+            guard let directory else { return false }
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                var isDir: ObjCBool = false
+                return FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDir) && isDir.boolValue
+            } catch {
+                return false
+            }
+        }
+
+        func fileURL() -> URL? { directory?.appendingPathComponent(fileName) }
+
+        func readToken() -> String? {
+            guard let url = fileURL(), let data = try? Data(contentsOf: url),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = obj["token"] as? String, !token.isEmpty else { return nil }
+            return token
+        }
+
+        @discardableResult
+        func writeToken(_ token: String) -> Bool {
+            guard ensureDir(), let url = fileURL() else { return false }
+            guard let data = try? JSONSerialization.data(withJSONObject: ["token": token]),
+                  (try? data.write(to: url, options: .atomic)) != nil else { return false }
+            var mutableURL = url
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            do {
+                try mutableURL.setResourceValues(values)
+            } catch {
+                try? FileManager.default.removeItem(at: url)
+                return false
+            }
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            guard let readBack = try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]),
+                  readBack.isExcludedFromBackup == true else { return false }
+            return readToken() == token
+        }
+
+        /// Runs `body` exclusively or returns `nil` without executing `body` when the lock cannot be acquired.
+        func withLock<T>(_ body: () -> T) -> T? {
+            guard ensureDir(), let directory else { return nil }
+            let lockPath = directory.appendingPathComponent("rejections-epoch.lock").path
+            let fd = Darwin.open(lockPath, O_CREAT | O_RDWR, 0o600)
+            guard fd >= 0 else { return nil }
+            guard flock(fd, LOCK_EX) == 0 else {
+                Darwin.close(fd)
+                return nil
+            }
+            defer {
+                flock(fd, LOCK_UN)
+                Darwin.close(fd)
+            }
+            return body()
+        }
+    }
+
     private static let maxRejections = 2_000
     private static let maxRejectionBytes = 128 * 1024
     private static let hardDecayDays = 180.0
+    private static let defaultNamespace = CohereCoreMLModelStore.appGroupIdentifier
 
     private let defaults: UserDefaults?
+    private let epochs: EpochStore
     private var words: [String] = []
     private var lowerSet: Set<String> = []
     private var pending: [String: PendingWord] = [:]
     private var rejections: [String: RejectionEntry] = [:]
+    private var rejectionsGen = ""
     private var rejectionsMutation = 0
-    private var cachedRejectionsKey: (mutation: Int, minute: Int)?
+    private var cachedRejectionsKey: (mutation: Int, minute: Int, gen: String)?
     private var cachedRejectionsValue: Set<RejectedCorrectionPair> = []
     private var hasPersistedPendingBytes = false
 
     public convenience init(suiteName: String? = CohereCoreMLModelStore.appGroupIdentifier) {
-        self.init(defaults: suiteName.map { UserDefaults(suiteName: $0) } ?? .standard)
+        self.init(suiteName: suiteName, namespace: nil, generationDirectory: nil)
     }
 
-    public init(defaults: UserDefaults?) {
+    public convenience init(suiteName: String?, namespace: String? = nil, generationDirectory: URL? = nil) {
+        let ns = namespace ?? suiteName ?? Self.defaultNamespace
+        self.init(defaults: suiteName.map { UserDefaults(suiteName: $0) } ?? .standard,
+                  namespace: ns, generationDirectory: generationDirectory)
+    }
+
+    public convenience init(defaults: UserDefaults?) {
+        self.init(defaults: defaults, namespace: Self.defaultNamespace, generationDirectory: nil)
+    }
+
+    public init(defaults: UserDefaults?, namespace: String = CohereCoreMLModelStore.appGroupIdentifier,
+                generationDirectory: URL? = nil) {
         self.defaults = defaults
+        self.epochs = EpochStore(directory: generationDirectory ?? Self.defaultEpochDirectory(), namespace: namespace)
         reload()
     }
 
-    public func reload(prunePersisted: Bool = false) {
+    private static func defaultEpochDirectory() -> URL? {
+        if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: CohereCoreMLModelStore.appGroupIdentifier) {
+            return group.appendingPathComponent("Library/Application Support/KeyboardRejections", isDirectory: true)
+        }
+        return FileManager.default.temporaryDirectory.appendingPathComponent("SussurroKeyboardEpochFallback", isDirectory: true)
+    }
+
+    private static func isUsableToken(_ token: String) -> Bool {
+        !token.isEmpty && !token.hasPrefix("unpersisted-")
+    }
+
+    private func writeFreshTokenLocked() -> String {
+        let candidate = UUID().uuidString
+        return epochs.writeToken(candidate) ? candidate : "unpersisted-\(UUID().uuidString)"
+    }
+
+    private func failClosedRejectionsInMemory() {
+        rejections = [:]
         rejectionsMutation &+= 1
+        cachedRejectionsKey = nil
+        cachedRejectionsValue = []
+    }
+
+    public func reload(prunePersisted: Bool = false) {
+        if epochs.withLock({ reloadLocked(prunePersisted: prunePersisted) }) == nil {
+            failClosedRejectionsInMemory()
+        }
+    }
+
+    private func reloadLocked(prunePersisted: Bool) {
+        rejectionsMutation &+= 1
+        cachedRejectionsKey = nil
+        cachedRejectionsValue = []
         guard let defaults else {
             words = []
             lowerSet = []
             pending = [:]
             rejections = [:]
+            rejectionsGen = epochs.readToken() ?? writeFreshTokenLocked()
             hasPersistedPendingBytes = false
             return
         }
@@ -95,11 +227,18 @@ public final class LearnedWordsStore {
         }
         hasPersistedPendingBytes = defaults.object(forKey: Self.pendingKey) != nil
 
-        if let data = defaults.data(forKey: Self.rejectionsKey),
-           let decoded = try? JSONDecoder().decode([String: RejectionEntry].self, from: data) {
-            rejections = decoded
+        // Missing epoch file: mint a durable token now (fresh install persists it; a backup-restored
+        // UserDefaults without its excluded epoch file gets a new non-matching token and stays inactive).
+        let token = epochs.readToken() ?? writeFreshTokenLocked()
+        rejectionsGen = token
+        let envelope = defaults.data(forKey: Self.rejectionsKey).flatMap {
+            try? JSONDecoder().decode(RejectionEnvelope.self, from: $0)
+        }
+        if Self.isUsableToken(token), let env = envelope, env.gen == token {
+            rejections = env.entries
+            let decoded = env.entries
             pruneRejections(now: Date().timeIntervalSince1970)
-            if prunePersisted, rejections != decoded { saveRejections() }
+            if prunePersisted, rejections != decoded { saveRejectionsLocked(token: token) }
         } else {
             rejections = [:]
         }
@@ -205,39 +344,57 @@ public final class LearnedWordsStore {
         let c = correction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard t.count >= 2, c.count >= 2, t.utf8.count <= 128, c.utf8.count <= 128, t != c,
               !t.contains(where: \.isNewline), !c.contains(where: \.isNewline) else { return }
-        let epoch = now.timeIntervalSince1970
-        let key = "\(t.utf8.count):\(t)\(c)"
-        var entry = rejections[key] ?? RejectionEntry(typed: t, correction: c, soft: 0, hard: 0, lastSoftAt: 0, lastHardAt: 0)
-        if entry.lastSoftAt > 0, epoch - entry.lastSoftAt > Double(Self.pendingDays) * 86_400 {
-            entry = RejectionEntry(typed: t, correction: c, soft: 0, hard: 0, lastSoftAt: 0, lastHardAt: 0)
+        let wrote: Bool = epochs.withLock { () -> Bool in
+            if epochs.readToken() != rejectionsGen || !Self.isUsableToken(rejectionsGen) {
+                reloadLocked(prunePersisted: false)
+            }
+            let epoch = now.timeIntervalSince1970
+            let key = "\(t.utf8.count):\(t)\(c)"
+            var entry = rejections[key] ?? RejectionEntry(typed: t, correction: c, soft: 0, hard: 0, lastSoftAt: 0, lastHardAt: 0)
+            if entry.lastSoftAt > 0, epoch - entry.lastSoftAt > Double(Self.pendingDays) * 86_400 {
+                entry = RejectionEntry(typed: t, correction: c, soft: 0, hard: 0, lastSoftAt: 0, lastHardAt: 0)
+            }
+            entry.soft += 1
+            entry.lastSoftAt = epoch
+            if entry.soft >= 2 {
+                entry.hard = min(8, entry.hard + 1)
+                entry.lastHardAt = epoch
+            }
+            rejections[key] = entry
+            pruneRejections(now: epoch)
+            // Re-check inside lock immediately before write: never restamp with a rotated epoch token.
+            guard let token = epochs.readToken(), token == rejectionsGen, Self.isUsableToken(token) else {
+                return false
+            }
+            saveRejectionsLocked(token: token)
+            return true
+        } ?? false
+        if !wrote {
+            failClosedRejectionsInMemory()
         }
-        entry.soft += 1
-        entry.lastSoftAt = epoch
-        if entry.soft >= 2 {
-            entry.hard = min(8, entry.hard + 1)
-            entry.lastHardAt = epoch
-        }
-        rejections[key] = entry
-        pruneRejections(now: epoch)
-        saveRejections()
     }
 
-    /// Cached view used on the per-keystroke main-actor path (refreshed on any mutation or minute rollover).
     public func rejectedPairs() -> Set<RejectedCorrectionPair> {
-        let now = Date()
-        let minute = Int(now.timeIntervalSince1970 / 60)
-        if let key = cachedRejectionsKey, key.mutation == rejectionsMutation, key.minute == minute {
-            return cachedRejectionsValue
+        if let token = epochs.readToken(), token == rejectionsGen, Self.isUsableToken(token) {
+            let minute = Int(Date().timeIntervalSince1970 / 60)
+            if let key = cachedRejectionsKey, key.mutation == rejectionsMutation, key.minute == minute, key.gen == rejectionsGen {
+                return cachedRejectionsValue
+            }
+            let value = computeRejectedPairs(at: Date().timeIntervalSince1970)
+            cachedRejectionsKey = (rejectionsMutation, minute, rejectionsGen)
+            cachedRejectionsValue = value
+            return value
         }
-        let value = computeRejectedPairs(at: now.timeIntervalSince1970)
-        cachedRejectionsKey = (rejectionsMutation, minute)
-        cachedRejectionsValue = value
-        return value
+        reload()
+        return computeRejectedPairs(at: Date().timeIntervalSince1970)
     }
 
-    /// Uncached exact query at a caller-supplied time (used by decay tests and diagnostics).
     public func rejectedPairs(at now: Date) -> Set<RejectedCorrectionPair> {
-        computeRejectedPairs(at: now.timeIntervalSince1970)
+        if let token = epochs.readToken(), token == rejectionsGen, Self.isUsableToken(token) {
+            return computeRejectedPairs(at: now.timeIntervalSince1970)
+        }
+        reload()
+        return computeRejectedPairs(at: now.timeIntervalSince1970)
     }
 
     private func computeRejectedPairs(at epoch: TimeInterval) -> Set<RejectedCorrectionPair> {
@@ -251,16 +408,37 @@ public final class LearnedWordsStore {
     }
 
     public func clearAll() {
-        words.removeAll()
-        lowerSet.removeAll()
-        pending.removeAll()
-        rejections = [:]
-        rejectionsMutation &+= 1
-        hasPersistedPendingBytes = false
-        if let defaults {
-            defaults.removeObject(forKey: Self.defaultsKey)
-            defaults.removeObject(forKey: Self.pendingKey)
-            defaults.removeObject(forKey: Self.rejectionsKey)
+        let locked: Bool = epochs.withLock { () -> Bool in
+            // Rotate durable epoch token first (if writable), then always delete persisted keys inside lock.
+            rejectionsGen = writeFreshTokenLocked()
+            words.removeAll()
+            lowerSet.removeAll()
+            pending.removeAll()
+            rejections = [:]
+            rejectionsMutation &+= 1
+            cachedRejectionsKey = nil
+            cachedRejectionsValue = []
+            hasPersistedPendingBytes = false
+            if let defaults {
+                defaults.removeObject(forKey: Self.defaultsKey)
+                defaults.removeObject(forKey: Self.pendingKey)
+                defaults.removeObject(forKey: Self.rejectionsKey)
+            }
+            return true
+        } ?? false
+        if !locked {
+            // Lock unavailable: fail closed in memory and still remove persisted keys (never write anything).
+            rejectionsGen = "unpersisted-\(UUID().uuidString)"
+            words.removeAll()
+            lowerSet.removeAll()
+            pending.removeAll()
+            failClosedRejectionsInMemory()
+            hasPersistedPendingBytes = false
+            if let defaults {
+                defaults.removeObject(forKey: Self.defaultsKey)
+                defaults.removeObject(forKey: Self.pendingKey)
+                defaults.removeObject(forKey: Self.rejectionsKey)
+            }
         }
     }
 
@@ -336,13 +514,17 @@ public final class LearnedWordsStore {
         }
     }
 
-    private func saveRejections() {
+    private func saveRejectionsLocked(token: String) {
         guard let defaults else { return }
-        guard !rejections.isEmpty, let data = try? JSONEncoder().encode(rejections) else {
-            defaults.removeObject(forKey: Self.rejectionsKey)
+        guard !rejections.isEmpty, Self.isUsableToken(token), token == rejectionsGen,
+              let data = try? JSONEncoder().encode(RejectionEnvelope(gen: token, entries: rejections)),
+              data.count <= Self.maxRejectionBytes else {
+            if rejections.isEmpty { defaults.removeObject(forKey: Self.rejectionsKey) }
             return
         }
         defaults.set(data, forKey: Self.rejectionsKey)
+        cachedRejectionsKey = nil
+        cachedRejectionsValue = []
     }
 
     private func currentEpochDay() -> Int {

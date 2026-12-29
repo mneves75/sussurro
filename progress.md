@@ -1,12 +1,12 @@
 # Sussurro 0.13.0 (build 35) · 2026-12-28
 
-Spatial touch decoding on Space/pause, private two-tier rejection learning, and indexed word lookup speedups. App Store review keeps `1.0 (34)` in queue; build 35 ships to TestFlight and macOS.
+Spatial touch decoding on Space/pause, private two-tier rejection learning, and indexed word lookup speedups. App Store review keeps `1.0 (34)` in queue; build 35 targets TestFlight (`1.0 (35)` in internal group `Sussurro Interno`) and macOS (`0.13.0 (35)`), each deployed only if its own independent security gate verdict passes on the final tree.
 
 - `verify-exact` differential checks matched brute-force `scan` on 23,663/23,663 cases (`errTotal=0`).
 - `./init.sh check` passed 257 tests in 36 suites, 15 TLA+ `everystate` models and concurrency/static checks.
 - UIKit `SussurroIOSTests` on iPhone 18 Pro simulator (iOS 27.3, CI filter): 46 passed, 0 failed.
 - Holdout modern/old `right` and `wrong` auto-replacement outcomes and `--accents` counts (15,652 / 25 pt, 15,337 / 38 en) matched baseline on every row; letters-saved rose slightly on three rows once replay's system `completions` bridge was enabled. Noisy Gaussian tap replay cut wrong touch auto-rewrites from 5.2% to 1.1% (pt) and 4.4% to 0.5% (en).
-- Engine thread CPU per key averaged ~13 µs in the final benchmark (median paired ratios ~43.7× mean, ~43.1× p50, ~49.1× p95 on a shared Mac; quiet pairs >50× mean). Simulator median per-key time with `UITextChecker` fell from 0.50–0.69 ms to 0.03–0.05 ms.
+- Engine thread CPU per key averaged ~13 µs in the final benchmark (median paired ratios ~43.7× mean, ~43.1× p50, ~49.1× p95 on a shared Mac; quiet pairs >50× mean). Simulator median per-key time with `UITextChecker` fell from 0.50–0.69 ms to 0.04–0.06 ms.
 - Not verified: physical iPhone finger input, physical keyboard extension memory headroom with the ~25 MB index, physical keyboard microphone and iOS 26. Existing web-field limitations remain.
 
 # Sussurro 0.12.3 (build 34) · 2026-12-27

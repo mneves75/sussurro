@@ -1050,6 +1050,7 @@ final class AppModel {
         pendingLearnedWordsCount = 0
         hasStoredLearnedWords = false
         bridge.postDarwinNotification(KeyboardBridgeStore.presenceChangedNotification)
+        bridge.postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
     }
 
     private func startIOSLivePreviewAndAFM(language: SupportedLanguage, mode: TranscriptMode) {
