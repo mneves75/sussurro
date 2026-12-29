@@ -536,9 +536,9 @@ struct TranscriptDetailView: View {
             let content = SubtitleFormatter.exportString(entry: exportableEntry, format: format)
             do {
                 try content.write(to: url, atomically: true, encoding: .utf8)
-                SecurityAuditLog.shared.record(.transcriptExport, outcome: .success, actor: "local-user", origin: "export-\(format.rawValue)")
+                SecurityAuditLog.shared.record(.transcriptExport, outcome: .success, actor: .localUser, origin: .macExport)
             } catch {
-                SecurityAuditLog.shared.record(.transcriptExport, outcome: .failure, actor: "local-user", origin: "export-\(format.rawValue)")
+                SecurityAuditLog.shared.record(.transcriptExport, outcome: .failure, actor: .localUser, origin: .macExport)
                 exportErrorMessage = error.localizedDescription
             }
         }

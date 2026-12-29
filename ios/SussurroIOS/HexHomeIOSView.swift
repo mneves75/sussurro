@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct HexHomeIOSView: View {
     @Bindable var model: AppModel
     @State private var showFileImporter = false
+    @State private var share: TranscriptShare?
     @State private var showCopiedToast = false
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -85,6 +86,7 @@ struct HexHomeIOSView: View {
                     ModelManagerIOSView(model: model)
                 }
             }
+            .sheet(item: $share) { $0 }
             .sheet(isPresented: $model.showSetupSheet) {
                 SetupSheetIOSView(model: model)
             }
@@ -534,7 +536,7 @@ struct HexHomeIOSView: View {
                         .labelStyle(.iconOnly)
                         .frame(width: 44, height: 44)
                 }
-                ShareLink(item: model.lastTranscript) {
+                Button { share = .home(model.lastTranscript) } label: {
                     Label(L10n.share(l), systemImage: "square.and.arrow.up")
                         .labelStyle(.iconOnly)
                         .frame(width: 44, height: 44)

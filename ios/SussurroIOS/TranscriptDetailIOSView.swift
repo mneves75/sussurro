@@ -1,6 +1,39 @@
 import AVFoundation
 import SussurroCore
 import SwiftUI
+import UIKit
+
+enum TranscriptShare: Identifiable, UIViewControllerRepresentable {
+    case home(String)
+    case history(URL)
+
+    nonisolated var id: SecurityAuditOrigin {
+        switch self {
+        case .home: .iosHome
+        case .history: .iosHistory
+        }
+    }
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        activityController()
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+
+    func activityController() -> UIActivityViewController {
+        let item: Any = switch self {
+        case .home(let text): text
+        case .history(let url): url
+        }
+        let controller = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        let origin = id
+        controller.completionWithItemsHandler = { @Sendable _, completed, _, error in
+            let outcome: SecurityAuditOutcome = error != nil ? .failure : (completed ? .success : .cancelled)
+            SecurityAuditLog.shared.record(.transcriptExport, outcome: outcome, actor: .localUser, origin: origin)
+        }
+        return controller
+    }
+}
 
 struct TranscriptDetailIOSView: View {
     static let exportDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("Export", isDirectory: true)
@@ -18,6 +51,7 @@ struct TranscriptDetailIOSView: View {
     @State private var exportFormat: SubtitleExportFormat = .srt
     @State private var exportURL: URL?
     @State private var exportFailed = false
+    @State private var share: TranscriptShare?
 
     private var l: AppUILanguage { model.uiLanguage }
 
@@ -99,6 +133,7 @@ struct TranscriptDetailIOSView: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $share) { $0 }
         .navigationTitle(entry.sourceName.isEmpty ? L10n.historyTitle(l) : entry.sourceName)
         .task {
             words = await model.loadWords(for: entry.id)
@@ -122,7 +157,7 @@ struct TranscriptDetailIOSView: View {
         .frame(minHeight: 44)
 
         if let exportURL {
-            ShareLink(item: exportURL) {
+            Button { share = .history(exportURL) } label: {
                 Label(
                     l.resolvedIsPortuguese
                         ? "Exportar \(exportFormat.fileExtension.uppercased())"
@@ -255,6 +290,7 @@ struct TranscriptDetailIOSView: View {
             exportURL = fileURL
             exportFailed = false
         } catch {
+            SecurityAuditLog.shared.record(.transcriptExport, outcome: .failure, actor: .localUser, origin: .iosHistory)
             exportFailed = true
         }
     }

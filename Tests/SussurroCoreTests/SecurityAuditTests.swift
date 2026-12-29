@@ -36,30 +36,17 @@ struct SecurityAuditTests {
         }
     }
 
-    @Test func securityAuditSanitizesLabelsBoundsRingAndRedactsTokenRuns() {
+    @Test func auditRecordsHaveClosedLabelsAndBoundedRetention() {
         let log = SecurityAuditLog(capacity: 16)
-        let longHexSecret = String(repeating: "a1b2c3d4", count: 10)
-        log.record(.companionClientPair, outcome: .denied,
-                   actor: "evil\naction=transcriptExport \"spoof\" \(longHexSecret)",
-                   origin: "host name/with spaces", at: Date(timeIntervalSince1970: 1_700_000_000))
         for i in 0..<20 {
-            log.record(.transcriptExport, outcome: .success, actor: "u\(i)", origin: "local", at: Date(timeIntervalSince1970: 1_700_000_001 + Double(i)))
+            log.record(.transcriptExport, outcome: .success, actor: .localUser, origin: .macExport,
+                       at: Date(timeIntervalSince1970: 1_700_000_000 + Double(i)))
         }
-        let events = log.snapshot()
-        #expect(events.count == 16, "Ring buffer must stay bounded at capacity")
-        let first = log.renderedLines().isEmpty ? "" : SecurityAuditEvent(
-            timestamp: Date(timeIntervalSince1970: 1_700_000_000), action: .companionClientPair,
-            outcome: .denied, actor: SecurityAuditLog.sanitize("evil\naction=transcriptExport \"spoof\" \(longHexSecret)"),
-            origin: SecurityAuditLog.sanitize("host name/with spaces")
-        ).formattedLine
-        #expect(!first.contains(longHexSecret), "Long token-like runs must be redacted")
-        #expect(!first.contains("\n"), "Newline log-injection must be stripped")
-        #expect(first.split(separator: " ").count == 5, "Each rendered record has timestamp + 4 key=value fields")
-        for line in log.renderedLines() {
-            let parts = line.split(separator: " ")
-            #expect(parts.count == 5)
-            #expect(parts[1].hasPrefix("action=") && parts[2].hasPrefix("outcome=") && parts[3].hasPrefix("actor=") && parts[4].hasPrefix("origin="))
-        }
+        #expect(log.snapshot().count == 16)
+        #expect(log.snapshot().first?.timestamp == Date(timeIntervalSince1970: 1_700_000_004))
+        #expect(log.renderedLines().allSatisfy {
+            $0.hasSuffix(" action=transcriptExport outcome=success actor=local-user origin=mac-export")
+        })
     }
 
     @MainActor @Test func syntheticPairingRemovalAndExportTrailIsAttributableAndRedacted() async throws {
@@ -103,7 +90,7 @@ struct SecurityAuditTests {
         controller.setPreference(.localOnly)
         #expect(controller.unpair())
 
-        // 5) Relevant export event: format string carries only format, never transcript content.
+        // 5) Relevant export event: only the role and surface are logged.
         let marker = "SYNTHETIC-PRIVATE-TRANSCRIPT-MARKER-\(UUID().uuidString)"
         let entry = HistoryEntry(
             rawText: marker, finalText: marker, language: .pt, mode: .clean, polishMode: .off,
@@ -112,8 +99,8 @@ struct SecurityAuditTests {
         )
         let exported = SubtitleFormatter.exportString(entry: entry, format: .txt)
         #expect(exported.contains(marker), "Control: export formatter itself produced the transcript")
-        SecurityAuditLog.shared.record(.transcriptExport, outcome: .success, actor: "local-user", origin: "export-txt")
-        SecurityAuditLog.shared.record(.transcriptExport, outcome: .failure, actor: "local-user", origin: "export-srt")
+        SecurityAuditLog.shared.record(.transcriptExport, outcome: .success, actor: .localUser, origin: .macExport)
+        SecurityAuditLog.shared.record(.transcriptExport, outcome: .failure, actor: .localUser, origin: .macExport)
 
         let events = SecurityAuditLog.shared.snapshot().filter { $0.timestamp >= t0.addingTimeInterval(-2) }
         #expect(!events.isEmpty)
@@ -127,7 +114,8 @@ struct SecurityAuditTests {
             "action=companionServerPair", "action=companionClientPair", "action=companionServerTokensRevoked",
             "action=companionClientUnpair", "action=companionConsentChanged", "action=transcriptExport",
             "outcome=success", "outcome=denied", "outcome=revoked", "outcome=failure",
-            "actor=\(tag)-phone", "actor=\(tag)-bad", "actor=AuditMac", "origin=loopback", "origin=127.0.0.1",
+            "actor=pairing-client origin=loopback", "actor=local-user origin=companion-settings",
+            "origin=companion-server", "origin=mac-export",
         ] {
             #expect(joined.contains(required), "Audit trail missing expected attribution/event element: \(required)")
         }
@@ -136,7 +124,7 @@ struct SecurityAuditTests {
         }
 
         let allRendered = SecurityAuditLog.shared.renderedLines().joined(separator: "\n")
-        for secret in [payload.pairingToken, paired.bearerToken, "SYNTHWRONGTOKEN1234567890", marker] {
+        for secret in [payload.pairingToken, paired.bearerToken, "SYNTHWRONGTOKEN1234567890", marker, tag, "AuditMac", "127.0.0.1"] {
             #expect(!allRendered.contains(secret), "Secret/transcript value must never appear in audit records")
         }
     }

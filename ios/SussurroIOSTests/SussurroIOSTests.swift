@@ -48,6 +48,21 @@ private struct LexiconOnlyChecker: KeyboardSpellChecking {
 }
 
 struct SussurroIOSTests {
+    @MainActor @Test func sharingRecordsOnlyTheSurfaceAndSystemOutcome() throws {
+        let marker = "SyntheticTranscript-" + UUID().uuidString
+        let home = TranscriptShare.home(marker).activityController()
+        let history = TranscriptShare.history(URL(filePath: "/tmp/" + marker + ".txt")).activityController()
+        let textDone = try #require(home.completionWithItemsHandler)
+        let fileDone = try #require(history.completionWithItemsHandler)
+        textDone(nil, true, nil, nil)
+        fileDone(nil, false, nil, nil)
+        fileDone(nil, false, nil, NSError(domain: marker, code: 1))
+        let events = SecurityAuditLog.shared.snapshot().suffix(3)
+        #expect(events.map(\.origin) == [.iosHome, .iosHistory, .iosHistory])
+        #expect(events.map(\.outcome) == [.success, .cancelled, .failure])
+        #expect(events.allSatisfy { $0.action == .transcriptExport && !$0.formattedLine.contains(marker) })
+    }
+
     @MainActor @Test func dictationFeedbackFollowsTheFixedButton() async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

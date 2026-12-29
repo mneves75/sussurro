@@ -146,12 +146,12 @@ public actor CompanionClient: TranscriptionEngine {
             if configureOnSuccess {
                 configure(with: paired)
             }
-            SecurityAuditLog.shared.record(.companionClientPair, outcome: .success, actor: clientDeviceName, origin: payload.host)
+            SecurityAuditLog.shared.record(.companionClientPair, outcome: .success, actor: .localUser, origin: .companionSettings)
             return paired
         } catch {
             let outcome: SecurityAuditOutcome
             if case CompanionClientError.unauthorized = error { outcome = .denied } else { outcome = .failure }
-            SecurityAuditLog.shared.record(.companionClientPair, outcome: outcome, actor: clientDeviceName, origin: payload.host)
+            SecurityAuditLog.shared.record(.companionClientPair, outcome: outcome, actor: .localUser, origin: .companionSettings)
             throw error
         }
     }
@@ -668,7 +668,7 @@ public final class CompanionSessionController {
         guard preference != newPreference else { return }
         let previouslyWanted = wantedRecord
         preference = newPreference
-        SecurityAuditLog.shared.record(.companionConsentChanged, outcome: newPreference == .localOnly ? .revoked : .success, actor: "local-user", origin: "companion-controller")
+        SecurityAuditLog.shared.record(.companionConsentChanged, outcome: newPreference == .localOnly ? .revoked : .success, actor: .localUser, origin: .companionSettings)
         if newPreference == .localOnly && isPairing {
             newestOperation &+= 1
             isPairing = false
@@ -734,10 +734,9 @@ public final class CompanionSessionController {
         newestOperation &+= 1
         isPairing = false
         hasConfirmedConsent = false
-        let previousServerName = pairedRecord?.serverName ?? "local-user"
         let deleted = (try? deleteRecord()) != nil
         if deleted { pairedRecord = nil }
-        SecurityAuditLog.shared.record(.companionClientUnpair, outcome: deleted ? .revoked : .failure, actor: previousServerName, origin: "companion-controller")
+        SecurityAuditLog.shared.record(.companionClientUnpair, outcome: deleted ? .revoked : .failure, actor: .localUser, origin: .companionSettings)
         syncClient()
         onStateChange?()
         return deleted
