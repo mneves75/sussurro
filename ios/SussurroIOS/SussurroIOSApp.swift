@@ -97,6 +97,8 @@ final class AppModel {
     var showSwipeBackCue = false
     var showSetupSheet = false
     var showAcknowledgementsSheet = false
+    enum ModelOperation { case cohere, kirinki }
+    private(set) var modelOperation: ModelOperation?
     private var activeInstallID: UUID?
     var isInstallingCoreML: Bool { activeInstallID != nil || isRemovingCoreML }
     private var isRemovingCoreML: Bool { work.phase == .removing }
@@ -110,7 +112,7 @@ final class AppModel {
 
     private let captureEngine = AudioCaptureEngine()
     private let historyStore: HistoryStore
-    private let bridge = KeyboardBridgeStore()
+    private let bridge: KeyboardBridgeStore
     private let wal = AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory())
     private var failedRecoveryJobs = Set<String>()
     private let keychainStore = CompanionKeychainStore()
@@ -145,7 +147,8 @@ final class AppModel {
         return count
     }
 
-    init() {
+    init(bridge: KeyboardBridgeStore = KeyboardBridgeStore()) {
+        self.bridge = bridge
         // Only the optional Core ML model is installable at runtime.
         let metal = CohereMetalActor.bestAvailableModelFolder()
         metalStatus = metal
@@ -895,15 +898,17 @@ final class AppModel {
         await historyStore.clipURL(for: fileName)
     }
 
-    func deleteHistoryEntries(_ entries: [HistoryEntry]) async {
+    func deleteHistoryEntries(_ entries: [HistoryEntry]) async -> String? {
         let ids = Set(entries.map(\.id))
         entryTombstones += ids.map { SyncTombstone(id: $0) }
         do {
             history = try await historyStore.deleteEntries(ids: ids, maxEntries: 200)
             persistSettings()
+            return nil
         } catch {
             entryTombstones.removeAll { ids.contains($0.id) }
             statusText = error.localizedDescription
+            return error.localizedDescription
         }
     }
 
@@ -1011,12 +1016,47 @@ final class AppModel {
         persistSettings()
     }
 
-    func removeReplacementRule(id: UUID) {
-        replacementRules.removeAll { $0.id == id }
-        persistSettings()
+    enum DictionaryRemoval {
+        case rule(Int, ReplacementRule)
+        case words([(Int, String)])
     }
 
-    func addVocabularyWord(_ word: String) {
+    func removeDictionaryItems(_ removal: DictionaryRemoval) {
+        switch removal {
+        case let .rule(_, rule):
+            replacementRules.removeAll { $0.id == rule.id }
+            persistSettings()
+        case let .words(items):
+            for (_, word) in items { removeVocabularyWord(word) }
+        }
+    }
+
+    func restoreDictionaryItems(_ removal: DictionaryRemoval) -> Bool {
+        let defaults = bridge.sharedDefaults ?? .standard
+        switch removal {
+        case let .rule(index, rule):
+            guard !replacementRules.contains(where: { $0.find == rule.find && $0.id != rule.id }) else { return false }
+            ruleTombstones.removeAll { $0.id == rule.id }
+            if !replacementRules.contains(where: { $0.id == rule.id }) {
+                replacementRules.insert(rule, at: min(index, replacementRules.count))
+            }
+            persistSettings()
+            let saved = AppSettings.load(from: defaults)
+            return saved.replacementRules.contains(rule) && !saved.ruleTombstones.contains { $0.id == rule.id }
+        case let .words(items):
+            for (index, word) in items {
+                addVocabularyWord(word, at: index)
+            }
+            let saved = AppSettings.load(from: defaults)
+            let tombstones = loadVocabularyTombstones()
+            return items.allSatisfy { _, word in
+                saved.personalVocabulary.contains { $0.lowercased() == word.lowercased() }
+                    && tombstones[word.lowercased()] == nil
+            }
+        }
+    }
+
+    func addVocabularyWord(_ word: String, at index: Int? = nil) {
         let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               !personalVocabulary.contains(where: { $0.lowercased() == trimmed.lowercased() }) else {
@@ -1028,11 +1068,11 @@ final class AppModel {
         var addedAt = loadDateMap(forKey: Self.vocabAddedAtKey)
         addedAt[trimmed.lowercased()] = Date()
         saveDateMap(addedAt, forKey: Self.vocabAddedAtKey)
-        personalVocabulary.append(trimmed)
+        personalVocabulary.insert(trimmed, at: min(index ?? personalVocabulary.count, personalVocabulary.count))
         persistSettings()
     }
 
-    func removeVocabularyWord(_ word: String) {
+    private func removeVocabularyWord(_ word: String) {
         let key = word.lowercased()
         var tombstones = loadVocabularyTombstones()
         tombstones[key] = Date()
@@ -1262,7 +1302,11 @@ final class AppModel {
         }
         let id = UUID()
         activeInstallID = id
-        defer { activeInstallID = nil }
+        modelOperation = .cohere
+        defer {
+            activeInstallID = nil
+            modelOperation = nil
+        }
         let onStage: @Sendable (CohereCoreMLInstaller.InstallStage) -> Void = { [weak self] stage in
             Task { @MainActor in
                 guard let self, self.activeInstallID == id else { return }
@@ -1317,11 +1361,16 @@ final class AppModel {
             return
         }
         guard work.beginRemoval() else { return }
-        defer { finishWork() }
+        modelOperation = .cohere
+        coreMLInstallMessage = isPT ? "Removendo…" : "Removing…"
+        defer {
+            modelOperation = nil
+            finishWork()
+        }
         await coreMLActor.unload()
         do {
             try await CohereCoreMLInstaller.removeInstalled()
-            coreMLInstallMessage = ""
+            coreMLInstallMessage = isPT ? "Modelo Core ML removido." : "Core ML model removed."
             refreshSetupStatus()
         } catch {
             coreMLInstallMessage = localizedMessage(error)
@@ -1339,7 +1388,11 @@ final class AppModel {
         }
         let id = UUID()
         activeInstallID = id
-        defer { activeInstallID = nil }
+        modelOperation = .kirinki
+        defer {
+            activeInstallID = nil
+            modelOperation = nil
+        }
         let onStage: @Sendable (KirinkiCoreMLInstaller.InstallStage) -> Void = { [weak self] stage in
             Task { @MainActor in
                 guard let self, self.activeInstallID == id else { return }
@@ -1394,11 +1447,16 @@ final class AppModel {
             return
         }
         guard work.beginRemoval() else { return }
-        defer { finishWork() }
+        modelOperation = .kirinki
+        kirinkiInstallMessage = isPT ? "Removendo…" : "Removing…"
+        defer {
+            modelOperation = nil
+            finishWork()
+        }
         await kirinkiActor.unload()
         do {
             try await KirinkiCoreMLInstaller.removeInstalled()
-            kirinkiInstallMessage = ""
+            kirinkiInstallMessage = isPT ? "Kirinki-110M removido." : "Kirinki-110M removed."
             refreshSetupStatus()
         } catch {
             kirinkiInstallMessage = localizedMessage(error)

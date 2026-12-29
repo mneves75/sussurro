@@ -48,6 +48,64 @@ private struct LexiconOnlyChecker: KeyboardSpellChecking {
 }
 
 struct SussurroIOSTests {
+    #if targetEnvironment(simulator)
+    @MainActor @Test func delayedProgressCancelsFastActionsAndClearsAfterCompletion() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        var changes: [Bool] = []
+        let visible = Binding<Bool>(get: { changes.last ?? false }, set: { changes.append($0) })
+        func content(_ busy: Bool) -> some View {
+            Text("Synthetic").delayedProgress(while: busy, visible: visible)
+        }
+        let host = UIHostingController(rootView: content(true))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(50))
+        host.rootView = content(false)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(!changes.contains(true))
+        host.rootView = content(true)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(changes.last == true)
+        host.rootView = content(false)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(changes.last == false)
+    }
+
+    @MainActor @Test func dictionaryUndoRestoresSavedOrderAndRespectsNewerEdits() throws {
+        let suite = "test.dictionary." + UUID().uuidString
+        let bridge = KeyboardBridgeStore(appGroupID: suite)
+        let defaults = try #require(bridge.sharedDefaults)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(bridge: bridge)
+        let words = ["TestAlpha", "TestBeta", "TestGamma"]
+        model.personalVocabulary = words
+        let rule = ReplacementRule(find: "Synthetic", replace: "Example")
+        model.replacementRules = [rule]
+        model.persistSettings()
+        let batch = AppModel.DictionaryRemoval.words([(0, words[0]), (2, words[2])])
+        model.removeDictionaryItems(batch)
+        #expect(AppSettings.load(from: defaults).personalVocabulary == [words[1]])
+        model.addVocabularyWord("TestDelta")
+        #expect(model.restoreDictionaryItems(batch))
+        #expect(model.restoreDictionaryItems(batch))
+        #expect(AppSettings.load(from: defaults).personalVocabulary == words + ["TestDelta"])
+
+        let deletion = AppModel.DictionaryRemoval.rule(0, rule)
+        model.removeDictionaryItems(deletion)
+        #expect(AppSettings.load(from: defaults).ruleTombstones.contains { $0.id == rule.id })
+        #expect(model.restoreDictionaryItems(deletion))
+        let reloaded = AppModel(bridge: bridge)
+        #expect(reloaded.replacementRules == [rule])
+        #expect(reloaded.personalVocabulary == words + ["TestDelta"])
+        model.removeDictionaryItems(deletion)
+        model.addReplacementRule(find: rule.find, replace: "Newer")
+        #expect(!model.restoreDictionaryItems(deletion))
+        #expect(AppSettings.load(from: defaults).replacementRules.map(\.replace) == ["Newer"])
+    }
+    #endif
+
     @MainActor @Test func sharingRecordsOnlyTheSurfaceAndSystemOutcome() throws {
         let marker = "SyntheticTranscript-" + UUID().uuidString
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(marker + ".txt")

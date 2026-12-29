@@ -7,7 +7,12 @@ struct HexHomeIOSView: View {
     @Bindable var model: AppModel
     @State private var showFileImporter = false
     @State private var share: TranscriptShare?
-    @State private var showCopiedToast = false
+    @State private var capturePending = false
+    @State private var captureCompleted = false
+    @State private var showProgress = false
+    @Namespace private var aboutTransition
+    private let cardRadius: CGFloat = 24
+    private let cardInset: CGFloat = 18
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -57,6 +62,7 @@ struct HexHomeIOSView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(aboutTitle, systemImage: "info.circle") { model.showAcknowledgementsSheet = true }
+                        .matchedTransitionSource(id: "about", in: aboutTransition)
                         .accessibilityIdentifier("home.about")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -91,7 +97,12 @@ struct HexHomeIOSView: View {
                 SetupSheetIOSView(model: model)
             }
             .sheet(isPresented: $model.showAcknowledgementsSheet) {
-                AboutIOSView(uiLanguage: l)
+                if reduceMotion {
+                    AboutIOSView(uiLanguage: l)
+                } else {
+                    AboutIOSView(uiLanguage: l)
+                        .navigationTransition(.zoom(sourceID: "about", in: aboutTransition))
+                }
             }
             .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.audio, .movie]) { result in
                 if case let .success(url) = result {
@@ -121,7 +132,7 @@ struct HexHomeIOSView: View {
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(QuietPressStyle())
                 }
                 .padding(12)
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
@@ -228,7 +239,7 @@ struct HexHomeIOSView: View {
                 } label: {
                     utilityRowLabel(title: L10n.iosSettings(l), icon: "arrow.up.forward.app")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(QuietPressStyle())
 
                 Divider().padding(.leading, 14)
 
@@ -237,7 +248,7 @@ struct HexHomeIOSView: View {
                 } label: {
                     utilityRowLabel(title: L10n.runSetupAgain(l), icon: "arrow.counterclockwise")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(QuietPressStyle())
 
             }
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
@@ -256,7 +267,7 @@ struct HexHomeIOSView: View {
                 systemImage: "record.circle.fill",
                 tint: .red
             ) {
-                Task { await model.toggleRecording() }
+                toggleCapture()
             }
         } else if model.warmRemainingSeconds > 0 {
             pillButton(
@@ -295,28 +306,54 @@ struct HexHomeIOSView: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QuietPressStyle())
+    }
+
+    private func toggleCapture() {
+        guard !capturePending else { return }
+        let phase = model.work.phase
+        guard phase == .idle || model.isRecording else { return }
+        capturePending = true
+        Task {
+            defer { capturePending = false }
+            guard model.work.phase == phase else { return }
+            let stopping = model.isRecording
+            await model.toggleRecording()
+            if stopping && !model.lastTranscript.isEmpty { captureCompleted.toggle() }
+            if !model.statusText.isEmpty { AccessibilityNotification.Announcement(model.statusText).post() }
+        }
     }
 
     private var recordButton: some View {
-        Button {
-            Task { await model.toggleRecording() }
-        } label: {
-            HStack {
-                if model.isTranscribing {
+        let busy = model.isTranscribing || model.work.phase == .preparing
+        let loading = busy && showProgress
+        let title = model.isRecording ? L10n.stopCTA(l) : L10n.dictateCTA(l)
+        return Button(action: toggleCapture) {
+            ZStack {
+                Label(L10n.dictateCTA(l), systemImage: "mic.fill").hidden()
+                Label(L10n.stopCTA(l), systemImage: "stop.fill").hidden()
+                HStack {
                     ProgressView()
                     Text(L10n.transcribingPill(l))
+                }
+                .hidden()
+                if loading {
+                    HStack {
+                        ProgressView()
+                        Text(model.isTranscribing ? L10n.transcribingPill(l) : L10n.dictateCTA(l))
+                    }
                 } else {
-                    Label(model.isRecording ? L10n.stopCTA(l) : L10n.dictateCTA(l),
-                          systemImage: model.isRecording ? "stop.fill" : "mic.fill")
+                    Label(title, systemImage: model.isRecording ? "stop.fill" : "mic.fill")
                 }
             }
             .font(.headline)
             .frame(maxWidth: .infinity, minHeight: 44)
         }
+        .delayedProgress(while: busy, visible: $showProgress)
+        .sensoryFeedback(.impact(weight: .light), trigger: captureCompleted)
         .buttonStyle(.glassProminent)
         .tint(model.isRecording ? Color.red : Color.accentColor)
-        .disabled(model.isTranscribing)
+        .disabled(capturePending || busy || model.work.phase == .removing)
         .accessibilityIdentifier("capture.toggle")
     }
 
@@ -348,9 +385,9 @@ struct HexHomeIOSView: View {
             .labelsHidden()
             .frame(minHeight: 44)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, cardInset)
         .padding(.vertical, 10)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: cardRadius))
     }
 
     @ViewBuilder
@@ -389,7 +426,7 @@ struct HexHomeIOSView: View {
     /// Apple Intelligence live dictation pill. It sits in scrolling card content, so it uses material plus an
     /// iridescent rim and glow rather than `.glassEffect()` (Liquid Glass stays on floating controls only).
     private var livePreviewPill: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: max(0, cardRadius - cardInset), style: .continuous)
         let transcript: LivePreviewTranscript? = model.livePreviewTranscript.flatMap {
             $0.isEmpty ? nil : $0.windowed(maxCharacters: 140)
         }
@@ -524,18 +561,7 @@ struct HexHomeIOSView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button {
-                    ClipboardManager.writeText(model.lastTranscript)
-                    showCopiedToast = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        showCopiedToast = false
-                    }
-                } label: {
-                    Label(showCopiedToast ? L10n.copied(l) : L10n.copy(l), systemImage: showCopiedToast ? "checkmark" : "doc.on.doc")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 44, height: 44)
-                }
+                TranscriptCopyButton(text: model.lastTranscript, language: l, iconOnly: true)
                 Button { share = .home(model.lastTranscript) } label: {
                     Label(L10n.share(l), systemImage: "square.and.arrow.up")
                         .labelStyle(.iconOnly)
@@ -582,7 +608,7 @@ struct HexHomeIOSView: View {
             .contentShape(Rectangle())
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QuietPressStyle())
     }
 
     private var modelSummarySubtitle: String {
@@ -639,7 +665,7 @@ struct HexHomeIOSView: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QuietPressStyle())
     }
 
     private func utilityRowLabel(title: String, icon: String) -> some View {
@@ -682,5 +708,28 @@ private enum LiveDictationPalette {
             .init(color: .clear, location: 0.34),
             .init(color: .clear, location: 1),
         ])
+    }
+}
+
+private struct QuietPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.68 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
+            .contentShape(Rectangle())
+    }
+}
+
+extension View {
+    func delayedProgress(while busy: Bool, visible: Binding<Bool>) -> some View {
+        task(id: busy) {
+            visible.wrappedValue = false
+            guard busy else { return }
+            try? await Task.sleep(for: .milliseconds(180))
+            if !Task.isCancelled { visible.wrappedValue = true }
+        }
     }
 }

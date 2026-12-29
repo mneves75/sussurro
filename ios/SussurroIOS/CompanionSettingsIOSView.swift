@@ -28,6 +28,7 @@ struct CompanionSettingsIOSView: View {
     @State private var companionStatusText = ""
     @State private var pairingMutationID = 0
     @State private var pingRequestID = 0
+    @State private var showProgress = false
     @State private var isPairing = false
     @State private var isScanning = false
     @State private var pendingConsent: PendingCompanionConsent?
@@ -118,9 +119,11 @@ struct CompanionSettingsIOSView: View {
                         .foregroundStyle(.orange)
 
                         Button(l.resolvedIsPortuguese ? "Revisar e Confirmar Pareamento" : "Review & Confirm Pairing") {
+                            guard !isPairing else { return }
                             pendingConsent = .existingPairing(paired)
                             showPairConfirmation = true
                         }
+                        .disabled(isPairing)
                     }
                     HStack {
                         Button(l.resolvedIsPortuguese ? "Testar Mac" : "Ping Mac") {
@@ -174,7 +177,7 @@ struct CompanionSettingsIOSView: View {
                         showPairConfirmation = true
                     }
                 }
-                .disabled(CompanionPairingPayload.decode(from: pairingJSONInput) == nil)
+                .disabled(isPairing || CompanionPairingPayload.decode(from: pairingJSONInput) == nil)
 
                 Button(
                     isScanning
@@ -194,7 +197,9 @@ struct CompanionSettingsIOSView: View {
                         .font(.caption)
                 }
 
-                if !companionStatusText.isEmpty {
+                if isPairing && showProgress {
+                    ProgressView(l.resolvedIsPortuguese ? "Pareando…" : "Pairing…")
+                } else if !companionStatusText.isEmpty {
                     LabeledContent("Status", value: companionStatusText)
                 }
             } header: {
@@ -207,12 +212,17 @@ struct CompanionSettingsIOSView: View {
                 )
             }
         }
+        .delayedProgress(while: isPairing, visible: $showProgress)
+        .onChange(of: companionStatusText) {
+            if !companionStatusText.isEmpty { AccessibilityNotification.Announcement(companionStatusText).post() }
+        }
         .alert(
             L10n.companionPairConfirmTitle(l),
             isPresented: $showPairConfirmation
         ) {
             Button(L10n.companionPairConfirmAction(l)) {
-                let action = pendingConsent
+                guard !isPairing, let action = pendingConsent else { return }
+                companionStatusText = ""
                 pendingConsent = nil
                 pairingMutationID &+= 1
                 let reqMutationID = pairingMutationID
@@ -231,13 +241,16 @@ struct CompanionSettingsIOSView: View {
                             companionStatusText = status
                         }
                     case .existingPairing:
-                        if await model.confirmExistingCompanionPairing(),
-                           reqMutationID == pairingMutationID {
-                            pingRequestID &+= 1
-                            companionStatusText = model.pairedCompanion?.serverName ?? ""
+                        let confirmed = await model.confirmExistingCompanionPairing()
+                        guard reqMutationID == pairingMutationID else { return }
+                        pingRequestID &+= 1
+                        if confirmed, let paired = model.pairedCompanion {
+                            companionStatusText = paired.serverName
+                        } else {
+                            companionStatusText = l.resolvedIsPortuguese
+                                ? "Não foi possível confirmar o pareamento."
+                                : "Couldn’t confirm pairing."
                         }
-                    case nil:
-                        break
                     }
                 }
             }

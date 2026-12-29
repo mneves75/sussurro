@@ -33,13 +33,7 @@ struct SetupSheetIOSView: View {
                         .foregroundStyle(model.micGranted ? .green : .primary)
                         Spacer()
                         if !model.micGranted {
-                            Button(L10n.continueCTA(l)) {
-                                Task {
-                                    _ = await AVAudioApplication.requestRecordPermission()
-                                    model.refreshSetupStatus()
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
+                            MicrophonePermissionButton(model: model)
                         }
                     }
 
@@ -123,5 +117,47 @@ struct SetupSheetIOSView: View {
             .onAppear { model.startSetupMonitoring() }
             .onDisappear { model.stopSetupMonitoring() }
         }
+    }
+}
+
+struct MicrophonePermissionButton: View {
+    let model: AppModel
+    @State private var requesting = false
+    @State private var showProgress = false
+    @State private var denied = AVAudioApplication.shared.recordPermission == .denied
+
+    var body: some View {
+        let l = model.uiLanguage
+        Button {
+            guard !requesting else { return }
+            if AVAudioApplication.shared.recordPermission == .denied {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+                return
+            }
+            requesting = true
+            Task {
+                let granted = await AVAudioApplication.requestRecordPermission()
+                model.refreshSetupStatus()
+                denied = !granted
+                requesting = false
+                if !granted {
+                    let message = l.resolvedIsPortuguese
+                        ? "Microfone sem acesso. Ative nos Ajustes."
+                        : "Microphone access denied. Enable it in Settings."
+                    AccessibilityNotification.Announcement(message).post()
+                }
+            }
+        } label: {
+            Text(denied ? L10n.openSettings(l) : L10n.continueCTA(l))
+                .opacity(requesting && showProgress ? 0 : 1)
+                .overlay {
+                    if requesting && showProgress { ProgressView() }
+                }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(requesting)
+        .delayedProgress(while: requesting, visible: $showProgress)
     }
 }

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ModelManagerIOSView: View {
     @Bindable var model: AppModel
+    @State private var showProgress = false
     @State private var customZipURLString = ""
     @State private var showZipImporter = false
     @State private var showKirinkiZipImporter = false
@@ -108,7 +109,7 @@ struct ModelManagerIOSView: View {
                     .disabled(model.isInstallingCoreML || AppModel.ModelSource.mirrorURL(customZipURLString) == nil || CohereCoreMLModelStore.isUsingOverrideDirectory)
                 }
 
-                if model.isInstallingCoreML {
+                if showProgress && model.modelOperation == .cohere {
                     ProgressView(model.coreMLInstallMessage)
                 }
                 if model.coreMLInstalled {
@@ -176,7 +177,7 @@ struct ModelManagerIOSView: View {
                     showKirinkiZipImporter = true
                 }
                 .disabled(model.isInstallingCoreML || KirinkiCoreMLModelStore.isUsingOverrideDirectory)
-                if model.isInstallingCoreML && !model.kirinkiInstallMessage.isEmpty {
+                if showProgress && model.modelOperation == .kirinki {
                     ProgressView(model.kirinkiInstallMessage)
                 }
                 if model.kirinkiInstalled {
@@ -220,6 +221,12 @@ struct ModelManagerIOSView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.speechModelTitle(l))
         .onAppear(perform: refreshStatuses)
+        .delayedProgress(while: model.isInstallingCoreML, visible: $showProgress)
+        .onChange(of: model.modelOperation) { previous, current in
+            guard current == nil else { return }
+            let message = previous == .kirinki ? model.kirinkiInstallMessage : model.coreMLInstallMessage
+            if !message.isEmpty { AccessibilityNotification.Announcement(message).post() }
+        }
         .fileImporter(isPresented: $showZipImporter, allowedContentTypes: [.zip]) { result in
             if case let .success(url) = result {
                 Task { await model.installCoreML(.archive(url)) }

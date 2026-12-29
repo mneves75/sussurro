@@ -150,11 +150,9 @@ struct TranscriptDetailIOSView: View {
 
     @ViewBuilder
     private var exportActions: some View {
-        Button(L10n.copy(l), systemImage: "doc.on.doc") {
-            ClipboardManager.writeText(displayedText)
-        }
-        .buttonStyle(.bordered)
-        .frame(minHeight: 44)
+        TranscriptCopyButton(text: displayedText, language: l, iconOnly: false)
+            .buttonStyle(.bordered)
+            .frame(minHeight: 44)
 
         if let exportURL {
             Button { share = .history(exportURL) } label: {
@@ -293,5 +291,40 @@ struct TranscriptDetailIOSView: View {
             SecurityAuditLog.shared.record(.transcriptExport, outcome: .failure, actor: .localUser, origin: .iosHistory)
             exportFailed = true
         }
+    }
+}
+
+struct TranscriptCopyButton: View {
+    let text: String
+    let language: AppUILanguage
+    let iconOnly: Bool
+    @State private var copyID: UUID?
+
+    var body: some View {
+        let title = copyID == nil ? L10n.copy(language) : L10n.copied(language)
+        let symbol = copyID == nil ? "doc.on.doc" : "checkmark"
+        Button {
+            ClipboardManager.writeText(text)
+            copyID = UUID()
+            AccessibilityNotification.Announcement(L10n.copied(language)).post()
+        } label: {
+            if iconOnly {
+                Label(title, systemImage: symbol)
+                    .labelStyle(.iconOnly)
+                    .frame(width: 44, height: 44)
+            } else {
+                ZStack {
+                    Label(L10n.copied(language), systemImage: "doc.on.doc").hidden()
+                    Label(title, systemImage: symbol)
+                }
+            }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: copyID) { _, id in id != nil }
+        .task(id: copyID) {
+            guard let id = copyID else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled && id == copyID { copyID = nil }
+        }
+        .onChange(of: text) { copyID = nil }
     }
 }

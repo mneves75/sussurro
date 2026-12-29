@@ -10,6 +10,59 @@ struct DictationSettingsIOSView: View {
     @State private var showClearLearnedConfirm = false
     @State private var clearIncomplete = false
 
+    private struct Removal: Identifiable {
+        let id = UUID()
+        let items: AppModel.DictionaryRemoval
+    }
+
+    @State private var removals: [Removal] = []
+    @State private var undoFailed = false
+
+    private func remove(_ items: AppModel.DictionaryRemoval) {
+        model.removeDictionaryItems(items)
+        removals.append(Removal(items: items))
+        undoFailed = false
+        AccessibilityNotification.Announcement(removalMessage).post()
+    }
+
+    private var removalMessage: String {
+        if undoFailed { return l.resolvedIsPortuguese ? "Não foi possível restaurar." : "Couldn’t restore." }
+        if case .rule = removals.last?.items {
+            return l.resolvedIsPortuguese ? "Regra removida" : "Rule removed"
+        }
+        return l.resolvedIsPortuguese ? "Vocabulário atualizado" : "Vocabulary updated"
+    }
+
+    private func undoBar(_ removal: Removal) -> some View {
+        HStack {
+            Text(removalMessage).font(.subheadline)
+            Spacer()
+            Button {
+                guard removals.last?.id == removal.id else { return }
+                undoFailed = !model.restoreDictionaryItems(removal.items)
+                if !undoFailed { removals.removeLast() }
+                let restored = l.resolvedIsPortuguese ? "Restaurado" : "Restored"
+                AccessibilityNotification.Announcement(undoFailed ? removalMessage : restored).post()
+            } label: {
+                Text(l.resolvedIsPortuguese ? "Desfazer" : "Undo")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            Button {
+                guard removals.last?.id == removal.id else { return }
+                removals.removeAll()
+                undoFailed = false
+            } label: {
+                Label(L10n.close(l), systemImage: "xmark")
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+        }
+        .padding(.horizontal)
+        .background(.bar)
+    }
+
     private var trimmedNewVocabularyWord: String {
         newVocabularyWord.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -168,7 +221,9 @@ struct DictationSettingsIOSView: View {
                         Text(rule.replace)
                         Spacer()
                         Button(role: .destructive) {
-                            model.removeReplacementRule(id: rule.id)
+                            if let index = model.replacementRules.firstIndex(of: rule) {
+                                remove(.rule(index, rule))
+                            }
                         } label: {
                             Label(l.resolvedIsPortuguese ? "Remover regra" : "Remove rule", systemImage: "trash")
                                 .labelStyle(.iconOnly)
@@ -179,6 +234,9 @@ struct DictationSettingsIOSView: View {
                     }
                 }
             }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let removal = removals.last { undoBar(removal).id(removal.id) }
         }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.dictationTitle(l))
@@ -203,7 +261,9 @@ struct DictationSettingsIOSView: View {
                     Text(word)
                     Spacer()
                     Button(role: .destructive) {
-                        model.removeVocabularyWord(word)
+                        if let index = model.personalVocabulary.firstIndex(of: word) {
+                            remove(.words([(index, word)]))
+                        }
                     } label: {
                         Label(L10n.removeVocabularyWord(l, word: word), systemImage: "trash")
                             .labelStyle(.iconOnly)
@@ -214,8 +274,7 @@ struct DictationSettingsIOSView: View {
                 }
             }
             .onDelete { offsets in
-                let words = offsets.map { model.personalVocabulary[$0] }
-                words.forEach { model.removeVocabularyWord($0) }
+                remove(.words(offsets.map { ($0, model.personalVocabulary[$0]) }))
             }
 
             HStack(spacing: 12) {

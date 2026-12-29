@@ -121,13 +121,7 @@ struct OnboardingIOSView: View {
                         .foregroundStyle(model.micGranted ? .green : .primary)
                     Spacer()
                     if !model.micGranted {
-                        Button(L10n.continueCTA(l)) {
-                            Task {
-                                _ = await AVAudioApplication.requestRecordPermission()
-                                model.refreshSetupStatus()
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
+                        MicrophonePermissionButton(model: model)
                     }
                 }
 
