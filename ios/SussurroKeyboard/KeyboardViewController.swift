@@ -391,7 +391,7 @@ class KeyboardViewController: UIInputViewController {
         guard isShown else { return }
         let context = hostText.read()
         observeDelivery(context)
-        if let aiPromptDocumentID, aiPromptDocumentID != context.target.documentID {
+        if let aiPromptDocumentID, aiPromptDocumentID != context.target.documentID || !allowsTextDelivery {
             resetAIPrompt()
         }
         if let offer, !context.isConfirmed || offer.target != context.target || !hasFullAccess { invalidateOffer() }
@@ -1626,7 +1626,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
 
     /// Routes key-plane actions into the prompt buffer while AI prompt mode is active.
     private func handleAIPromptAction(_ action: SussurroKeyPlaneView.Action) -> Bool {
-        guard aiPromptDocumentID == KeyboardDocumentProxySafety.documentIdentifier(of: textDocumentProxy) else {
+        guard allowsTextDelivery, aiPromptDocumentID == KeyboardDocumentProxySafety.documentIdentifier(of: textDocumentProxy) else {
             closeAIPromptBar()
             return true
         }
@@ -1669,8 +1669,12 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     private func submitAIPrompt() {
         let prompt = aiPromptBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, aiPromptTask == nil else { return }
+        guard allowsTextDelivery, let aiPromptDocumentID else {
+            closeAIPromptBar()
+            return
+        }
         let context = hostText.read()
-        guard let aiPromptDocumentID, context.target.documentID == aiPromptDocumentID else {
+        guard context.isConfirmed, context.target.documentID == aiPromptDocumentID else {
             closeAIPromptBar()
             return
         }
@@ -1809,13 +1813,15 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         hostText.read().target
     }
 
+    private var allowsTextDelivery: Bool {
+        guard isShown, hasFullAccess, !isDictating, !isTranscribing,
+              textDocumentProxy.isSecureTextEntry != true else { return false }
+        guard let type = textDocumentProxy.textContentType ?? nil else { return true }
+        return ![UITextContentType.password, .newPassword, .oneTimeCode, .creditCardNumber, .creditCardSecurityCode].contains(type)
+    }
+
     private func insertionContext(allowCopy: Bool = false) -> TypingContext? {
-        guard isShown, hasFullAccess, !isDictating, !isTranscribing, !isAIPromptMode,
-              textDocumentProxy.isSecureTextEntry != true else { return nil }
-        if let type = textDocumentProxy.textContentType ?? nil,
-           [UITextContentType.password, .newPassword, .oneTimeCode, .creditCardNumber, .creditCardSecurityCode].contains(type) {
-            return nil
-        }
+        guard !isAIPromptMode, allowsTextDelivery else { return nil }
         let context = hostText.read()
         guard context.isConfirmed, context.target.documentID != nil,
               allowCopy || (context.target.selectedText.isEmpty && !context.target.cursorInsideWord) else { return nil }

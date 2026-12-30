@@ -1158,7 +1158,8 @@ struct KeyboardControllerTests {
         try await withKeyboard { keyboard, plane in
             keyboard.access = true
             let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
-            for dismiss in [false, true] {
+            enum Change: CaseIterable { case field, dismissal, lostAccess, secure, oneTimeCode }
+            for change in Change.allCases {
                 keyboard.stripVoiceKeySlideUp(strip)
                 let menu = try #require(keyboard.view.subviews.flatMap(\.subviews)
                     .compactMap { $0 as? SussurroStyleMenuOverlay }.first)
@@ -1166,15 +1167,25 @@ struct KeyboardControllerTests {
                 keyboard.keyPlane(plane, didPerform: .character("a"))
                 keyboard.selectionDidChange(nil)
                 #expect(strip.activeChip == .aiPrompt && keyboard.field.text.isEmpty)
-                if dismiss {
+                switch change {
+                case .dismissal:
                     keyboard.beginAppearanceTransition(false, animated: false)
                     keyboard.endAppearanceTransition()
                     keyboard.beginAppearanceTransition(true, animated: false)
                     keyboard.endAppearanceTransition()
-                } else {
+                case .field:
                     keyboard.field.documentIdentifier = UUID()
-                    keyboard.textDidChange(nil)
+                case .lostAccess:
+                    keyboard.access = false
+                case .secure:
+                    keyboard.field.isSecureTextEntry = true
+                case .oneTimeCode:
+                    keyboard.field.textContentType = .oneTimeCode
                 }
+                if change != .dismissal { keyboard.textDidChange(nil) }
+                keyboard.access = true
+                keyboard.field.isSecureTextEntry = false
+                keyboard.field.textContentType = nil
                 #expect(strip.activeChip != .aiPrompt)
                 keyboard.keyPlane(plane, didPerform: .character("b"))
                 #expect(keyboard.field.text == "b")
