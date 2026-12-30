@@ -58,6 +58,7 @@ struct VocabularyReviewView: View {
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(entry == nil
                 ? (pt ? "Importar vocabulário" : "Import vocabulary")
                 : (pt ? "Adicionar ao vocabulário" : "Add to vocabulary"))

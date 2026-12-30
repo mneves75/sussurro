@@ -164,7 +164,11 @@ struct VocabularySections: View {
         Section(L10n.textReplacementsTitle(l)) {
             VStack(alignment: .leading, spacing: 14) {
                 TextField(l.resolvedIsPortuguese ? "Ouvido como" : "Heard as", text: $newFind)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                 TextField(l.resolvedIsPortuguese ? "Substituir por" : "Replace with", text: $newReplace)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                 Text(l.resolvedIsPortuguese ? "Deixe a substituição em branco para remover o trecho do ditado."
                                             : "Leave the replacement blank to remove the phrase from dictation.")
                     .font(.footnote)
@@ -213,6 +217,7 @@ struct VocabularySections: View {
                 TextField(L10n.personalVocabularyPlaceholder(l), text: $newVocabularyWord)
                     // Names, acronyms and jargon are exactly what autocorrect would "fix".
                     .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
                     .submitLabel(.done)
                     .onSubmit { addVocabularyWord() }
                 Button(L10n.personalVocabularyAdd(l)) { addVocabularyWord() }

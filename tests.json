@@ -6,10 +6,10 @@
   "testedCommit": null,
   "checks": {
     "pass1": "11 synthetic vocabulary inputs exercised with the production scanner. Full Access label measured in both languages. Swift parsing passed. UIKit runtime checks pending.",
-    "pass2": "pending",
-    "pass3": "pending",
-    "pass4": "pending",
-    "pass5": "pending"
+    "pass2": "SwiftUI host sizing in pt-BR and en-US held at 40 pt for 246 and 300 pt widths, 20 pt for 600.",
+    "pass3": "Access actions span the strip. UIKit edge and overlap checks pending.",
+    "pass4": "Waveform type-checked. Recording under Reduce Motion varies opacity only. Copy feedback now cancels on replacement.",
+    "pass5": "Mobile feedback and preview contrast checked in source. Website scan no longer flags the timestamp contrast."
   },
   "unverified": [
     "Signed build and device checks"

@@ -18,25 +18,36 @@ struct KeyboardPracticeView: View {
                 .lineLimit(2...5)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
-            Label(text.isEmpty
-                ? (pt ? "Você pode digitar sem usar o microfone." : "You can type without the microphone.")
-                : (pt ? "O campo recebeu texto." : "The field received text."), systemImage: "keyboard")
-            Label(model.fullAccessConfirmed
-                ? (pt ? "Acesso Total confirmado" : "Full Access confirmed")
-                : (pt ? "Acesso Total ainda não confirmado" : "Full Access not confirmed yet"),
-                systemImage: model.fullAccessConfirmed ? "lock.open" : "lock")
-            Label(dictated
-                ? (pt ? "Ditado inserido pelo Sussurro" : "Dictation inserted by Sussurro")
-                : (pt ? "Ditado ainda não confirmado" : "Dictation not confirmed yet"),
-                systemImage: dictated ? "checkmark.circle.fill" : "mic")
+            checkpoint(!text.isEmpty, icon: "keyboard",
+                       pending: pt ? "Você pode digitar sem usar o microfone." : "You can type without the microphone.",
+                       confirmed: pt ? "O campo recebeu texto." : "The field received text.")
+            checkpoint(model.fullAccessConfirmed, icon: model.fullAccessConfirmed ? "lock.open" : "lock",
+                       pending: pt ? "Acesso Completo ainda não confirmado" : "Full Access not confirmed yet",
+                       confirmed: pt ? "Acesso Completo confirmado" : "Full Access confirmed")
+            checkpoint(dictated, icon: dictated ? "checkmark.circle.fill" : "mic",
+                       pending: pt ? "Ditado ainda não confirmado" : "Dictation not confirmed yet",
+                       confirmed: pt ? "Ditado inserido pelo Sussurro" : "Dictation inserted by Sussurro")
             Text(pt
-                ? "Opcional • Com Acesso Total e microfone, toque em Ditar no teclado Sussurro, diga “Bom dia” e toque em Parar. O ditado fica no Histórico."
+                ? "Opcional • Com Acesso Completo e microfone, toque em Ditar no teclado Sussurro, diga “Bom dia” e toque em Parar. O ditado fica no Histórico."
                 : "Optional • With Full Access and microphone access, tap Dictate on Sussurro Keyboard, say “Good morning”, then tap Stop. Dictation is saved in History.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
         .practiceReceipt(focused: focused) {
             if !text.isEmpty { dictated = true }
+        }
+    }
+
+    private func checkpoint(_ done: Bool, icon: String, pending: String, confirmed: String) -> some View {
+        Label {
+            // Measure both strings at the current Dynamic Type size so later steps stay in place.
+            ZStack(alignment: .topLeading) {
+                Text(pending).opacity(done ? 0 : 1).accessibilityHidden(done)
+                Text(confirmed).opacity(done ? 1 : 0).accessibilityHidden(!done)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: icon)
         }
     }
 }
@@ -102,6 +113,7 @@ struct PracticeReviewView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(portuguese ? "Ditado de teste" : "Practice dictation")
     }
 

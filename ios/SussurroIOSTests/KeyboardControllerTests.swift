@@ -133,6 +133,35 @@ struct KeyboardControllerTests {
         }
     }
 
+    @Test func stripActionsRemainSeparateAcrossCompactAndWideKeyboards() throws {
+        for width: CGFloat in [320, 440, 852] {
+            let strip = SussurroStripView(frame: CGRect(x: 0, y: 0, width: width, height: 44))
+            let voice = strip.voiceLayout.action
+            for language: AppUILanguage in [.ptBR, .enUS] {
+                strip.setVoiceKey(status: .ready, language: .en, uiLanguage: language)
+                strip.showFullAccessHint(in: language)
+                strip.layoutIfNeeded()
+                let open = L10n.kbdOpenApp(language)
+                let close = L10n.close(language)
+                for y: CGFloat in [1, 22, 43] {
+                    let hits = (0..<Int(voice.minX)).compactMap { x -> String? in
+                        strip.hitTest(CGPoint(x: CGFloat(x) + 0.5, y: y), with: nil)?.accessibilityLabel
+                    }
+                    #expect(hits.filter { $0 == open }.count >= 44)
+                    #expect(hits.filter { $0 == close }.count >= 44)
+                }
+                strip.showChip(.paste, message: nil, actionTitle: L10n.kbdPaste(language), dismissible: true)
+                strip.layoutIfNeeded()
+                #expect(strip.voiceLayout.action == voice)
+                let actions = (0..<Int(voice.minX)).compactMap { x in
+                    strip.hitTest(CGPoint(x: x, y: 22), with: nil)?.accessibilityLabel
+                }
+                #expect(actions.contains(L10n.kbdPaste(language)))
+                #expect(!actions.contains(open))
+            }
+        }
+    }
+
     private struct Unavailable: KeyboardSpellChecking {
         func isWordValid(_ word: String, language: String) -> Bool { true }
         func guesses(forWord word: String, language: String) -> [String] { [] }

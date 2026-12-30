@@ -130,7 +130,7 @@ final class SussurroStripView: UIView {
         let historyEdge = showingSuggestions ? layout.action.minX : layout.middle.maxX
         historyButton.frame = CGRect(x: historyEdge - historyWidth, y: 0, width: historyWidth, height: bounds.height)
         let area = CGRect(x: 0, y: 0, width: max(0, layout.action.minX - historyWidth), height: bounds.height)
-        let inlinePaste = activeChip == .paste && layout.middle.width >= 112
+        let inlinePaste = activeChip == .paste && layout.middle.width >= 128
         chipContainer.frame = inlinePaste ? layout.middle : area
         voiceStatus.isHidden = !voiceStatus.status.occupiesStrip && !inlinePaste &&
             (activeChip != nil || showingSuggestions)
@@ -290,6 +290,7 @@ final class SussurroStripView: UIView {
         chipCapsule.translatesAutoresizingMaskIntoConstraints = false
         chipCapsule.layer.cornerRadius = 15
         chipCapsule.layer.cornerCurve = .continuous
+        chipCapsule.isUserInteractionEnabled = false
         chipContainer.addSubview(chipCapsule)
 
         chipLabel.font = .systemFont(ofSize: 14, weight: .regular)
@@ -306,7 +307,7 @@ final class SussurroStripView: UIView {
             return out
         }
         chipActionButton.configuration = actionConfig
-        chipActionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        chipActionButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         chipActionButton.addTarget(self, action: #selector(chipActionTapped), for: .touchUpInside)
 
         var dismissConfig = UIButton.Configuration.plain()
@@ -317,10 +318,16 @@ final class SussurroStripView: UIView {
 
         let stack = UIStackView(arrangedSubviews: [chipLabel, chipActionButton, chipDismissButton])
         stack.axis = .horizontal
-        stack.alignment = .center
+        stack.alignment = .fill
         stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
-        chipCapsule.addSubview(stack)
+        // The background stays 30 pt tall. Its sibling buttons use the full strip.
+        chipContainer.addSubview(stack)
+        for button in [chipActionButton, chipDismissButton] {
+            let minimum = button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            minimum.priority = UILayoutPriority(999) // Hidden stack items collapse to zero.
+            minimum.isActive = true
+        }
 
         NSLayoutConstraint.activate([
             chipCapsule.centerXAnchor.constraint(equalTo: chipContainer.centerXAnchor),
@@ -330,8 +337,8 @@ final class SussurroStripView: UIView {
             chipCapsule.trailingAnchor.constraint(lessThanOrEqualTo: chipContainer.trailingAnchor, constant: -6),
             stack.leadingAnchor.constraint(equalTo: chipCapsule.leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: chipCapsule.trailingAnchor, constant: -4),
-            stack.topAnchor.constraint(equalTo: chipCapsule.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: chipCapsule.bottomAnchor),
+            stack.topAnchor.constraint(equalTo: chipContainer.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: chipContainer.bottomAnchor),
         ])
     }
 
