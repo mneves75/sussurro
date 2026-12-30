@@ -1,5 +1,5 @@
 import Foundation
-import SussurroCore
+@testable import SussurroCore
 import Testing
 
 struct ReplacementDictionaryTests {
@@ -102,5 +102,73 @@ struct ReplacementDictionaryTests {
         let input = "MARCOS e marcos pagaram preco"
         let output = ReplacementDictionary.apply(input, rules: rules)
         #expect(output == "MARCUS e Marcus pagaram R$ 100")
+    }
+
+    private func numberedRules(_ count: Int, _ tag: String) -> [ReplacementRule] {
+        (0..<count).map { ReplacementRule(find: "\(tag)\($0)q", replace: "\(tag)R\($0)") }
+    }
+
+    @Test func rulesBeyondTheStartingLimitAreCompiledOnce() {
+        let cache = ReplacementRegexCache()
+        let rules = numberedRules(600, "a")
+        for _ in 0..<3 {
+            let output = ReplacementDictionary.apply("a0q e a599q", rules: rules, vocabulary: [], cache: cache)
+            #expect(output == "aR0 e aR599")
+        }
+        #expect(cache.compiledCount == 600)
+
+        // A call with one rule, as vocabulary review makes on iOS, keeps the large set.
+        _ = ReplacementDictionary.apply("x", rules: [ReplacementRule(find: "x", replace: "y")], vocabulary: [], cache: cache)
+        _ = ReplacementDictionary.apply("a0q", rules: rules, vocabulary: [], cache: cache)
+        #expect(cache.compiledCount == 601)
+    }
+
+    @Test func alternatingRuleSetsAreCompiledOnce() {
+        let cache = ReplacementRegexCache()
+        let first = numberedRules(400, "b"), second = numberedRules(300, "c")
+        for _ in 0..<3 {
+            _ = cache.regexes(for: first)
+            _ = cache.regexes(for: second)
+        }
+        #expect(cache.compiledCount == 700)
+    }
+
+    @Test func editedRulesDoNotGrowTheCacheWithoutLimit() {
+        // Each edit in Settings leaves the old pattern behind until the cache is full.
+        let cache = ReplacementRegexCache()
+        var rules = numberedRules(10, "d")
+        for edit in 0..<600 {
+            rules[edit % rules.count] = ReplacementRule(find: "edit\(edit)", replace: "")
+            _ = cache.regexes(for: rules)
+            #expect(cache.count <= 512)
+        }
+        // Making room never drops a pattern in use.
+        #expect(cache.compiledCount == 609)
+    }
+
+    @Test func spanSearchReadsOnlyTheWordsThatCanHoldOne() {
+        let prose = String(repeating: "Sim. São 9:30, tudo bem. ", count: 2_000)
+        let plain = ProtectedSpanScanner.spanCandidates(in: prose)
+        #expect(plain.words.isEmpty)
+        #expect(!plain.hasBacktick)
+
+        let link = "(WWW.exemplo.com.br),"
+        let linked = ProtectedSpanScanner.spanCandidates(in: prose + link + " " + prose)
+        #expect(linked.words.map(\.location) == [prose.utf16.count])
+        #expect(linked.words.map(\.length) == [link.utf16.count])
+    }
+
+    @Test(arguments: [
+        ("WWW.\u{301}a", ["WWW.\u{301}a"]), // a mark after the dot hides “www.” from Foundation's string search
+        ("wWw.a.co e HTTPſ://b.co/x, fim", ["wWw.a.co", "HTTPſ://b.co/x"]),
+        ("👩 𝔸ção me@a.co\tx\r\nhttp://b.co/(c). 👩", ["me@a.co", "http://b.co/(c)"]),
+        ("ver\u{A0}www.a.co\u{2028}fim ção,me@b.co;do", ["www.a.co", "me@b.co"]),
+        ("rode `a www.b.co c` e me@d.co", ["`a www.b.co c`", "me@d.co"]),
+        ("sem link: www . a.co, a @ b.co, http:/ /c", []),
+    ])
+    func protectedSpansAroundUnusualText(input: String, expected: [String]) {
+        let spans = ProtectedSpanScanner.protectedRanges(in: input)
+        let units = Array(input.utf16)
+        #expect(spans.map { String(decoding: units[$0.location..<NSMaxRange($0)], as: UTF16.self) } == expected)
     }
 }

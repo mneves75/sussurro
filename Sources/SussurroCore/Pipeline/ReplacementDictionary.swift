@@ -42,26 +42,25 @@ public enum ProtectedSpanScanner {
     }
 
     public static func protectedRanges(in text: String) -> [NSRange] {
-        guard !text.isEmpty,
-              text.utf8.contains(where: {
-                  $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: ":") || $0 == UInt8(ascii: "`") || $0 == UInt8(ascii: "@")
-              }) else {
-            return []
-        }
+        // The regexes cost 100 times this scan, so they only look where a span can be.
+        let (words, hasBacktick) = spanCandidates(in: text)
+        guard hasBacktick || !words.isEmpty else { return [] }
         let nsText = text as NSString
         let fullRange = NSRange(location: 0, length: nsText.length)
         var spans: [NSRange] = []
 
         if let linkAndEmailRegex {
-            for match in linkAndEmailRegex.matches(in: text, range: fullRange) {
-                let adjusted = trimTrailingURLPunctuation(in: nsText, range: match.range)
-                if adjusted.length > 0 {
-                    spans.append(adjusted)
+            for word in words {
+                for match in linkAndEmailRegex.matches(in: text, range: word) {
+                    let adjusted = trimTrailingURLPunctuation(in: nsText, range: match.range)
+                    if adjusted.length > 0 {
+                        spans.append(adjusted)
+                    }
                 }
             }
         }
 
-        if let backtickRunRegex {
+        if hasBacktick, let backtickRunRegex {
             let runs = backtickRunRegex.matches(in: text, range: fullRange).map(\.range)
             if !runs.isEmpty {
                 var nextByLength: [Int: Int] = [:]
@@ -106,6 +105,32 @@ public enum ProtectedSpanScanner {
         return merged
     }
 
+    /// The words that may hold a link or an address, as UTF-16 ranges, and whether there is any backtick.
+    /// Every link or address holds “://”, “www.” or “@” and never crosses a space or a line feed.
+    static func spanCandidates(in text: String) -> (words: [NSRange], hasBacktick: Bool) {
+        var words: [NSRange] = []
+        var hasBacktick = false, isCandidate = false
+        var start = 0, offset = 0 // UTF-16
+        var window: UInt32 = 0 // the last four bytes
+        for byte in text.utf8 {
+            window = window << 8 | UInt32(byte)
+            if byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\n") {
+                if isCandidate { words.append(NSRange(location: start, length: offset - start)) }
+                isCandidate = false
+                start = offset + 1
+            } else if byte == UInt8(ascii: "`") {
+                hasBacktick = true
+            } else if byte == UInt8(ascii: "@")
+                || window & 0xFF_FFFF == 0x3A_2F2F // "://"
+                || window | 0x2020_2000 == 0x7777_772E { // "www.", "WWW."
+                isCandidate = true
+            }
+            if byte & 0xC0 != 0x80 { offset += byte >= 0xF0 ? 2 : 1 }
+        }
+        if isCandidate { words.append(NSRange(location: start, length: offset - start)) }
+        return (words, hasBacktick)
+    }
+
     private static func trimTrailingURLPunctuation(in nsText: NSString, range: NSRange) -> NSRange {
         var length = range.length
         let trailingPunctuation = Set<unichar>([46, 44, 59, 58, 33, 63]) // . , ; : ! ?
@@ -143,25 +168,89 @@ public enum ProtectedSpanScanner {
     }
 }
 
-public enum ReplacementDictionary {
-    private struct CacheKey: Hashable, Sendable {
+/// Compiled rule patterns, shared between calls. It always keeps the patterns of the rules in use.
+final class ReplacementRegexCache: Sendable {
+    private struct Key: Hashable, Sendable {
         let find: String
         let wholeWord: Bool
         let caseSensitive: Bool
+
+        init(_ rule: ReplacementRule) {
+            find = rule.find
+            wholeWord = rule.wholeWord
+            caseSensitive = rule.caseSensitive
+        }
     }
 
-    private static let regexCache = Mutex<[CacheKey: NSRegularExpression]>([:])
-    private static let maxCachedPatterns = 512
+    private struct State {
+        var regexes: [Key: NSRegularExpression] = [:]
+        /// Twice the largest rule set seen, so a call with a few rules never evicts a large set.
+        var limit = 512
+        var compiled = 0
+    }
+
+    private let state = Mutex(State())
+
+    var compiledCount: Int { state.withLock { $0.compiled } }
+    var count: Int { state.withLock { $0.regexes.count } }
+
+    /// One regex per rule, in order. Compiles outside the lock, so another caller never waits for it.
+    func regexes(for rules: [ReplacementRule]) -> [NSRegularExpression?] {
+        let keys = rules.map(Key.init)
+        var found = state.withLock { state in keys.map { state.regexes[$0] } }
+        var added: [Key: NSRegularExpression] = [:]
+        var compiled = 0
+        for index in found.indices where found[index] == nil {
+            let key = keys[index]
+            if let regex = added[key] {
+                found[index] = regex
+            } else if let regex = Self.compile(key) {
+                found[index] = regex
+                added[key] = regex
+                compiled += 1
+            }
+        }
+        guard compiled > 0 else { return found }
+        state.withLock { state in
+            state.compiled += compiled
+            state.limit = max(state.limit, 2 * keys.count)
+            state.regexes.merge(added) { _, new in new }
+            if state.regexes.count > state.limit {
+                let inUse = Set(keys)
+                state.regexes = state.regexes.filter { inUse.contains($0.key) }
+            }
+        }
+        return found
+    }
+
+    private static func compile(_ key: Key) -> NSRegularExpression? {
+        let escaped = NSRegularExpression.escapedPattern(for: key.find)
+        let pattern = key.wholeWord
+            ? "(?<![\\p{L}\\p{N}_])\(escaped)(?![\\p{L}\\p{N}_])"
+            : escaped
+        let options: NSRegularExpression.Options = key.caseSensitive ? [] : [.caseInsensitive]
+        return try? NSRegularExpression(pattern: pattern, options: options)
+    }
+}
+
+public enum ReplacementDictionary {
+    private static let sharedCache = ReplacementRegexCache()
 
     public static func apply(_ text: String, rules: [ReplacementRule]) -> String {
         apply(text, rules: rules, vocabulary: [])
     }
 
     public static func apply(_ text: String, rules: [ReplacementRule], vocabulary: [String]) -> String {
+        apply(text, rules: rules, vocabulary: vocabulary, cache: sharedCache)
+    }
+
+    static func apply(_ text: String, rules: [ReplacementRule], vocabulary: [String], cache: ReplacementRegexCache) -> String {
         guard !text.isEmpty else { return text }
         var output = text
-        for rule in rules where rule.isEnabled && !rule.find.isEmpty {
-            output = applySingle(output, rule: rule)
+        let active = rules.filter { $0.isEnabled && !$0.find.isEmpty }
+        for (rule, regex) in zip(active, cache.regexes(for: active)) {
+            guard let regex else { continue }
+            output = applySingle(output, rule: rule, regex: regex)
         }
         if !vocabulary.isEmpty {
             output = FuzzyVocabularyMatcher.apply(output, vocabulary: vocabulary)
@@ -169,33 +258,7 @@ public enum ReplacementDictionary {
         return output
     }
 
-    private static func compiledRegex(for rule: ReplacementRule) -> NSRegularExpression? {
-        let key = CacheKey(find: rule.find, wholeWord: rule.wholeWord, caseSensitive: rule.caseSensitive)
-        if let cached = regexCache.withLock({ $0[key] }) {
-            return cached
-        }
-        let escaped = NSRegularExpression.escapedPattern(for: rule.find)
-        let pattern = rule.wholeWord
-            ? "(?<![\\p{L}\\p{N}_])\(escaped)(?![\\p{L}\\p{N}_])"
-            : escaped
-        let options: NSRegularExpression.Options = rule.caseSensitive ? [] : [.caseInsensitive]
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
-            return nil
-        }
-        regexCache.withLock { cache in
-            if cache.count >= maxCachedPatterns {
-                cache.removeAll(keepingCapacity: true)
-            }
-            cache[key] = regex
-        }
-        return regex
-    }
-
-    private static func applySingle(_ input: String, rule: ReplacementRule) -> String {
-        guard let regex = compiledRegex(for: rule) else {
-            return input
-        }
-
+    private static func applySingle(_ input: String, rule: ReplacementRule, regex: NSRegularExpression) -> String {
         let nsInput = input as NSString
         let matches = regex.matches(in: input, range: NSRange(location: 0, length: nsInput.length))
         guard !matches.isEmpty else { return input }
