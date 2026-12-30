@@ -288,6 +288,50 @@ struct ResumableDownloadTests {
         #expect(ArchiveServer.host(url).ranges.count == 1)
     }
 
+    /// A folder that refuses deletion must not turn a refused range into endless requests.
+    @Test func refusedRangeStartsOverOnceWithoutDeletingTheFile() async throws {
+        let folder = try scratch()
+        let partial = folder.appendingPathComponent("kept")
+        let archive = Self.archive
+        try Data(repeating: 7, count: 50_000).write(to: partial)
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer {
+            try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? manager.removeItem(at: folder)
+        }
+        let full = ArchiveServer.serving(archive)
+        let url = ArchiveServer.url { get, offset in
+            // The third answer ends a client that repeats itself.
+            offset > 0 && get < 3 ? ArchiveServer.Reply(status: 416) : full(get, offset)
+        }
+
+        try await ArchiveServer.download(url, archive.count, to: partial)
+
+        #expect(try Data(contentsOf: partial) == archive)
+        #expect(ArchiveServer.host(url).ranges == ["bytes=50000-", nil])
+    }
+
+    @Test(arguments: [URLError.Code.networkConnectionLost, .notConnectedToInternet])
+    func dropAfterTheLastByteKeepsTheWholeArchive(code: URLError.Code) async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let partial = folder.appendingPathComponent("kept")
+        let archive = Self.archive
+        let url = ArchiveServer.url { _, offset in
+            guard offset == 0 else { return ArchiveServer.Reply(status: 416) }
+            var reply = ArchiveServer.serving(archive)(1, 0)
+            reply.failure = code
+            reply.written = (partial, archive.count)
+            return reply
+        }
+
+        try await ArchiveServer.download(url, archive.count, to: partial)
+
+        #expect(try Data(contentsOf: partial) == archive)
+        #expect(ArchiveServer.host(url).ranges == [nil])
+    }
+
     @Test func badStatusKeepsTheBytesAndIsNotRetried() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -423,6 +467,17 @@ struct ResumableDownloadTests {
             VerifiedArchiveInstaller.keptDownloadURL(folder: folderName, sha256: Self.sha256(archive), in: root)
         }
 
+        func lockKey(in root: URL) -> String {
+            "\(root.standardizedFileURL.path)#\(folderName)"
+        }
+
+        func hasKeptDownload(in root: URL) -> Bool {
+            switch self {
+            case .cohere: CohereCoreMLInstaller.hasKeptDownload(in: root)
+            case .kirinki: KirinkiCoreMLInstaller.hasKeptDownload(in: root)
+            }
+        }
+
         /// Installs a release of `archive`. It is not a ZIP, so `invalidBundle` means download and checksum passed.
         func install(_ archive: Data, from url: URL, in root: URL) async throws {
             let sha = Self.sha256(archive)
@@ -484,6 +539,47 @@ struct ResumableDownloadTests {
         // Removing the model removes the kept file.
         try await model.remove(in: root)
         #expect(try names(root).isEmpty)
+    }
+
+    #if os(macOS)
+    /// `flock` belongs to the open file, so a second descriptor here acts like a second copy of the app.
+    @Test(arguments: Model.allCases)
+    func anotherProcessKeepsItsDownload(_ model: Model) async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = Self.archive
+        let kept = model.keptFile(for: archive, in: root)
+        try archive.prefix(50_000).write(to: kept)
+        let url = ArchiveServer.url(ArchiveServer.serving(archive))
+        let lockFile = VerifiedArchiveInstaller.processLockURL(key: model.lockKey(in: root))
+        defer { try? FileManager.default.removeItem(at: lockFile) }
+        let other = open(lockFile.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        try #require(other >= 0 && flock(other, LOCK_EX | LOCK_NB) == 0)
+
+        let busy = VerifiedArchiveInstaller.InstallError.operationInProgress
+        await #expect(throws: busy) { try await model.install(archive, from: url, in: root) }
+        await #expect(throws: busy) { try await model.remove(in: root) }
+        #expect(bytes(kept) == 50_000)
+        #expect(ArchiveServer.host(url).ranges.isEmpty)
+
+        close(other)
+        try await model.remove(in: root)
+        #expect(try names(root).isEmpty)
+    }
+    #endif
+
+    @Test(arguments: Model.allCases)
+    func keptDownloadIsReportedUntilItIsRemoved(_ model: Model) async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(!model.hasKeptDownload(in: root))
+        try Data(count: 1).write(to: model.keptFile(for: Self.archive, in: root))
+        #expect(model.hasKeptDownload(in: root))
+        for other in Model.allCases where other != model {
+            #expect(!other.hasKeptDownload(in: root))
+        }
+        try await model.remove(in: root)
+        #expect(!model.hasKeptDownload(in: root))
     }
 
     @Test(arguments: Model.allCases)

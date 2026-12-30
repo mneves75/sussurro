@@ -126,7 +126,16 @@ public enum VerifiedArchiveInstaller {
     ) async throws -> T {
         try await operationLock.acquire(rootKey: key, begin: begin)
         do {
-            let result = try await body()
+            let result: T
+            #if os(macOS)
+            do {
+                let processLock = try lockAcrossProcesses(key: key)
+                defer { close(processLock) }
+                result = try await body()
+            }
+            #else
+            result = try await body()
+            #endif
             await operationLock.release(rootKey: key)
             return result
         } catch {
@@ -134,6 +143,25 @@ public enum VerifiedArchiveInstaller {
             throw error
         }
     }
+
+    #if os(macOS)
+    static func processLockURL(key: String) -> URL {
+        let name = SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return FileManager.default.temporaryDirectory.appendingPathComponent("sussurro-model-\(name).lock")
+    }
+
+    /// Two copies of the Mac app share the kept download. On iOS only the app installs models, and iOS kills
+    /// an app that is suspended while it holds a lock in the App Group.
+    private static func lockAcrossProcesses(key: String) throws -> Int32 {
+        let file = open(processLockURL(key: key).path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard file >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
+            close(file)
+            throw InstallError.operationInProgress
+        }
+        return file
+    }
+    #endif
 
     /// The kept bytes do not fit the server's answer, so the download must start at byte zero.
     private struct StalePartial: Error {}
@@ -296,7 +324,8 @@ public enum VerifiedArchiveInstaller {
                 if state.rejectedRedirect {
                     return (continuation, InstallError.invalidBundle("download redirected to non-HTTPS URL"))
                 }
-                if let failure = state.failure ?? error {
+                // A connection that drops after the last byte has lost nothing.
+                if let failure = state.failure ?? (state.received == expectedBytes ? nil : error) {
                     return (continuation, failure)
                 }
                 return (continuation, state.received == expectedBytes
@@ -320,12 +349,16 @@ public enum VerifiedArchiveInstaller {
         root.appendingPathComponent(".\(folder).\(sha256.prefix(16).lowercased()).download", isDirectory: false)
     }
 
+    static func keptDownloads(folder: String, in root: URL) -> [URL] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        return names.filter { $0.hasPrefix(".\(folder).") && $0.hasSuffix(".download") }
+            .map { root.appendingPathComponent($0) }
+    }
+
     /// Deletes the kept downloads of one model, except the file of the release being installed.
     static func removeKeptDownloads(folder: String, in root: URL, except current: URL? = nil) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-        for name in names where name.hasPrefix(".\(folder).") && name.hasSuffix(".download")
-            && name != current?.lastPathComponent {
-            try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
+        for file in keptDownloads(folder: folder, in: root) where file.lastPathComponent != current?.lastPathComponent {
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
@@ -373,6 +406,8 @@ public enum VerifiedArchiveInstaller {
 
         var headRequest = URLRequest(url: remoteURL)
         headRequest.httpMethod = "HEAD"
+        // The size must be that of the file the GET asks for.
+        headRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if let (_, headResponse) = try? await session.data(for: headRequest),
            let headHTTP = headResponse as? HTTPURLResponse {
             if delegate.rejectedRedirect {
@@ -390,18 +425,18 @@ public enum VerifiedArchiveInstaller {
 
         do {
             var retries = 0
+            var startOver = keptBytes() > expectedBytes
             while true {
                 try Task.checkCancellation()
-                if keptBytes() > expectedBytes {
-                    discard()
-                }
-                let offset = keptBytes()
+                // From zero, the answer truncates the file, so nothing depends on deleting it.
+                let offset = startOver ? 0 : keptBytes()
+                startOver = false
                 do {
                     try await delegate.download(remoteURL, into: partial, from: offset, session: session)
                     return
                 } catch is StalePartial {
                     // Only a request with an offset can end here, so this cannot repeat.
-                    discard()
+                    startOver = true
                 } catch let error as URLError where retries < 3
                     && (error.code == .networkConnectionLost || error.code == .timedOut)
                     && delegate.serverAcceptsRanges && keptBytes() > offset {
