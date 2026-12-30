@@ -140,6 +140,71 @@ struct SussurroIOSTests {
         #expect(bridge.readSnapshot() == snapshot)
     }
 
+    #if targetEnvironment(simulator) // it writes a stand-in model and pairing where a phone keeps the real ones
+    /// A warm dictation has no live preview, so the engine must start loading at Start, while the person speaks.
+    @MainActor @Test(.serialized, arguments: [(SupportedLanguage.en, false), (.pt, false), (.en, true)])
+    func warmKeyboardStartLoadsTheLocalEngineBeforeStop(_ language: SupportedLanguage, _ pairedMac: Bool) async throws {
+        let fm = FileManager.default
+        // An empty stand-in for Kirinki, which is English only. Loading it fails, which still shows that a load began.
+        let folder = KirinkiCoreMLModelStore.defaultDirectory()
+        let standIn = !fm.fileExists(atPath: folder.path)
+        defer { if standIn { try? fm.removeItem(at: folder) } }
+        if standIn {
+            for name in KirinkiCoreMLModelStore.requiredBundles {
+                try fm.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+            }
+            try Data("[]".utf8).write(to: folder.appendingPathComponent(KirinkiCoreMLModelStore.parakeetVocabName))
+            try Data(String(repeating: "a", count: 64).utf8)
+                .write(to: folder.appendingPathComponent(KirinkiCoreMLModelStore.completeMarker))
+        }
+
+        let bridge = KeyboardBridgeStore()
+        let defaults = try #require(bridge.sharedDefaults)
+        let key = "sussurro.keyboard.snapshot"
+        let previous = defaults.data(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        let model = try pairedMac ? Self.pairedAppModel(defaults) : AppModel()
+        try #require(model.canUsePairedCompanion == pairedMac)
+        model.warmMachine.apply(.updateMicAuthorization(true))
+        model.warmMachine.apply(.enableWarm)
+        let jobID = UUID().uuidString
+        await model.handleWarmKeyboardCommand(KeyboardCommand(kind: .start, jobID: jobID, language: language))
+        #expect(model.work.warmJobID == jobID)
+        #expect(bridge.readSnapshot()?.state == .recording)
+
+        let loads = language == .en && !pairedMac
+        var status = await model.kirinkiActor.status()
+        for _ in 0..<(loads ? 500 : 30) where status == .unloaded {
+            try await Task.sleep(for: .milliseconds(10))
+            status = await model.kirinkiActor.status()
+        }
+        #expect((status != .unloaded) == loads)
+
+        await model.handleWarmKeyboardCommand(KeyboardCommand(kind: .cancel, jobID: jobID, language: language))
+        #expect(model.work.phase == .idle)
+    }
+
+    /// A host already paired with a synthetic Mac. The stored pairing is gone again before this returns.
+    @MainActor private static func pairedAppModel(_ defaults: UserDefaults) throws -> AppModel {
+        let keychain = CompanionKeychainStore()
+        try #require(keychain.load() == nil, "Never replace a real pairing")
+        let previous = defaults.data(forKey: IOSKeyboardPreferences.storageKey)
+        defer {
+            try? keychain.delete()
+            defaults.set(previous, forKey: IOSKeyboardPreferences.storageKey)
+        }
+        try keychain.save(CompanionPairingRecord(
+            host: "127.0.0.1", port: 1, certSHA256: String(repeating: "a", count: 64),
+            bearerToken: "test", serverName: "Test Mac"
+        ))
+        var prefs = IOSKeyboardPreferences.load(from: defaults)
+        prefs.companionConsentVersion = IOSKeyboardPreferences.currentCompanionConsentVersion
+        prefs.companionPreferenceRaw = CompanionEnginePreference.auto.rawValue
+        prefs.save(to: defaults)
+        return AppModel()
+    }
+    #endif
+
     @MainActor @Test func overlappingTapsFollowTheNewLayerAndOffKeyboardReleasesCancel() throws {
         let recorder = KeyRecorder()
         let plane = SussurroKeyPlaneView(frame: .zero)
