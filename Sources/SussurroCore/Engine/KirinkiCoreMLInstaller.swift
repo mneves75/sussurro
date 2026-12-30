@@ -41,6 +41,7 @@ public enum KirinkiCoreMLInstaller {
         in root: URL = KirinkiCoreMLModelStore.defaultModelsRoot()
     ) async throws {
         try await VerifiedArchiveInstaller.withOperationLock(key: lockKey(in: root), begin: .beginRemoval(op: 2)) {
+            VerifiedArchiveInstaller.removeKeptDownloads(folder: KirinkiCoreMLModelStore.folderName, in: root)
             KirinkiCoreMLModelStore.removeInstalled(in: root)
         }
     }
@@ -107,9 +108,10 @@ public enum KirinkiCoreMLInstaller {
 
             let target = root.appendingPathComponent(KirinkiCoreMLModelStore.folderName, isDirectory: true)
             if KirinkiCoreMLModelStore.installed(in: target, release: release, requiresMarker: true) != nil {
+                VerifiedArchiveInstaller.removeKeptDownloads(folder: KirinkiCoreMLModelStore.folderName, in: root)
                 return target
             }
-            return try await unpackAndPublish(
+            let installed = try await unpackAndPublish(
                 key: key,
                 release: release,
                 partial: partial,
@@ -118,6 +120,8 @@ public enum KirinkiCoreMLInstaller {
                 opID: opID,
                 onStage: onStage
             )
+            VerifiedArchiveInstaller.removeKeptDownloads(folder: KirinkiCoreMLModelStore.folderName, in: root)
+            return installed
         }
     }
 
@@ -136,17 +140,22 @@ public enum KirinkiCoreMLInstaller {
             let opID = UUID().uuidString
             let target = root.appendingPathComponent(KirinkiCoreMLModelStore.folderName, isDirectory: true)
             if KirinkiCoreMLModelStore.installed(in: target, release: release, requiresMarker: true) != nil {
+                VerifiedArchiveInstaller.removeKeptDownloads(folder: KirinkiCoreMLModelStore.folderName, in: root)
                 return target
             }
 
-            let partial = root.appendingPathComponent(".\(release.asset).\(opID).partial", isDirectory: false)
+            let partial = VerifiedArchiveInstaller.keptDownloadURL(
+                folder: KirinkiCoreMLModelStore.folderName, sha256: release.sha256, in: root
+            )
+            VerifiedArchiveInstaller.removeKeptDownloads(
+                folder: KirinkiCoreMLModelStore.folderName, in: root, except: partial
+            )
             let staging = root.appendingPathComponent(".\(KirinkiCoreMLModelStore.folderName).\(opID).unpacking", isDirectory: true)
-            defer {
-                try? fm.removeItem(at: partial)
-                try? fm.removeItem(at: staging)
-            }
+            defer { try? fm.removeItem(at: staging) }
 
+            // A failed fetch decides itself whether its bytes are worth keeping for the next attempt.
             try await fetch(partial)
+            defer { try? fm.removeItem(at: partial) }
             try Task.checkCancellation()
 
             await VerifiedArchiveInstaller.transitionLifecycle(key: key, .startVerify)

@@ -45,16 +45,13 @@ public enum CohereCoreMLInstaller {
         in root: URL = CohereCoreMLModelStore.defaultModelsRoot()
     ) async throws {
         try await VerifiedArchiveInstaller.withOperationLock(key: lockKey(in: root), begin: .beginRemoval(op: 1)) {
+            VerifiedArchiveInstaller.removeKeptDownloads(folder: CohereCoreMLModelStore.folderName, in: root)
             CohereCoreMLModelStore.removeInstalled(in: root)
         }
     }
 
     public static func partialURL(for release: CohereCoreMLModelStore.Release, in root: URL) -> URL {
         root.appendingPathComponent("\(release.asset).partial", isDirectory: false)
-    }
-
-    private static func partialURL(for release: CohereCoreMLModelStore.Release, in root: URL, opID: String) -> URL {
-        root.appendingPathComponent(".\(release.asset).\(opID).partial", isDirectory: false)
     }
 
     private static func stagingURL(in root: URL, opID: String) -> URL {
@@ -126,10 +123,11 @@ public enum CohereCoreMLInstaller {
 
             let target = root.appendingPathComponent(CohereCoreMLModelStore.folderName, isDirectory: true)
             if CohereCoreMLModelStore.installed(in: target, release: release, requiresMarker: true) != nil {
+                VerifiedArchiveInstaller.removeKeptDownloads(folder: CohereCoreMLModelStore.folderName, in: root)
                 return target
             }
 
-            return try await unpackCompileAndPublish(
+            let installed = try await unpackCompileAndPublish(
                 key: key,
                 release: release,
                 partial: partial,
@@ -146,6 +144,8 @@ public enum CohereCoreMLInstaller {
                 },
                 onStage: onStage
             )
+            VerifiedArchiveInstaller.removeKeptDownloads(folder: CohereCoreMLModelStore.folderName, in: root)
+            return installed
         }
     }
 
@@ -196,17 +196,22 @@ public enum CohereCoreMLInstaller {
             try CohereCoreMLModelStore.prepareRoot(root)
             let target = root.appendingPathComponent(CohereCoreMLModelStore.folderName, isDirectory: true)
             if CohereCoreMLModelStore.installed(in: target, release: release, requiresMarker: true) != nil {
+                VerifiedArchiveInstaller.removeKeptDownloads(folder: CohereCoreMLModelStore.folderName, in: root)
                 return target
             }
 
-            let partial = partialURL(for: release, in: root, opID: opID)
+            let partial = VerifiedArchiveInstaller.keptDownloadURL(
+                folder: CohereCoreMLModelStore.folderName, sha256: release.sha256, in: root
+            )
+            VerifiedArchiveInstaller.removeKeptDownloads(
+                folder: CohereCoreMLModelStore.folderName, in: root, except: partial
+            )
             let staging = stagingURL(in: root, opID: opID)
-            defer {
-                try? fm.removeItem(at: partial)
-                try? fm.removeItem(at: staging)
-            }
+            defer { try? fm.removeItem(at: staging) }
 
+            // A failed fetch decides itself whether its bytes are worth keeping for the next attempt.
             try await fetch(partial)
+            defer { try? fm.removeItem(at: partial) }
             try Task.checkCancellation()
 
             await VerifiedArchiveInstaller.transitionLifecycle(key: key, .startVerify)
