@@ -12,13 +12,13 @@ Build 40 makes slow paths faster and lighter. The ratios below were measured on 
 
 ### Added
 
-- A model download that drops continues where it stopped, up to three times on its own and again when you retry. **Discard Partial Download** removes the unfinished file while no model is installed.
+- A model download that loses its connection continues where it stopped if the server supports it. The app retries up to three times while new data arrives, and Retry continues from the same point. **Discard Partial Download** removes the unfinished file while no model is installed.
 
 ### Changed
 
-- When the paired Mac refuses the connection, the iPhone moves on at once instead of after 12 seconds. If the paired address stays silent, the Tailscale address is tried after half a second. A sleeping Mac that never answers still takes about 8 seconds.
+- When the paired Mac refuses the connection, the iPhone no longer waits 12 seconds. It tries the Tailscale address if there is one. With Automatic routing it then uses its own engine, and Mac Only reports the failure. If the paired address stays silent, the Tailscale address is tried after half a second. A Mac that never answers took about 8 seconds in our test.
 - Dictionaries with more than 512 replacement rules no longer compile every rule on each dictation (520 rules: 392 to 1.6 ms).
-- The iOS keyboard saves its word index after the first launch of a build and maps it on later launches (38.8 to 2.8 ms of processor time, 26.5 to 3.6 MB of memory).
+- The iOS keyboard saves its word index after the first launch of a build and maps it on later launches (38.8 to 2.8 ms of processor time, 26.5 to 3.6 MB of memory). If the file can't be saved, the keyboard rebuilds the index as before.
 - In a warm session, the speech engine loads while you speak instead of after you tap Stop.
 - Uncompressed WAV, AIFF and CAF files and most M4A files are decoded once instead of twice on system 27.
 - Long English recordings keep about 16 MB more memory while decoding one hour, down from 842 MB. Stopping also interrupts a running preview.
@@ -26,7 +26,7 @@ Build 40 makes slow paths faster and lighter. The ratios below were measured on 
 - A shared file that fails to transcribe is not decoded again on every return to the app. A new launch, changed settings or a changed file tries it again.
 - With the History window or the menu bar panel open, microphone levels redraw only the small signal.
 - The recording overlay no longer restarts its animation for each piece of preview text.
-- During playback on iPhone and iPad, only the spoken word is redrawn. Processor time falls by about half and an open transcript uses about 90 MB more memory.
+- During playback on iPhone and iPad, only the playback controls and the words whose highlight changes are redrawn. Processor time falls by about half and an open transcript uses about 90 MB more memory.
 
 ## [0.14.0] - 2026-12-29
 

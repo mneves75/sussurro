@@ -16,7 +16,7 @@ The keyboard uses the letters you typed, the positions of your taps and the word
 
 ## What changed in 0.15.0
 
-Less waiting and less memory. An iPhone whose paired Mac is off falls back to its own engine at once when the connection is refused. An interrupted model download continues where it stopped. Large replacement dictionaries, long English recordings and imported files need less processor time or memory. The gains were measured on a Mac. See [the numbers](CHANGELOG.md#0150---2026-12-30).
+Less waiting and less memory. With Automatic routing, the iPhone uses its own engine at once when the paired Mac refuses the connection. An interrupted model download can continue where it stopped. Large replacement dictionaries, long English recordings and imported files need less processor time or memory. The gains were measured on a Mac. See [the numbers](CHANGELOG.md#0150---2026-12-30).
 
 ## What changed in 0.14.0
 
