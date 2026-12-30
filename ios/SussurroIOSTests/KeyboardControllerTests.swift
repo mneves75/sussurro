@@ -1158,7 +1158,10 @@ struct KeyboardControllerTests {
         try await withKeyboard { keyboard, plane in
             keyboard.access = true
             let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
-            enum Change: CaseIterable { case field, dismissal, lostAccess, secure, oneTimeCode }
+            enum Change: CaseIterable {
+                case field, dismissal, lostAccess, secure, oneTimeCode
+                case keyBeforeNotification, submitBeforeNotification
+            }
             for change in Change.allCases {
                 keyboard.stripVoiceKeySlideUp(strip)
                 let menu = try #require(keyboard.view.subviews.flatMap(\.subviews)
@@ -1173,16 +1176,26 @@ struct KeyboardControllerTests {
                     keyboard.endAppearanceTransition()
                     keyboard.beginAppearanceTransition(true, animated: false)
                     keyboard.endAppearanceTransition()
+                case .keyBeforeNotification:
+                    keyboard.field.isSecureTextEntry = true
+                    keyboard.keyPlane(plane, didPerform: .character("x"))
+                case .submitBeforeNotification:
+                    keyboard.field.documentIdentifier = UUID()
+                    keyboard.strip(strip, didTapChipAction: .aiPrompt)
                 case .field:
                     keyboard.field.documentIdentifier = UUID()
+                    keyboard.textDidChange(nil)
                 case .lostAccess:
                     keyboard.access = false
+                    keyboard.textDidChange(nil)
                 case .secure:
                     keyboard.field.isSecureTextEntry = true
+                    keyboard.textDidChange(nil)
                 case .oneTimeCode:
                     keyboard.field.textContentType = .oneTimeCode
+                    keyboard.textDidChange(nil)
                 }
-                if change != .dismissal { keyboard.textDidChange(nil) }
+                #expect(keyboard.field.text.isEmpty)
                 keyboard.access = true
                 keyboard.field.isSecureTextEntry = false
                 keyboard.field.textContentType = nil

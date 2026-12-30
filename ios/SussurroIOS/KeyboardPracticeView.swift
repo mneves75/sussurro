@@ -22,13 +22,13 @@ struct KeyboardPracticeView: View {
                        pending: pt ? "Você pode digitar sem usar o microfone." : "You can type without the microphone.",
                        confirmed: pt ? "O campo recebeu texto." : "The field received text.")
             checkpoint(model.fullAccessConfirmed, icon: model.fullAccessConfirmed ? "lock.open" : "lock",
-                       pending: pt ? "Acesso Completo ainda não confirmado" : "Full Access not confirmed yet",
-                       confirmed: pt ? "Acesso Completo confirmado" : "Full Access confirmed")
+                       pending: pt ? "Acesso Total ainda não confirmado" : "Full Access not confirmed yet",
+                       confirmed: pt ? "Acesso Total confirmado" : "Full Access confirmed")
             checkpoint(dictated, icon: dictated ? "checkmark.circle.fill" : "mic",
                        pending: pt ? "Ditado ainda não confirmado" : "Dictation not confirmed yet",
                        confirmed: pt ? "Ditado inserido pelo Sussurro" : "Dictation inserted by Sussurro")
             Text(pt
-                ? "Opcional • Com Acesso Completo e microfone, toque em Ditar no teclado Sussurro, diga “Bom dia” e toque em Parar. O ditado fica no Histórico."
+                ? "Opcional • Com Acesso Total e microfone, toque em Ditar no teclado Sussurro, diga “Bom dia” e toque em Parar. O ditado fica no Histórico."
                 : "Optional • With Full Access and microphone access, tap Dictate on Sussurro Keyboard, say “Good morning”, then tap Stop. Dictation is saved in History.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)

@@ -344,7 +344,7 @@ final class SussurroStripView: UIView {
 
     func showFullAccessHint(in language: AppUILanguage) {
         let pt = language.resolvedIsPortuguese
-        showChip(.fullAccessHint, message: pt ? "Acesso Completo" : "Full Access",
+        showChip(.fullAccessHint, message: pt ? "Acesso Total" : "Full Access",
                  actionTitle: pt ? "Abrir" : "Open", dismissible: true, autoHideAfter: .seconds(8))
         chipLabel.accessibilityLabel = L10n.kbdFullAccessBanner(language)
         chipActionButton.accessibilityLabel = L10n.kbdOpenApp(language)

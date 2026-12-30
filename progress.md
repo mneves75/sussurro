@@ -20,6 +20,14 @@ WebContent took 19.03 seconds to launch on that runner. The capture test require
 
 [Run 52703015580](https://github.com/mneves75/sussurro/actions/runs/52703015580) passed the Swift job. With a manual simulator boot and Safari launch, both iOS attempts reached the 20-minute job limit. GitHub retained no iOS log, so the step alone cannot identify the stalled command. Xcode now manages startup. Separate build and test steps use the same device and DerivedData. The checks still reject an empty run and inspect the signed keyboard.
 
+[Run 52711152356](https://github.com/mneves75/sussurro/actions/runs/52711152356) on `eb7a1e3` passed 287 Swift tests, 64 simulator tests and 15 formal models with 5,082 distinct states. Both failed cases passed, including the localized Paste checks and the actual WebKit page. The embedded keyboard passed its signature and resource audit.
+
+The test review kept the three new cases. Import counts alone would miss a blocked replacement for a saved spelling. A pasted label can disappear even when its container is visible. Leaving the keyboard can keep a draft alive even when an ordinary field switch works. The production routines exercised by these cases scored 8 to 16 in `cccc`.
+
+Build 39 was installed in place on the test iPhone. The device reported version 1.0 (39) and refused launch while locked. The signed development archive at `542093a` and the CI revision have identical app, extension, site and package inputs.
+
+After the first archive, the iOS 27.3 settings resources confirmed “Permitir Acesso Total” on iPhone and iPad. The practice field, keyboard and setup now use that label. The existing prompt check also covers a key pressed after a field becomes secure and a submission after a field switch, both before the app reports the change.
+
 # Sussurro 0.14.0 (build 38) · 2026-12-29
 
 [Plan 011](plans/011-implementation.md) covers reviewable learning, a saved-dictation offer tied to a field, improved Mac focus and audio recovery, and developer-only local text preview. The current ranking stays in place. The measured first-choice gains were 1.20 points in Portuguese and 0.93 in English against a three-point goal.
