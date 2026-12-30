@@ -37,6 +37,12 @@
 7. **Signing & Bundling:** Always build/install via `./Scripts/package_app.sh release` so `cohere-metal_CohereMetal.bundle` is copied to `Contents/Resources/` and signed with Developer ID + Hardened Runtime (`com.apple.security.device.audio-input`).
 8. **Spoken corrections.** Edit-14M proposes deletions and `SpokenCorrectionGuard` decides. Preserve all operands when a sign, conjunction or chain makes a correction ambiguous. Check both orders of a range, pronouns before prices and the original replacement-only cases. After changing the guard, formatter or weights, run `SpokenNumberTests` and the live `KirinkiCoreMLIntegrationTests`. Report skipped weights explicitly.
 
+## Build and release verification
+
+Keep the source version and build number aligned across the project, website and release notes. For the App Store 1.0 train override only the marketing version at archive time. Keep the build number from `version.env` and disable automatic build renumbering during export. Use `python3 Scripts/audit_ios_app.py --app-store <unpacked-app>` on the exported payload. Omit the flag for the simulator. Check both negative fixtures and the signed artifact.
+
+Use `cccc --no-cache --min 0` on the production routines exercised by new tests. Skip isolated tests at cognitive complexity 5 or lower unless the routine uses a regular expression. Investigate parser warnings before relying on a score. Keep consumer tests for complex behavior. For a full web field, commit the letters before testing a rejected Space.
+
 ## Keyboard dictionary
 
 For typed corrections, send touch events through the key plane. Direct `keyPlane(_:didPerform:)` calls omit coordinates and passed in build 35 while Space discarded the highlighted word on a phone. Check Space both immediately and after the highlight, one Backspace, and tapping a longer completion. Replay with `python3 Scripts/keyboard-replay/replay.py Scripts/keyboard-replay/sentences --typed` and with `--taps`. Report untouched mistakes separately from replacements with the wrong word. The typed replay times the engine at word boundaries, not the screen.

@@ -1,5 +1,9 @@
 # Landing page measurements
 
+## 0.14.0 (build 38)
+
+The release link and both sets of instructions now point to Keyboard → Learning. The [web checks](../Scripts/measure_web.mjs) exercise both themes, localized film links, the install destination and cancellation after scrolling. See [release verification](../progress.md).
+
 ## 0.13.0 (build 35) release label
 
 On December 28, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` passed all 16 scenarios in pt-BR and en-US, light and dark, on an M5 Pro Mac with zero layout shifts, including zero after recent input (`shiftSum=0`, `recentShifts=0`). Both films loaded on request in every scenario (`filmRequests: 2`). Median wire response was 46,815 B (46,046 B encoded body) and median LCP 1,060 ms (1,004–1,408 ms). Only the version label, release link anchor and meta descriptions changed on the page.

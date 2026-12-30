@@ -22,7 +22,7 @@ The optional calibration profile stores aggregate offsets, spread and count for 
 
 **Practice feedback is voluntary.** In **Aprendizado → Avaliar um ditado de teste**, every received dictation starts unconfirmed. The user may mark the most recent delivery as kept or edited once. The view shows counts against total practice deliveries, and clearing or leaving drops the counters. The saved dictation still belongs to History. Other apps provide no such feedback. Calibration shows the average direction for the most recent layout only when its adjustment has enough evidence.
 
-**When automatic delivery is unsafe.** A saved dictation stays in History. A generated reply has no History entry. With a selection or a cursor inside a word, an otherwise eligible field offers an explicit local Copy action. The action checks the same document again and expires after 12 seconds. A sensitive destination cannot receive it. On Mac, a same-device restart has the remaining 120 ms drain budget to finish. An unresolved route keeps the result in History, even if the input was just changing profiles. Confirmed words in a sliding Mac preview carry over only at a unique overlap of at least two words. A failed match can reset the displayed prefix. Final recognition keeps all samples.
+**When automatic delivery is unsafe.** A saved dictation stays in History. A generated reply has no History entry. With a selection or a cursor inside a word, an otherwise eligible field offers an explicit local Copy action. The action checks the same document again and expires after 12 seconds. A sensitive destination cannot receive it. Build 38 gives explicit copies a two-minute local clipboard expiry. On Mac, a same-device restart has the remaining 120 ms drain budget to finish. An unresolved route keeps the result in History, even if the input was just changing profiles. Confirmed words in a sliding Mac preview carry over only at a unique overlap of at least two words. A failed match can reset the displayed prefix. Final recognition keeps all samples.
 
 ### Recorded swipes
 
@@ -95,14 +95,15 @@ done
 agent-test-lock -- python3 Scripts/keyboard-replay/swipes.py --timing
 python3 Scripts/test_audit_ios_app.py
 node --test Scripts/site_targets.test.mjs
-python3 Scripts/audit_ios_app.py "$APP_BUNDLE"
+python3 Scripts/audit_ios_app.py "$SIMULATOR_APP"
+python3 Scripts/audit_ios_app.py --app-store "$EXPORTED_APP"
 ```
 
 The signed extension must contain its expected resources and match the host version. Repeat the audit on an exported app before distribution. No distribution or update of public demo videos is part of this change.
 
 ## Local verification
 
-These checks ran against 0.13.0 (36) with Xcode 27. The project version and installed Mac application were unchanged.
+These pre-release checks ran against 0.13.0 (36) with Xcode 27. The project version and installed Mac application were unchanged.
 
 | Check | Result |
 | --- | --- |

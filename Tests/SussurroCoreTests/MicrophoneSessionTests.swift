@@ -146,20 +146,5 @@ struct MicrophoneSessionTests {
         #expect(gap.confirmed.isEmpty)
         #expect(gap.volatile == "outra frase sem sobreposição")
     }
-
-    @Test func earlyDrainCanMissALateFinalSoundAfterAPause() {
-        // Replay a 30 ms adaptive floor versus the 120 ms default. A delayed hardware block
-        // can contain speech even when every pre-release sample in the last 250 ms was quiet.
-        let quiet = [Float](repeating: 0, count: 4_000)
-        let speech = [Float](repeating: 0.1, count: 4_000)
-        let delayed = [Float](repeating: 0, count: 1_440) + speech
-        for recent in [quiet, speech] {
-            let adaptiveMs = AudioChunker.isSilent(recent[...]) ? 30 : 120
-            let adaptive = delayed.prefix(adaptiveMs * 16)
-            let fixed = delayed.prefix(120 * 16)
-            #expect(AudioChunker.isSilent(adaptive) == (recent == quiet))
-            #expect(!AudioChunker.isSilent(fixed))
-        }
-    }
 }
 #endif

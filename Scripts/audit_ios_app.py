@@ -27,11 +27,13 @@ def verified_info(bundle, identifier, version):
     return info
 
 
-def audit(app):
+def audit(app, *, app_store=False):
     keyboard = app / "PlugIns/SussurroKeyboard.appex"
     if not keyboard.is_dir():
         raise ValueError(f"Missing keyboard in {app}")
     version = versions()
+    if app_store:
+        version["CFBundleShortVersionString"] = "1.0"
     verified_info(app, HOST_ID, version)
     info = verified_info(keyboard, HOST_ID + ".keyboard", version)
     if info.get("NSExtension", {}).get("NSExtensionPointIdentifier") != "com.apple.keyboard-service":
@@ -58,9 +60,11 @@ def audit(app):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
+    parser.add_argument("--app-store", action="store_true",
+                        help="Expect App Store version 1.0 and the source build number on both bundles")
     args = parser.parse_args()
     try:
-        audit(args.app)
+        audit(args.app, app_store=args.app_store)
     except (OSError, ValueError, plistlib.InvalidFileException, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     print(f"Verified host and embedded keyboard signatures, versions, resources and diagnostics: {args.app}")

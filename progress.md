@@ -1,3 +1,11 @@
+# Sussurro 0.14.0 (build 38) · 2026-12-29
+
+[Plan 011](plans/011-implementation.md) covers reviewable learning, a saved-dictation offer tied to a field, improved Mac focus and audio recovery, and developer-only local text preview. The current ranking stays in place. The measured first-choice gains were 1.20 points in Portuguese and 0.93 in English against a three-point goal.
+
+The pre-release tree `58639aa` passed 288 Swift and 61 simulator tests, 15 formal models (5,082 states), four live Core ML tests and 16 website scenarios. The optional archive and Cohere Metal fixtures were unavailable. The simulator cannot settle hardware microphone routing, VoiceOver or extension memory pressure.
+
+Build 38 restores the two-minute local expiry on explicit generated-reply copies and adds a separate signed-bundle check for App Store 1.0. The simulator still checks source version 0.14.0. Both require build 38. Six artifact tests and two site-link tests passed. The test review removed `earlyDrainCanMissALateFinalSoundAfterAPause` because its locally constructed policy and fixed constants could not detect a production change. The real microphone lifecycle and interruption checks remain.
+
 # Sussurro 0.13.0 (build 35) · 2026-12-28
 
 Spatial touch decoding on Space/pause, private two-tier rejection learning, and indexed word lookup speedups. App Store review keeps `1.0 (34)` in queue; build 35 targets TestFlight (`1.0 (35)` in internal group `Sussurro Interno`) and macOS (`0.13.0 (35)`), each deployed only if its own independent security gate verdict passes on the final tree.

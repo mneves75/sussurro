@@ -71,6 +71,20 @@ class DistributionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CFBundleVersion"):
             audit(self.app)
 
+    def test_store_version_requires_matching_host_and_keyboard(self):
+        for bundle in (self.app, self.keyboard):
+            path = bundle / "Info.plist"
+            info = plistlib.loads(path.read_bytes())
+            info["CFBundleShortVersionString"] = "1.0"
+            path.write_bytes(plistlib.dumps(info))
+            if bundle == self.app:
+                with self.assertRaisesRegex(ValueError, "SussurroKeyboard.appex: expected CFBundleShortVersionString"):
+                    audit(self.app, app_store=True)
+        self.sign()
+        audit(self.app, app_store=True)
+        with self.assertRaisesRegex(ValueError, "SussurroIOS.app: expected CFBundleShortVersionString"):
+            audit(self.app)
+
 
 if __name__ == "__main__":
     unittest.main()

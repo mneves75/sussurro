@@ -2556,7 +2556,10 @@ extension KeyboardViewController: SussurroStripViewDelegate {
                 deliveryRefused(isDictation: false)
                 return
             }
-            UIPasteboard.general.setItems([["public.utf8-plain-text": pending.text]], options: [.localOnly: true])
+            UIPasteboard.general.setItems(
+                [["public.utf8-plain-text": pending.text]],
+                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)]
+            )
             strip.flashConfirmation(uiLanguage.resolvedIsPortuguese ? "Resposta copiada" : "Reply copied")
         case .fieldChanged:
             let pending = offer
