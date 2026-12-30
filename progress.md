@@ -36,7 +36,13 @@ The key that detects a stale prompt is discarded. Forwarding it could send priva
 
 The iPhone waveform and the Mac menu and History windows share the Reduce Motion change. They keep bar heights fixed and vary opacity with the input level. The Mac visual behavior was checked in source.
 
-Chrome ran both languages and themes at 375, 390 and 768 px. All 456 actions and 120 gesture checks passed without browser errors or layout shifts. The four concurrent desktop cases reached the startup or navigation deadline. Before release, run those cases individually at 1440 px with the same deadlines, then check the Mac package and live models.
+On the Mac, `./init.sh check` passed all 287 tests in 45 suites, including vocabulary replay. All 15 formal models passed with 5,082 distinct states. Four Core ML tests exercised live models. The optional archive installer case skipped because its ZIP was unavailable. A separate run using the external model cache passed all five Cohere Metal tests.
+
+The signed Mac app reported 0.14.1 (39) at `977a9d0`. The strict signature check passed. The app used Developer ID and the hardened runtime, included the Metal bundle and had microphone access with debugging disabled.
+
+Chrome ran both languages and themes at 375, 390, 768 and 1440 px. The desktop cases timed out during Chrome startup or navigation on both external drives. With profiles on the internal SSD, all four desktop cases passed in sequence with the original 12-second deadlines. Across 16 scenarios, 608 actions and 160 gesture checks completed without a browser error or a layout shift, including shifts after input. The replay also checked cancellation when the control leaves the viewport.
+
+[Run 52761253469](https://github.com/mneves75/sussurro/actions/runs/52761253469) on `780080f` confirmed 287 Swift tests, 64 simulator tests, all 15 formal models and the embedded keyboard audit. The only changes since the signed source at `977a9d0` are documentation and verification records.
 
 # Sussurro 0.14.0 (build 38) · 2026-12-29
 
