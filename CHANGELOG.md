@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-30
+
+Build 40 makes slow paths faster and lighter. The ratios below were measured on a Mac with synthetic data. The iPhone gains still need to be timed on a device.
+
+### Added
+
+- A model download that drops continues where it stopped, up to three times on its own and again when you retry. **Discard Partial Download** removes the unfinished file while no model is installed.
+
+### Changed
+
+- When the paired Mac refuses the connection, the iPhone moves on at once instead of after 12 seconds. If the paired address stays silent, the Tailscale address is tried after half a second. A sleeping Mac that never answers still takes about 8 seconds.
+- Dictionaries with more than 512 replacement rules no longer compile every rule on each dictation (520 rules: 392 to 1.6 ms).
+- The iOS keyboard saves its word index after the first launch of a build and maps it on later launches (38.8 to 2.8 ms of processor time, 26.5 to 3.6 MB of memory).
+- In a warm session, the speech engine loads while you speak instead of after you tap Stop.
+- Uncompressed WAV, AIFF and CAF files and most M4A files are decoded once instead of twice on system 27.
+- Long English recordings keep about 16 MB more memory while decoding one hour, down from 842 MB. Stopping also interrupts a running preview.
+- Verifying and unpacking a model no longer holds the whole archive in memory.
+- A shared file that fails to transcribe is not decoded again on every return to the app. A new launch, changed settings or a changed file tries it again.
+- With the History window or the menu bar panel open, microphone levels redraw only the small signal.
+- The recording overlay no longer restarts its animation for each piece of preview text.
+- During playback on iPhone and iPad, only the spoken word is redrawn. Processor time falls by about half and an open transcript uses about 90 MB more memory.
+
 ## [0.14.0] - 2026-12-29
 
 Build 38 targets App Store version `1.0` for iPhone and iPad. The Mac and source version is `0.14.0`.
