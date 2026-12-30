@@ -53,21 +53,25 @@ public actor CompanionClient: TranscriptionEngine {
 
     private var record: CompanionPairingRecord?
     private var configEpoch: UInt64 = 0
-    private var activeConnections: [UUID: NWConnection] = [:]
+    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
     private let queue = DispatchQueue(label: "dev.mneves.Sussurro.companionClient")
     private let timeoutSeconds: TimeInterval
     private let transcriptionTimeoutSeconds: TimeInterval
+    private let tailscaleHeadStart: Duration
 
     /// `timeoutSeconds` limits the connection and each short reply. A transcription reply gets
     /// `transcriptionTimeoutSeconds`, enough for the Mac to load its model, plus the duration of the audio.
+    /// `tailscaleHeadStart` is how long the paired address connects alone before the Tailscale address joins it.
     public init(
         record: CompanionPairingRecord? = CompanionKeychainStore().load(),
         timeoutSeconds: TimeInterval = 12.0,
-        transcriptionTimeoutSeconds: TimeInterval = 30.0
+        transcriptionTimeoutSeconds: TimeInterval = 30.0,
+        tailscaleHeadStart: Duration = .milliseconds(500)
     ) {
         self.record = record
         self.timeoutSeconds = timeoutSeconds
         self.transcriptionTimeoutSeconds = transcriptionTimeoutSeconds
+        self.tailscaleHeadStart = tailscaleHeadStart
     }
 
     public var configuredRecord: CompanionPairingRecord? {
@@ -124,17 +128,23 @@ public actor CompanionClient: TranscriptionEngine {
                 clientDeviceName: clientDeviceName
             )
             let body = try JSONEncoder().encode(pairReq)
+            let connection = try await connect(
+                host: payload.host,
+                port: payload.port,
+                pinnedCertSHA256: payload.certSHA256,
+                expectedEpoch: expectedEpoch,
+                failsWhenUnreachable: false
+            )
             let (code, data) = try await sendHTTP(
+                on: connection,
                 host: payload.host,
                 port: payload.port,
                 method: "POST",
                 path: "/pair",
                 bearerToken: nil,
-                pinnedCertSHA256: payload.certSHA256,
                 body: body,
                 expectedEpoch: expectedEpoch,
-                replyTimeoutSeconds: timeoutSeconds,
-                failsWhenUnreachable: false
+                replyTimeoutSeconds: timeoutSeconds
             )
             if code == 401 { throw CompanionClientError.unauthorized }
             guard code == 200 else {
@@ -327,55 +337,106 @@ public actor CompanionClient: TranscriptionEngine {
         replyTimeoutSeconds: TimeInterval
     ) async throws -> (Int, Data) {
         try ensureEpoch(expectedEpoch, matches: record)
-        do {
-            return try await sendHTTP(
-                host: record.host,
-                port: record.port,
-                method: method,
-                path: path,
-                bearerToken: bearerToken,
-                pinnedCertSHA256: record.certSHA256,
-                contentType: contentType,
-                body: body,
-                expectedEpoch: expectedEpoch,
-                replyTimeoutSeconds: replyTimeoutSeconds
+        func send(on connection: NWConnection, to host: String) async throws -> (Int, Data) {
+            try await sendHTTP(
+                on: connection, host: host, port: record.port, method: method, path: path, bearerToken: bearerToken,
+                contentType: contentType, body: body, expectedEpoch: expectedEpoch, replyTimeoutSeconds: replyTimeoutSeconds
             )
+        }
+        func open(_ host: String) async throws -> NWConnection {
+            try await connect(
+                host: host, port: record.port, pinnedCertSHA256: record.certSHA256, expectedEpoch: expectedEpoch
+            )
+        }
+        guard let tsHost = record.tailscaleHost, !tsHost.isEmpty, tsHost != record.host else {
+            return try await send(on: try await open(record.host), to: record.host)
+        }
+        let first = try await connectEither(
+            record.host, or: tsHost, port: record.port, pinnedCertSHA256: record.certSHA256, expectedEpoch: expectedEpoch
+        )
+        do {
+            return try await send(on: first.connection, to: first.isTailscale ? tsHost : record.host)
         } catch let firstError {
             try Task.checkCancellation()
             try ensureEpoch(expectedEpoch, matches: record)
             // `replyTimeout` means the Mac connected and went silent, so another route would only repeat the wait.
-            if firstError as? CompanionClientError != .replyTimeout,
-               let tsHost = record.tailscaleHost, !tsHost.isEmpty, tsHost != record.host {
-                return try await sendHTTP(
-                    host: tsHost,
-                    port: record.port,
-                    method: method,
-                    path: path,
-                    bearerToken: bearerToken,
-                    pinnedCertSHA256: record.certSHA256,
-                    contentType: contentType,
-                    body: body,
-                    expectedEpoch: expectedEpoch,
-                    replyTimeoutSeconds: replyTimeoutSeconds
-                )
+            if !first.isTailscale, firstError as? CompanionClientError != .replyTimeout {
+                return try await send(on: try await open(tsHost), to: tsHost)
             }
             throw firstError
         }
     }
 
-    private func sendHTTP(
+    /// Connects to `host`, and also to `tailscaleHost` once `host` has failed or has had its head start, so an
+    /// address that does not answer no longer delays the other. Only the first connection to finish its handshake is
+    /// kept, and nothing is sent before that, so the request still goes out once. When both fail, the Tailscale error
+    /// is reported.
+    private func connectEither(
+        _ host: String, or tailscaleHost: String, port: UInt16, pinnedCertSHA256: String, expectedEpoch: UInt64
+    ) async throws -> (connection: NWConnection, isTailscale: Bool) {
+        // A nil outcome means the head start is over.
+        typealias Attempt = (isTailscale: Bool, outcome: Result<NWConnection, any Error>?)
+        @Sendable func attempt(_ host: String, isTailscale: Bool) async -> Attempt {
+            do {
+                let connection = try await connect(
+                    host: host, port: port, pinnedCertSHA256: pinnedCertSHA256, expectedEpoch: expectedEpoch
+                )
+                return (isTailscale, .success(connection))
+            } catch {
+                return (isTailscale, .failure(error))
+            }
+        }
+        var winner: (connection: NWConnection, isTailscale: Bool)?
+        var hostError: (any Error)?
+        var tailscaleError: (any Error)?
+        let headStart = tailscaleHeadStart
+        await withTaskGroup(of: Attempt.self) { group in
+            group.addTask { await attempt(host, isTailscale: false) }
+            group.addTask {
+                try? await Task.sleep(for: headStart)
+                return (true, nil)
+            }
+            var triedTailscale = false
+            while let next = await group.next() {
+                switch next.outcome {
+                case let .success(connection):
+                    if winner == nil {
+                        winner = (connection, next.isTailscale)
+                        group.cancelAll()
+                    } else {
+                        close(connection, openedIn: expectedEpoch)
+                    }
+                    continue
+                case let .failure(error):
+                    if next.isTailscale { tailscaleError = error } else { hostError = error }
+                case nil:
+                    break
+                }
+                guard winner == nil else { continue }
+                if !triedTailscale {
+                    triedTailscale = true
+                    group.addTask { await attempt(tailscaleHost, isTailscale: true) }
+                } else if hostError != nil, tailscaleError != nil {
+                    group.cancelAll() // ends the head start if both failed within it
+                }
+            }
+        }
+        if let winner {
+            return winner
+        }
+        try Task.checkCancellation()
+        guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
+        throw tailscaleError ?? hostError ?? CompanionClientError.timeout
+    }
+
+    /// Opens a connection to the Mac that holds the pinned certificate. Nothing has been sent on it.
+    private func connect(
         host: String,
         port: UInt16,
-        method: String,
-        path: String,
-        bearerToken: String?,
         pinnedCertSHA256: String,
-        contentType: String = "application/json",
-        body: Data,
         expectedEpoch: UInt64,
-        replyTimeoutSeconds: TimeInterval,
         failsWhenUnreachable: Bool = true
-    ) async throws -> (Int, Data) {
+    ) async throws -> NWConnection {
         try Task.checkCancellation()
         guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
         guard !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else {
@@ -404,16 +465,82 @@ public actor CompanionClient: TranscriptionEngine {
         }, queue)
 
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: NWParameters(tls: tlsOpts))
-        let connID = UUID()
-        activeConnections[connID] = connection
-        defer {
-            activeConnections.removeValue(forKey: connID)
-            if expectedEpoch != configEpoch {
+        activeConnections[ObjectIdentifier(connection)] = connection
+        let settled = Mutex(false)
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    let settle: @Sendable (Result<Void, Error>) -> Void = { result in
+                        let isFirst = settled.withLock { flag -> Bool in
+                            defer { flag = true }
+                            return !flag
+                        }
+                        if isFirst { continuation.resume(with: result) }
+                    }
+                    connection.stateUpdateHandler = { [weak connection] state in
+                        switch state {
+                        case .ready:
+                            settle(.success(()))
+                        case .failed, .waiting:
+                            // After refusing the certificate, the connection waits for another network instead of failing.
+                            if pinMismatch.withLock({ $0 }) {
+                                settle(.failure(CompanionClientError.certificatePinMismatch))
+                            } else if case let .failed(error) = state {
+                                settle(.failure(error))
+                            } else if failsWhenUnreachable, case let .waiting(error) = state,
+                                      let failure = Self.connectFailure(error, reason: connection?.currentPath?.unsatisfiedReason) {
+                                settle(.failure(failure))
+                            }
+                        case .cancelled:
+                            settle(.failure(CompanionClientError.timeout))
+                        default:
+                            break
+                        }
+                    }
+                    connection.start(queue: queue)
+                    // A connection cancelled before `start` reports no state at all.
+                    if Task.isCancelled { settle(.failure(CancellationError())) }
+                    queue.asyncAfter(deadline: .now() + timeoutSeconds) {
+                        settle(.failure(CompanionClientError.timeout))
+                    }
+                }
+            } onCancel: {
                 connection.forceCancel()
-            } else {
-                connection.cancel()
             }
+            try Task.checkCancellation()
+            guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
+        } catch {
+            close(connection, openedIn: expectedEpoch)
+            try Task.checkCancellation()
+            guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
+            throw error
         }
+        return connection
+    }
+
+    private func close(_ connection: NWConnection, openedIn epoch: UInt64) {
+        activeConnections.removeValue(forKey: ObjectIdentifier(connection))
+        if epoch != configEpoch {
+            connection.forceCancel()
+        } else {
+            connection.cancel()
+        }
+    }
+
+    /// Sends one request on a connection from `connect` and closes it.
+    private func sendHTTP(
+        on connection: NWConnection,
+        host: String,
+        port: UInt16,
+        method: String,
+        path: String,
+        bearerToken: String?,
+        contentType: String = "application/json",
+        body: Data,
+        expectedEpoch: UInt64,
+        replyTimeoutSeconds: TimeInterval
+    ) async throws -> (Int, Data) {
+        defer { close(connection, openedIn: expectedEpoch) }
 
         var header = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nAccept: \(CompanionBinaryResponseCodec.contentType), application/json\r\nAccept-Encoding: lzfse\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
         if let bearerToken {
@@ -425,8 +552,7 @@ public actor CompanionClient: TranscriptionEngine {
 
         let responseData = try await withTaskCancellationHandler {
             try await exchange(packet, on: connection, expectedEpoch: expectedEpoch,
-                               pinMismatch: { pinMismatch.withLock { $0 } }, replyTimeoutSeconds: replyTimeoutSeconds,
-                               failsWhenUnreachable: failsWhenUnreachable)
+                               replyTimeoutSeconds: replyTimeoutSeconds)
         } onCancel: {
             connection.forceCancel()
         }
@@ -434,54 +560,13 @@ public actor CompanionClient: TranscriptionEngine {
     }
 
     private func exchange(
-        _ packet: Data, on connection: NWConnection, expectedEpoch: UInt64,
-        pinMismatch: @escaping @Sendable () -> Bool, replyTimeoutSeconds: TimeInterval, failsWhenUnreachable: Bool
+        _ packet: Data, on connection: NWConnection, expectedEpoch: UInt64, replyTimeoutSeconds: TimeInterval
     ) async throws -> Data {
         let replyTimedOut = Mutex(false)
         func checkStillWanted() throws {
             try Task.checkCancellation()
             guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
             guard !replyTimedOut.withLock({ $0 }) else { throw CompanionClientError.replyTimeout }
-        }
-        try checkStillWanted()
-        let settled = Mutex(false)
-        do {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let settle: @Sendable (Result<Void, Error>) -> Void = { result in
-                    let isFirst = settled.withLock { flag -> Bool in
-                        defer { flag = true }
-                        return !flag
-                    }
-                    if isFirst { continuation.resume(with: result) }
-                }
-                connection.stateUpdateHandler = { [weak connection] state in
-                    switch state {
-                    case .ready:
-                        settle(.success(()))
-                    case .failed, .waiting:
-                        // After refusing the certificate, the connection waits for another network instead of failing.
-                        if pinMismatch() {
-                            settle(.failure(CompanionClientError.certificatePinMismatch))
-                        } else if case let .failed(error) = state {
-                            settle(.failure(error))
-                        } else if failsWhenUnreachable, case let .waiting(error) = state,
-                                  let failure = Self.connectFailure(error, reason: connection?.currentPath?.unsatisfiedReason) {
-                            settle(.failure(failure))
-                        }
-                    case .cancelled:
-                        settle(.failure(CompanionClientError.timeout))
-                    default:
-                        break
-                    }
-                }
-                connection.start(queue: queue)
-                queue.asyncAfter(deadline: .now() + timeoutSeconds) {
-                    settle(.failure(CompanionClientError.timeout))
-                }
-            }
-        } catch {
-            try checkStillWanted()
-            throw error
         }
         try checkStillWanted()
 
