@@ -29,6 +29,31 @@
     "models": {
       "command": "./init.sh check-models",
       "expected": "Exercise Core ML and Metal with real weights. Report any skipped inputs."
+    },
+    "preflight": {
+      "commit": "28e3389915c30ae557fb0d77fa47cf4fb78fb057",
+      "auditFixtures": {
+        "command": "python3 Scripts/test_audit_ios_app.py -v",
+        "expected": "Accept a matching package and reject invalid fixtures.",
+        "passed": 6,
+        "failed": 0
+      },
+      "siteTargets": {
+        "command": "node --test Scripts/site_targets.test.mjs",
+        "expected": "Install, clone and fallback video targets match.",
+        "passed": 2,
+        "failed": 0
+      },
+      "dictionary": {
+        "base": "b08fdd84ef53162e2228681c4426f53c9827a845",
+        "rankedPT": 112407,
+        "rankedEN": 30300,
+        "added": 24,
+        "removed": 42,
+        "capitalizationChanges": 6,
+        "newlyUnoffered": 108,
+        "sha256PT": "a22b3bd6f7ebd1eb686972c2225f34aab6b633633f67c8cf3a686493bc70800f"
+      }
     }
   },
   "ptbr_dictionary_pr46": {

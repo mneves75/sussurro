@@ -2,13 +2,11 @@
 
 ## 0.15.1 (build 41) — integrated candidate (#33 + #45 + #46, 2026-12-30)
 
-Local integration branch `release/0.15.1` merges `#33` (`780080f`), `#45` (`e352fce`, including `#36` mmap word-index loading) and `#46` (`9ddd425`). Dictionary replay metrics below were collected on `#46` (`2e9cbc2`) against `0495ebf`; re-run against the combined `0.15.1 (41)` tree is tracked under `validate-41.sh`.
-
-Measured on iPhone 18 Pro simulator (`45E686C2-B01C-4022-8B55-DE344866A9EF`, iOS 27.3) against baseline `0495ebf` (prior `0.13.0` keyboard):
+Build 41 combines #33 (`f3a641c`), #45 (`b08fdd8`, including the memory-mapped index from #36) and #46 (`9ddd425`). The replay below ran on #46 before integration, on an iPhone 18 Pro simulator with iOS 27.3. It compares `2e9cbc2` with the 0.13.0 keyboard at `0495ebf`. The combined run is still pending.
 
 | Metric | Baseline (`0495ebf`) | Branch (`t3/improve-ptbr-dictionary`) |
 | --- | --- | --- |
-| `Lexicon-pt_br.txt` words (2 deterministic runs, SHA-256 `a22b3bd6...`) | 112,425 | 112,407 (+30 clean terms/acronyms, −48 English leaks/typos & subtitle nicknames; `Lexicon-en.txt` byte-identical at 30,300 words) |
+| `Lexicon-pt_br.txt` words (2 deterministic runs, SHA-256 `a22b3bd6...`) | 112,425 | 112,407 (24 added, 42 removed and 6 capitalization changes). All 30,300 English entries are unchanged. |
 | Normal replay (`pt text, pt first`) `correct` / `no accent` / `slip` | 100.0% / 63.3% / 87.5% (5 wrong) | **100.0% / 73.3% / 88.3% (3 wrong)** |
 | Old-dict replay (`pt text, pt first`) `correct` / `no accent` / `slip` | — | **100.0% / 76.7% / 89.1% (3 wrong)** |
 | Typed replay (`pt text, pt first`) `first letter` / `no accent` / `slip` | 80.5% / 63.3% / 78.1% | **93.0% / 73.3% / 84.4% (0 wrong)** |
@@ -18,7 +16,9 @@ Measured on iPhone 18 Pro simulator (`45E686C2-B01C-4022-8B55-DE344866A9EF`, iOS
 | `--accents` (17,847 unaccented PT words) | pt 15,652 / 25 wrong; en 15,337 / 38 wrong (build 35, 17,845 words) | **pt 15,682 / 25 wrong; en 15,341 / 37 wrong** |
 | Bilingual `--strip` controls | Missed `irmã`, `vídeo`, `câmera`, `sofá`, `café`, `áudio`, `é`, `está`, `país`, `avó`, `tão`, `cadê`; `amga→amgs*`; `famila→Camila*` | **All positive PT controls restore; `ele mascara`, `no audio`, `oque`, `sla`, `qnd`, `meus pais`, `amga` stay literal** |
 
-Not verified: physical iPhone typing/latency/memory/mic, iOS 26, and post-`#36` mmap dictionary replay.
+The count excludes the separate list of blocked terms. A case-sensitive comparison gives 30 new spellings and 48 removed spellings. Six pairs refer to the same abbreviations (`AVC`, `DJ`, `HD`, `QG`, `TPM` and `UTI`). The 108 terms newly marked `?` still count as entries.
+
+Physical iPhone typing, latency, memory, microphone routing, iOS 26 and the replay with the combined index remain unverified.
 
 ## 0.14.1 (build 39)
 
