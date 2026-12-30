@@ -1420,6 +1420,18 @@ struct KeyboardControllerTests {
                 #expect(field.text == expected, "UIKit tap '\(typed)' expected '\(expected)', got '\(field.text)'")
             }
 
+            // Protected shorthand "oque" offers "o que" on tap without auto-replacing.
+            // Run before Backspace undo so the 1.2 s revert confirmation chip does not hide the suggestion slots.
+            try typeWord("oque")
+            try await waitUntil { strip.primarySuggestion?.replacement == "o que" }
+            let completion = try #require(strip.primarySuggestion)
+            #expect(!completion.willAutoReplace)
+            let oQueControl = try #require(
+                strip.subviews.compactMap { $0 as? UIControl }.first { !$0.isHidden && $0.accessibilityLabel == "o que" }
+            )
+            oQueControl.sendActions(for: .touchUpInside)
+            #expect(field.text == "o que ")
+
             // Space after strip highlight, followed by one-Backspace undo, through real key-plane touches.
             try typeWord("tanbem")
             try await waitUntil { strip.primarySuggestion?.replacement == "também" }
@@ -1430,17 +1442,6 @@ struct KeyboardControllerTests {
             #expect(field.text == "tanbem")
             try tapKey(.space)
             #expect(field.text == "tanbem ")
-
-            // Protected shorthand "oque" offers "o que" on tap without auto-replacing.
-            try typeWord("oque")
-            try await waitUntil { strip.primarySuggestion?.replacement == "o que" }
-            let completion = try #require(strip.primarySuggestion)
-            #expect(!completion.willAutoReplace)
-            let oQueControl = try #require(
-                strip.subviews.compactMap { $0 as? UIControl }.first { !$0.isHidden && $0.accessibilityLabel == "o que" }
-            )
-            oQueControl.sendActions(for: .touchUpInside)
-            #expect(field.text == "o que ")
         }
     }
 }
