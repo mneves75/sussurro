@@ -27,8 +27,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 CORE = REPO / "Sources/SussurroCore"
 KEYBOARD = REPO / "ios/SussurroKeyboard"
-ENGINE = [CORE / "IOS/KeyboardAutocorrectEngine.swift", CORE / "IOS/KeyboardLexicon.swift", CORE / "IOS/TypingDistance.swift",
-          CORE / "IOS/TouchAutocorrectDecoder.swift", CORE / "IOS/KeyboardCompletionPairs.swift",
+ENGINE = [CORE / "IOS/KeyboardAutocorrectEngine.swift", CORE / "IOS/KeyboardIndexFile.swift", CORE / "IOS/KeyboardLexicon.swift",
+          CORE / "IOS/TypingDistance.swift", CORE / "IOS/TouchAutocorrectDecoder.swift", CORE / "IOS/KeyboardCompletionPairs.swift",
           CORE / "IOS/KeyboardGlideDecoder.swift", CORE / "Pipeline/ReplacementDictionary.swift", CORE / "Models/TranscriptionTypes.swift"]
 # The settings file mentions this type, which lives next to the CloudKit code. The swipe decoder needs the import.
 STUB = """import CoreGraphics
@@ -161,6 +161,7 @@ def main():
     parser.add_argument("--strip", nargs="+", metavar="TEXT", help="only show the suggestions for these texts; * marks what Space inserts")
     parser.add_argument("--unknown", action="store_true", help="list the words that iOS does not know")
     options = parser.parse_args()
+    options.folder = options.folder.resolve()
     if options.state == "none" and not options.completions:
         parser.error("--state none is available only with --completions")
     with tempfile.TemporaryDirectory() as folder:

@@ -44,7 +44,9 @@ public final class KeyboardLexicon: Sendable {
 
         /// Words at most one slip away from `typed`, including the word itself, in no particular order.
         func neighbors(of typed: String) -> [Candidate] {
-            candidates(for: typed) { $0.neighbors(of: $1) }
+            candidates(for: typed) { words, keys, language in
+                words.neighbors(of: keys, allowPortugueseDerivations: language == .pt)
+            }
         }
 
         /// The rank of `word` in the language that uses it more.
@@ -60,22 +62,27 @@ public final class KeyboardLexicon: Sendable {
         }
 
         func allowsSuggestion(_ word: String) -> Bool { lexicon.allowsSuggestion(word) }
+        func allowsSystemSuggestion(_ word: String) -> Bool { lexicon.allowsSystemSuggestion(word, in: first) }
 
         /// How far the other language is behind, in halvings of use.
         func handicap(of language: SupportedLanguage) -> Float { language == first ? 0 : isClear ? 4 : 2 }
 
-        private func candidates(for typed: String, find: (RankedWords, [UInt8]) -> [RankedWords.Match]) -> [Candidate] {
+        private func candidates(for typed: String, find: (RankedWords, [UInt8], SupportedLanguage) -> [RankedWords.Match]) -> [Candidate] {
             guard let keys = TypingDistance.keys(typed), !keys.isEmpty else { return [] }
             // The likelier language comes first, so it also wins ties.
             var result: [Candidate] = []
             result.reserveCapacity(24)
             for language in KeyboardLexicon.languages(first: first) {
                 let handicap = handicap(of: language)
-                for m in find(lexicon.words(in: language), keys) where !m.isVulgar && allowsSuggestion(m.word) {
+                for m in find(lexicon.words(in: language), keys, language) where !m.isVulgar && allowsSuggestion(m.word) {
                     result.append(Candidate(word: m.word, isOffered: m.isOffered, rank: m.rank + handicap))
                 }
             }
             return result
+        }
+
+        private func candidates(for typed: String, find: (RankedWords, [UInt8]) -> [RankedWords.Match]) -> [Candidate] {
+            candidates(for: typed) { words, keys, _ in find(words, keys) }
         }
     }
 
@@ -85,6 +92,9 @@ public final class KeyboardLexicon: Sendable {
 
     private final class SharedLoadBox: Sendable {
         let tasks = Mutex<[String: Task<KeyboardLexicon, Never>]>([:])
+        /// Coalesces an in-flight cold index build+write per bundle path so memory-warning recovery
+        /// awaits the single write and mmaps clean pages instead of running two cold builds at once.
+        let coldWrites = Mutex<[String: Task<Void, Never>]>([:])
     }
     private static let sharedLoads = SharedLoadBox()
 
@@ -99,27 +109,91 @@ public final class KeyboardLexicon: Sendable {
         let key = bundle.bundleURL.path
         let task: Task<KeyboardLexicon, Never> = sharedLoads.tasks.withLock { cache in
             if let existing = cache[key] { return existing }
-            let created = Task.detached(priority: .userInitiated) { Self.loadUncached(from: bundle) }
+            let created = Task.detached(priority: .userInitiated) { await Self.loadUncached(from: bundle, cacheKey: key) }
             cache[key] = created
             return created
         }
         return await task.value
     }
 
-    private static func loadUncached(from bundle: Bundle) -> KeyboardLexicon {
+    private static func loadUncached(from bundle: Bundle, cacheKey: String) async -> KeyboardLexicon {
         func file(_ name: String) -> Data {
             bundle.url(forResource: name, withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data()
         }
-        return KeyboardLexicon(portuguese: file("Lexicon-pt_br"), english: file("Lexicon-en"))
+        let portuguese = file("Lexicon-pt_br"), english = file("Lexicon-en")
+        #if os(iOS)
+        let indexFile = URL.cachesDirectory.appendingPathComponent("KeyboardIndex")
+        guard let indexKey = KeyboardIndexFile.key(portuguese: portuguese, english: english) else {
+            return KeyboardLexicon(portuguese: portuguese, english: english)
+        }
+        if let mapped = KeyboardLexicon(mapping: indexFile, key: indexKey, portuguese: portuguese, english: english) {
+            return mapped
+        }
+        // Coalesce cold build+write so memory-warning recovery never runs two concurrent cold builds,
+        // and immediately release the temporary heap copy in favor of clean read-only mmap pages.
+        let writer: Task<Void, Never> = sharedLoads.coldWrites.withLock { writes in
+            if let existing = writes[cacheKey] { return existing }
+            let created = Task.detached(priority: .userInitiated) {
+                defer { sharedLoads.coldWrites.withLock { $0.removeValue(forKey: cacheKey) } }
+                let built = KeyboardLexicon(portuguese: portuguese, english: english)
+                guard built.isReady else { return }
+                built.save(to: indexFile, key: indexKey, portuguese: portuguese, english: english)
+            }
+            writes[cacheKey] = created
+            return created
+        }
+        await writer.value
+        if let mapped = KeyboardLexicon(mapping: indexFile, key: indexKey, portuguese: portuguese, english: english) {
+            return mapped
+        }
+        return KeyboardLexicon(portuguese: portuguese, english: english)
+        #else
+        return KeyboardLexicon(portuguese: portuguese, english: english)
+        #endif
+    }
+
+    /// Maps a validated cached index for this build and word lists, or builds once and writes it
+    /// asynchronously off the critical path so subsequent extension launches map in ~1–2 ms.
+    public static func indexed(portuguese: Data, english: Data, at file: URL) -> (lexicon: KeyboardLexicon, save: Task<Void, Never>?) {
+        let key = KeyboardIndexFile.key(portuguese: portuguese, english: english)
+        if let key, let mapped = KeyboardLexicon(mapping: file, key: key, portuguese: portuguese, english: english) {
+            return (mapped, nil)
+        }
+        let built = KeyboardLexicon(portuguese: portuguese, english: english)
+        guard let key, built.isReady else { return (built, nil) }
+        return (built, Task.detached(priority: .medium) {
+            built.save(to: file, key: key, portuguese: portuguese, english: english)
+        })
+    }
+
+    @discardableResult
+    func save(to file: URL, key: Data, portuguese: Data, english: Data) -> Bool {
+        KeyboardIndexFile.write(to: file, key: key) { writer in
+            self.portuguese.write(to: &writer, source: portuguese)
+            self.english.write(to: &writer, source: english)
+        }
+    }
+
+    init?(mapping file: URL, key: Data, portuguese: Data, english: Data) {
+        guard var reader = KeyboardIndexFile.read(file, key: key),
+              let first = RankedWords(&reader, source: portuguese),
+              let second = RankedWords(&reader, source: english), reader.isAtEnd else { return nil }
+        self.portuguese = first
+        self.english = second
+        self.hiddenHashes = Self.hashes(first.hidden, second.hidden)
     }
 
     public init(portuguese: Data, english: Data) {
         self.portuguese = RankedWords(portuguese)
         self.english = RankedWords(english)
+        self.hiddenHashes = Self.hashes(self.portuguese.hidden, self.english.hidden)
+    }
+
+    private static func hashes(_ portuguese: Set<String>, _ english: Set<String>) -> [UInt64] {
         var hashes = Set<UInt64>()
-        for w in self.portuguese.hidden { hashes.insert(Self.fnv64(w)) }
-        for w in self.english.hidden { hashes.insert(Self.fnv64(w)) }
-        self.hiddenHashes = hashes.sorted()
+        for w in portuguese { hashes.insert(fnv64(w)) }
+        for w in english { hashes.insert(fnv64(w)) }
+        return hashes.sorted()
     }
 
     @inline(__always)
@@ -156,6 +230,23 @@ public final class KeyboardLexicon: Sendable {
 
     /// Both exclusion lists must be available before any external source can offer a word.
     public var isReady: Bool { !portuguese.hidden.isEmpty && !english.hidden.isEmpty }
+
+    /// Rejects vulgar words and words explicitly marked unoffered (`?`) unless offered in `language`.
+    /// User vocabulary and replacement rules still use `allowsSuggestion(_:)`.
+    func allowsSystemSuggestion(_ text: String, in language: SupportedLanguage) -> Bool {
+        guard allowsSuggestion(text) else { return false }
+        let other: SupportedLanguage = language == .en ? .pt : .en
+        func allowsSingle(_ part: Substring) -> Bool {
+            guard let keys = TypingDistance.keys(part) else { return true }
+            if let match = words(in: language).match(keys, anyAccent: false) { return match.isOffered }
+            if let match = words(in: other).match(keys, anyAccent: false), !match.isOffered { return false }
+            return true
+        }
+        if !text.isEmpty, text.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 65 && $0 <= 90) }) {
+            return allowsSingle(text[...])
+        }
+        return text.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" }).allSatisfy(allowsSingle)
+    }
 
     public func allowsSuggestion(_ text: String) -> Bool {
         guard isReady else { return false }
@@ -208,16 +299,17 @@ public final class KeyboardLexicon: Sendable {
         }
     }
 
-    /// Visits every word that may be offered and starts with one of the 26 letters marked in `initials`: its UTF-8
-    /// bytes, how far its language is behind and its rank.
-    func visitWords(startingWith initials: [Bool], ranking: Ranking, _ visit: (UnsafeRawBufferPointer, Float, () -> Float) -> Void) {
+    /// Visits offered words starting with letters in `startOrder` in ascending octave order, allowing
+    /// the caller to prune entire lines whose minimum possible score cannot beat its current threshold.
+    func visitWords(startOrder: [Int], ranking: Ranking,
+                    shouldVisitLine: (Float, Int, Int) -> Bool,
+                    _ visit: (UnsafeRawBufferPointer, Float, Int, () -> Float) -> Void) {
         for language in Self.languages(first: ranking.first) {
             let handicap = ranking.handicap(of: language), words = words(in: language)
-            for letter in initials.indices where initials[letter] {
-                words.scan(UInt8(letter) + 97, onlyOffered: true) { bytes, line, index in
-                    visit(bytes, handicap) { line.rank(of: index) }
-                    return true
-                }
+            words.scanOffered(letters: startOrder, shouldVisitLine: { octave, letter in
+                shouldVisitLine(handicap, octave, letter)
+            }) { bytes, line, index, letter in
+                visit(bytes, handicap, letter) { line.rank(of: index) }
             }
         }
     }
@@ -381,6 +473,40 @@ struct RankedWords: Sendable {
         self.beamIndex = WordBeamIndex(lines: self.lines)
     }
 
+    fileprivate func write(to file: inout KeyboardIndexFile.Writer, source: Data) {
+        var table: [UInt32] = []
+        for letter in lines.keys.sorted() {
+            for line in lines[letter] ?? [] {
+                table += [UInt32(letter), UInt32(line.octave) | (line.isReviewed ? 0x100 : 0) | (line.isOffered ? 0x200 : 0),
+                          line.spacing.bitPattern, UInt32(line.words.startIndex - source.startIndex), UInt32(line.words.count)]
+            }
+        }
+        table.withUnsafeBufferPointer { file.append($0) }
+        Array(hidden.sorted().joined(separator: "\n").utf8).withUnsafeBufferPointer { file.append($0) }
+        beamIndex.write(to: &file)
+    }
+
+    fileprivate init?(_ file: inout KeyboardIndexFile.Reader, source: Data) {
+        guard let table: IndexColumn<UInt32> = file.column(), table.count % 5 == 0,
+              let excluded: IndexColumn<UInt8> = file.column() else { return nil }
+        var lines: [UInt8: [Line]] = [:]
+        for at in stride(from: 0, to: table.count, by: 5) {
+            let shape = table[at + 1], start = Int(table[at + 3]), length = Int(table[at + 4])
+            guard table[at] <= UInt8.max, start <= source.count, length <= source.count - start else { return nil }
+            let from = source.startIndex + start
+            var line = Line(octave: Int(shape & 0xFF), isReviewed: shape & 0x100 != 0, isOffered: shape & 0x200 != 0,
+                            words: source[from..<from + length])
+            line.spacing = Float(bitPattern: table[at + 2])
+            lines[UInt8(table[at]), default: []].append(line)
+        }
+        guard let beamIndex = WordBeamIndex(&file) else { return nil }
+        self.lines = lines
+        self.hidden = excluded.withUnsafeBufferPointer { bytes in
+            Set(bytes.split(separator: UInt8(ascii: "\n")).map { String(decoding: $0, as: UTF8.self) })
+        }
+        self.beamIndex = beamIndex
+    }
+
     func completions(for typed: [UInt8], limit: Int) -> [Match] {
         guard limit > 0, !typed.isEmpty else { return [] }
         guard let range = beamIndex.triePrefixRange(of: typed), range.0 < range.1 else { return [] }
@@ -413,7 +539,7 @@ struct RankedWords: Sendable {
         return found
     }
 
-    func neighbors(of typed: [UInt8]) -> [Match] {
+    func neighbors(of typed: [UInt8], allowPortugueseDerivations: Bool = true) -> [Match] {
         // Exact edit-1 words from the indexed automaton, then wrong-start variants reusing one mutable buffer.
         var result = beamIndex.oneSlipNeighbors(of: typed)
         guard typed.count > 2 else { return result }
@@ -425,7 +551,7 @@ struct RankedWords: Sendable {
             alt[0] = nb
             if let m = match(alt, anyAccent: true) { result.append(m) }
         }
-        if let d = derived(typed) { result.append(d) }
+        if let d = derived(typed, allowPortuguese: allowPortugueseDerivations) { result.append(d) }
         return result
     }
 
@@ -434,7 +560,7 @@ struct RankedWords: Sendable {
 
     /// iOS rejects many plurals and diminutives, such as “iPhones” and “levinho”, so a listed word vouches for them.
     /// They rank below every listed word. “Frances” is still “francês” and not several times “France”.
-    func derived(_ typed: [UInt8]) -> Match? {
+    func derived(_ typed: [UInt8], allowPortuguese: Bool = true) -> Match? {
         let isPlural = typed.last == UInt8(ascii: "s")
         var stem = Array(isPlural ? typed.dropLast() : typed[...])
         // “Viagem”, “sinal” and “voz” change their ending. Shorter stems are too often slips, except in “USBs”.
@@ -442,6 +568,7 @@ struct RankedWords: Sendable {
            let word = match(stem, anyAccent: true), stem.count > 3 || word.isReviewed {
             return Match(word: word.word + "s", rank: Self.unlisted, isReviewed: word.isReviewed, isOffered: word.isOffered)
         }
+        guard allowPortuguese else { return nil }
         // “Umidificada” comes from “umidificado”. A and O are at opposite ends of the keyboard, so it is no slip.
         let feminine = isPlural ? "as" : "a", masculine = isPlural ? "os" : "o"
         if stem.count > 4, stem.last == UInt8(ascii: "a"), stem[stem.count - 2] != UInt8(ascii: "a"),
@@ -470,6 +597,32 @@ struct RankedWords: Sendable {
 
     func match(_ word: [UInt8], anyAccent: Bool = false) -> Match? {
         beamIndex.match(word, anyAccent: anyAccent)
+    }
+
+    /// Visits offered words across `letters` in ascending octave order so common words tighten the
+    /// caller's pruning bound before high-octave rare words are scanned.
+    @inline(__always)
+    func scanOffered(letters: [Int], shouldVisitLine: (Int, Int) -> Bool,
+                     _ visit: (UnsafeRawBufferPointer, Line, Int, Int) -> Void) {
+        for octave in 0..<Self.vulgar {
+            for letter in letters {
+                guard shouldVisitLine(octave, letter),
+                      let bucket = lines[UInt8(letter) + 97] else { continue }
+                for line in bucket where line.octave == octave && line.isOffered {
+                    line.words.withUnsafeBytes { bytes in
+                        let total = bytes.count
+                        var start = 0, index = 0
+                        while start < total {
+                            var end = start
+                            while end < total, bytes[end] != UInt8(ascii: " ") { end += 1 }
+                            visit(UnsafeRawBufferPointer(rebasing: bytes[start..<end]), line, index, letter)
+                            start = end + 1
+                            index += 1
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Visits the words with this first letter in order of use until `visit` returns false.

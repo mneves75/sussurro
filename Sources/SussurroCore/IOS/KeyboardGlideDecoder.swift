@@ -37,13 +37,16 @@ public struct KeyboardGlideDecoder: Sendable {
         let stroke = path.map(keys.place)
         var search = Search(trace: Self.resample(stroke, Self.samples), keys: keys)
         let ranking = lexicon.ranking(after: context[...], primary: primary)
-        lexicon.visitWords(startingWith: search.starts, ranking: ranking) { bytes, handicap, rank in
-            search.consider(prior: Self.otherLanguage * handicap, rank: rank,
-                            spell: { RankedWords.spell(bytes, into: &$0) }, word: { String(decoding: bytes, as: UTF8.self) })
+        lexicon.visitWords(startOrder: search.startOrder, ranking: ranking,
+                           shouldVisitLine: { handicap, octave, letter in
+                               search.canBeatLimit(handicap: handicap, octave: octave, startLetter: letter)
+                           }) { bytes, handicap, letter, rank in
+            search.considerBytes(bytes, penalty: Self.otherLanguage * handicap, firstHint: letter, rank: rank)
         }
         for word in personal {
-            guard let letters = TypingDistance.keys(word), !letters.contains(UInt8(ascii: " ")) else { continue }
-            search.consider(prior: 0, rank: { Self.personalRank }, spell: { $0 += letters }, word: { word })
+            guard lexicon.allowsSystemSuggestion(word, in: primary),
+                  let letters = TypingDistance.keys(word), !letters.contains(UInt8(ascii: " ")) else { continue }
+            search.considerPersonal(letters: letters, word: word)
         }
         let detail = Self.resample(stroke, Self.samples * 2)
         let shape = Self.normalized(search.trace)
@@ -55,15 +58,15 @@ public struct KeyboardGlideDecoder: Sendable {
         let useGeometry = languagePolicy == .geometry && !ranking.isClear
         let best = useGeometry ? scored.lazy.filter { $0.candidate.penalty == 0 }.map(\.distance).min() : nil
         // Change only the final ordering. The quick pass sees exactly the same candidates and costs.
-        let ranked = scored.map { candidate, distance in
+        let ranked: [(word: String, cost: Float, order: Int)] = scored.map { candidate, distance in
             var cost = candidate.prior + distance
             if let best, candidate.penalty > 0, best - distance > candidate.penalty {
                 cost -= candidate.penalty / 2
             }
-            return (word: candidate.word, cost: cost)
-        }.sorted { $0.cost < $1.cost }
+            return (word: candidate.word, cost: cost, order: candidate.order)
+        }.sorted { $0.cost != $1.cost ? $0.cost < $1.cost : $0.order < $1.order }
         var words: [String] = []
-        for (word, _) in ranked where words.count < 3 {
+        for (word, _, _) in ranked where words.count < 3 {
             let isRepeated = words.contains { $0.lowercased() == word.lowercased() }
             if !isRepeated, lexicon.allowsSuggestion(word) { words.append(word) }
         }
@@ -112,31 +115,37 @@ public struct KeyboardGlideDecoder: Sendable {
 
     /// Points at equal distances along a path.
     static func resample(_ path: [Point], _ count: Int) -> [Point] {
-        var walk = Walk(length: zip(path, path.dropFirst()).reduce(0) { $0 + squared($1.1 - $1.0).squareRoot() }, count: count)
-        return (0..<count).map { walk.point($0, count: path.count) { path[$0] } }
-    }
-
-    /// Steps along the corners of a path.
-    private struct Walk {
-        let step: Float
-        private var corner = 1
-        private var start: Float = 0
-
-        init(length: Float, count: Int) { step = length / Float(count - 1) }
-
-        @inline(__always) mutating func point(_ index: Int, count: Int, corners: (Int) -> Point) -> Point {
-            let target = step * Float(index)
-            while true {
-                let from = corners(corner - 1), line = corners(corner) - from
-                let length = squared(line).squareRoot()
-                if target > start + length, corner < count - 1 {
-                    start += length
-                    corner += 1
-                    continue
-                }
-                return length > 0 ? from + line * min(1, (target - start) / length) : from
-            }
+        guard path.count > 1, count > 1 else { return Array(repeating: path.first ?? .zero, count: count) }
+        var segLengths: [Float] = []
+        segLengths.reserveCapacity(path.count - 1)
+        var total: Float = 0
+        for i in 1..<path.count {
+            let len = squared(path[i] - path[i - 1]).squareRoot()
+            segLengths.append(len)
+            total += len
         }
+        let step = total / Float(count - 1)
+        var corner = 1
+        var segStart: Float = 0
+        var from = path[0]
+        var line = path[1] - from
+        var segLen = segLengths[0]
+        var invSegLen: Float = segLen > 0 ? 1 / segLen : 0
+        var result: [Point] = []
+        result.reserveCapacity(count)
+        for i in 0..<count {
+            let target = step * Float(i)
+            while target > segStart + segLen, corner < path.count - 1 {
+                segStart += segLen
+                corner += 1
+                from = path[corner - 1]
+                line = path[corner] - from
+                segLen = segLengths[corner - 1]
+                invSegLen = segLen > 0 ? 1 / segLen : 0
+            }
+            result.append(segLen > 0 ? from + line * min(1, (target - segStart) * invSegLen) : from)
+        }
+        return result
     }
 
     /// The letters of a keyboard, stretched to the proportions of the phone that the weights were fitted on.
@@ -160,6 +169,7 @@ public struct KeyboardGlideDecoder: Sendable {
     }
 
     /// The quick pass: mean distance at equal lengths along both paths, plus how rare the word is.
+    /// Maintains a bounded 100-element max-heap so `limit` tightens immediately on common words.
     private struct Search {
         struct Candidate {
             let word: String
@@ -167,56 +177,195 @@ public struct KeyboardGlideDecoder: Sendable {
             let penalty: Float
             let prior: Float
             let score: Float
+            let order: Int
         }
+
+        private static let scale: Float = 11 / Float(samples)
+        private static let invScale: Float = Float(samples) / 11
 
         let trace: [Point]
         private let keys: Keys
         /// Letters close enough to where the finger landed and lifted.
         let starts: [Bool]
+        /// Active starting letters ordered nearest-first so `limit` converges early.
+        let startOrder: [Int]
         private let ends: [Bool]
+        private let startDist: [Float]
+        private let endDist: [Float]
+        private let minEndDist: Float
         private(set) var pool: [Candidate] = []
         private var limit: Float = .infinity
+        private var nextOrder = 0
         private var spelled: [UInt8] = []
 
         init(trace: [Point], keys: Keys) {
             self.trace = trace
             self.keys = keys
-            starts = keys.centers.map { squared($0 - trace[0]) < 2.2 * 2.2 }
-            ends = keys.centers.map { squared($0 - trace[trace.count - 1]) < 2.6 * 2.6 }
-            pool.reserveCapacity(poolSize * 2)
+            let sDist = keys.centers.map { squared($0 - trace[0]).squareRoot() }
+            let eDist = keys.centers.map { squared($0 - trace[trace.count - 1]).squareRoot() }
+            self.startDist = sDist
+            self.endDist = eDist
+            self.starts = sDist.map { $0 < 2.2 }
+            self.ends = eDist.map { $0 < 2.6 }
+            self.startOrder = (0..<26).filter { sDist[$0] < 2.2 }.sorted { sDist[$0] < sDist[$1] }
+            self.minEndDist = (0..<26).filter { eDist[$0] < 2.6 }.map { eDist[$0] }.min() ?? 0
+            pool.reserveCapacity(poolSize)
             spelled.reserveCapacity(64)
         }
 
-        /// No key has an accent. The finger rests on doubled letters and skips apostrophes and hyphens.
-        @inline(__always) mutating func consider(prior: Float, rank: () -> Float, spell: (inout [UInt8]) -> Void, word: () -> String) {
-            spelled.removeAll(keepingCapacity: true)
-            spell(&spelled)
-            var count = 0
-            for index in spelled.indices {
-                let letter = TypingDistance.plain(spelled[index])
-                guard (97...122).contains(letter), count == 0 || spelled[count - 1] != letter - 97 else { continue }
-                spelled[count] = letter - 97
-                count += 1
-            }
-            guard count > 1, starts[Int(spelled[0])], ends[Int(spelled[count - 1])] else { return }
-            var length: Float = 0
-            for i in 1..<count { length += keys.distances[Int(spelled[i - 1]) * 26 + Int(spelled[i])] }
-            let penalty = prior
-            let prior = penalty + KeyboardGlideDecoder.rarity * rank()
-            var walk = Walk(length: length, count: samples), sum: Float = 0
-            for i in 0..<samples {
-                sum += squared(trace[i] - walk.point(i, count: count) { keys.centers[Int(spelled[$0])] }).squareRoot()
-                if i % 8 == 7, prior + sum * 11 / Float(samples) >= limit { return }
-            }
-            pool.append(Candidate(word: word(), letters: Array(spelled[..<count]), penalty: penalty,
-                                  prior: prior, score: prior + sum * 11 / Float(samples)))
-            if pool.count == poolSize * 2 { shrink() }
+        @inline(__always)
+        func canBeatLimit(handicap: Float, octave: Int, startLetter: Int) -> Bool {
+            let minPrior = KeyboardGlideDecoder.otherLanguage * handicap + KeyboardGlideDecoder.rarity * Float(octave)
+            return minPrior + (startDist[startLetter] + minEndDist) * Self.scale < limit
         }
 
-        private mutating func shrink() {
-            pool.sort { $0.score < $1.score }
-            pool.removeLast(pool.count - poolSize)
-            limit = pool[poolSize - 1].score
+        /// Fast path for lexicon UTF-8 bytes: checks end key and prior lower bound before decoding.
+        @inline(__always)
+        mutating func considerBytes(_ bytes: UnsafeRawBufferPointer, penalty: Float, firstHint: Int, rank: () -> Float) {
+            let countBytes = bytes.count
+            guard countBytes > 1 else { return }
+            var tail = countBytes
+            var lastIdx = -1
+            while tail > 0 {
+                let b = bytes[tail - 1]
+                if b >= 97 && b <= 122 { lastIdx = Int(b - 97); break }
+                if b >= 65 && b <= 90 { lastIdx = Int(b - 65); break }
+                if b >= 0x80 && tail >= 2 && bytes[tail - 2] == 0xC3 {
+                    let p = TypingDistance.plain((b &+ 0x40) | 0x20)
+                    if p >= 97 && p <= 122 { lastIdx = Int(p - 97); break }
+                    tail -= 2
+                    continue
+                }
+                tail -= 1
+            }
+            guard lastIdx >= 0, ends[lastIdx] else { return }
+            let prior = penalty + KeyboardGlideDecoder.rarity * rank()
+            let endCost = endDist[lastIdx]
+            if prior + (startDist[firstHint] + endCost) * Self.scale >= limit { return }
+
+            spelled.removeAll(keepingCapacity: true)
+            var pos = 0
+            var prev: UInt8 = 255
+            while pos < countBytes {
+                let b = bytes[pos]
+                pos += 1
+                if b >= 97 && b <= 122 {
+                    let idx = b - 97
+                    if idx != prev { spelled.append(idx); prev = idx }
+                } else if b >= 65 && b <= 90 {
+                    let idx = b - 65
+                    if idx != prev { spelled.append(idx); prev = idx }
+                } else if b == 0xC3, pos < countBytes {
+                    let p = TypingDistance.plain((bytes[pos] &+ 0x40) | 0x20)
+                    pos += 1
+                    if p >= 97 && p <= 122 {
+                        let idx = p - 97
+                        if idx != prev { spelled.append(idx); prev = idx }
+                    }
+                }
+            }
+            let count = spelled.count
+            guard count > 1 else { return }
+            let firstIdx = Int(spelled[0])
+            guard starts[firstIdx] else { return }
+            evaluateSpelled(count: count, penalty: penalty, prior: prior,
+                            startCost: startDist[firstIdx], endCost: endDist[Int(spelled[count - 1])]) {
+                String(decoding: bytes, as: UTF8.self)
+            }
+        }
+
+        mutating func considerPersonal(letters: [UInt8], word: String) {
+            spelled.removeAll(keepingCapacity: true)
+            var prev: UInt8 = 255
+            for b in letters {
+                let p = TypingDistance.plain(b)
+                guard p >= 97 && p <= 122 else { continue }
+                let idx = p - 97
+                if idx != prev { spelled.append(idx); prev = idx }
+            }
+            let count = spelled.count
+            guard count > 1 else { return }
+            let firstIdx = Int(spelled[0]), lastIdx = Int(spelled[count - 1])
+            guard starts[firstIdx], ends[lastIdx] else { return }
+            let prior = KeyboardGlideDecoder.rarity * KeyboardGlideDecoder.personalRank
+            evaluateSpelled(count: count, penalty: 0, prior: prior,
+                            startCost: startDist[firstIdx], endCost: endDist[lastIdx]) { word }
+        }
+
+        @inline(__always)
+        private mutating func evaluateSpelled(count: Int, penalty: Float, prior: Float,
+                                              startCost: Float, endCost: Float, word: () -> String) {
+            let budget = (limit - prior) * Self.invScale
+            var sum = startCost
+            if sum + endCost >= budget { return }
+            let dists = keys.distances
+            let centers = keys.centers
+            var length: Float = 0
+            for i in 1..<count { length += dists[Int(spelled[i - 1]) * 26 + Int(spelled[i])] }
+            let step = length / Float(samples - 1)
+            var corner = 1
+            var segStart: Float = 0
+            var a = Int(spelled[0]), b = Int(spelled[1])
+            var from = centers[a]
+            var line = centers[b] - from
+            var segLen = dists[a * 26 + b]
+            var invSegLen: Float = segLen > 0 ? 1 / segLen : 0
+            for i in 1..<(samples - 1) {
+                let target = step * Float(i)
+                while target > segStart + segLen, corner < count - 1 {
+                    segStart += segLen
+                    corner += 1
+                    a = b
+                    b = Int(spelled[corner])
+                    from = centers[a]
+                    line = centers[b] - from
+                    segLen = dists[a * 26 + b]
+                    invSegLen = segLen > 0 ? 1 / segLen : 0
+                }
+                let pt = segLen > 0 ? from + line * min(1, (target - segStart) * invSegLen) : from
+                sum += squared(trace[i] - pt).squareRoot()
+                if sum + endCost >= budget { return }
+            }
+            sum += endCost
+            let score = prior + sum * Self.scale
+            if score >= limit { return }
+            let order = nextOrder
+            nextOrder += 1
+            insert(Candidate(word: word(), letters: Array(spelled[..<count]), penalty: penalty,
+                             prior: prior, score: score, order: order))
+        }
+
+        @inline(__always)
+        private static func isWorse(_ a: Candidate, than b: Candidate) -> Bool {
+            a.score != b.score ? a.score > b.score : a.order > b.order
+        }
+
+        private mutating func insert(_ candidate: Candidate) {
+            if pool.count < poolSize {
+                pool.append(candidate)
+                var i = pool.count - 1
+                while i > 0 {
+                    let p = (i - 1) >> 1
+                    if !Self.isWorse(pool[i], than: pool[p]) { break }
+                    pool.swapAt(p, i)
+                    i = p
+                }
+                if pool.count == poolSize { limit = pool[0].score }
+                return
+            }
+            pool[0] = candidate
+            var i = 0
+            let n = pool.count
+            while true {
+                let l = i * 2 + 1
+                if l >= n { break }
+                let r = l + 1
+                let worse = (r < n && Self.isWorse(pool[r], than: pool[l])) ? r : l
+                if !Self.isWorse(pool[worse], than: pool[i]) { break }
+                pool.swapAt(i, worse)
+                i = worse
+            }
+            limit = pool[0].score
         }
     }
 }

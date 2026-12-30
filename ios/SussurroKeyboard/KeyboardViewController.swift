@@ -949,7 +949,12 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                 return
             }
             if tapTraceLetters.count >= 32 { clearTapTrace() }
-            if tapTraceGeometry == nil { tapTraceGeometry = currentTouchGeometry(for: plane) }
+            let currentGeometry = plane.cachedTouchGeometry
+            if let existing = tapTraceGeometry, existing != currentGeometry {
+                clearTapTrace()
+                return
+            }
+            if tapTraceGeometry == nil { tapTraceGeometry = currentGeometry }
             guard let geometry = tapTraceGeometry, geometry.isUsable else {
                 clearTapTrace()
                 return
@@ -960,38 +965,11 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             return
         }
         switch action {
-        case .space, .shift:
-            break   // Space consumes and clears the trace in commitWordBoundary; Shift leaves token letters unchanged.
-        case .layerSwitch:
-            tapTraceGeometry = nil   // Keep letters for boundary punctuation; recompute geometry on next letter tap.
+        case .space, .shift, .layerSwitch:
+            break   // Keep existing geometry so punctuation commits work and resize/rotation across 123->ABC still invalidates.
         default:
             clearTapTrace()         // Return, cursor moves, backspace, emoji, globe all end or alter the trace.
         }
-    }
-
-    private func currentTouchGeometry(for plane: SussurroKeyPlaneView) -> TouchGeometry? {
-        var viewCenters: [Character: CGPoint] = [:]
-        for key in plane.keys {
-            guard let label = key.character, label.count == 1,
-                  let ch = label.lowercased().first, ch >= "a", ch <= "z" else { continue }
-            viewCenters[ch] = CGPoint(x: key.frame.midX, y: key.frame.midY)
-        }
-        guard viewCenters.count == 26, let q = viewCenters["q"] else { return nil }
-        let topRow = viewCenters.values.filter { abs($0.y - q.y) < 1 }.sorted { $0.x < $1.x }
-        var gaps: [CGFloat] = []
-        for pair in zip(topRow, topRow.dropFirst()) {
-            let d = pair.1.x - pair.0.x
-            if d > 1 { gaps.append(d) }
-        }
-        gaps.sort()
-        guard !gaps.isEmpty else { return nil }
-        let pitchW = gaps[gaps.count / 2]
-        let pitchH = viewCenters["a"].map { abs($0.y - q.y) > 1 ? abs($0.y - q.y) : pitchW } ?? pitchW
-        var pitchCenters: [Character: CGPoint] = [:]
-        for (ch, point) in viewCenters {
-            pitchCenters[ch] = CGPoint(x: (point.x - q.x) / pitchW, y: (point.y - q.y) / pitchH)
-        }
-        return TouchGeometry(centers: pitchCenters, origin: q, pitch: CGSize(width: pitchW, height: pitchH))
     }
 
     private func currentTouchTrace() -> TouchTrace? {
@@ -1046,6 +1024,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         let learned = prefs.typing.learnsTyping && canLearnTypedWords && target.documentID != nil
             ? learnedWordsStore.suggestionSnapshot() : (words: [], rejections: [], generation: nil)
         suggestionGeneration = learned.generation
+        let activeTrace = calibratedTrace(for: context)
         currentSuggestions = autocorrectEngine.suggestions(
             contextBefore: before,
             primaryLanguage: language,
@@ -1056,14 +1035,14 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             lexiconTerms: lexiconWords,
             pendingRevert: lastAutocorrection?.edit,
             lexicon: wordLists,
-            touchTrace: calibratedTrace(for: context),
+            touchTrace: activeTrace,
             rejectedCorrections: learned.rejections
         )
         if currentSuggestions.contains(where: { $0.replacement != suggestionsToken }) {
             timings.mark(.useful, since: .edit)
         }
         if pass != .typing || !quick.skippedGuesses { timings.mark(.settled, since: .edit) }
-        needsBoundaryGuess = quick.skippedGuesses && !currentSuggestions.contains(where: \.willAutoReplace)
+        needsBoundaryGuess = quick.skippedGuesses && (!currentSuggestions.contains(where: \.willAutoReplace) || activeTrace != nil)
         if KeyboardDiagnostics.enabled, KeyboardDiagnostics.practiceActive, !suggestionsToken.isEmpty {
             KeyboardDiagnostics.event("ac.slots", "token=\(suggestionsToken) auto=\(autocorrectEngine.isAutocorrectEnabled) "
                 + currentSuggestions.map { $0.replacement + ($0.willAutoReplace ? "*" : "") }.joined(separator: "|"))

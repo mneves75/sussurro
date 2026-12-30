@@ -153,8 +153,26 @@ struct KeyboardAutocorrectAndDictionaryTests {
                                  ("Ela sera", "será"), ("Eles serao", "serão"), ("Vocês estao", "estão"),
                                  ("I cant", "can't"), ("They wont", "won't"), ("Agora Faca", "Faça"),
                                  ("meu pais", "país"), ("neste pais", "país"), ("do pais", "país"),
-                                 ("um cafe", "café"), ("tomar cafe", "café"), ("de cafe", "café")] {
+                                 ("um cafe", "café"), ("tomar cafe", "café"), ("de cafe", "café"),
+                                 ("eu so", "só"), ("vou ate", "até"), ("manda um audio", "áudio"),
+                                 ("manda um video", "vídeo"), ("na area", "área"),
+                                 ("nao da", "dá"), ("minha avo", "avó"), ("meu avo", "avô"),
+                                 ("o publico", "público"), ("vou la", "lá"), ("isso eh", "é")] {
             #expect(correction(text) == expected, "Input \(text)")
+        }
+        // Short cues like "a pe", "pra ca", "com fe", "a serie", "abre a camera" require Portuguese preference/context.
+        let ptWithLexicon: (String) -> String? = { text in
+            engine.suggestions(contextBefore: text, primaryLanguage: .pt, checker: checker,
+                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
+                               lexicon: Self.lexicon)
+                .first(where: \.willAutoReplace)?.replacement
+        }
+        for (text, expected) in [("pra ca", "cá"), ("a pe", "pé"), ("com fe", "fé"), ("a serie", "série"), ("abre a camera", "câmera")] {
+            #expect(ptWithLexicon(text) == expected, "PT input \(text)")
+        }
+        if language == .en {
+            #expect(correction("a pe") == nil, "English priority must not rewrite 'a pe' without PT context")
+            #expect(correction("a camera") == nil, "English priority must not rewrite 'a camera' without PT context")
         }
         for text in ["uma faca", "Pegue a faca", "faca", "Agora. faca", "Agora\nfaca",
                      "Que faca", "Você quer que faca", "qualquer faca", "você, faca", "você. faca", "voce\nfaca",
@@ -162,8 +180,14 @@ struct KeyboardAutocorrectAndDictionaryTests {
                      "desagora faca", "Agora FACA", "Agora fAca", "Agora #faca", "Agora /faca",
                      "Esta", "Quero esta", "Quero uma como esta", "Sao", "technical cant",
                      "favor faca", "agora_faca", "https://exemplo.com/agora faca", "`Agora faca",
-                     "meus pais", "dos pais", "meu\npais", "my cafe", "do PAIS", "https://example.org/meu pais"] {
+                     "meus pais", "dos pais", "meu\npais", "my cafe", "do PAIS", "https://example.org/meu pais",
+                     "so good", "I ate", "watch a video", "my camera", "open area", "I say eh",
+                     "para nos ajudar", "pra nos", "todos nos"] {
             #expect(correction(text) == nil, "Input \(text)")
+        }
+        if language == .en {
+            #expect(correction("no audio") == nil, "English priority must preserve 'no audio'")
+            #expect(correction("no video") == nil, "English priority must preserve 'no video'")
         }
         #expect(correction("Quero que você faca", learned: ["faca"]) == nil)
         #expect(correction("Agora faca", learned: ["faca"]) == nil)
@@ -239,6 +263,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         #expect(engine.nextWordInsertion("dia", contextBefore: "bom.") == " dia ")
         #expect(engine.nextWordInsertion("dia", contextBefore: "bom ") == "dia ")
         #expect(choices("muito ").contains { $0.replacement == "obrigado" })
+        #expect(choices("thank ").contains { $0.replacement == "you" })
     }
 
     @Test func feedbackPreferencesRoundTripIndependently() throws {

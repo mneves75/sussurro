@@ -97,6 +97,8 @@ final class SussurroKeyPlaneView: UIView {
     var feedback = Feedback()
 
     private(set) var keys: [KeyboardKeyModel] = []
+    /// Precomputed normalized letter geometry for `keys`, refreshed only when key frames change.
+    private(set) var cachedTouchGeometry: TouchGeometry?
     /// Non-nil only during synchronous delivery of a real finger's `.character` action, carrying the
     /// landing point in view coordinates. Never set for synthetic, slide-to-menu or accent commits.
     private(set) var currentLetterTouchPoint: CGPoint?
@@ -109,6 +111,13 @@ final class SussurroKeyPlaneView: UIView {
     private(set) var palette: SussurroKeyboardPalette?
     private var language: AppUILanguage = .system
 
+    private struct TextMetricKey: Hashable {
+        let text: String
+        let fontSize: CGFloat
+        let weightRaw: CGFloat
+        let maxWidthBucket: Int
+    }
+
     private var tracked: [ObjectIdentifier: TrackedTouch] = [:]
     private var touchTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var lingerTasks: [Int: Task<Void, Never>] = [:]
@@ -117,6 +126,8 @@ final class SussurroKeyPlaneView: UIView {
     private var calloutTask: Task<Void, Never>?
     private var accentOwner: ObjectIdentifier?
     private var symbolCache: [String: UIImage] = [:]
+    private var textMetricCache: [TextMetricKey: (font: UIFont, size: CGSize)] = [:]
+    private var cachedBoldText = UIAccessibility.isBoldTextEnabled
     private var lastRenderSignature: RenderSignature?
     private var lastAccessibilitySignature: AccessibilitySignature?
 
@@ -225,13 +236,18 @@ final class SussurroKeyPlaneView: UIView {
         )
         guard renderSig != lastRenderSignature else { return }
         // A late capital only changes labels. The letters stay under the finger.
-        if self.keys.map(\.frame) != keys.map(\.frame), tracked.values.contains(where: { $0.mode == .glide }) {
+        let framesChanged = self.keys.map(\.frame) != keys.map(\.frame)
+        if framesChanged, tracked.values.contains(where: { $0.mode == .glide }) {
             resetTouches(reason: "keysRebuilt")
         }
         if self.metrics?.isPhoneLandscape != metrics.isPhoneLandscape {
             symbolCache.removeAll(keepingCapacity: true)
+            textMetricCache.removeAll(keepingCapacity: true)
         }
         self.keys = keys
+        if framesChanged || cachedTouchGeometry == nil {
+            cachedTouchGeometry = Self.computeTouchGeometry(for: keys)
+        }
         self.metrics = metrics
         self.shiftState = shiftState
         self.spaceLabel = spaceLabel
@@ -248,9 +264,38 @@ final class SussurroKeyPlaneView: UIView {
 
     func handleMemoryWarning() {
         symbolCache.removeAll()
+        textMetricCache.removeAll()
         for task in lingerTasks.values { task.cancel() }
         lingerTasks.removeAll()
         lingeringKeyIDs.removeAll()
+    }
+
+    private static func computeTouchGeometry(for keys: [KeyboardKeyModel]) -> TouchGeometry? {
+        var viewCenters: [Character: CGPoint] = [:]
+        viewCenters.reserveCapacity(26)
+        for key in keys {
+            guard let label = key.character, label.count == 1,
+                  let ch = label.lowercased().first, ch >= "a", ch <= "z" else { continue }
+            viewCenters[ch] = CGPoint(x: key.frame.midX, y: key.frame.midY)
+        }
+        guard viewCenters.count == 26, let q = viewCenters["q"] else { return nil }
+        let topRow = viewCenters.values.filter { abs($0.y - q.y) < 1 }.sorted { $0.x < $1.x }
+        var gaps: [CGFloat] = []
+        gaps.reserveCapacity(topRow.count)
+        for pair in zip(topRow, topRow.dropFirst()) {
+            let d = pair.1.x - pair.0.x
+            if d > 1 { gaps.append(d) }
+        }
+        gaps.sort()
+        guard !gaps.isEmpty else { return nil }
+        let pitchW = gaps[gaps.count / 2]
+        let pitchH = viewCenters["a"].map { abs($0.y - q.y) > 1 ? abs($0.y - q.y) : pitchW } ?? pitchW
+        var pitchCenters: [Character: CGPoint] = [:]
+        pitchCenters.reserveCapacity(26)
+        for (ch, point) in viewCenters {
+            pitchCenters[ch] = CGPoint(x: (point.x - q.x) / pitchW, y: (point.y - q.y) / pitchH)
+        }
+        return TouchGeometry(centers: pitchCenters, origin: q, pitch: CGSize(width: pitchW, height: pitchH))
     }
 
     /// Cancels every in-flight touch (e.g. when the recording panel replaces the keys).
@@ -273,7 +318,12 @@ final class SussurroKeyPlaneView: UIView {
     // MARK: Drawing
 
     override func draw(_ rect: CGRect) {
-        guard let palette, let metrics else { return }
+        guard let palette, let metrics, let ctx = UIGraphicsGetCurrentContext() else { return }
+        let boldNow = UIAccessibility.isBoldTextEnabled
+        if boldNow != cachedBoldText {
+            cachedBoldText = boldNow
+            textMetricCache.removeAll(keepingCapacity: true)
+        }
         let pressed = pressedKeyIDs().union(lingeringKeyIDs)
         defer {
             timings.mark(.frame, since: .launch)
@@ -282,7 +332,7 @@ final class SussurroKeyPlaneView: UIView {
         let radius = metrics.keyCornerRadius
         let scale = max(1, contentScaleFactor)
         let trackpadActive = isTrackpadActive
-        if trackpadActive { UIGraphicsGetCurrentContext()?.setAlpha(0.6) }
+        if trackpadActive { ctx.setAlpha(0.6) }
         for key in keys where key.frame.intersects(rect) {
             let isPressed = pressed.contains(key.id)
             let frame = key.frame
@@ -292,8 +342,10 @@ final class SussurroKeyPlaneView: UIView {
                                  width: ((frame.maxX * scale).rounded() - x) / scale,
                                  height: ((frame.maxY * scale).rounded() - y) / scale)
             let fill = trackpadActive ? palette.keyFill : fillColor(for: key, pressed: isPressed, palette: palette)
-            fill.setFill()
-            UIBezierPath(roundedRect: aligned, cornerRadius: radius).fill()
+            ctx.setFillColor(fill.cgColor)
+            let clampedR = min(radius, min(aligned.width, aligned.height) / 2)
+            ctx.addPath(CGPath(roundedRect: aligned, cornerWidth: clampedR, cornerHeight: clampedR, transform: nil))
+            ctx.fillPath()
             if !trackpadActive {
                 drawLabel(for: key, pressed: isPressed, palette: palette)
             }
@@ -379,16 +431,29 @@ final class SussurroKeyPlaneView: UIView {
     }
 
     private func drawText(_ text: String, in frame: CGRect, font: UIFont, color: UIColor, nudgeUp: CGFloat = 0) {
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        let nsText = text as NSString
-        var size = nsText.size(withAttributes: attrs)
-        var drawFont = font
-        if size.width > frame.width - 6, size.width > 0 {
-            drawFont = font.withSize(max(10, font.pointSize * (frame.width - 6) / size.width))
-            size = nsText.size(withAttributes: [.font: drawFont])
+        let maxW = max(1, frame.width - 6)
+        let weightRaw: CGFloat = cachedBoldText ? 1 : 0
+        let metricKey = TextMetricKey(text: text, fontSize: font.pointSize, weightRaw: weightRaw, maxWidthBucket: Int(maxW.rounded()))
+        let drawFont: UIFont
+        let size: CGSize
+        if let cached = textMetricCache[metricKey] {
+            drawFont = cached.font
+            size = cached.size
+        } else {
+            let nsText = text as NSString
+            var measured = nsText.size(withAttributes: [.font: font])
+            var chosenFont = font
+            if measured.width > maxW, measured.width > 0 {
+                chosenFont = font.withSize(max(10, font.pointSize * maxW / measured.width))
+                measured = nsText.size(withAttributes: [.font: chosenFont])
+            }
+            if textMetricCache.count > 256 { textMetricCache.removeAll(keepingCapacity: true) }
+            textMetricCache[metricKey] = (chosenFont, measured)
+            drawFont = chosenFont
+            size = measured
         }
         let origin = CGPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2 - nudgeUp)
-        nsText.draw(at: origin, withAttributes: [.font: drawFont, .foregroundColor: color])
+        (text as NSString).draw(at: origin, withAttributes: [.font: drawFont, .foregroundColor: color])
     }
 
     private func drawSymbol(_ name: String, in frame: CGRect, color: UIColor) {

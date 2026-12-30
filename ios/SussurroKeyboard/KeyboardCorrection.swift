@@ -7,11 +7,18 @@ import UIKit
 final class SharedUITextCheckerBox {
     static let shared = SharedUITextCheckerBox()
 
+    private struct CacheKey: Hashable {
+        let language: String
+        let word: String
+    }
+
     private var checker: UITextChecker?
-    /// Bounded validity memo (Hex's `SystemTextChecker` pattern): repeated context/prefix queries
-    /// for the same words must not cross to `UITextChecker` on every keystroke.
-    private var validityCache: [String: Bool] = [:]
-    private static let maxCachedValidities = 2_048
+    /// Bounded memos so repeated context/prefix/pause→boundary queries never re-cross `UITextChecker`.
+    private var validityCache: [CacheKey: Bool] = [:]
+    private var guessesCache: [CacheKey: [String]] = [:]
+    private var completionsCache: [CacheKey: [String]] = [:]
+    private static let maxCachedValidities = 4_096
+    private static let maxCachedLists = 256
     /// Dictionaries that rejected the probe word. A missing one may still load, so keep asking about it.
     private var loadedLanguages: Set<String> = []
     private(set) var isWarmed = false
@@ -26,6 +33,8 @@ final class SharedUITextCheckerBox {
     func handleMemoryWarning() {
         checker = nil
         validityCache.removeAll()
+        guessesCache.removeAll()
+        completionsCache.removeAll()
         loadedLanguages.removeAll()
         isWarmed = false
     }
@@ -33,7 +42,7 @@ final class SharedUITextCheckerBox {
     func isWordValid(_ word: String, language: String) -> Bool {
         let isProbe = word == KeyboardAutocorrectEngine.healthProbeWord
         if isProbe, loadedLanguages.contains(language) { return false }
-        let cacheKey = "\(language.utf8.count):\(language)\(word)"
+        let cacheKey = CacheKey(language: language, word: word)
         if !isProbe, let cached = validityCache[cacheKey] { return cached }
         let length = (word as NSString).length
         guard length > 0 else { return false }
@@ -48,7 +57,12 @@ final class SharedUITextCheckerBox {
         if isProbe {
             if !valid { loadedLanguages.insert(language) }
         } else {
-            if validityCache.count >= Self.maxCachedValidities { validityCache.removeAll() }
+            if validityCache.count >= Self.maxCachedValidities {
+                // Evict half instead of wiping the warm working set.
+                for key in validityCache.keys.prefix(Self.maxCachedValidities / 2) {
+                    validityCache.removeValue(forKey: key)
+                }
+            }
             validityCache[cacheKey] = valid
         }
         return valid
@@ -57,21 +71,31 @@ final class SharedUITextCheckerBox {
     func completions(forPartialWord word: String, language: String) -> [String] {
         let length = (word as NSString).length
         guard length > 0 else { return [] }
-        return ensureChecker().completions(
+        let key = CacheKey(language: language, word: word)
+        if let cached = completionsCache[key] { return cached }
+        let result = ensureChecker().completions(
             forPartialWordRange: NSRange(location: 0, length: length),
             in: word,
             language: language
         ) ?? []
+        if completionsCache.count >= Self.maxCachedLists { completionsCache.removeAll(keepingCapacity: true) }
+        completionsCache[key] = result
+        return result
     }
 
     func guesses(forWord word: String, language: String) -> [String] {
         let length = (word as NSString).length
         guard length > 0 else { return [] }
-        return ensureChecker().guesses(
+        let key = CacheKey(language: language, word: word)
+        if let cached = guessesCache[key] { return cached }
+        let result = ensureChecker().guesses(
             forWordRange: NSRange(location: 0, length: length),
             in: word,
             language: language
         ) ?? []
+        if guessesCache.count >= Self.maxCachedLists { guessesCache.removeAll(keepingCapacity: true) }
+        guessesCache[key] = result
+        return result
     }
 
     private func ensureChecker() -> UITextChecker {
@@ -115,10 +139,15 @@ final class QuickSpelling: KeyboardSpellChecking {
     private let skipped = Mutex((guesses: false, completions: false))
     var skippedGuesses: Bool { skipped.withLock { $0.guesses } }
     var needsFollowUp: Bool { skipped.withLock { $0.guesses || $0.completions } }
+    var defersDeepSystemProbes: Bool { !allowGuesses }
 
     init(_ system: any KeyboardSpellChecking, allowGuesses: Bool) {
         self.system = system
         self.allowGuesses = allowGuesses
+    }
+
+    func noteDeferredLookup() {
+        skipped.withLock { $0.guesses = true }
     }
 
     func isWordValid(_ word: String, language: String) -> Bool {

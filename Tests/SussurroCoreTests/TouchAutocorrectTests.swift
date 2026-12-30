@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 @testable import SussurroCore
+import Synchronization
 import Testing
 
 @Suite("Touch autocorrect and negative learning")
@@ -545,5 +546,113 @@ struct TouchAutocorrectTests {
         #expect(Self.lexicon.allowsSuggestion("cafe\u{301}") == Self.lexicon.allowsSuggestion("caf\u{00E9}"))
         #expect(Self.lexicon.allowsSuggestion("s\u{00E3}o") == Self.lexicon.allowsSuggestion("sa\u{0303}o"))
         #expect(Self.lexicon.allowsSuggestion("nao") == Self.lexicon.allowsSuggestion("nao"))
+    }
+
+    @Test func accentedPortugueseAndShortRealTapSlipsAutoCorrectFluently() {
+        let checker = NarrowChecker()
+        var engine = KeyboardAutocorrectEngine()
+        func auto(_ context: String, primary: SupportedLanguage = .pt, trace: TouchTrace? = nil) -> String? {
+            let word = String(context.split(separator: " ").last ?? "")
+            let activeTrace = trace ?? Self.centerTrace(word)
+            return engine.suggestions(contextBefore: context, primaryLanguage: primary, checker: checker,
+                                      learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
+                                      lexicon: Self.lexicon, touchTrace: activeTrace)
+                .first(where: \.willAutoReplace)?.replacement
+        }
+        // Accented 4-7 letter PT-BR neighbor slips must work even with centered real taps.
+        for (typed, expected) in [("rapidp", "rápido"), ("tambwm", "também"), ("coracai", "coração"),
+                                  ("otimp", "ótimo"), ("vocw", "você"), ("minha famila", "família")] {
+            #expect(auto(typed, primary: .pt) == expected, "Typed \(typed)")
+        }
+        // Short English neighbor slip fixes to "and" instead of brand "AMD".
+        #expect(auto("you amd", primary: .en) == "and")
+        // Unoffered shorthand ("amgs") must never hijack typo "amga".
+        let amgaSlots = engine.suggestions(contextBefore: "minha amga", primaryLanguage: .pt, checker: checker,
+                                           learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
+                                           lexicon: Self.lexicon, touchTrace: Self.centerTrace("amga"))
+        #expect(!amgaSlots.contains { $0.replacement.lowercased() == "amgs" })
+        #expect(amgaSlots.contains { $0.replacement == "amiga" })
+        // Centered "fuca" restores rare accent "fuça", while border tap near "i" decodes "fica".
+        #expect(auto("fuca", primary: .pt) == "fuça")
+        let fucaBorder = Self.borderTrace([("f", "f"), ("i", "u"), ("c", "c"), ("a", "a")])
+        #expect(auto("fuca", primary: .pt, trace: fucaBorder) == "fica")
+
+        // Unoffered `?`-marked entries must never leak from learnedWords, contacts (including multi-word), firstAccentedForm or glide personal lists.
+        let learnedAmgs = engine.suggestions(contextBefore: "amg", primaryLanguage: .pt, checker: checker,
+                                             learnedWords: ["amgs"], personalVocabulary: [], replacementRules: [],
+                                             lexiconTerms: ["amgs Silva"], lexicon: Self.lexicon)
+        #expect(!learnedAmgs.contains { $0.replacement.lowercased().contains("amgs") })
+        let accentedPqe = engine.suggestions(contextBefore: "pqe", primaryLanguage: .pt,
+                                             checker: NarrowChecker(valid: ["pqê"]),
+                                             learnedWords: [], personalVocabulary: [], replacementRules: [],
+                                             lexiconTerms: [], lexicon: Self.lexicon)
+        #expect(!accentedPqe.contains { $0.replacement.lowercased() == "pqê" })
+        let glide = KeyboardGlideDecoder().words(along: "amgs".compactMap { Self.geometry.centers[$0] },
+                                                 centers: Self.geometry.centers, lexicon: Self.lexicon,
+                                                 primary: .pt, personal: ["amgs"])
+        #expect(!glide.contains { $0.lowercased() == "amgs" })
+
+        // Same-length adjacent transposition ("teh" -> "the") gets transposition spatial cost, not two distant substitutions.
+        let tehTaps = "teh".compactMap { Self.geometry.centers[$0] }
+        let enRanking = Self.lexicon.ranking(after: ""[...], primary: .en)
+        let decoded = Self.lexicon.touchBeamCandidates(taps: tehTaps, token: "teh", ranking: enRanking,
+                                                       centers: Self.geometry.centers, parameters: .default)
+        let theMatch = decoded.matches.first { $0.word.lowercased() == "the" }
+        #expect(theMatch != nil)
+        #expect((theMatch?.spatialCost ?? .infinity) < 6.0, "Transposition cost must beat two far substitutions")
+    }
+
+    @Test func midWordTypingDefersDeepSystemProbesWhenCheckerRequestsDeferral() {
+        final class CountingDeferredChecker: KeyboardSpellChecking {
+            private let counts = Mutex((valid: 0, guesses: 0, deferred: 0))
+            var guessCalls: Int { counts.withLock { $0.guesses } }
+            var deferredNotices: Int { counts.withLock { $0.deferred } }
+            var defersDeepSystemProbes: Bool { true }
+            func noteDeferredLookup() { counts.withLock { $0.deferred += 1 } }
+            func isWordValid(_ word: String, language: String) -> Bool {
+                counts.withLock { $0.valid += 1 }
+                return false
+            }
+            func guesses(forWord word: String, language: String) -> [String] {
+                counts.withLock { $0.guesses += 1 }
+                return ["teclado"]
+            }
+        }
+        var engine = KeyboardAutocorrectEngine()
+        let checker = CountingDeferredChecker()
+        _ = engine.suggestions(contextBefore: "tecaldo", primaryLanguage: .pt, checker: checker,
+                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
+                               lexicon: Self.lexicon)
+        #expect(checker.guessCalls == 0, "Mid-word typing must not run synchronous UITextChecker.guesses")
+        #expect(checker.deferredNotices > 0, "Deferred probes must notify the controller to schedule idle refresh")
+    }
+
+    @MainActor @Test func learnedWordsStoreInvalidatesStatCacheOnExternalXattrAndFileChanges() throws {
+        let suite = "sussurro.tests.statcache.\(UUID().uuidString)"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let storeA = LearnedWordsStore(defaults: defaults, namespace: suite, generationDirectory: dir)
+        let storeB = LearnedWordsStore(defaults: defaults, namespace: suite, generationDirectory: dir)
+        storeA.learnExplicitly("CacheCheckWord")
+        storeB.reload()
+        #expect(storeB.suggestionSnapshot().words == ["CacheCheckWord"])
+
+        // Clearing backup-exclusion xattr in place updates ctime and must be detected by lstat cache.
+        let epochFiles = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasSuffix(".json") }
+        var epochURL = try #require(epochFiles.first)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = false
+        try epochURL.setResourceValues(values)
+        #expect(storeB.suggestionSnapshot().words.isEmpty, "Restored backup without exclusion xattr must invalidate lstat cache")
+
+        // Restoring via fresh store rotation must immediately become visible on repeated snapshot calls.
+        #expect(storeA.clearAll())
+        storeA.learnExplicitly("FreshAfterClear")
+        #expect(storeB.suggestionSnapshot().words == ["FreshAfterClear"])
     }
 }

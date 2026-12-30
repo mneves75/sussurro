@@ -1376,4 +1376,44 @@ struct KeyboardControllerTests {
             #expect(LearnedWordsStore(suiteName: keyboard.suite).rejectedPairs().isEmpty)
         }
     }
+
+    @Test func realTouchTypingFixesAccentedPortugueseAndContextualWordsWithUndo() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            @MainActor func typeAndSpace(_ phrase: String) throws {
+                field.text = ""
+                keyboard.textDidChange(nil)
+                for ch in phrase {
+                    if ch == " " {
+                        keyboard.keyPlane(plane, didPerform: .space)
+                    } else {
+                        try tapCenterLetter(String(ch), on: plane)
+                    }
+                }
+                keyboard.keyPlane(plane, didPerform: .space)
+            }
+            for (typed, expected) in [("rapidp", "rápido "), ("coracai", "coração "),
+                                      ("eu so", "eu só "), ("manda um audio", "manda um áudio ")] {
+                try typeAndSpace(typed)
+                #expect(field.text == expected, "Typed \(typed)")
+                keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
+                #expect(field.text == typed, "Undo \(typed)")
+            }
+
+            // Rare accent ("fuça") must yield to border-tap spatial decoding ("fica") both immediately and after pause.
+            for waitForPause in [false, true] {
+                field.text = ""
+                keyboard.textDidChange(nil)
+                try tapCenterLetter("f", on: plane)
+                try tapBorderLetter("i", hitting: "u", on: plane)
+                try tapCenterLetter("c", on: plane)
+                try tapCenterLetter("a", on: plane)
+                if waitForPause {
+                    try await Task.sleep(for: .milliseconds(220))
+                }
+                keyboard.keyPlane(plane, didPerform: .space)
+                #expect(field.text == "fica ", "fuca border tap waitForPause=\(waitForPause)")
+            }
+        }
+    }
 }
