@@ -1,94 +1,15 @@
 {
-  "version": "0.14.1",
-  "build": 39,
+  "version": "0.15.0",
+  "build": 40,
   "originBaseline": "c941fb0",
-  "status": "Release candidate. CI, signed iOS distribution and test device launch passed.",
-  "testedCommit": "977a9d00786fcc8519ccf6f2281ab8409d4aaecf",
+  "status": "release candidate",
   "checks": {
-    "pass1": "11 synthetic inputs checked with the production scanner. CI passed the saved-spelling and prompt ownership cases, including revoked access, secure entry and one-time codes.",
-    "pass2": "SwiftUI host sizing in pt-BR and en-US held at 40 pt for 246 and 300 pt widths, 20 pt for 600.",
-    "pass3": "At 320, 440 and 852 pt, Open and Close each covered at least 44 pt near both edges and at the center. Paste replaced the prior action label in both languages.",
-    "pass4": "Waveform type-checked. Recording under Reduce Motion varies opacity only. Copy feedback now cancels on replacement.",
-    "pass5": "Mobile feedback and preview contrast checked in source. Website scan no longer flags the timestamp contrast.",
-    "complexity": {
-      "tool": "cccc --no-cache --min 0",
-      "VocabularyReview.init": 11,
-      "refreshFromHost": 15,
-      "handleAIPromptAction": 11,
-      "keyPlane": 8,
-      "layoutSubviews": 16,
-      "refreshHighlight": 13,
-      "strip(_:didTapChipAction:)": 11
-    },
-    "device": "Installed the revised 977a9d0 archive in place. The iPhone reported 1.0 (39) at the new installation URL. After unlock, devicectl launched it in the background and the running process matched that URL twice.",
-    "replacement": "Swift replay of ReplacementDictionary.applySingle (cccc 7). Empty text removed the whole word, preserved adjacent spaces and left a URL and a longer word alone. A single space was literal.",
-    "mobileWeb": {
-      "command": "PROBE=1 WIDTHS=375,390,768 node Scripts/measure_web.mjs working",
-      "expected": "No browser errors or layout shifts. Cancel pending work when the control leaves the viewport.",
-      "execution": "Ran one width per invocation on 542093a. Web and runner inputs matched 977a9d0.",
-      "scenarios": 12,
-      "actions": 456,
-      "gestureChecks": 120,
-      "screenshots": 72,
-      "browserErrors": 0,
-      "layoutShifts": 0
-    },
-    "keyboard": {
-      "command": "xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:SussurroIOSTests/KeyboardControllerTests",
-      "expected": "Nonzero passes, no failures, and both draft ownership and hit testing executed",
-      "passed": 37,
-      "failed": 0,
-      "skipped": 0,
-      "screenshots": "All 21 focused captures matched the corresponding images from the 48 reviewed on 542093a."
-    },
-    "distribution": {
-      "command": "python3 Scripts/audit_ios_app.py --app-store Payload/SussurroIOS.app",
-      "expected": "Accept App Store 1.0 (39) only with the store flag",
-      "result": "passed with the flag, rejected without it",
-      "bundlesWithMatchingSymbols": 4,
-      "modelFilesMatched": 4,
-      "keyboardDiagnostics": false
-    },
-    "previousAttempts": [
-      {
-        "commit": "5a45a2d",
-        "run": 52701240002,
-        "swiftPassed": 287,
-        "swiftSuites": 45,
-        "iosRun": 64,
-        "failedCases": [
-          "stripActionsRemainSeparateAcrossCompactAndWideKeyboards",
-          "keyboardWebKitDeliversOnlyCurrentAudiblePCM"
-        ],
-        "issues": 7
-      },
-      {
-        "commit": "542093a",
-        "run": 52703015580,
-        "swift": "passed",
-        "ios": "cancelled twice at the job timeout",
-        "iosLogs": "unavailable",
-        "change": "Removed manual simulator startup. Split build and simulator execution. Actionlint and ShellCheck passed. Count check accepted 64 passes, rejected zero tests and rejected two failures."
-      }
-    ],
-    "ci": {
-      "run": 52714951921,
-      "swiftPassed": 287,
-      "swiftSuites": 45,
-      "iosPassed": 64,
-      "iosSuites": 3,
-      "formalModels": 15,
-      "distinctStates": 5082,
-      "failedCases": [],
-      "packageFixtures": 6,
-      "siteLinks": 2,
-      "simulatorKeyboardAudit": "passed",
-      "hardwareBenchmark": "excluded"
-    },
-    "testReview": "Retained three consumer tests. Saved spelling reuse, prompt invalidation and real hit targets each detect a distinct failure. Isolating the production declarations affected by surrounding parser warnings confirmed the complexity scores.",
-    "review": "Verified the Brazilian Portuguese settings label on iOS 27.3 iPhone and iPad. Added checks for a key press and Submit that precede the field-change callback."
+    "scope": "Twelve performance pull requests (#32, #34 to #44) merged on c941fb0. Results for the combined tree are recorded in the release pull request."
   },
   "unverified": [
+    "Physical iPhone: launch time and memory with the saved word index, writing it without Full Access, Stop to text in a warm session",
+    "A real Tailscale network and the Local Network prompt",
+    "System 26",
     "At this checkpoint the local Mac package, live weights and 1440 px desktop replay still need release verification.",
     "Physical microphone routing, VoiceOver, extension memory under pressure and live Apple Intelligence cancellation"
   ],
@@ -1082,5 +1003,100 @@
         }
       }
     }
+  },
+  "previous_0_14_1": {
+    "version": "0.14.1",
+    "build": 39,
+    "originBaseline": "c941fb0",
+    "status": "Release candidate. CI, signed iOS distribution and test device launch passed.",
+    "testedCommit": "977a9d00786fcc8519ccf6f2281ab8409d4aaecf",
+    "checks": {
+      "pass1": "11 synthetic inputs checked with the production scanner. CI passed the saved-spelling and prompt ownership cases, including revoked access, secure entry and one-time codes.",
+      "pass2": "SwiftUI host sizing in pt-BR and en-US held at 40 pt for 246 and 300 pt widths, 20 pt for 600.",
+      "pass3": "At 320, 440 and 852 pt, Open and Close each covered at least 44 pt near both edges and at the center. Paste replaced the prior action label in both languages.",
+      "pass4": "Waveform type-checked. Recording under Reduce Motion varies opacity only. Copy feedback now cancels on replacement.",
+      "pass5": "Mobile feedback and preview contrast checked in source. Website scan no longer flags the timestamp contrast.",
+      "complexity": {
+        "tool": "cccc --no-cache --min 0",
+        "VocabularyReview.init": 11,
+        "refreshFromHost": 15,
+        "handleAIPromptAction": 11,
+        "keyPlane": 8,
+        "layoutSubviews": 16,
+        "refreshHighlight": 13,
+        "strip(_:didTapChipAction:)": 11
+      },
+      "device": "Installed the revised 977a9d0 archive in place. The iPhone reported 1.0 (39) at the new installation URL. After unlock, devicectl launched it in the background and the running process matched that URL twice.",
+      "replacement": "Swift replay of ReplacementDictionary.applySingle (cccc 7). Empty text removed the whole word, preserved adjacent spaces and left a URL and a longer word alone. A single space was literal.",
+      "mobileWeb": {
+        "command": "PROBE=1 WIDTHS=375,390,768 node Scripts/measure_web.mjs working",
+        "expected": "No browser errors or layout shifts. Cancel pending work when the control leaves the viewport.",
+        "execution": "Ran one width per invocation on 542093a. Web and runner inputs matched 977a9d0.",
+        "scenarios": 12,
+        "actions": 456,
+        "gestureChecks": 120,
+        "screenshots": 72,
+        "browserErrors": 0,
+        "layoutShifts": 0
+      },
+      "keyboard": {
+        "command": "xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:SussurroIOSTests/KeyboardControllerTests",
+        "expected": "Nonzero passes, no failures, and both draft ownership and hit testing executed",
+        "passed": 37,
+        "failed": 0,
+        "skipped": 0,
+        "screenshots": "All 21 focused captures matched the corresponding images from the 48 reviewed on 542093a."
+      },
+      "distribution": {
+        "command": "python3 Scripts/audit_ios_app.py --app-store Payload/SussurroIOS.app",
+        "expected": "Accept App Store 1.0 (39) only with the store flag",
+        "result": "passed with the flag, rejected without it",
+        "bundlesWithMatchingSymbols": 4,
+        "modelFilesMatched": 4,
+        "keyboardDiagnostics": false
+      },
+      "previousAttempts": [
+        {
+          "commit": "5a45a2d",
+          "run": 52701240002,
+          "swiftPassed": 287,
+          "swiftSuites": 45,
+          "iosRun": 64,
+          "failedCases": [
+            "stripActionsRemainSeparateAcrossCompactAndWideKeyboards",
+            "keyboardWebKitDeliversOnlyCurrentAudiblePCM"
+          ],
+          "issues": 7
+        },
+        {
+          "commit": "542093a",
+          "run": 52703015580,
+          "swift": "passed",
+          "ios": "cancelled twice at the job timeout",
+          "iosLogs": "unavailable",
+          "change": "Removed manual simulator startup. Split build and simulator execution. Actionlint and ShellCheck passed. Count check accepted 64 passes, rejected zero tests and rejected two failures."
+        }
+      ],
+      "ci": {
+        "run": 52714951921,
+        "swiftPassed": 287,
+        "swiftSuites": 45,
+        "iosPassed": 64,
+        "iosSuites": 3,
+        "formalModels": 15,
+        "distinctStates": 5082,
+        "failedCases": [],
+        "packageFixtures": 6,
+        "siteLinks": 2,
+        "simulatorKeyboardAudit": "passed",
+        "hardwareBenchmark": "excluded"
+      },
+      "testReview": "Retained three consumer tests. Saved spelling reuse, prompt invalidation and real hit targets each detect a distinct failure. Isolating the production declarations affected by surrounding parser warnings confirmed the complexity scores.",
+      "review": "Verified the Brazilian Portuguese settings label on iOS 27.3 iPhone and iPad. Added checks for a key press and Submit that precede the field-change callback."
+    },
+    "unverified": [
+      "At this checkpoint the local Mac package, live weights and 1440 px desktop replay still need release verification.",
+      "Physical microphone routing, VoiceOver, extension memory under pressure and live Apple Intelligence cancellation"
+    ]
   }
 }

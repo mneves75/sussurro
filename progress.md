@@ -1,3 +1,12 @@
+# Sussurro 0.15.0 (build 40) · 2026-12-30
+
+Twelve performance changes (#32 and #34 to #44), each measured before and after. The App Store submission stays at 1.0 (38). Build 39 belongs to #33.
+
+- Each change passed the Swift and iOS suites on its own branch. The results for the combined tree are in the release pull request.
+- Not verified on a physical iPhone: launch time and memory with the saved word index, whether the keyboard can write that file without Full Access, Stop to text in a warm session, a real Tailscale network and system 26.
+- Playback highlighting halves processor time and costs about 90 MB in an open transcript.
+- `keyboardWebKitDeliversOnlyCurrentAudiblePCM` failed once in CI because its page needed more than 10 seconds to load. The same commit passed on a second run.
+
 # Sussurro 0.14.1 (build 39) · 2026-12-30
 
 ## Mobile polish

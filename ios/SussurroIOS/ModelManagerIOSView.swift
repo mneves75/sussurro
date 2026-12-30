@@ -12,6 +12,10 @@ struct ModelManagerIOSView: View {
 
     private var l: AppUILanguage { model.uiLanguage }
 
+    private var discardLabel: String {
+        l.resolvedIsPortuguese ? "Descartar download incompleto" : "Discard Partial Download"
+    }
+
     var body: some View {
         List {
             Section {
@@ -111,6 +115,12 @@ struct ModelManagerIOSView: View {
                 if model.isInstallingCoreML {
                     ProgressView(model.coreMLInstallMessage)
                 }
+                if !model.coreMLInstalled, !model.isInstallingCoreML, CohereCoreMLInstaller.hasKeptDownload() {
+                    Button(discardLabel, role: .destructive) {
+                        Task { await model.discardPartialCoreMLDownload() }
+                    }
+                    .disabled(CohereCoreMLModelStore.isUsingOverrideDirectory)
+                }
                 if model.coreMLInstalled {
                     Button(l.resolvedIsPortuguese ? "Remover pacote Core ML" : "Remove Core ML Bundle", role: .destructive) {
                         Task { await model.removeCoreMLModel() }
@@ -178,6 +188,12 @@ struct ModelManagerIOSView: View {
                 .disabled(model.isInstallingCoreML || KirinkiCoreMLModelStore.isUsingOverrideDirectory)
                 if model.isInstallingCoreML && !model.kirinkiInstallMessage.isEmpty {
                     ProgressView(model.kirinkiInstallMessage)
+                }
+                if !model.kirinkiInstalled, !model.isInstallingCoreML, KirinkiCoreMLInstaller.hasKeptDownload() {
+                    Button(discardLabel, role: .destructive) {
+                        Task { await model.discardPartialKirinkiDownload() }
+                    }
+                    .disabled(KirinkiCoreMLModelStore.isUsingOverrideDirectory)
                 }
                 if model.kirinkiInstalled {
                     Button(l.resolvedIsPortuguese ? "Remover Kirinki-110M" : "Remove Kirinki-110M", role: .destructive) {

@@ -92,24 +92,25 @@ struct TouchBeamMatch: Sendable {
 ///   prefix narrowing (`narrow`) without per-word allocations or tries.
 /// - One base-hashed open-addressing bucket table for O(1) exact and accent-insensitive `match`.
 /// - `scanRank` preserves the original line/octave scan order for exact tie-breaking.
+/// - Every array is an `IndexColumn`, built here or mapped from the file an earlier launch saved.
 struct WordBeamIndex: Sendable {
-    private let utf8Pool: [UInt8]       // sorted exact UTF-8 spellings concatenated (preserves iPhone casing)
+    private let utf8Pool: IndexColumn<UInt8>       // sorted exact UTF-8 spellings concatenated (preserves iPhone casing)
     private let count: Int
-    private let codes: [UInt8]          // sorted exact Latin-1 lowercase codes concatenated
-    private let offsets: [UInt32]       // count + 1 offsets into `codes`
-    private let wordLoc: [UInt32]       // (utf8OffsetInSource << 8) | utf8ByteLength (< 2^24, < 256)
-    private let ranks: [Float]          // log2 octave rank (unlisted for vulgar octave)
-    private let flags: [UInt8]          // bit0 reviewed, bit1 vulgar, bit2 offered
-    private let scanRank: [UInt32]      // position in original scan order within its plain-initial bucket
-    private let buckets: [UInt32]       // base-hashed open-addressing slots (entry + 1; 0 = empty)
+    private let codes: IndexColumn<UInt8>          // sorted exact Latin-1 lowercase codes concatenated
+    private let offsets: IndexColumn<UInt32>       // count + 1 offsets into `codes`
+    private let wordLoc: IndexColumn<UInt32>       // (utf8OffsetInSource << 8) | utf8ByteLength (< 2^24, < 256)
+    private let ranks: IndexColumn<Float>          // log2 octave rank (unlisted for vulgar octave)
+    private let flags: IndexColumn<UInt8>          // bit0 reviewed, bit1 vulgar, bit2 offered
+    private let scanRank: IndexColumn<UInt32>      // position in original scan order within its plain-initial bucket
+    private let buckets: IndexColumn<UInt32>       // base-hashed open-addressing slots (entry + 1; 0 = empty)
     private let bucketMask: Int
 
     // Packed flat trie over `plain` codes for direct-child prefix and neighbor traversal without binary searches.
-    private let nodeFirstEdge: [UInt32] // nodeCount + 1 offsets into `edges`
-    private let edges: [UInt32]         // (UInt32(sortByte) << 24) | childNode
-    private let nodeDepth: [UInt8]      // trie path depth (word letter count) at node
-    private let nodeTerm: [UInt32]      // (termCount << 24) | termLo; 0 termCount for non-terminal nodes
-    private let nodeSubRange: [UInt64]  // low32 = subtree first word index, high32 = subtree end word index (+1)
+    private let nodeFirstEdge: IndexColumn<UInt32> // nodeCount + 1 offsets into `edges`
+    private let edges: IndexColumn<UInt32>         // (UInt32(sortByte) << 24) | childNode
+    private let nodeDepth: IndexColumn<UInt8>      // trie path depth (word letter count) at node
+    private let nodeTerm: IndexColumn<UInt32>      // (termCount << 24) | termLo; 0 termCount for non-terminal nodes
+    private let nodeSubRange: IndexColumn<UInt64>  // low32 = subtree first word index, high32 = subtree end word index (+1)
     private let visitedBox: VisitedBox
 
     /// Generation-stamped slot table: every `edits == 1` state on a trie node has `depth - pos` in {-1,0,+1},
@@ -149,11 +150,13 @@ struct WordBeamIndex: Sendable {
     static func isAccent(_ latin1: UInt8) -> Bool { accentTable[Int(latin1)] }
 
     private struct FinalParts {
-        var codes: [UInt8], offsets: [UInt32], utf8Pool: [UInt8], wordLoc: [UInt32], ranks: [Float], flags: [UInt8], scanRank: [UInt32]
+        var codes: IndexColumn<UInt8>, offsets: IndexColumn<UInt32>, utf8Pool: IndexColumn<UInt8>, wordLoc: IndexColumn<UInt32>
+        var ranks: IndexColumn<Float>, flags: IndexColumn<UInt8>, scanRank: IndexColumn<UInt32>
     }
 
     private struct TrieParts {
-        var firstEdge: [UInt32], edges: [UInt32], depth: [UInt8], term: [UInt32], sub: [UInt64]
+        var firstEdge: IndexColumn<UInt32>, edges: IndexColumn<UInt32>, depth: IndexColumn<UInt8>, term: IndexColumn<UInt32>
+        var sub: IndexColumn<UInt64>
     }
 
     init(lines: [UInt8: [RankedWords.Line]]) {
@@ -171,12 +174,12 @@ struct WordBeamIndex: Sendable {
         var bucketCount = 16
         while bucketCount < n * 2 { bucketCount <<= 1 }
         let mask = bucketCount - 1
-        var buckets = [UInt32](repeating: 0, count: bucketCount)
+        let buckets = UnsafeMutablePointer<UInt32>.allocate(capacity: bucketCount)
+        buckets.initialize(repeating: 0, count: bucketCount)
         Self.plainTable.withUnsafeBufferPointer { plB in
             parts.offsets.withUnsafeBufferPointer { oB in
                 parts.codes.withUnsafeBufferPointer { cB in
-                    buckets.withUnsafeMutableBufferPointer { bB in
-                        let plP = plB.baseAddress!, op = oB.baseAddress!, cp = cB.baseAddress!, bp = bB.baseAddress!
+                        let plP = plB.baseAddress!, op = oB.baseAddress!, cp = cB.baseAddress!, bp = buckets
                         for i in 0..<n {
                             let s = Int(op[i]), e = Int(op[i + 1])
                             var h: UInt64 = 0xcbf29ce484222325
@@ -201,11 +204,10 @@ struct WordBeamIndex: Sendable {
                             }
                             if bp[place] == 0 { bp[place] = UInt32(i + 1) }
                         }
-                    }
                 }
             }
         }
-        self.buckets = buckets
+        self.buckets = IndexColumn(taking: buckets, count: bucketCount)
         self.bucketMask = mask
 
         let t = Self.buildTrie(codes: parts.codes, offsets: parts.offsets, count: n)
@@ -403,50 +405,39 @@ struct WordBeamIndex: Sendable {
         }
 
         let finalCodes = UnsafeMutablePointer<UInt8>.allocate(capacity: max(codeCount, 1))
-        defer { finalCodes.deallocate() }
         let finalU8 = UnsafeMutablePointer<UInt8>.allocate(capacity: max(u8Count, 1))
-        defer { finalU8.deallocate() }
-        var fOff = [UInt32](repeating: 0, count: m + 1)
-        var fLoc = [UInt32](repeating: 0, count: m)
-        var fRank = [Float](repeating: 0, count: m)
-        var fFlags = [UInt8](repeating: 0, count: m)
-        var fScan = [UInt32](repeating: 0, count: m)
+        let fOff = UnsafeMutablePointer<UInt32>.allocate(capacity: m + 1)
+        let fLoc = UnsafeMutablePointer<UInt32>.allocate(capacity: max(m, 1))
+        let fRank = UnsafeMutablePointer<Float>.allocate(capacity: max(m, 1))
+        let fFlags = UnsafeMutablePointer<UInt8>.allocate(capacity: max(m, 1))
+        let fScan = UnsafeMutablePointer<UInt32>.allocate(capacity: max(m, 1))
         var cWrite = 0, uWrite = 0
-        fOff.withUnsafeMutableBufferPointer { oB in
-            fLoc.withUnsafeMutableBufferPointer { lB in
-                fRank.withUnsafeMutableBufferPointer { rB in
-                    fFlags.withUnsafeMutableBufferPointer { flB in
-                        fScan.withUnsafeMutableBufferPointer { sB in
-                            for i in 0..<m {
-                                let w = orderRaw[i]
-                                let cs = Int(spanRaw[w] >> 8), len = Int(spanRaw[w] & 0xFF)
-                                oB[i] = UInt32(cWrite)
-                                if len > 0 { memcpy(finalCodes + cWrite, codeRaw + cs, len) }
-                                cWrite += len
-                                let uOff = Int(uLocRaw[w] >> 8), uLen = Int(uLocRaw[w] & 0xFF)
-                                lB[i] = (UInt32(uWrite) << 8) | UInt32(uLen)
-                                if uLen > 0 { memcpy(finalU8 + uWrite, u8Raw + uOff, uLen) }
-                                uWrite += uLen
-                                rB[i] = rankRaw[w]
-                                flB[i] = flagRaw[w]
-                                sB[i] = scanRaw[w]
-                            }
-                            oB[m] = UInt32(cWrite)
-                        }
-                    }
-                }
-            }
+        for i in 0..<m {
+            let w = orderRaw[i]
+            let cs = Int(spanRaw[w] >> 8), len = Int(spanRaw[w] & 0xFF)
+            fOff[i] = UInt32(cWrite)
+            if len > 0 { memcpy(finalCodes + cWrite, codeRaw + cs, len) }
+            cWrite += len
+            let uOff = Int(uLocRaw[w] >> 8), uLen = Int(uLocRaw[w] & 0xFF)
+            fLoc[i] = (UInt32(uWrite) << 8) | UInt32(uLen)
+            if uLen > 0 { memcpy(finalU8 + uWrite, u8Raw + uOff, uLen) }
+            uWrite += uLen
+            fRank[i] = rankRaw[w]
+            fFlags[i] = flagRaw[w]
+            fScan[i] = scanRaw[w]
         }
+        fOff[m] = UInt32(cWrite)
         return FinalParts(
-            codes: Array(UnsafeBufferPointer(start: finalCodes, count: cWrite)),
-            offsets: fOff,
-            utf8Pool: Array(UnsafeBufferPointer(start: finalU8, count: uWrite)),
-            wordLoc: fLoc, ranks: fRank, flags: fFlags, scanRank: fScan
+            codes: IndexColumn(taking: finalCodes, count: cWrite),
+            offsets: IndexColumn(taking: fOff, count: m + 1),
+            utf8Pool: IndexColumn(taking: finalU8, count: uWrite),
+            wordLoc: IndexColumn(taking: fLoc, count: m), ranks: IndexColumn(taking: fRank, count: m),
+            flags: IndexColumn(taking: fFlags, count: m), scanRank: IndexColumn(taking: fScan, count: m)
         )
     }
 
 
-    private static func buildTrie(codes: [UInt8], offsets: [UInt32], count: Int) -> TrieParts {
+    private static func buildTrie(codes: IndexColumn<UInt8>, offsets: IndexColumn<UInt32>, count: Int) -> TrieParts {
         let totalBytes = Int(offsets[count])
         let capNodes = max(totalBytes + 1, 64)
 
@@ -518,53 +509,86 @@ struct WordBeamIndex: Sendable {
         }
         precondition(nodeCount < (1 << 21), "trie node count packing overflow")
 
-        var firstEdge = [UInt32](repeating: 0, count: nodeCount + 1)
+        let firstEdge = UnsafeMutablePointer<UInt32>.allocate(capacity: nodeCount + 1)
         let packedEdges = UnsafeMutablePointer<UInt32>.allocate(capacity: max(edgeCount, 1))
-        defer { packedEdges.deallocate() }
-        var sub = [UInt64](repeating: 0, count: nodeCount)
-        firstEdge.withUnsafeMutableBufferPointer { feB in
-            sub.withUnsafeMutableBufferPointer { sbB in
-                let fe = feB.baseAddress!, sbp = sbB.baseAddress!
-                var eWrite = 0
-                for u in 0..<nodeCount {
-                    fe[u] = UInt32(eWrite)
-                    sbp[u] = UInt64(tSubLo[u]) | (UInt64(tSubHi[u]) << 32)
-                    var e = tmpHead[u]
-                    while e != -1 {
-                        let idx = Int(e)
-                        packedEdges[eWrite] = (UInt32(tmpChar[idx]) << 24) | UInt32(bitPattern: tmpChild[idx]) & 0xFF_FFFF
-                        eWrite += 1
-                        e = tmpNext[idx]
-                    }
-                }
-                fe[nodeCount] = UInt32(eWrite)
+        let sub = UnsafeMutablePointer<UInt64>.allocate(capacity: nodeCount)
+        var eWrite = 0
+        for u in 0..<nodeCount {
+            firstEdge[u] = UInt32(eWrite)
+            sub[u] = UInt64(tSubLo[u]) | (UInt64(tSubHi[u]) << 32)
+            var e = tmpHead[u]
+            while e != -1 {
+                let idx = Int(e)
+                packedEdges[eWrite] = (UInt32(tmpChar[idx]) << 24) | UInt32(bitPattern: tmpChild[idx]) & 0xFF_FFFF
+                eWrite += 1
+                e = tmpNext[idx]
             }
         }
+        firstEdge[nodeCount] = UInt32(eWrite)
 
         // Terminal blocks: words sharing exact plain sequence are contiguous in codes and share lastNodeArr.
-        var term = [UInt32](repeating: 0, count: nodeCount)
-        term.withUnsafeMutableBufferPointer { tB in
-            guard let tp = tB.baseAddress else { return }
-            var i = 0
-            while i < count {
-                let node = Int(lastNodeArr[i])
-                if node < 0 { i += 1; continue }
-                var j = i + 1
-                while j < count, lastNodeArr[j] == Int32(node) { j += 1 }
-                let groupCount = j - i
-                precondition(groupCount <= 255, "too many spellings on one plain sequence")
-                tp[node] = (UInt32(groupCount) << 24) | UInt32(i)
-                i = j
-            }
+        let term = UnsafeMutablePointer<UInt32>.allocate(capacity: nodeCount)
+        term.initialize(repeating: 0, count: nodeCount)
+        var i = 0
+        while i < count {
+            let node = Int(lastNodeArr[i])
+            if node < 0 { i += 1; continue }
+            var j = i + 1
+            while j < count, lastNodeArr[j] == Int32(node) { j += 1 }
+            let groupCount = j - i
+            precondition(groupCount <= 255, "too many spellings on one plain sequence")
+            term[node] = (UInt32(groupCount) << 24) | UInt32(i)
+            i = j
         }
 
+        let depth = UnsafeMutablePointer<UInt8>.allocate(capacity: nodeCount)
+        depth.initialize(from: depthArr, count: nodeCount)
         return TrieParts(
-            firstEdge: firstEdge,
-            edges: Array(UnsafeBufferPointer(start: packedEdges, count: edgeCount)),
-            depth: Array(UnsafeBufferPointer(start: depthArr, count: nodeCount)),
-            term: term,
-            sub: sub
+            firstEdge: IndexColumn(taking: firstEdge, count: nodeCount + 1),
+            edges: IndexColumn(taking: packedEdges, count: edgeCount),
+            depth: IndexColumn(taking: depth, count: nodeCount),
+            term: IndexColumn(taking: term, count: nodeCount),
+            sub: IndexColumn(taking: sub, count: nodeCount)
         )
+    }
+
+    /// The order of `write` and `init(_:)`.
+    func write(to file: inout KeyboardIndexFile.Writer) {
+        func put<T>(_ column: IndexColumn<T>) { column.withUnsafeBufferPointer { file.append($0) } }
+        put(utf8Pool); put(codes); put(offsets); put(wordLoc); put(ranks); put(flags); put(scanRank); put(buckets)
+        put(nodeFirstEdge); put(edges); put(nodeDepth); put(nodeTerm); put(nodeSubRange)
+    }
+
+    /// Nil unless the arrays fit the file and each other. The file’s checksum vouches for their contents.
+    init?(_ file: inout KeyboardIndexFile.Reader) {
+        guard let utf8Pool: IndexColumn<UInt8> = file.column(), let codes: IndexColumn<UInt8> = file.column(),
+              let offsets: IndexColumn<UInt32> = file.column(), let wordLoc: IndexColumn<UInt32> = file.column(),
+              let ranks: IndexColumn<Float> = file.column(), let flags: IndexColumn<UInt8> = file.column(),
+              let scanRank: IndexColumn<UInt32> = file.column(), let buckets: IndexColumn<UInt32> = file.column(),
+              let firstEdge: IndexColumn<UInt32> = file.column(), let edges: IndexColumn<UInt32> = file.column(),
+              let depth: IndexColumn<UInt8> = file.column(), let term: IndexColumn<UInt32> = file.column(),
+              let sub: IndexColumn<UInt64> = file.column() else { return nil }
+        let words = wordLoc.count, nodes = depth.count
+        guard offsets.count == words + 1, ranks.count == words, flags.count == words, scanRank.count == words,
+              offsets[words] == codes.count, buckets.count >= 16, buckets.count & (buckets.count - 1) == 0,
+              nodes > 0, firstEdge.count == nodes + 1, term.count == nodes, sub.count == nodes,
+              firstEdge[nodes] == edges.count else { return nil }
+        self.utf8Pool = utf8Pool
+        self.count = codes.isEmpty ? 0 : words
+        self.codes = codes
+        self.offsets = offsets
+        self.wordLoc = wordLoc
+        self.ranks = ranks
+        self.flags = flags
+        self.scanRank = scanRank
+        self.buckets = buckets
+        self.bucketMask = buckets.count - 1
+        self.nodeFirstEdge = firstEdge
+        self.edges = edges
+        self.nodeDepth = depth
+        self.nodeTerm = term
+        self.nodeSubRange = sub
+        self.visitedBox = VisitedBox(stampCount: nodes * 3)
     }
 
     @inline(__always) func length(_ i: Int) -> Int { Int(offsets[i + 1] - offsets[i]) }
@@ -601,7 +625,7 @@ struct WordBeamIndex: Sendable {
         }
     }
 
-    func codeSlice(_ i: Int) -> ArraySlice<UInt8> {
+    func codeSlice(_ i: Int) -> Slice<UnsafeBufferPointer<UInt8>> {
         codes[Int(offsets[i])..<Int(offsets[i + 1])]
     }
 

@@ -1,5 +1,5 @@
 import Foundation
-import SussurroCore
+@testable import SussurroCore
 import Testing
 
 struct ReplacementDictionaryTests {
@@ -102,5 +102,87 @@ struct ReplacementDictionaryTests {
         let input = "MARCOS e marcos pagaram preco"
         let output = ReplacementDictionary.apply(input, rules: rules)
         #expect(output == "MARCUS e Marcus pagaram R$ 100")
+    }
+
+    private func numberedRules(_ count: Int, _ tag: String) -> [ReplacementRule] {
+        (0..<count).map { ReplacementRule(find: "\(tag)\($0)q", replace: "\(tag)R\($0)") }
+    }
+
+    @Test func rulesInUseAreCompiledOnce() {
+        let cache = ReplacementRegexCache(limit: 2_048)
+        let rules = numberedRules(600, "a")
+        for _ in 0..<3 {
+            let output = ReplacementDictionary.apply("a0q e a599q", rules: rules, vocabulary: [], cache: cache)
+            #expect(output == "aR0 e aR599")
+        }
+        #expect(cache.compiledCount == 600)
+    }
+
+    @Test func alternatingRuleSetsAreCompiledOnceAndStayApart() {
+        let cache = ReplacementRegexCache(limit: 700)
+        // The second rule of each set reads what the first wrote, so a wrong order shows.
+        let first = [ReplacementRule(find: "x", replace: "y"), ReplacementRule(find: "y", replace: "um")] + numberedRules(398, "b")
+        let second = [ReplacementRule(find: "y", replace: "x"), ReplacementRule(find: "x", replace: "dois")] + numberedRules(298, "c")
+        for _ in 0..<3 {
+            #expect(ReplacementDictionary.apply("x y b397q", rules: first, vocabulary: [], cache: cache) == "um um bR397")
+            #expect(ReplacementDictionary.apply("x y c297q", rules: second, vocabulary: [], cache: cache) == "dois dois cR297")
+        }
+        #expect(cache.compiledCount == 698) // both sets use “x” and “y”
+    }
+
+    @Test func fullCacheStaysBoundedAndKeepsWhatIsInUse() {
+        let cache = ReplacementRegexCache(limit: 8)
+        // More rules than fit: every rule still applies, in order, and memory stays bounded.
+        let chain = (0..<20).map { ReplacementRule(find: "s\($0)", replace: "s\($0 + 1)") }
+        for _ in 0..<3 {
+            #expect(ReplacementDictionary.apply("s0", rules: chain, vocabulary: [], cache: cache) == "s20")
+            #expect(cache.count == 8)
+        }
+        #expect(cache.compiledCount == 20 + 12 + 12)
+
+        // Each edit in Settings leaves an old pattern behind. It makes room for the new one.
+        var rules = numberedRules(8, "d")
+        _ = ReplacementDictionary.apply("x", rules: rules, vocabulary: [], cache: cache)
+        let before = cache.compiledCount
+        for edit in 0..<100 {
+            rules[edit % 8] = ReplacementRule(find: "edit\(edit)", replace: "novo\(edit)")
+            let output = ReplacementDictionary.apply("edit\(edit)", rules: rules, vocabulary: [], cache: cache)
+            #expect(output == "novo\(edit)")
+            #expect(cache.count == 8)
+        }
+        #expect(cache.compiledCount == before + 100)
+    }
+
+    /// Both spellings of “é” are equal as `String`, but each pattern matches only its own.
+    @Test func canonicallyEqualRulesKeepTheirOwnPattern() {
+        let cache = ReplacementRegexCache(limit: 8)
+        let rules = [ReplacementRule(find: "\u{E9}", replace: "A"), ReplacementRule(find: "e\u{301}", replace: "B")]
+        #expect(ReplacementDictionary.apply("e\u{301} \u{E9}", rules: rules, vocabulary: [], cache: cache) == "B A")
+    }
+
+    @Test func spanSearchReadsOnlyTheWordsThatCanHoldOne() {
+        let prose = String(repeating: "Sim. São 9:30, tudo bem. ", count: 2_000)
+        let plain = ProtectedSpanScanner.spanCandidates(in: prose)
+        #expect(plain.words.isEmpty)
+        #expect(!plain.hasBacktick)
+
+        let link = "(WWW.exemplo.com.br),"
+        let linked = ProtectedSpanScanner.spanCandidates(in: prose + link + " " + prose)
+        #expect(linked.words.map(\.location) == [prose.utf16.count])
+        #expect(linked.words.map(\.length) == [link.utf16.count])
+    }
+
+    @Test(arguments: [
+        ("WWW.\u{301}a", ["WWW.\u{301}a"]), // a mark after the dot hides “www.” from Foundation's string search
+        ("wWw.a.co e HTTPſ://b.co/x, fim", ["wWw.a.co", "HTTPſ://b.co/x"]),
+        ("👩 𝔸ção me@a.co\tx\r\nhttp://b.co/(c). 👩", ["me@a.co", "http://b.co/(c)"]),
+        ("ver\u{A0}www.a.co\u{2028}fim ção,me@b.co;do", ["www.a.co", "me@b.co"]),
+        ("rode `a www.b.co c` e me@d.co", ["`a www.b.co c`", "me@d.co"]),
+        ("sem link: www . a.co, a @ b.co, http:/ /c", []),
+    ])
+    func protectedSpansAroundUnusualText(input: String, expected: [String]) {
+        let spans = ProtectedSpanScanner.protectedRanges(in: input)
+        let units = Array(input.utf16)
+        #expect(spans.map { String(decoding: units[$0.location..<NSMaxRange($0)], as: UTF16.self) } == expected)
     }
 }
