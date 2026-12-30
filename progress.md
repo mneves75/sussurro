@@ -14,6 +14,10 @@ Each check below depends on the previous one. Run the existing Swift, UIKit, web
 
 The original Full Access instruction needed at least 256 pt at its smallest scale. Less than 70 pt remained beside the action and dismiss buttons at 320 pt. The short label needs at most 114 pt at full size, with the setup path retained for VoiceOver. These are font measurements before UIKit validation.
 
+[Run 52701240002](https://github.com/mneves75/sussurro/actions/runs/52701240002) passed 287 Swift tests. Two of 64 simulator cases failed. When the Full Access hint became Paste, the action lost its spoken label at all three widths in both languages. The strip now assigns the new localized label on every reuse. The prompt and saved spelling checks passed.
+
+WebContent took 19.03 seconds to launch on that runner. CI now boots the simulator and starts Safari before building. The capture test still requires the actual keyboard page in ten seconds and two valid audio chunks in eight seconds.
+
 # Sussurro 0.14.0 (build 38) · 2026-12-29
 
 [Plan 011](plans/011-implementation.md) covers reviewable learning, a saved-dictation offer tied to a field, improved Mac focus and audio recovery, and developer-only local text preview. The current ranking stays in place. The measured first-choice gains were 1.20 points in Portuguese and 0.93 in English against a three-point goal.

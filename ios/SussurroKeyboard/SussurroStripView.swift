@@ -362,9 +362,8 @@ final class SussurroStripView: UIView {
         // Prompt buffers grow at the end, so keep the newest text visible.
         chipLabel.lineBreakMode = chip == .aiPrompt ? .byTruncatingHead : .byTruncatingTail
         chipLabel.adjustsFontSizeToFitWidth = chip != .aiPrompt
-        chipLabel.accessibilityLabel = nil
-        chipActionButton.accessibilityLabel = nil
         chipLabel.text = message
+        chipLabel.accessibilityLabel = message
         chipLabel.isHidden = (message ?? "").isEmpty
         chipActionButton.isHidden = actionTitle == nil
         if let actionTitle {
@@ -372,6 +371,7 @@ final class SussurroStripView: UIView {
             config.title = actionTitle
             chipActionButton.configuration = config
         }
+        chipActionButton.accessibilityLabel = actionTitle
         chipDismissButton.isHidden = !dismissible
         refreshHighlight()
 
