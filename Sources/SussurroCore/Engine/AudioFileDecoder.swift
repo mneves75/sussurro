@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Synchronization
 
 public enum AudioDecodeError: LocalizedError {
     case invalidURL(String)
@@ -33,19 +34,34 @@ public enum AudioFileDecoder {
         onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> [Float] {
         let canonicalURL = try validateLocalInputFile(url: url, maxBytes: maxInputFileBytes)
+        // The asset reader starts over when it takes over a failed decode. Progress must not.
+        var report: (@Sendable (Double) -> Void)?
+        if let onProgress {
+            let furthest = Mutex(0.0)
+            report = { fraction in
+                let advanced = furthest.withLock { reached in
+                    guard fraction > reached else { return false }
+                    reached = fraction
+                    return true
+                }
+                if advanced { onProgress(fraction) }
+            }
+        }
         do {
-            return try decodeWithAVAudioFile(url: canonicalURL, maxDecodedSamples: maxDecodedSamples, onProgress: onProgress)
+            if let samples = try await decodeWithAVAudioFile(url: canonicalURL, maxDecodedSamples: maxDecodedSamples, onProgress: report) {
+                return samples
+            }
         } catch let error as AudioDecodeError {
             if case .audioTooLong = error { throw error }
             if case .fileTooLarge = error { throw error }
             if case .invalidURL = error { throw error }
-            return try await decodeWithAssetReader(url: canonicalURL, maxDecodedSamples: maxDecodedSamples, onProgress: onProgress)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             // Fallback for container formats like .mp4 / .mov where AVAudioFile may not open directly
-            return try await decodeWithAssetReader(url: canonicalURL, maxDecodedSamples: maxDecodedSamples, onProgress: onProgress)
         }
+        try Task.checkCancellation()
+        return try await decodeWithAssetReader(url: canonicalURL, maxDecodedSamples: maxDecodedSamples, onProgress: report)
     }
 
     private static func validateLocalInputFile(url: URL, maxBytes: Int64) throws -> URL {
@@ -65,11 +81,42 @@ public enum AudioFileDecoder {
         return resolved
     }
 
-    private static func decodeWithAVAudioFile(
+    /// `AVAssetReader` defines what a file sounds like here, but it is slow. `AVAudioFile` may replace it
+    /// only where both deliver the same audio: it stops at the frame count in the header and mixes
+    /// channels by its own rules. MP3, ADTS, FLAC, surround and edited MP4 therefore stay with the reader.
+    private static func matchesAssetReader(url: URL, file: AVAudioFile) async throws -> Bool {
+        let format = file.processingFormat
+        let layout = format.channelLayout?.layoutTag
+        guard format.channelCount <= 2,
+              layout == nil || layout == kAudioChannelLayoutTag_Mono || layout == kAudioChannelLayoutTag_Stereo
+        else { return false }
+
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let header = try handle.read(upToCount: 8) ?? Data()
+        let codec = file.fileFormat.streamDescription.pointee.mFormatID
+        guard header.dropFirst(4) == Data("ftyp".utf8) else {
+            return codec == kAudioFormatLinearPCM
+                && ["RIFF", "FORM", "caff"].contains(String(decoding: header.prefix(4), as: UTF8.self))
+        }
+        guard [kAudioFormatLinearPCM, kAudioFormatAppleLossless, kAudioFormatMPEG4AAC,
+               kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2].contains(codec) else { return false }
+
+        // An edit list can add silence or join ranges, which only the asset reader follows.
+        let tracks = try await localAsset(url).loadTracks(withMediaType: .audio)
+        guard tracks.count == 1 else { return false }
+        let (range, segments) = try await tracks[0].load(.timeRange, .segments)
+        let fileSeconds = Double(file.length) / format.sampleRate
+        return segments.count == 1 && !segments[0].isEmpty
+            && abs(range.duration.seconds - fileSeconds) <= 1 / format.sampleRate
+    }
+
+    /// Returns `nil` when the file needs the asset reader.
+    static func decodeWithAVAudioFile(
         url: URL,
         maxDecodedSamples: Int,
         onProgress: (@Sendable (Double) -> Void)?
-    ) throws -> [Float] {
+    ) async throws -> [Float]? {
         let file = try AVAudioFile(forReading: url)
         guard let target = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
@@ -83,6 +130,8 @@ public enum AudioFileDecoder {
             throw AudioDecodeError.converterUnavailable(url.lastPathComponent)
         }
         converter.downmix = true
+        // The converter averages two channels. The asset reader sums them at -3 dB, so keep that level.
+        let gain: Float = file.processingFormat.channelCount == 2 ? Float(2).squareRoot() : 1
 
         let blockFrames: AVAudioFrameCount = 1 << 15
         guard let inputBuffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: blockFrames),
@@ -95,6 +144,8 @@ public enum AudioFileDecoder {
             throw AudioDecodeError.audioTooLong(url.lastPathComponent)
         }
 
+        guard try await matchesAssetReader(url: url, file: file) else { return nil }
+
         var samples: [Float] = []
         samples.reserveCapacity(max(Int(estimated), 1024))
         var lastReported = -0.05
@@ -106,7 +157,8 @@ public enum AudioFileDecoder {
             var inputError: Error?
             var readError: NSError?
             let status = converter.convert(to: outBuffer, error: &readError) { _, outStatus in
-                if finished {
+                // Reading at the end of the file throws eofErr instead of returning no frames.
+                if finished || file.framePosition >= file.length {
                     outStatus.pointee = .endOfStream
                     return nil
                 }
@@ -135,6 +187,9 @@ public enum AudioFileDecoder {
                 if samples.count + count > maxDecodedSamples {
                     throw AudioDecodeError.audioTooLong(url.lastPathComponent)
                 }
+                if gain != 1 {
+                    for index in 0..<count { ptr[index] *= gain }
+                }
                 samples.append(contentsOf: UnsafeBufferPointer(start: ptr, count: count))
                 if let onProgress, estimated > 0 {
                     let fraction = min(1.0, Double(samples.count) / estimated)
@@ -154,16 +209,20 @@ public enum AudioFileDecoder {
         return samples
     }
 
+    private static func localAsset(_ url: URL) -> AVURLAsset {
+        // Forbid external/remote/reference tracks so disguised manifests cannot trigger SSRF or local file leaks.
+        AVURLAsset(
+            url: url,
+            options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue]
+        )
+    }
+
     private static func decodeWithAssetReader(
         url: URL,
         maxDecodedSamples: Int,
         onProgress: (@Sendable (Double) -> Void)?
     ) async throws -> [Float] {
-        // Forbid external/remote/reference tracks so disguised manifests cannot trigger SSRF or local file leaks.
-        let asset = AVURLAsset(
-            url: url,
-            options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue]
-        )
+        let asset = localAsset(url)
         let duration = try await asset.load(.duration)
         if duration.isNumeric && duration.seconds > 0 {
             let estimated = Int(duration.seconds * 16_000.0)
