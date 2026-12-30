@@ -30,7 +30,13 @@ After the first archive, the iOS 27.3 settings resources confirmed “Permitir A
 
 [Run 52714951921](https://github.com/mneves75/sussurro/actions/runs/52714951921) on `977a9d0` passed 287 Swift tests, 64 iOS tests and all 15 formal models. On the local simulator all 37 keyboard controller tests passed with no skips. The 21 emoji and voice preview screenshots matched the earlier images pixel for pixel. The permission shortcut was checked separately by its labels, hit regions and compiled strings.
 
-The revised archive and distribution export are both 1.0 (39). The package check accepted the export with the store version and rejected it with the source version. A development archive also passes the store version check. A separate check confirmed Apple Distribution signatures, store profiles and matching debug symbols for all four exported bundles. The model files matched the staged copies. The device confirmed the revised installation at its new path. The locked phone still prevents a live microphone and VoiceOver check.
+The revised archive and distribution export are both 1.0 (39). The package check accepted the export with the store version and rejected it with the source version. A development archive also passes the store version check. A separate check confirmed Apple Distribution signatures, store profiles and matching debug symbols for all four exported bundles. The model files matched the staged copies. Once the test phone was unlocked, a background launch succeeded. Two process checks matched the new installation path. Physical microphone routing, VoiceOver, memory pressure and live Apple Intelligence cancellation remain unverified.
+
+The key that detects a stale prompt is discarded. Forwarding it could send private text to the next recipient. The next key after dismissal reaches the field. Settings allows accented variants while import prompts for a spelling decision. A Swift replay confirmed that deleting a phrase preserves the surrounding spaces. A literal space is a separate replacement. Neither rule changed the protected URL or a longer word.
+
+The iPhone waveform and the Mac menu and History windows share the Reduce Motion change. They keep bar heights fixed and vary opacity with the input level. The Mac visual behavior was checked in source.
+
+Chrome ran both languages and themes at 375, 390 and 768 px. All 456 actions and 120 gesture checks passed without browser errors or layout shifts. The four concurrent desktop cases reached the startup or navigation deadline. Before release, run those cases individually at 1440 px with the same deadlines, then check the Mac package and live models.
 
 # Sussurro 0.14.0 (build 38) · 2026-12-29
 
