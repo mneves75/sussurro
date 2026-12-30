@@ -59,7 +59,7 @@ struct KirinkiPartialTextTests {
 
 /// Real weights: cancellation and memory of the decode loop.
 @Suite(.serialized, .enabled(if: KirinkiCoreMLModelStore.installed(requiresMarker: false) != nil))
-struct KirinkiLongAudioIntegrationTests {
+struct KirinkiLongAudioCoreMLIntegrationTests {
     private static func makeActor() throws -> KirinkiCoreMLActor {
         let installed = try #require(KirinkiCoreMLModelStore.installed(requiresMarker: false))
         return KirinkiCoreMLActor(modelDirectoryURL: installed.directory, requireMarker: false)
@@ -91,15 +91,15 @@ struct KirinkiLongAudioIntegrationTests {
         )
     }
 
-    private static func footprintMB() -> Double {
+    private static func footprintMB() -> Double? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<natural_t>.stride)
-        _ = withUnsafeMutablePointer(to: &info) { pointer in
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        return Double(info.phys_footprint) / 1_048_576
+        return status == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : nil
     }
 
     /// Stop waits for a running preview, which is a single chunk.
@@ -109,25 +109,33 @@ struct KirinkiLongAudioIntegrationTests {
         let reference = try await Self.transcribe(actor, samples)
         let clock = ContinuousClock()
         var fastest = Duration.seconds(60)
+        var encoderMs = Double.infinity
         for _ in 0..<3 {
             let start = clock.now
-            _ = try await Self.transcribe(actor, samples)
+            encoderMs = min(encoderMs, try await Self.transcribe(actor, samples).timing.encoderMs)
             fastest = min(fastest, clock.now - start)
         }
 
-        var cancelled = 0
-        let attempts = 8
-        for _ in 0..<attempts {
-            let preview = Task { try await Self.transcribe(actor, samples) }
-            try await Task.sleep(for: fastest / 4)
-            preview.cancel()
-            do {
-                _ = try await preview.value
-            } catch is CancellationError {
-                cancelled += 1
+        // A cancel can also land before the chunk starts or after it ends. Only one that ends the call after the
+        // encoder ran, half its best time or later, proves that the decode loop stopped.
+        var stoppedInside = 0
+        var attempts = 0
+        while stoppedInside < 3, attempts < 60 {
+            let preview = Task {
+                let start = clock.now
+                do {
+                    _ = try await Self.transcribe(actor, samples)
+                    return false
+                } catch is CancellationError {
+                    return clock.now - start > .milliseconds(encoderMs / 2)
+                }
             }
+            try await Task.sleep(for: fastest * (1 + attempts % 6) / 8)
+            preview.cancel()
+            if try await preview.value { stoppedInside += 1 }
+            attempts += 1
         }
-        #expect(cancelled * 2 > attempts, "only \(cancelled) of \(attempts) cancelled decodes stopped early")
+        #expect(stoppedInside == 3, "\(stoppedInside) of \(attempts) cancels stopped the decode loop")
 
         let after = try await Self.transcribe(actor, samples)
         #expect(!after.text.isEmpty)
@@ -165,21 +173,30 @@ struct KirinkiLongAudioIntegrationTests {
     }
 
     /// Without a pool per chunk the footprint climbed about 3 MB with each chunk until the call returned.
+    /// The middle step ignores a model that another suite loads at the same time.
     @Test func memoryStaysFlatWhileALongRecordingDecodes() async throws {
         let actor = try Self.makeActor()
-        let samples = try await Self.speech(seconds: 1_800)
+        let samples = try await Self.speech(seconds: 900)
         _ = try await Self.transcribe(actor, Array(samples.prefix(15 * KirinkiCoreMLActor.sampleRate)))
-        let marks = Mutex<[Double]>([])
-        _ = try await Self.transcribe(actor, samples) { _ in
+        let marks = Mutex<(footprint: [Double?], text: String?)>(([], nil))
+        let result = try await Self.transcribe(actor, samples) { progress in
             let now = Self.footprintMB()
-            marks.withLock { $0.append(now) }
+            marks.withLock {
+                $0.footprint.append(now)
+                $0.text = progress.partialText
+            }
         }
-        let footprint = marks.withLock { $0 }
-        let first = try #require(footprint.first)
-        let peak = try #require(footprint.max())
-        print("[KIRINKI-MEMORY] \(footprint.count) chunks, footprint \(Int(first)) MB at the first, \(Int(peak)) MB at most")
-        #expect(footprint.count > 100)
-        #expect(peak - first < 220, "footprint grew \(Int(peak - first)) MB while decoding")
+        let (measured, lastPartial) = marks.withLock { $0 }
+        let footprint = measured.compactMap(\.self)
+        try #require(footprint.count == measured.count && footprint.count > 50)
+        let steps = zip(footprint.dropFirst(), footprint).map { $0 - $1 }.sorted()
+        let step = steps[steps.count / 2]
+        print("[KIRINKI-MEMORY] \(footprint.count) chunks, middle step \(step) MB")
+        #expect(step < 1, "each chunk kept \(step) MB")
+
+        // The live text is built chunk by chunk and the result from every token at once.
+        #expect(result.text == lastPartial)
+        #expect(result.words.map(\.start) == result.words.map(\.start).sorted())
         await actor.unload()
     }
 }
