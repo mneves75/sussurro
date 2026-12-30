@@ -115,7 +115,7 @@ final class AppModel {
     private let companionSession: CompanionSessionController
     private let metalActor: CohereMetalActor
     private let coreMLActor = CohereCoreMLActor()
-    private let kirinkiActor = KirinkiCoreMLActor()
+    let kirinkiActor = KirinkiCoreMLActor()
     private let appleSpeechActor = AppleSpeechActor()
     private let learnedWordsStore = LearnedWordsStore()
     private let liveAFMRefiner = FoundationModelsLiveRefiner()
@@ -128,7 +128,7 @@ final class AppModel {
     private var lastBecameActiveAt: TimeInterval = Date().timeIntervalSince1970
     private var warmSessionEndDate: Date?
     private var warmSessionTask: Task<Void, Never>?
-    private var warmMachine = WarmSessionMachine()
+    var warmMachine = WarmSessionMachine()
     private var lastProcessedCommandID: String?
     private var setupPollTask: Task<Void, Never>?
     private var companionSyncRevision = 0
@@ -446,7 +446,7 @@ final class AppModel {
         ))
     }
 
-    private func handleWarmKeyboardCommand(_ command: KeyboardCommand) async {
+    func handleWarmKeyboardCommand(_ command: KeyboardCommand) async {
         switch command.kind {
         case .start:
             let age = Date().timeIntervalSince1970 - command.sentAt
@@ -474,6 +474,7 @@ final class AppModel {
                 warmUntil: warmSessionEndDate?.timeIntervalSince1970
             ))
             startLiveActivity(jobID: command.jobID)
+            warmUpEngine(for: command.language)
         case .stop:
             // Expiring the poller must not cancel an accepted final transcription.
             await Task { await stopAndTranscribe(warmJobID: command.jobID) }.value
@@ -691,6 +692,48 @@ final class AppModel {
         return polished.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? styled : polished
     }
 
+    /// The local recognizers, in the order a dictation tries them.
+    private enum LocalEngine: CaseIterable { case kirinki, metal, coreML }
+
+    private func canUse(_ local: LocalEngine, for language: SupportedLanguage) -> Bool {
+        switch local {
+        // For English dictation when Kirinki-110M is installed, run the 74 MB ANE + Edit-14M + ITN stack first.
+        case .kirinki:
+            return !isRemovingCoreML && language == .en && KirinkiCoreMLModelStore.installed() != nil
+        // Bundled or locally installed Cohere Transcribe 2.0 Nano (Metal 4 GPU + word timestamps)
+        case .metal:
+            #if targetEnvironment(simulator)
+            return false
+            #else
+            return metalStatus.hasRequiredWeights
+            #endif
+        case .coreML:
+            return !isRemovingCoreML && CohereCoreMLModelStore.installed() != nil
+        }
+    }
+
+    /// Warm-up and transcription share these settings, so a warmed engine is never loaded a second time.
+    private func recognizer(
+        _ local: LocalEngine
+    ) -> (engine: any TranscriptionEngine, quantization: QuantizationMode, encoder: EncoderPreference) {
+        switch local {
+        case .kirinki: (kirinkiActor, .int4, .neuralEngine)
+        case .metal: (metalActor, .int4, .gpu)
+        case .coreML: (coreMLActor, .int8, .neuralEngine)
+        }
+    }
+
+    /// A warm keyboard dictation runs no live preview, so without this its engine first loads after Stop. Nothing
+    /// waits here: a Stop that arrives during the load queues behind it on the engine's actor, and a Cancel keeps the
+    /// engine for the next dictation.
+    private func warmUpEngine(for language: SupportedLanguage) {
+        guard !canUsePairedCompanion,
+              let local = LocalEngine.allCases.first(where: { canUse($0, for: language) }) else { return }
+        let (engine, quantization, encoder) = recognizer(local)
+        // A failure shows up again after Stop, where transcription falls back to the next engine.
+        Task { try? await engine.warmUp(quantization: quantization, encoder: encoder) }
+    }
+
     func transcribeBestAvailable(
         samples: [Float],
         language: SupportedLanguage,
@@ -723,38 +766,16 @@ final class AppModel {
             }
         }
 
-        // For English dictation when Kirinki-110M is installed, run the 74 MB ANE + Edit-14M + ITN stack first.
-        if !isRemovingCoreML, language == .en, KirinkiCoreMLModelStore.installed() != nil {
+        for local in LocalEngine.allCases where canUse(local, for: language) {
+            let (engine, quantization, encoder) = recognizer(local)
             do {
-                let result = try await kirinkiActor.transcribe(
-                    samples: samples,
-                    language: .en,
-                    mode: mode,
-                    timestamps: timestamps,
-                    quantization: .int4,
-                    encoder: .neuralEngine
-                )
-                if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return result
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                // Fall through cleanly to Cohere / Apple Speech.
-            }
-        }
-
-        // Bundled or locally installed Cohere Transcribe 2.0 Nano (Metal 4 GPU + word timestamps)
-        #if !targetEnvironment(simulator)
-        if metalStatus.hasRequiredWeights {
-            do {
-                let result = try await metalActor.transcribe(
+                let result = try await engine.transcribe(
                     samples: samples,
                     language: language,
                     mode: mode,
-                    timestamps: timestamps && metalStatus.hasWordTimestamps,
-                    quantization: .int4,
-                    encoder: .gpu
+                    timestamps: timestamps && (local != .metal || metalStatus.hasWordTimestamps),
+                    quantization: quantization,
+                    encoder: encoder
                 )
                 // Retry empty final results locally, without starting a second recognizer for previews.
                 if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -763,28 +784,7 @@ final class AppModel {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                // Fall through cleanly to Core ML ANE / Apple Speech if Metal 4 cannot run on this device.
-            }
-        }
-        #endif
-
-        if !isRemovingCoreML, CohereCoreMLModelStore.installed() != nil {
-            do {
-                let result = try await coreMLActor.transcribe(
-                    samples: samples,
-                    language: language,
-                    mode: mode,
-                    timestamps: timestamps,
-                    quantization: .int8,
-                    encoder: .neuralEngine
-                )
-                if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return result
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                // Fall through cleanly to Apple Speech if Core ML cannot run on this device.
+                // Fall through cleanly to the next local engine, then Apple Speech.
             }
         }
 
