@@ -317,9 +317,7 @@ struct HexHomeIOSView: View {
         Task {
             defer { capturePending = false }
             guard model.work.phase == phase else { return }
-            let stopping = model.isRecording
-            await model.toggleRecording()
-            if stopping && !model.lastTranscript.isEmpty { captureCompleted.toggle() }
+            if await model.toggleRecording() { captureCompleted.toggle() }
             if !model.statusText.isEmpty { AccessibilityNotification.Announcement(model.statusText).post() }
         }
     }

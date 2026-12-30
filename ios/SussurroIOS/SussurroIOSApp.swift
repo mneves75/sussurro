@@ -489,7 +489,7 @@ final class AppModel {
             startLiveActivity(jobID: command.jobID)
         case .stop:
             // Expiring the poller must not cancel an accepted final transcription.
-            await Task { await stopAndTranscribe(warmJobID: command.jobID) }.value
+            _ = await Task { await stopAndTranscribe(warmJobID: command.jobID) }.value
         case .cancel:
             guard command.jobID == work.warmJobID else { return }
             warmMachine.apply(.keyboardCancel)
@@ -506,12 +506,11 @@ final class AppModel {
         }
     }
 
-    func toggleRecording() async {
-        if isRecording {
-            await stopAndTranscribe()
-        } else if work.prepare() {
-            await startPreparedRecording(keyboardJobID: nil)
-        }
+    /// Only a stop that committed a new transcript should confirm a save.
+    func toggleRecording() async -> Bool {
+        if isRecording { return await stopAndTranscribe() }
+        if work.prepare() { await startPreparedRecording(keyboardJobID: nil) }
+        return false
     }
 
     private func startPreparedRecording(keyboardJobID: String?) async {
@@ -539,8 +538,9 @@ final class AppModel {
         }
     }
 
-    func stopAndTranscribe(warmJobID: String? = nil) async {
-        guard let owner = work.stop(warmJobID: warmJobID) else { return }
+    @discardableResult
+    func stopAndTranscribe(warmJobID: String? = nil) async -> Bool {
+        guard let owner = work.stop(warmJobID: warmJobID) else { return false }
         let warm: KeyboardCommand?
         switch owner {
         case .warm(let command):
@@ -582,6 +582,7 @@ final class AppModel {
                 warmUntil: warmSessionEndDate?.timeIntervalSince1970
             ))
         }
+        return saved
     }
 
     private func finishWork() {

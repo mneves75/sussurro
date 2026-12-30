@@ -188,7 +188,9 @@ struct SussurroIOSTests {
         try #require(started)
         await model.stopAndTranscribe(warmJobID: "stale")
         #expect(model.isRecording)
-        await model.toggleRecording()
+        model.lastTranscript = "Synthetic previous result"
+        let saved = await model.toggleRecording()
+        #expect(!saved)
         #expect(!model.isRecording && !model.isTranscribing)
         let snapshot = try #require(bridge.readSnapshot())
         #expect(snapshot.jobID == job.jobID)
