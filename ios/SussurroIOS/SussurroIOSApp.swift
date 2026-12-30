@@ -865,6 +865,13 @@ final class AppModel {
         if isInBackground { backgroundEntries &+= 1 }
     }
 
+    private func inboxAttempt(_ name: String, _ values: URLResourceValues) -> InboxAttempt {
+        InboxAttempt(
+            name: name, size: values.fileSize, modified: values.contentModificationDate,
+            language: selectedLanguage, mode: selectedMode, engine: companionPreference,
+            pairing: companionSyncRevision, coreML: coreMLInstalled, kirinki: kirinkiInstalled)
+    }
+
     /// `recognize` replaces the speech engines in tests.
     func processSharedFiles(
         in inbox: URL,
@@ -881,14 +888,17 @@ final class AppModel {
         var refused = false
         // Reported after the loop, so that a later success cannot hide them. They are not repeated.
         var failedStatus: String?
-        var failedBanner: String?
+        var failedBanners: [String] = []
         for fileURL in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            var attempt: InboxAttempt?
+            var attempt: (key: InboxAttempt, values: URLResourceValues)?
+            let startedInBackground = isInBackground
             let entries = backgroundEntries
             // Decoding costs seconds of CPU for a long file, so a failure waits for the next launch.
+            // A setting changed during the attempt leaves unclear which one failed, so that attempt does not count.
             defer {
-                if let attempt, !Task.isCancelled, !isInBackground, entries == backgroundEntries {
-                    failedInboxAttempts.insert(attempt)
+                if let attempt, !Task.isCancelled, !startedInBackground, entries == backgroundEntries,
+                   attempt.key == inboxAttempt(attempt.key.name, attempt.values) {
+                    failedInboxAttempts.insert(attempt.key)
                 }
             }
             do {
@@ -901,12 +911,9 @@ final class AppModel {
                     try FileManager.default.removeItem(at: fileURL)
                     continue
                 }
-                let key = InboxAttempt(
-                    name: fileURL.lastPathComponent, size: values.fileSize, modified: values.contentModificationDate,
-                    language: selectedLanguage, mode: selectedMode, engine: companionPreference,
-                    pairing: companionSyncRevision, coreML: coreMLInstalled, kirinki: kirinkiInstalled)
+                let key = inboxAttempt(fileURL.lastPathComponent, values)
                 guard !failedInboxAttempts.contains(key) else { continue }
-                attempt = key
+                attempt = (key, values)
                 let samples = try await AudioFileDecoder.decode16kMonoFloat(url: fileURL)
                 let name = fileURL.lastPathComponent
                 let recognized = if let recognize {
@@ -926,11 +933,11 @@ final class AppModel {
                 try? FileManager.default.removeItem(at: fileURL)
                 refused = true
             } catch {
-                failedBanner = "\(fileURL.lastPathComponent): \(localizedMessage(error))"
+                failedBanners.append("\(fileURL.lastPathComponent): \(localizedMessage(error))")
             }
         }
         if let failedStatus { statusText = failedStatus }
-        let notices = [refused ? fileLimitMessage : nil, failedBanner].compactMap(\.self)
+        let notices = (refused ? [fileLimitMessage] : []) + failedBanners
         if !notices.isEmpty { handoffBanner = notices.joined(separator: "\n") }
     }
 

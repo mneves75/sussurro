@@ -648,8 +648,25 @@ struct SussurroIOSTests {
                 return false
             }
         }
-        model.scenePhaseChanged(to: .active)
         #expect(decodes == 4)
+
+        // The app can return while such a scan is still running.
+        await model.processSharedFiles(in: inbox.url) { _, _, _ in
+            decodes += 1
+            model.scenePhaseChanged(to: .active)
+            return false
+        }
+        #expect(decodes == 5)
+
+        // The key of a failure must match the settings that produced it.
+        let language = model.selectedLanguage
+        await model.processSharedFiles(in: inbox.url) { _, _, _ in
+            decodes += 1
+            model.selectedLanguage = language == .en ? .pt : .en
+            return false
+        }
+        model.selectedLanguage = language
+        #expect(decodes == 6)
 
         for _ in 0..<2 {
             await Task {
@@ -660,7 +677,7 @@ struct SussurroIOSTests {
                 }
             }.value
         }
-        #expect(decodes == 6)
+        #expect(decodes == 8)
 
         for _ in 0..<2 {
             await model.processSharedFiles(in: inbox.url) { _, _, _ in
@@ -668,7 +685,7 @@ struct SussurroIOSTests {
                 return false
             }
         }
-        #expect(decodes == 7)
+        #expect(decodes == 9)
         #expect(inbox.files() == ["interrupted.wav"])
     }
 
@@ -676,17 +693,19 @@ struct SussurroIOSTests {
         let inbox = try SyntheticInbox()
         defer { inbox.remove() }
         try Data("not audio".utf8).write(to: inbox.url.appendingPathComponent("a-unreadable.m4a"))
+        try Data("not audio".utf8).write(to: inbox.url.appendingPathComponent("a2-unreadable.m4a"))
         try inbox.addAudio("b-works.wav")
         let model = AppModel()
 
         await model.processSharedFiles(in: inbox.url) { _, _, _ in true }
         #expect(model.handoffBanner?.hasPrefix("a-unreadable.m4a: ") == true)
+        #expect(model.handoffBanner?.contains("\na2-unreadable.m4a: ") == true, "every failure is reported")
 
         // A dismissed banner stays dismissed, so the file was not read again.
         model.handoffBanner = nil
         await model.processSharedFiles(in: inbox.url) { _, _, _ in true }
         #expect(model.handoffBanner == nil)
-        #expect(inbox.files() == ["a-unreadable.m4a"])
+        #expect(inbox.files() == ["a-unreadable.m4a", "a2-unreadable.m4a"])
 
         // A refused file in the same scan must not replace the only report of another failure.
         let relaunched = AppModel()
@@ -697,8 +716,10 @@ struct SussurroIOSTests {
         try sparse.close()
         await relaunched.processSharedFiles(in: inbox.url) { _, _, _ in true }
         #expect(relaunched.handoffBanner?.contains("a-unreadable.m4a: ") == true)
-        #expect(relaunched.handoffBanner?.contains(L10n.fileLimits(relaunched.uiLanguage)) == true)
-        #expect(inbox.files() == ["a-unreadable.m4a"])
+        // The test target compiles its own copy of the strings.
+        let language = try #require(AppUILanguage(rawValue: relaunched.uiLanguage.rawValue))
+        #expect(relaunched.handoffBanner?.contains(L10n.fileLimits(language)) == true)
+        #expect(inbox.files() == ["a-unreadable.m4a", "a2-unreadable.m4a"])
     }
 
     @Test func appGroupHandoffAndWALRoundTrip() throws {
