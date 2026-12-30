@@ -1,8 +1,8 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
-## Unreleased: pt-BR keyboard dictionary & autocorrect (2026-12-30)
+## 0.15.1 (build 41) — integrated candidate (#33 + #45 + #46, 2026-12-30)
 
-Target release: `0.15.1 (41)` after PR `#33` (`0.14.1 (39)`) and PR `#45` (`0.15.0 (40)`, which includes `#36` mmap word-index loading). Re-run dictionary replays after merging `main` with `#36`.
+Local integration branch `release/0.15.1` merges `#33` (`780080f`), `#45` (`e352fce`, including `#36` mmap word-index loading) and `#46` (`9ddd425`). Dictionary replay metrics below were collected on `#46` (`2e9cbc2`) against `0495ebf`; re-run against the combined `0.15.1 (41)` tree is tracked under `validate-41.sh`.
 
 Measured on iPhone 18 Pro simulator (`45E686C2-B01C-4022-8B55-DE344866A9EF`, iOS 27.3) against baseline `0495ebf` (prior `0.13.0` keyboard):
 

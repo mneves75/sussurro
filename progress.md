@@ -1,3 +1,12 @@
+# Sussurro 0.15.1 (build 41) · 2026-12-30
+
+Local reversible integration of `#33 (780080f) → #45 (e352fce) → #46 (9ddd425)` on `release/0.15.1` from `c941fb0`.
+
+- Zero runtime/code conflicts across all three PRs (`KeyboardLexicon.swift`, `TouchAutocorrectDecoder.swift`, `KeyboardControllerTests.swift`, `docs/ios-architecture.md` auto-merged cleanly).
+- Extended `KeyboardIndexFileTests.mappedEqualsBuilt()` to verify `#36` mmap + `#46` `allowsSystemSuggestion`, `portugueseExactExists` and `portugueseAccentRestore` round-trip equivalence.
+- `ios/AppReviewNotes.txt` intentionally stays at `BUILD 38`, matching the active App Store review submission (`1.0 (38)`).
+- Target: `main`/Pages, tag `v0.15.1`, signed Mac package (keeping verified `0.12.3 (34)` backup), internal TestFlight `1.0 (41)`.
+
 # Unreleased · pt-BR keyboard dictionary & autocorrect · 2026-12-30
 
 Target release: **`0.15.1 (41)`** after PR `#33` (`0.14.1 (39)`) and PR `#45` (`0.15.0 (40)`, incl. `#36` mmap word index). Premature `0.14.1 (39)` bump was reverted so this PR introduces zero version collision on `main`.

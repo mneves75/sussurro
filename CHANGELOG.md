@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-30
+
+Build 41 integrates PR #33 (`0.14.1` build 39), PR #45 (`0.15.0` build 40, twelve performance wins) and PR #46 (`pt-BR` keyboard dictionary and autocorrect). It targets the Mac app and internal TestFlight `1.0 (41)`. The App Store review submission stays on `1.0 (38)`.
+
 ### Keyboard (`pt-BR`)
 
 - Restores common Portuguese accents on 6–7 letter typos and frequent 5-letter words with centered taps while keeping unknown 5-letter names (`fadil`) literal (`score <= 1.55`), and lowers the spatial touch accent penalty (`accentCost = 0.25`).
