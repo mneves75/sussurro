@@ -1,3 +1,4 @@
+import SussurroCore
 import SwiftUI
 
 /// A still signature in the idle state. While recording, each bar samples a real microphone band.
@@ -59,5 +60,14 @@ struct VoiceSignal: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// The only part of a window that reads the microphone levels, so a level change redraws the signal and not the window.
+struct LiveVoiceSignal: View {
+    let coordinator: DictationCoordinator
+
+    var body: some View {
+        VoiceSignal(levels: coordinator.phase.isRecording ? coordinator.audioLevels : nil, compact: true)
     }
 }
