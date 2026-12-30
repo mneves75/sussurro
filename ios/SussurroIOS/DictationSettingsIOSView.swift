@@ -152,6 +152,12 @@ struct VocabularySections: View {
         newVocabularyWord.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var existingSpelling: String? {
+        let key = trimmedNewVocabularyWord.lowercased()
+        guard !key.isEmpty else { return nil }
+        return model.personalVocabulary.first { $0.lowercased() == key }
+    }
+
     var body: some View {
         personalVocabularySection
 
@@ -159,6 +165,10 @@ struct VocabularySections: View {
             VStack(alignment: .leading, spacing: 14) {
                 TextField(l.resolvedIsPortuguese ? "Ouvido como" : "Heard as", text: $newFind)
                 TextField(l.resolvedIsPortuguese ? "Substituir por" : "Replace with", text: $newReplace)
+                Text(l.resolvedIsPortuguese ? "Deixe a substituição em branco para remover o trecho do ditado."
+                                            : "Leave the replacement blank to remove the phrase from dictation.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 Button(l.resolvedIsPortuguese ? "Adicionar" : "Add") {
                     let f = newFind.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !f.isEmpty else { return }
@@ -175,12 +185,17 @@ struct VocabularySections: View {
                     Image(systemName: "arrow.right")
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    Text(rule.replace)
+                    if rule.replace.isEmpty {
+                        Text(l.resolvedIsPortuguese ? "Remover trecho" : "Remove phrase")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(rule.replace)
+                    }
                     Spacer()
                     Button(role: .destructive) {
                         model.removeReplacementRule(id: rule.id)
                     } label: {
-                        Label(l.resolvedIsPortuguese ? "Remover regra" : "Remove rule", systemImage: "trash")
+                        Label(l.resolvedIsPortuguese ? "Remover regra para \(rule.find)" : "Remove rule for \(rule.find)", systemImage: "trash")
                             .labelStyle(.iconOnly)
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
@@ -192,7 +207,8 @@ struct VocabularySections: View {
     }
 
     private var personalVocabularySection: some View {
-        Section {
+        let saved = existingSpelling
+        return Section {
             HStack(spacing: 12) {
                 TextField(L10n.personalVocabularyPlaceholder(l), text: $newVocabularyWord)
                     // Names, acronyms and jargon are exactly what autocorrect would "fix".
@@ -202,7 +218,12 @@ struct VocabularySections: View {
                 Button(L10n.personalVocabularyAdd(l)) { addVocabularyWord() }
                     .buttonStyle(.borderless)
                     .frame(minHeight: 44)
-                    .disabled(trimmedNewVocabularyWord.isEmpty)
+                    .disabled(trimmedNewVocabularyWord.isEmpty || saved != nil)
+            }
+            if let saved {
+                Text(l.resolvedIsPortuguese ? "Já está no dicionário como “\(saved)”." : "Already saved as “\(saved)”.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
 
             ForEach(model.personalVocabulary, id: \.self) { word in
@@ -235,7 +256,7 @@ struct VocabularySections: View {
 
     private func addVocabularyWord() {
         let word = trimmedNewVocabularyWord
-        guard !word.isEmpty else { return }
+        guard !word.isEmpty, existingSpelling == nil else { return }
         model.addVocabularyWord(word)
         newVocabularyWord = ""
     }

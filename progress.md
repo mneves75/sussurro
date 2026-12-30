@@ -1,3 +1,19 @@
+# Sussurro 0.14.1 (build 39) · 2026-12-30
+
+## Mobile polish
+
+Keep dictation, corrections and keyboard drafts predictable in narrow fields, with separate acceptance checks for each interaction. Work starts at `c941fb0`. The App Store version stays at 1.0. Recognition, language ranking, network routes and learning policy stay unchanged.
+
+Each check below depends on the previous one. Run the existing Swift, UIKit, website and archive checks before replacing the submission.
+
+1. Stress inputs. Keep duplicate vocabulary visible. Allow an explicit rule for a saved spelling. End prompt ownership on a field change. Check both languages at 320 pt.
+2. Check layout stability while controls appear and disappear. Compare loading, editing and recording states.
+3. Verify touch, focus, safe areas and accessibility on narrow and wide keyboards.
+4. Verify interrupted animations and Reduce Motion.
+5. Review the final controls, their feedback and their labels in Portuguese and English.
+
+The original Full Access instruction needed at least 256 pt at its smallest scale. Less than 70 pt remained beside the action and dismiss buttons at 320 pt. The short label needs at most 114 pt at full size, with the setup path retained for VoiceOver. These are font measurements before UIKit validation.
+
 # Sussurro 0.14.0 (build 38) · 2026-12-29
 
 [Plan 011](plans/011-implementation.md) covers reviewable learning, a saved-dictation offer tied to a field, improved Mac focus and audio recovery, and developer-only local text preview. The current ranking stays in place. The measured first-choice gains were 1.20 points in Portuguese and 0.93 in English against a three-point goal.

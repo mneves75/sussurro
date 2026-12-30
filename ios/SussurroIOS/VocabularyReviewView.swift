@@ -17,6 +17,9 @@ struct VocabularyReviewView: View {
         let validSource = entry.map { entry in
             VocabularyReview.isEligible(source, in: entry.rawText, rules: model.replacementRules)
         } ?? true
+        let canOfferRule = entry != nil && validSource && source != spelling && review.replacementTarget == spelling
+        let saveRule = canOfferRule && createRule
+        let canSave = entry == nil ? !review.additions.isEmpty : validSource && (saveRule || review.additions == [spelling])
         NavigationStack {
             Form {
                 if let entry {
@@ -29,7 +32,7 @@ struct VocabularyReviewView: View {
                             Text(pt ? "Use um termo inteiro da transcrição, sem proteção ou regra existente."
                                     : "Use a whole term from the transcript without protection or an existing rule.")
                         }
-                        if validSource && source != spelling && review.additions.count == 1 {
+                        if canOfferRule {
                             Toggle(pt ? "Sempre substituir “\(source)” por “\(spelling)”"
                                       : "Always replace “\(source)” with “\(spelling)”", isOn: $createRule)
                         }
@@ -65,13 +68,13 @@ struct VocabularyReviewView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(pt ? "Salvar" : "Save") {
-                        if createRule, validSource, source != spelling, entry != nil {
+                        if saveRule {
                             model.addReplacementRule(find: source, replace: spelling)
                         }
                         model.addVocabularyWords(review.additions)
                         dismiss()
                     }
-                    .disabled(!validSource || review.additions.isEmpty || (entry != nil && review.additions != [spelling]))
+                    .disabled(!canSave)
                 }
             }
         }

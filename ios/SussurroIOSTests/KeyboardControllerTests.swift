@@ -1125,6 +1125,35 @@ struct KeyboardControllerTests {
         }
     }
 
+    @Test func promptDraftStaysInTheOriginalKeyboardSession() async throws {
+        try await withKeyboard { keyboard, plane in
+            keyboard.access = true
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            for dismiss in [false, true] {
+                keyboard.stripVoiceKeySlideUp(strip)
+                let menu = try #require(keyboard.view.subviews.flatMap(\.subviews)
+                    .compactMap { $0 as? SussurroStyleMenuOverlay }.first)
+                menu.onAIPrompt?()
+                keyboard.keyPlane(plane, didPerform: .character("a"))
+                keyboard.selectionDidChange(nil)
+                #expect(strip.activeChip == .aiPrompt && keyboard.field.text.isEmpty)
+                if dismiss {
+                    keyboard.beginAppearanceTransition(false, animated: false)
+                    keyboard.endAppearanceTransition()
+                    keyboard.beginAppearanceTransition(true, animated: false)
+                    keyboard.endAppearanceTransition()
+                } else {
+                    keyboard.field.documentIdentifier = UUID()
+                    keyboard.textDidChange(nil)
+                }
+                #expect(strip.activeChip != .aiPrompt)
+                keyboard.keyPlane(plane, didPerform: .character("b"))
+                #expect(keyboard.field.text == "b")
+                keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
+            }
+        }
+    }
+
     @Test func aGeneratedReplyDoesNotReplaceASelectionOrCopyToAnotherField() async throws {
         try await withKeyboard { keyboard, _ in
             let field = keyboard.field

@@ -335,6 +335,14 @@ final class SussurroStripView: UIView {
         ])
     }
 
+    func showFullAccessHint(in language: AppUILanguage) {
+        let pt = language.resolvedIsPortuguese
+        showChip(.fullAccessHint, message: pt ? "Acesso Completo" : "Full Access",
+                 actionTitle: pt ? "Abrir" : "Open", dismissible: true, autoHideAfter: .seconds(8))
+        chipLabel.accessibilityLabel = L10n.kbdFullAccessBanner(language)
+        chipActionButton.accessibilityLabel = L10n.kbdOpenApp(language)
+    }
+
     /// Overlays a transient chip on the suggestion slots (strip height never changes).
     func showChip(
         _ chip: Chip,
@@ -347,6 +355,8 @@ final class SussurroStripView: UIView {
         // Prompt buffers grow at the end, so keep the newest text visible.
         chipLabel.lineBreakMode = chip == .aiPrompt ? .byTruncatingHead : .byTruncatingTail
         chipLabel.adjustsFontSizeToFitWidth = chip != .aiPrompt
+        chipLabel.accessibilityLabel = nil
+        chipActionButton.accessibilityLabel = nil
         chipLabel.text = message
         chipLabel.isHidden = (message ?? "").isEmpty
         chipActionButton.isHidden = actionTitle == nil
