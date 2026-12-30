@@ -140,6 +140,7 @@ struct SussurroIOSTests {
         #expect(bridge.readSnapshot() == snapshot)
     }
 
+    #if targetEnvironment(simulator) // it writes a stand-in model and pairing where a phone keeps the real ones
     /// A warm dictation has no live preview, so the engine must start loading at Start, while the person speaks.
     @MainActor @Test(.serialized, arguments: [(SupportedLanguage.en, false), (.pt, false), (.en, true)])
     func warmKeyboardStartLoadsTheLocalEngineBeforeStop(_ language: SupportedLanguage, _ pairedMac: Bool) async throws {
@@ -147,6 +148,7 @@ struct SussurroIOSTests {
         // An empty stand-in for Kirinki, which is English only. Loading it fails, which still shows that a load began.
         let folder = KirinkiCoreMLModelStore.defaultDirectory()
         let standIn = !fm.fileExists(atPath: folder.path)
+        defer { if standIn { try? fm.removeItem(at: folder) } }
         if standIn {
             for name in KirinkiCoreMLModelStore.requiredBundles {
                 try fm.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
@@ -155,7 +157,6 @@ struct SussurroIOSTests {
             try Data(String(repeating: "a", count: 64).utf8)
                 .write(to: folder.appendingPathComponent(KirinkiCoreMLModelStore.completeMarker))
         }
-        defer { if standIn { try? fm.removeItem(at: folder) } }
 
         let bridge = KeyboardBridgeStore()
         let defaults = try #require(bridge.sharedDefaults)
@@ -202,6 +203,7 @@ struct SussurroIOSTests {
         prefs.save(to: defaults)
         return AppModel()
     }
+    #endif
 
     @MainActor @Test func overlappingTapsFollowTheNewLayerAndOffKeyboardReleasesCancel() throws {
         let recorder = KeyRecorder()

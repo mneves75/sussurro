@@ -694,6 +694,8 @@ final class AppModel {
 
     /// The local recognizers, in the order a dictation tries them.
     private enum LocalEngine: CaseIterable { case kirinki, metal, coreML }
+    /// Removing a model waits for its warm-up, which could otherwise load the files again after the unload.
+    private var warmUps: [LocalEngine: Task<Void, Never>] = [:]
 
     private func canUse(_ local: LocalEngine, for language: SupportedLanguage) -> Bool {
         switch local {
@@ -712,7 +714,7 @@ final class AppModel {
         }
     }
 
-    /// Warm-up and transcription share these settings, so a warmed engine is never loaded a second time.
+    /// Warm-up and transcription share these settings, so different settings never cause a second load.
     private func recognizer(
         _ local: LocalEngine
     ) -> (engine: any TranscriptionEngine, quantization: QuantizationMode, encoder: EncoderPreference) {
@@ -730,8 +732,12 @@ final class AppModel {
         guard !canUsePairedCompanion,
               let local = LocalEngine.allCases.first(where: { canUse($0, for: language) }) else { return }
         let (engine, quantization, encoder) = recognizer(local)
+        let previous = warmUps[local]
         // A failure shows up again after Stop, where transcription falls back to the next engine.
-        Task { try? await engine.warmUp(quantization: quantization, encoder: encoder) }
+        warmUps[local] = Task {
+            await previous?.value
+            try? await engine.warmUp(quantization: quantization, encoder: encoder)
+        }
     }
 
     func transcribeBestAvailable(
@@ -1357,6 +1363,7 @@ final class AppModel {
         }
         guard work.beginRemoval() else { return }
         defer { finishWork() }
+        await warmUps[.coreML]?.value
         await coreMLActor.unload()
         do {
             try await CohereCoreMLInstaller.removeInstalled()
@@ -1434,6 +1441,7 @@ final class AppModel {
         }
         guard work.beginRemoval() else { return }
         defer { finishWork() }
+        await warmUps[.kirinki]?.value
         await kirinkiActor.unload()
         do {
             try await KirinkiCoreMLInstaller.removeInstalled()
