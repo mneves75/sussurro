@@ -43,7 +43,7 @@ struct IndexColumn<Element: BitwiseCopyable & Sendable>: Sendable {
     /// The caller checks that the elements lie inside `memory` and are aligned.
     fileprivate init(_ memory: IndexMemory, offset: Int, count: Int) {
         self.memory = memory
-        buffer = UnsafeBufferPointer(start: (memory.base + offset).assumingMemoryBound(to: Element.self), count: count)
+        buffer = UnsafeBufferPointer(start: (memory.base + offset).bindMemory(to: Element.self, capacity: count), count: count)
     }
 
     var count: Int { buffer.count }
@@ -120,10 +120,12 @@ enum KeyboardIndexFile {
     @discardableResult
     static func write(to url: URL, key: Data, _ body: (inout Writer) -> Void) -> Bool {
         let folder = url.deletingLastPathComponent(), name = url.lastPathComponent
-        // A keyboard that was killed while writing leaves its unfinished file behind.
+        // A keyboard that was killed while writing leaves its unfinished file behind. A recent one may still be in use.
         for entry in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         where entry.hasPrefix(name + ".") && entry.hasSuffix(".tmp") {
-            unlink(folder.appendingPathComponent(entry).path)
+            var info = stat()
+            let path = folder.appendingPathComponent(entry).path
+            if lstat(path, &info) == 0, time(nil) - info.st_mtimespec.tv_sec > 3_600 { unlink(path) }
         }
         let temporary = folder.appendingPathComponent("\(name).\(UUID().uuidString).tmp").path
         let descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL, 0o600)

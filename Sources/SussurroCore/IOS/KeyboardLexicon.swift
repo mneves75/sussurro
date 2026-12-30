@@ -110,9 +110,15 @@ public final class KeyboardLexicon: Sendable {
         func file(_ name: String) -> Data {
             bundle.url(forResource: name, withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data()
         }
+        let portuguese = file("Lexicon-pt_br"), english = file("Lexicon-en")
+        #if os(iOS)
         // The extension’s own caches folder. Losing the file only costs one more build.
-        return indexed(portuguese: file("Lexicon-pt_br"), english: file("Lexicon-en"),
+        return indexed(portuguese: portuguese, english: english,
                        at: URL.cachesDirectory.appendingPathComponent("KeyboardIndex")).lexicon
+        #else
+        // Only the replay scripts load the lists on a Mac, where this folder is shared by every app.
+        return KeyboardLexicon(portuguese: portuguese, english: english)
+        #endif
     }
 
     /// Maps the index that this build saved at `file` for these lists. Anything else there is ignored: the index is

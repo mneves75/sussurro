@@ -73,14 +73,17 @@ struct KeyboardIndexFileTests {
         let folder = try Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: "KeyboardIndex"), lists = Self.small
-        // A keyboard that was killed while writing left this behind.
-        let leftover = folder.appending(path: "KeyboardIndex.dead.tmp")
-        try Data("half".utf8).write(to: leftover)
+        // A keyboard that was killed while writing left the first file behind. Another keyboard is writing the second.
+        for (name, age) in [("KeyboardIndex.dead.tmp", 7_200.0), ("KeyboardIndex.live.tmp", 0)] {
+            let path = folder.appending(path: name).path
+            try Data("half".utf8).write(to: URL(filePath: path))
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: path)
+        }
 
         let first = KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
         await (try #require(first.save)).value
-        #expect(!FileManager.default.fileExists(atPath: leftover.path))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["KeyboardIndex"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+            == ["KeyboardIndex", "KeyboardIndex.live.tmp"])
 
         let second = KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
         #expect(second.save == nil, "a saved index is mapped, not rebuilt and rewritten")
