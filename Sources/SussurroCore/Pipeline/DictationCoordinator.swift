@@ -36,6 +36,13 @@ public enum DictationPhase: Equatable, Sendable {
         if case let .transcribing(progress) = self { return progress }
         return nil
     }
+
+    /// What the HUD animates on. The live preview text changes about twice a second, and a spring
+    /// restarted at each change never settles, so the text is left out.
+    public var hudAnimationKey: DictationPhase {
+        guard case let .recording(handsFree, startedAt, _) = self else { return self }
+        return .recording(handsFree: handsFree, startedAt: startedAt, livePreview: nil)
+    }
 }
 
 public enum AppNavigationRoute: Equatable, Sendable {
