@@ -42,9 +42,16 @@ struct VoiceSignal: View {
 
             for (index, idle) in Self.heights.enumerated() {
                 var amplitude = idle
-                if let levels, !levels.isEmpty, !reduceMotion {
+                var intensity = 1.0
+                if let levels, !levels.isEmpty {
                     let band = levels[index * (levels.count - 1) / (Self.heights.count - 1)]
-                    amplitude = min(1, max(0.14, CGFloat(band) * 1.3))
+                    let level = band.isFinite ? min(1, max(0, Double(band) * 1.3)) : 0
+                    if reduceMotion {
+                        let floor = contrast == .increased ? 0.65 : 0.45
+                        intensity = floor + level * (1 - floor)
+                    } else {
+                        amplitude = max(0.14, CGFloat(level))
+                    }
                 }
                 let w = step * 0.58
                 let h = length * amplitude
@@ -53,7 +60,7 @@ struct VoiceSignal: View {
                 let color = index == 3 ? coral : ink
                 let opacity = contrast == .increased ? 1.0 : 0.76
                 context.fill(Path(roundedRect: rect, cornerRadius: w / 2), with: .linearGradient(
-                    Gradient(colors: [color.opacity(opacity), color]),
+                    Gradient(colors: [color.opacity(opacity * intensity), color.opacity(intensity)]),
                     startPoint: CGPoint(x: x, y: rect.minY), endPoint: CGPoint(x: x, y: rect.maxY)
                 ))
             }

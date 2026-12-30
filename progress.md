@@ -1,3 +1,43 @@
+# Sussurro 0.14.1 (build 39) · 2026-12-30
+
+## Mobile polish
+
+Keep dictation, corrections and keyboard drafts predictable in narrow fields, with separate acceptance checks for each interaction. Work starts at `c941fb0`. The App Store version stays at 1.0. Recognition, language ranking, network routes and learning policy stay unchanged.
+
+Each check below depends on the previous one. Run the existing Swift, UIKit, website and archive checks before replacing the submission.
+
+1. Stress inputs. Keep duplicate vocabulary visible. Allow an explicit rule for a saved spelling. End prompt ownership on a field change. Check both languages at 320 pt.
+2. Check layout stability while controls appear and disappear. Compare loading, editing and recording states.
+3. Verify touch, focus, safe areas and accessibility on narrow and wide keyboards.
+4. Verify interrupted animations and Reduce Motion.
+5. Review the final controls, their feedback and their labels in Portuguese and English.
+
+The original Full Access instruction needed at least 256 pt at its smallest scale. Less than 70 pt remained beside the action and dismiss buttons at 320 pt. The short label needs at most 114 pt at full size, with the setup path retained for VoiceOver. These are font measurements before UIKit validation.
+
+[Run 52701240002](https://github.com/mneves75/sussurro/actions/runs/52701240002) passed 287 Swift tests. Two of 64 simulator cases failed. When the Full Access hint became Paste, the action lost its spoken label at all three widths in both languages. The strip now assigns the new localized label on every reuse. The prompt and saved spelling checks passed.
+
+WebContent took 19.03 seconds to launch on that runner. The capture test requires the actual keyboard page in ten seconds and two valid audio chunks in eight seconds.
+
+[Run 52703015580](https://github.com/mneves75/sussurro/actions/runs/52703015580) passed the Swift job. With a manual simulator boot and Safari launch, both iOS attempts reached the 20-minute job limit. GitHub retained no iOS log, so the step alone cannot identify the stalled command. Xcode now manages startup. Separate build and test steps use the same device and DerivedData. The checks still reject an empty run and inspect the signed keyboard.
+
+[Run 52711152356](https://github.com/mneves75/sussurro/actions/runs/52711152356) on `eb7a1e3` passed 287 Swift tests, 64 simulator tests and 15 formal models with 5,082 distinct states. Both failed cases passed, including the localized Paste checks and the actual WebKit page. The embedded keyboard passed its signature and resource audit.
+
+The test review kept the three new cases. Import counts alone would miss a blocked replacement for a saved spelling. A pasted label can disappear even when its container is visible. Leaving the keyboard can keep a draft alive even when an ordinary field switch works. The production routines exercised by these cases scored 8 to 16 in `cccc`.
+
+The first build 39 archive at `542093a` and the CI revision `eb7a1e3` had identical app, extension, site and package inputs. The test iPhone reported version 1.0 (39) and refused launch while locked.
+
+After the first archive, the iOS 27.3 settings resources confirmed “Permitir Acesso Total” on iPhone and iPad. The practice field, keyboard and setup now use that label. The existing prompt check also covers a key pressed after a field becomes secure and a submission after a field switch, both before the app reports the change.
+
+[Run 52714951921](https://github.com/mneves75/sussurro/actions/runs/52714951921) on `977a9d0` passed 287 Swift tests, 64 iOS tests and all 15 formal models. On the local simulator all 37 keyboard controller tests passed with no skips. The 21 emoji and voice preview screenshots matched the earlier images pixel for pixel. The permission shortcut was checked separately by its labels, hit regions and compiled strings.
+
+The revised archive and distribution export are both 1.0 (39). The package check accepted the export with the store version and rejected it with the source version. A development archive also passes the store version check. A separate check confirmed Apple Distribution signatures, store profiles and matching debug symbols for all four exported bundles. The model files matched the staged copies. Once the test phone was unlocked, a background launch succeeded. Two process checks matched the new installation path. Physical microphone routing, VoiceOver, memory pressure and live Apple Intelligence cancellation remain unverified.
+
+The key that detects a stale prompt is discarded. Forwarding it could send private text to the next recipient. The next key after dismissal reaches the field. Settings allows accented variants while import prompts for a spelling decision. A Swift replay confirmed that deleting a phrase preserves the surrounding spaces. A literal space is a separate replacement. Neither rule changed the protected URL or a longer word.
+
+The iPhone waveform and the Mac menu and History windows share the Reduce Motion change. They keep bar heights fixed and vary opacity with the input level. The Mac visual behavior was checked in source.
+
+Chrome ran both languages and themes at 375, 390 and 768 px. All 456 actions and 120 gesture checks passed without browser errors or layout shifts. The four concurrent desktop cases reached the startup or navigation deadline. Before release, run those cases individually at 1440 px with the same deadlines, then check the Mac package and live models.
+
 # Sussurro 0.14.0 (build 38) · 2026-12-29
 
 [Plan 011](plans/011-implementation.md) covers reviewable learning, a saved-dictation offer tied to a field, improved Mac focus and audio recovery, and developer-only local text preview. The current ranking stays in place. The measured first-choice gains were 1.20 points in Portuguese and 0.93 in English against a three-point goal.

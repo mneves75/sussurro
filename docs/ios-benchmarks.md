@@ -1,5 +1,9 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.14.1 (build 39)
+
+A SwiftUI sizing check with a 17 pt font compared the empty and filled practice field messages in Portuguese and English. At widths of 246 and 300 pt, the original label shrank from 40 to 20 pt. Measuring both states kept the row at 40 pt. At 600 pt both states stayed at 20 pt. This measured the SwiftUI layout on Mac. The iOS suite separately checks hit testing on the keyboard at 320, 440 and 852 pt.
+
 ## 0.14.0 (build 38)
 
 The [implementation record](../plans/011-implementation.md) separates unchanged mistakes from wrong replacements, reports swipe results by language priority and explains which experiments remain disabled. These timings measure the engine. Screen and host timings still need a physical device.

@@ -1,5 +1,9 @@
 # Landing page measurements
 
+## 0.14.1 (build 39)
+
+The reader’s 12 px timestamp text used the main accent on a tinted stage. The light theme had about 4.2 to 1 contrast. The darker ink now clears 4.5 to 1 on the stage and its hover tint. The dark theme keeps the existing accent. Recheck the reader in both themes, including an inactive timestamp and the current word.
+
 ## 0.14.0 (build 38)
 
 The release link and both sets of instructions now point to Keyboard → Learning. The [web checks](../Scripts/measure_web.mjs) exercise both themes, localized film links, the install destination and cancellation after scrolling. See [release verification](../progress.md).
