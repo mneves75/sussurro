@@ -433,6 +433,7 @@ public enum VerifiedArchiveInstaller {
                 startOver = false
                 do {
                     try await delegate.download(remoteURL, into: partial, from: offset, session: session)
+                    try Task.checkCancellation()
                     return
                 } catch is StalePartial {
                     // Only a request with an offset can end here, so this cannot repeat.

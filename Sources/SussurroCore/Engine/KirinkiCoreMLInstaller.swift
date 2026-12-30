@@ -36,9 +36,19 @@ public enum KirinkiCoreMLInstaller {
         await VerifiedArchiveInstaller.isOperationInProgress(key: lockKey(in: root))
     }
 
-    /// Whether an interrupted download still takes up space. `removeInstalled` deletes it.
+    /// Whether an interrupted download still takes up space.
     public static func hasKeptDownload(in root: URL = KirinkiCoreMLModelStore.defaultModelsRoot()) -> Bool {
         !VerifiedArchiveInstaller.keptDownloads(folder: KirinkiCoreMLModelStore.folderName, in: root).isEmpty
+    }
+
+    /// Never touches an installed model: another copy of the app may just have finished installing one.
+    @concurrent
+    public static func discardKeptDownload(in root: URL = KirinkiCoreMLModelStore.defaultModelsRoot()) async throws {
+        try await VerifiedArchiveInstaller.withOperationLock(key: lockKey(in: root), begin: .beginRemoval(op: 2)) {
+            for file in VerifiedArchiveInstaller.keptDownloads(folder: KirinkiCoreMLModelStore.folderName, in: root) {
+                try FileManager.default.removeItem(at: file)
+            }
+        }
     }
 
     @concurrent

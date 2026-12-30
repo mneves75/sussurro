@@ -12,9 +12,8 @@ struct ModelManagerIOSView: View {
 
     private var l: AppUILanguage { model.uiLanguage }
 
-    private func removeLabel(_ installed: String, kept: Bool) -> String {
-        guard kept else { return installed }
-        return l.resolvedIsPortuguese ? "Descartar download incompleto" : "Discard Partial Download"
+    private var discardLabel: String {
+        l.resolvedIsPortuguese ? "Descartar download incompleto" : "Discard Partial Download"
     }
 
     var body: some View {
@@ -116,10 +115,14 @@ struct ModelManagerIOSView: View {
                 if model.isInstallingCoreML {
                     ProgressView(model.coreMLInstallMessage)
                 }
-                let coreMLDownloadKept = !model.coreMLInstalled && !model.isInstallingCoreML
-                    && CohereCoreMLInstaller.hasKeptDownload()
-                if model.coreMLInstalled || coreMLDownloadKept {
-                    Button(removeLabel(l.resolvedIsPortuguese ? "Remover pacote Core ML" : "Remove Core ML Bundle", kept: coreMLDownloadKept), role: .destructive) {
+                if !model.coreMLInstalled, !model.isInstallingCoreML, CohereCoreMLInstaller.hasKeptDownload() {
+                    Button(discardLabel, role: .destructive) {
+                        Task { await model.discardPartialCoreMLDownload() }
+                    }
+                    .disabled(CohereCoreMLModelStore.isUsingOverrideDirectory)
+                }
+                if model.coreMLInstalled {
+                    Button(l.resolvedIsPortuguese ? "Remover pacote Core ML" : "Remove Core ML Bundle", role: .destructive) {
                         Task { await model.removeCoreMLModel() }
                     }
                     .disabled(model.isInstallingCoreML || model.isCoreMLBusyWithDictation || CohereCoreMLModelStore.isUsingOverrideDirectory)
@@ -186,10 +189,14 @@ struct ModelManagerIOSView: View {
                 if model.isInstallingCoreML && !model.kirinkiInstallMessage.isEmpty {
                     ProgressView(model.kirinkiInstallMessage)
                 }
-                let kirinkiDownloadKept = !model.kirinkiInstalled && !model.isInstallingCoreML
-                    && KirinkiCoreMLInstaller.hasKeptDownload()
-                if model.kirinkiInstalled || kirinkiDownloadKept {
-                    Button(removeLabel(l.resolvedIsPortuguese ? "Remover Kirinki-110M" : "Remove Kirinki-110M", kept: kirinkiDownloadKept), role: .destructive) {
+                if !model.kirinkiInstalled, !model.isInstallingCoreML, KirinkiCoreMLInstaller.hasKeptDownload() {
+                    Button(discardLabel, role: .destructive) {
+                        Task { await model.discardPartialKirinkiDownload() }
+                    }
+                    .disabled(KirinkiCoreMLModelStore.isUsingOverrideDirectory)
+                }
+                if model.kirinkiInstalled {
+                    Button(l.resolvedIsPortuguese ? "Remover Kirinki-110M" : "Remove Kirinki-110M", role: .destructive) {
                         Task { await model.removeKirinkiModel() }
                     }
                     .disabled(model.isInstallingCoreML || model.isCoreMLBusyWithDictation || KirinkiCoreMLModelStore.isUsingOverrideDirectory)

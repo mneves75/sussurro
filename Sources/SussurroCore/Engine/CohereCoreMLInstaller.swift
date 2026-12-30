@@ -40,9 +40,19 @@ public enum CohereCoreMLInstaller {
         await VerifiedArchiveInstaller.isOperationInProgress(key: lockKey(in: root))
     }
 
-    /// Whether an interrupted download still takes up space. `removeInstalled` deletes it.
+    /// Whether an interrupted download still takes up space.
     public static func hasKeptDownload(in root: URL = CohereCoreMLModelStore.defaultModelsRoot()) -> Bool {
         !VerifiedArchiveInstaller.keptDownloads(folder: CohereCoreMLModelStore.folderName, in: root).isEmpty
+    }
+
+    /// Never touches an installed model: another copy of the app may just have finished installing one.
+    @concurrent
+    public static func discardKeptDownload(in root: URL = CohereCoreMLModelStore.defaultModelsRoot()) async throws {
+        try await VerifiedArchiveInstaller.withOperationLock(key: lockKey(in: root), begin: .beginRemoval(op: 1)) {
+            for file in VerifiedArchiveInstaller.keptDownloads(folder: CohereCoreMLModelStore.folderName, in: root) {
+                try FileManager.default.removeItem(at: file)
+            }
+        }
     }
 
     @concurrent

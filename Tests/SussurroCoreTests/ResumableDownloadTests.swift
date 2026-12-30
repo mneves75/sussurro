@@ -455,7 +455,7 @@ struct ResumableDownloadTests {
     enum Model: CaseIterable, Sendable {
         case cohere, kirinki
 
-        private var folderName: String {
+        var folderName: String {
             self == .cohere ? CohereCoreMLModelStore.folderName : KirinkiCoreMLModelStore.folderName
         }
 
@@ -492,6 +492,13 @@ struct ResumableDownloadTests {
             case .kirinki:
                 let release = KirinkiCoreMLModelStore.Release(id: "r", asset: "r.zip", bytes: size, sha256: sha)
                 _ = try await KirinkiCoreMLInstaller.install(release: release, root: root, fetch: fetch)
+            }
+        }
+
+        func discard(in root: URL) async throws {
+            switch self {
+            case .cohere: try await CohereCoreMLInstaller.discardKeptDownload(in: root)
+            case .kirinki: try await KirinkiCoreMLInstaller.discardKeptDownload(in: root)
             }
         }
 
@@ -578,8 +585,26 @@ struct ResumableDownloadTests {
         for other in Model.allCases where other != model {
             #expect(!other.hasKeptDownload(in: root))
         }
-        try await model.remove(in: root)
+        // Another copy of the app may have finished an install meanwhile. Discarding must leave it alone.
+        let installed = root.appendingPathComponent(model.folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
+        try await model.discard(in: root)
         #expect(!model.hasKeptDownload(in: root))
+        #expect(try names(root) == [model.folderName])
+    }
+
+    @Test(arguments: Model.allCases)
+    func failedDiscardIsReported(_ model: Model) async throws {
+        let root = try scratch()
+        try Data(count: 1).write(to: model.keptFile(for: Self.archive, in: root))
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+        defer {
+            try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+            try? manager.removeItem(at: root)
+        }
+        await #expect(throws: CocoaError.self) { try await model.discard(in: root) }
+        #expect(model.hasKeptDownload(in: root))
     }
 
     @Test(arguments: Model.allCases)

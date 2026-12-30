@@ -306,9 +306,9 @@ private struct EngineSettingsTab: View {
                         .disabled(usingOverride)
                         if CohereCoreMLInstaller.hasKeptDownload() {
                             Button("Discard Partial Download", role: .destructive) {
-                                Task { await coordinator.removeCoreMLModel() }
+                                Task { await coordinator.discardPartialCoreMLDownload() }
                             }
-                            .disabled(usingOverride || coordinator.isDictationActive)
+                            .disabled(usingOverride)
                         }
                     } else {
                         Button("Remove Core ML Bundle", role: .destructive) {
@@ -343,9 +343,9 @@ private struct EngineSettingsTab: View {
                         .disabled(usingKirinkiOverride)
                         if KirinkiCoreMLInstaller.hasKeptDownload() {
                             Button("Discard Partial Download", role: .destructive) {
-                                Task { await coordinator.removeKirinkiModel() }
+                                Task { await coordinator.discardPartialKirinkiDownload() }
                             }
-                            .disabled(usingKirinkiOverride || coordinator.isDictationActive)
+                            .disabled(usingKirinkiOverride)
                         }
                     } else {
                         Toggle("Use Kirinki-110M for English (Edit-14M + ITN)", isOn: $coordinator.settings.preferKirinkiForEnglish)

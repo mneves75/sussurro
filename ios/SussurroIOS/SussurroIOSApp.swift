@@ -1340,6 +1340,18 @@ final class AppModel {
         }
     }
 
+    func discardPartialCoreMLDownload() async {
+        guard !isInstallingCoreML else { return }
+        activeInstallID = UUID()
+        coreMLInstallMessage = ""
+        defer { activeInstallID = nil }
+        do {
+            try await CohereCoreMLInstaller.discardKeptDownload()
+        } catch {
+            coreMLInstallMessage = localizedMessage(error)
+        }
+    }
+
     func removeCoreMLModel() async {
         guard !isInstallingCoreML else { return }
         let isPT = uiLanguage.resolvedIsPortuguese
@@ -1412,6 +1424,18 @@ final class AppModel {
                 ? "Kirinki-110M instalado e pronto."
                 : "Kirinki-110M installed and ready."
             refreshSetupStatus()
+        } catch {
+            kirinkiInstallMessage = localizedMessage(error)
+        }
+    }
+
+    func discardPartialKirinkiDownload() async {
+        guard !isInstallingCoreML else { return }
+        activeInstallID = UUID()
+        kirinkiInstallMessage = ""
+        defer { activeInstallID = nil }
+        do {
+            try await KirinkiCoreMLInstaller.discardKeptDownload()
         } catch {
             kirinkiInstallMessage = localizedMessage(error)
         }
