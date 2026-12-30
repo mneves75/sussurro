@@ -46,6 +46,7 @@ struct CompanionFallbackTests {
             #expect(try await Self.transcribe(client) == "from the Mac")
         }
         #expect((mac.paired?.requests ?? 0) + (mac.tailscale?.requests ?? 0) == 20)
+        #expect((mac.paired?.connections ?? 0) + (mac.tailscale?.connections ?? 0) > 20, "some rounds must open both")
     }
 
     @Test func anUploadThatDropsIsSentAgainOverTailscale() async throws {
@@ -150,7 +151,9 @@ struct CompanionFallbackTests {
         let ended: AsyncStream<Void>
         private let listener: NWListener
         private let count: Counter
+        private let accepted: Counter
         var requests: Int { count.value.withLock { $0 } }
+        var connections: Int { accepted.value.withLock { $0 } }
 
         private final class Counter: Sendable {
             let value = Mutex(0)
@@ -173,7 +176,9 @@ struct CompanionFallbackTests {
             let (started, startedContinuation) = AsyncStream<Void>.makeStream()
             let (ended, endedContinuation) = AsyncStream<Void>.makeStream()
             let count = Counter()
+            let accepted = Counter()
             listener.newConnectionHandler = { connection in
+                accepted.value.withLock { $0 += 1 }
                 connection.start(queue: queue)
                 if behaviour == .mute {
                     Self.drain(connection, started: startedContinuation, ended: endedContinuation, isFirst: true)
@@ -200,6 +205,7 @@ struct CompanionFallbackTests {
             self.ended = ended
             self.listener = listener
             self.count = count
+            self.accepted = accepted
         }
 
         func stop() { listener.cancel() }
