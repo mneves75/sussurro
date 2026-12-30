@@ -6,15 +6,23 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.14.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 38). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0140---2026-12-29).
+> **Sussurro v0.14.1** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 39). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0141---2026-12-30).
 
 ## iPhone and iPad
 
-Source **0.14.0 (38)** targets **1.0 (38)** on the App Store in Brazil and the US. Public availability depends on Apple approval.
+Source **0.14.1 (39)** targets **1.0 (39)** on the App Store in Brazil and the US. Public availability depends on Apple approval.
 
 The keyboard uses the letters you typed, the positions of your taps and the words around them. It works offline with Portuguese and English in the same sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. The same keyboard keeps **meus pais**. Backspace undoes the last correction. Repeated rejections teach the keyboard to avoid that change. Open **Keyboard → Learning** or **Dictation → Learning** to see what the keyboard remembers. You can turn learning off, forget a word, restore an individual suggestion or clear everything learned. Personal vocabulary and explicit replacements stay available.
 
-## What changed in 0.14.0
+## What changed in 0.14.1
+
+Each keyboard prompt belongs to the field where you started it. Switching fields or closing the keyboard clears the draft. If the app reports a field change late, the keyboard discards the key that detected the change to keep private text out of the new field. Resume typing once the prompt closes. Editing a request cancels the pending answer.
+
+In **Dictation**, entering a word you already saved shows its spelling and keeps your input. Manual entry allows distinct accented spellings. Import flags accent differences for review. When reviewing a transcription, you can reuse an exact saved spelling for a new replacement. Turn on **Always replace** to create the rule.
+
+To remove a phrase, leave **Replace with** completely empty. A space counts as replacement text. The rule preserves the spaces on either side of the phrase, so removing a word in mid-sentence can leave two spaces.
+
+## Dictation and learning
 
 Dictate, then switch conversations. The recording is saved before insertion. Check the new field and tap **Insert here** once, or recover the transcript from History. You can also compare a new transcription with the original before replacing it. On Mac, Sussurro rechecks the active field before paste and automatic Return.
 

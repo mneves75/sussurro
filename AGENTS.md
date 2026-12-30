@@ -41,7 +41,13 @@
 
 Keep the source version and build number aligned across the project, website and release notes. For the App Store 1.0 train override only the marketing version at archive time. Keep the build number from `version.env` and disable automatic build renumbering during export. Use `python3 Scripts/audit_ios_app.py --app-store <unpacked-app>` on the exported payload. Omit the flag for the simulator. Check both negative fixtures and the signed artifact.
 
+The flag selects the expected marketing version. A development archive can also pass. Before uploading, inspect the app inside the exported IPA and all three extensions separately. Require an Apple Distribution signature, matching application identifiers, the project App Group, disabled `get-task-allow` and a current App Store provisioning profile without a device list or all-device provisioning. Match each executable UUID to its archive dSYM. Confirm that the export left automatic renumbering and internal-only testing off. Install the development archive on the test phone and verify its installation URL if two archives share a build number.
+
 Use `cccc --no-cache --min 0` on the production routines exercised by new tests. Skip isolated tests at cognitive complexity 5 or lower unless the routine uses a regular expression. Investigate parser warnings before relying on a score. Keep consumer tests for complex behavior. For a full web field, commit the letters before testing a rejected Space.
+
+## Keyboard prompts and vocabulary
+
+In the keyboard controller suite, change the document identifier and dismiss the keyboard with a draft open. Confirm the next character reaches the new field. Measure actual hit targets across the strip at 320, 440 and 852 pt. Check Open, Close and Paste after reusing a Full Access hint. Test a saved spelling as a replacement target separately from a duplicate import, a case conflict and a protected source.
 
 ## Keyboard dictionary
 

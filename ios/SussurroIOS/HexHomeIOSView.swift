@@ -7,11 +7,12 @@ struct HexHomeIOSView: View {
     @Bindable var model: AppModel
     @State private var showFileImporter = false
     @State private var share: TranscriptShare?
-    @State private var showCopiedToast = false
+    @State private var copyFeedback: UUID?
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private var l: AppUILanguage { model.uiLanguage }
 
@@ -47,6 +48,7 @@ struct HexHomeIOSView: View {
                     }
                 }
                 .onChange(of: model.lastTranscript) {
+                    copyFeedback = nil
                     if !model.lastTranscript.isEmpty {
                         proxy.scrollTo(HomeAnchor.transcript, anchor: .center)
                     }
@@ -258,6 +260,7 @@ struct HexHomeIOSView: View {
             ) {
                 Task { await model.toggleRecording() }
             }
+            .accessibilityHint(l.resolvedIsPortuguese ? "Para a gravação." : "Stops recording.")
         } else if model.warmRemainingSeconds > 0 {
             pillButton(
                 label: L10n.warmPill(l, remainingSeconds: model.warmRemainingSeconds),
@@ -266,6 +269,7 @@ struct HexHomeIOSView: View {
             ) {
                 model.setWarmDuration(.off)
             }
+            .accessibilityHint(l.resolvedIsPortuguese ? "Encerra a sessão de microfone." : "Ends the microphone session.")
         } else if model.missingSetupCount > 0 {
             pillButton(
                 label: L10n.finishSetupPill(l, remaining: model.missingSetupCount),
@@ -386,6 +390,10 @@ struct HexHomeIOSView: View {
         model.isRecording || model.livePreviewTranscript != nil
     }
 
+    private var tentativeInk: Color {
+        Color.primary.opacity(contrast == .increased ? 0.86 : 0.68)
+    }
+
     /// Apple Intelligence live dictation pill. It sits in scrolling card content, so it uses material plus an
     /// iridescent rim and glow rather than `.glassEffect()` (Liquid Glass stays on floating controls only).
     private var livePreviewPill: some View {
@@ -410,7 +418,7 @@ struct HexHomeIOSView: View {
                     .truncationMode(.head)
             } else {
                 Text(L10n.listeningStatus(l))
-                    .foregroundStyle(Color.primary.opacity(0.45))
+                    .foregroundStyle(tentativeInk)
                     .lineLimit(1)
             }
         }
@@ -511,7 +519,7 @@ struct HexHomeIOSView: View {
         let tail = transcript.separatorBetweenParts + transcript.volatile
         if !tail.isEmpty {
             var volatile = AttributedString(tail)
-            volatile.foregroundColor = Color.primary.opacity(0.45)
+            volatile.foregroundColor = tentativeInk
             result.append(volatile)
         }
         return result
@@ -526,16 +534,21 @@ struct HexHomeIOSView: View {
                 Spacer()
                 Button {
                     ClipboardManager.writeText(model.lastTranscript)
-                    showCopiedToast = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        showCopiedToast = false
-                    }
+                    copyFeedback = UUID()
+                    AccessibilityNotification.Announcement(L10n.copied(l)).post()
                 } label: {
-                    Label(showCopiedToast ? L10n.copied(l) : L10n.copy(l), systemImage: showCopiedToast ? "checkmark" : "doc.on.doc")
+                    Label(copyFeedback == nil ? L10n.copy(l) : L10n.copied(l),
+                          systemImage: copyFeedback == nil ? "doc.on.doc" : "checkmark")
                         .labelStyle(.iconOnly)
                         .frame(width: 44, height: 44)
                 }
+                .task(id: copyFeedback) {
+                    guard let token = copyFeedback else { return }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    guard !Task.isCancelled, token == copyFeedback else { return }
+                    copyFeedback = nil
+                }
+                .onDisappear { copyFeedback = nil }
                 Button { share = .home(model.lastTranscript) } label: {
                     Label(L10n.share(l), systemImage: "square.and.arrow.up")
                         .labelStyle(.iconOnly)

@@ -121,8 +121,8 @@ class KeyboardViewController: UIInputViewController {
     private lazy var voiceHaptic = UIImpactFeedbackGenerator(style: .rigid)
 
     // Apple Intelligence prompt state
-    private var isAIPromptMode = false
-    private var isRunningAIPrompt = false
+    private var aiPromptDocumentID: UUID?
+    private var isAIPromptMode: Bool { aiPromptDocumentID != nil }
     private var aiPromptBuffer = ""
     private var aiPromptStatus: String?
     private var aiPromptTask: Task<Void, Never>?
@@ -281,8 +281,7 @@ class KeyboardViewController: UIInputViewController {
         stripView.hideChip(.undoDictation)
         cancelLaunchWork()
         abandonWarmWait()
-        aiPromptTask?.cancel()
-        aiPromptTask = nil
+        resetAIPrompt()
         stopPresenceTimer()
         keyPlane.resetTouches(reason: touchResetReason)
         stripView.cancelPendingWork()
@@ -392,6 +391,9 @@ class KeyboardViewController: UIInputViewController {
         guard isShown else { return }
         let context = hostText.read()
         observeDelivery(context)
+        if let aiPromptDocumentID, aiPromptDocumentID != context.target.documentID || !allowsTextDelivery {
+            resetAIPrompt()
+        }
         if let offer, !context.isConfirmed || offer.target != context.target || !hasFullAccess { invalidateOffer() }
         if let start = dictationDocumentSnapshot, !context.isConfirmed || context.target != start {
             dictationDocumentSnapshot = nil
@@ -686,8 +688,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         emojiController.onSelectEmoji = { [weak self] emoji in
             guard let self else { return }
             if self.isAIPromptMode {
-                self.aiPromptBuffer.append(emoji)
-                self.refreshAIPromptBar()
+                _ = self.handleAIPromptAction(.character(emoji))
             } else {
                 self.hostText.insertText(emoji)
                 self.lastAutocorrection = nil
@@ -1547,8 +1548,12 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             closeAIPromptBar()
             return
         }
+        guard let documentID = insertionContext(allowCopy: true)?.target.documentID else {
+            showStatusMessage(KeyboardCopy.aiUnavailable(uiLanguage))
+            return
+        }
         cancelPrediction()
-        isAIPromptMode = true
+        aiPromptDocumentID = documentID
         aiPromptStatus = nil
         showEmojiPanel = false
         if layoutEngine.plane == .lettersUpper {
@@ -1558,14 +1563,17 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         refreshAIPromptBar()
     }
 
-    private func closeAIPromptBar() {
+    private func resetAIPrompt() {
         aiPromptTask?.cancel()
         aiPromptTask = nil
-        isAIPromptMode = false
-        isRunningAIPrompt = false
+        aiPromptDocumentID = nil
         aiPromptBuffer = ""
         aiPromptStatus = nil
-        refreshAIPromptBar()
+        stripView.hideChip(.aiPrompt)
+    }
+
+    private func closeAIPromptBar() {
+        resetAIPrompt()
         rebuildKeys()
         refreshSuggestions()
     }
@@ -1577,7 +1585,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         }
         let trimmed = aiPromptBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
         let message: String
-        if isRunningAIPrompt {
+        if aiPromptTask != nil {
             message = KeyboardCopy.aiWorking(uiLanguage)
         } else if let aiPromptStatus {
             message = aiPromptStatus
@@ -1586,7 +1594,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         } else {
             message = aiPromptBuffer
         }
-        let canSend = !trimmed.isEmpty && !isRunningAIPrompt
+        let canSend = !trimmed.isEmpty && aiPromptTask == nil
         stripView.showChip(
             .aiPrompt,
             message: message,
@@ -1597,6 +1605,10 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
 
     /// Routes key-plane actions into the prompt buffer while AI prompt mode is active.
     private func handleAIPromptAction(_ action: SussurroKeyPlaneView.Action) -> Bool {
+        guard allowsTextDelivery, aiPromptDocumentID == KeyboardDocumentProxySafety.documentIdentifier(of: textDocumentProxy) else {
+            closeAIPromptBar()
+            return true
+        }
         switch action {
         case let .character(value):
             aiPromptBuffer.append(value)
@@ -1625,6 +1637,9 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         case .shift, .layerSwitch, .globe, .emoji:
             return false
         }
+        // Editing replaces the submitted draft. A late reply must not erase the new text.
+        aiPromptTask?.cancel()
+        aiPromptTask = nil
         aiPromptStatus = nil
         refreshAIPromptBar()
         return true
@@ -1632,7 +1647,16 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
 
     private func submitAIPrompt() {
         let prompt = aiPromptBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !isRunningAIPrompt else { return }
+        guard !prompt.isEmpty, aiPromptTask == nil else { return }
+        guard allowsTextDelivery, let aiPromptDocumentID else {
+            closeAIPromptBar()
+            return
+        }
+        let context = hostText.read()
+        guard context.isConfirmed, context.target.documentID == aiPromptDocumentID else {
+            closeAIPromptBar()
+            return
+        }
         let availability = FoundationModelsPolisher.availability()
         guard availability.isAvailable else {
             aiPromptStatus = availability.label
@@ -1640,15 +1664,11 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             return
         }
 
-        isRunningAIPrompt = true
         aiPromptStatus = nil
-        refreshAIPromptBar()
-        let context = hostText.read()
         let surrounding = context.before
         let targetSnapshot = context.target
         let lang = appSettings.language
 
-        aiPromptTask?.cancel()
         aiPromptTask = Task { @MainActor [weak self] in
             let generated = await FoundationModelsPolisher.generatePromptResponse(
                 prompt,
@@ -1656,7 +1676,11 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                 language: lang
             )
             guard !Task.isCancelled, let self else { return }
-            self.isRunningAIPrompt = false
+            self.aiPromptTask = nil
+            guard KeyboardDocumentProxySafety.documentIdentifier(of: self.textDocumentProxy) == aiPromptDocumentID else {
+                self.closeAIPromptBar()
+                return
+            }
             if let generated, !generated.isEmpty {
                 self.closeAIPromptBar()
                 self.deliverGeneratedReply(generated, startedAt: context.isConfirmed ? targetSnapshot : nil)
@@ -1665,6 +1689,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                 self.refreshAIPromptBar()
             }
         }
+        refreshAIPromptBar()
     }
 
     // MARK: - Voice Key, Status & Style Menu
@@ -1730,13 +1755,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     }
 
     private func showTemporaryFullAccessBanner() {
-        stripView.showChip(
-            .fullAccessHint,
-            message: L10n.kbdFullAccessBanner(uiLanguage),
-            actionTitle: L10n.kbdOpenApp(uiLanguage),
-            dismissible: true,
-            autoHideAfter: .seconds(8)
-        )
+        stripView.showFullAccessHint(in: uiLanguage)
     }
 
     private func handleDictateTap() {
@@ -1773,13 +1792,15 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         hostText.read().target
     }
 
+    private var allowsTextDelivery: Bool {
+        guard isShown, hasFullAccess, !isDictating, !isTranscribing,
+              textDocumentProxy.isSecureTextEntry != true else { return false }
+        guard let type = textDocumentProxy.textContentType ?? nil else { return true }
+        return ![UITextContentType.password, .newPassword, .oneTimeCode, .creditCardNumber, .creditCardSecurityCode].contains(type)
+    }
+
     private func insertionContext(allowCopy: Bool = false) -> TypingContext? {
-        guard isShown, hasFullAccess, !isDictating, !isTranscribing, !isAIPromptMode,
-              textDocumentProxy.isSecureTextEntry != true else { return nil }
-        if let type = textDocumentProxy.textContentType ?? nil,
-           [UITextContentType.password, .newPassword, .oneTimeCode, .creditCardNumber, .creditCardSecurityCode].contains(type) {
-            return nil
-        }
+        guard !isAIPromptMode, allowsTextDelivery else { return nil }
         let context = hostText.read()
         guard context.isConfirmed, context.target.documentID != nil,
               allowCopy || (context.target.selectedText.isEmpty && !context.target.cursorInsideWord) else { return nil }

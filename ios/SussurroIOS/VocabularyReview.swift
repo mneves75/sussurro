@@ -2,6 +2,7 @@ import Foundation
 import SussurroCore
 
 struct VocabularyReview {
+    let replacementTarget: String?
     private(set) var additions = [String]()
     private(set) var conflicts = [String]()
     private(set) var duplicates = 0
@@ -17,7 +18,7 @@ struct VocabularyReview {
         var seen = Set<String>()
         for term in valid {
             let key = Self.key(term)
-            guard seen.insert(term).inserted, known[key]?.contains(term) != true else {
+            guard seen.insert(term).inserted else {
                 duplicates += 1
                 continue
             }
@@ -25,10 +26,14 @@ struct VocabularyReview {
                 conflicts.append("\(term) ↔ \(other)")
             } else if let rule = enabled[key]?.first(where: { $0.replace != term }) {
                 conflicts.append("\(term) → \(rule.replace)")
+            } else if known[key]?.contains(term) == true {
+                duplicates += 1
             } else {
                 additions.append(term)
             }
         }
+        // An exact saved spelling can still be the target of a new rule.
+        replacementTarget = terms.count == 1 && conflicts.isEmpty ? valid.first : nil
     }
 
     static func isEligible(_ heard: String, in raw: String, rules: [ReplacementRule]) -> Bool {

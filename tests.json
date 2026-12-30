@@ -1,91 +1,171 @@
 {
-  "version": "0.14.0",
-  "build": 38,
-  "originBaseline": "0495ebf",
-  "status": "release candidate",
-  "testedCommit": "58639aa7460a28903941873005572301f11d327f",
+  "version": "0.14.1",
+  "build": 39,
+  "originBaseline": "c941fb0",
+  "status": "Release candidate. Native tests, CI, browser checks, Mac signing, signed iOS distribution and test device launch passed.",
+  "testedCommit": "977a9d00786fcc8519ccf6f2281ab8409d4aaecf",
   "checks": {
-    "scope": "Plan 011 pre-release baseline before version change and pruning. See progress.md and plans/011-implementation.md for scope.",
-    "swift": {
-      "passed": 288,
-      "suites": 45
+    "pass1": "11 synthetic inputs checked with the production scanner. CI passed the saved-spelling and prompt ownership cases, including revoked access, secure entry and one-time codes.",
+    "pass2": "SwiftUI host sizing in pt-BR and en-US held at 40 pt for 246 and 300 pt widths, 20 pt for 600.",
+    "pass3": "At 320, 440 and 852 pt, Open and Close each covered at least 44 pt near both edges and at the center. Paste replaced the prior action label in both languages.",
+    "pass4": "Waveform type-checked. Recording under Reduce Motion varies opacity only. Copy feedback now cancels on replacement.",
+    "pass5": "Mobile feedback and preview contrast checked in source. Website scan no longer flags the timestamp contrast.",
+    "complexity": {
+      "tool": "cccc --no-cache --min 0",
+      "VocabularyReview.init": 11,
+      "refreshFromHost": 15,
+      "handleAIPromptAction": 11,
+      "keyPlane": 8,
+      "layoutSubviews": 16,
+      "refreshHighlight": 13,
+      "strip(_:didTapChipAction:)": 11
     },
-    "iosSimulator": "61 passed on iOS 27.3",
-    "specs": {
-      "passed": 15,
-      "distinctStates": 5082
+    "device": "Installed the revised 977a9d0 archive in place. The iPhone reported 1.0 (39) at the new installation URL. After unlock, devicectl launched it in the background and the running process matched that URL twice.",
+    "replacement": "Swift replay of ReplacementDictionary.applySingle (cccc 7). Empty text removed the whole word, preserved adjacent spaces and left a URL and a longer word alone. A single space was literal.",
+    "localNative": {
+      "command": "./init.sh check",
+      "expected": "All 15 formal models and the Swift suite pass, including keyboardVocabularyReplay",
+      "exit": 0,
+      "models": 15,
+      "distinctStates": 5082,
+      "passed": 287,
+      "suites": 45,
+      "skipped": 0
+    },
+    "liveModels": {
+      "commands": [
+        "./init.sh check-models",
+        "swift test --force-resolved-versions --disable-index-store -debug-info-format none --filter CohereMetalIntegrationTests"
+      ],
+      "expected": "Exercise both Core ML engines and the external Cohere Metal weights",
+      "coreMLPassed": 4,
+      "metalPassed": 5,
+      "metalSource": "COHERE_METAL_DIR pointed to the local model cache for the second command.",
+      "skipped": ["installsRealHuggingFaceArchiveViaSwiftInstallerIfProvided (optional ZIP unavailable)"]
+    },
+    "mac": {
+      "command": "INSTALL_APPS=0 ./Scripts/package_app.sh release && codesign --verify --deep --strict --verbose=2 Sussurro.app",
+      "expected": "Signed 0.14.1 (39) with the Metal bundle and microphone access",
+      "exit": 0,
+      "result": "Matched 977a9d0, Developer ID, hardened runtime, audio input, Metal resources and no debug entitlement."
     },
     "web": {
+      "command": "PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working",
+      "expected": "No browser errors or layout shifts. Cancel pending work when the control leaves the viewport.",
+      "execution": "One width per invocation. The three smaller widths ran on 542093a. Desktop cases ran serially on 780080f with profiles on the SSD. Site inputs matched 977a9d0. The desktop runner changed scheduling and the import path only.",
+      "previousAttempts": "At 1440 px, Chrome startup or page navigation timed out on both external drives. The SSD replay kept the original 12-second deadlines.",
       "scenarios": 16,
-      "layoutShifts": 0,
-      "recentInputShifts": 0
+      "actions": 608,
+      "gestureChecks": 160,
+      "screenshots": 96,
+      "browserErrors": 0,
+      "layoutShifts": 0
     },
-    "coreML": {
-      "passed": 4,
-      "skippedArchive": 1
-    }
+    "keyboard": {
+      "command": "xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:SussurroIOSTests/KeyboardControllerTests",
+      "expected": "Nonzero passes, no failures, and both draft ownership and hit testing executed",
+      "passed": 37,
+      "failed": 0,
+      "skipped": 0,
+      "screenshots": "All 21 focused captures matched the corresponding images from the 48 reviewed on 542093a."
+    },
+    "distribution": {
+      "command": "python3 Scripts/audit_ios_app.py --app-store Payload/SussurroIOS.app",
+      "expected": "Accept App Store 1.0 (39) only with the store flag",
+      "result": "passed with the flag, rejected without it",
+      "bundlesWithMatchingSymbols": 4,
+      "modelFilesMatched": 4,
+      "keyboardDiagnostics": false
+    },
+    "previousAttempts": [
+      {
+        "commit": "5a45a2d",
+        "run": 52701240002,
+        "swiftPassed": 287,
+        "swiftSuites": 45,
+        "iosRun": 64,
+        "failedCases": [
+          "stripActionsRemainSeparateAcrossCompactAndWideKeyboards",
+          "keyboardWebKitDeliversOnlyCurrentAudiblePCM"
+        ],
+        "issues": 7
+      },
+      {
+        "commit": "542093a",
+        "run": 52703015580,
+        "swift": "passed",
+        "ios": "cancelled twice at the job timeout",
+        "iosLogs": "unavailable",
+        "change": "Removed manual simulator startup. Split build and simulator execution. Actionlint and ShellCheck passed. Count check accepted 64 passes, rejected zero tests and rejected two failures."
+      }
+    ],
+    "ci": {
+      "run": 52714951921,
+      "swiftPassed": 287,
+      "swiftSuites": 45,
+      "iosPassed": 64,
+      "iosSuites": 3,
+      "formalModels": 15,
+      "distinctStates": 5082,
+      "failedCases": [],
+      "packageFixtures": 6,
+      "siteLinks": 2,
+      "simulatorKeyboardAudit": "passed",
+      "hardwareBenchmark": "excluded"
+    },
+    "testReview": "Retained three consumer tests. Saved spelling reuse, prompt invalidation and real hit targets each detect a distinct failure. Isolating the production declarations affected by surrounding parser warnings confirmed the complexity scores.",
+    "review": "Verified the Brazilian Portuguese settings label on iOS 27.3 iPhone and iPad. Added checks for a key press and Submit that precede the field-change callback."
   },
   "unverified": [
-    "Physical keyboard latency, microphone routing and VoiceOver",
-    "Peer-reviewed PT-BR finger strokes",
-    "Cohere Metal and optional ZIP installation",
-    "First paste and submit in external Mac applications"
+    "Physical microphone routing, VoiceOver, extension memory under pressure and live Apple Intelligence cancellation"
   ],
   "previous": {
-    "version": "0.13.0",
-    "build": 35,
-    "originBaseline": "63959d4",
-    "status": "release verification",
-    "testedCommit": "f44612f25a08ce8d66b9636e24aaf7e952d69b0d",
+    "version": "0.14.0",
+    "build": 38,
+    "originBaseline": "0495ebf",
+    "status": "release candidate",
+    "testedCommit": "58639aa7460a28903941873005572301f11d327f",
     "checks": {
+      "scope": "Plan 011 pre-release baseline before version change and pruning. See progress.md and plans/011-implementation.md for scope.",
       "swift": {
-        "passed": 262,
-        "suites": 37,
-        "seconds": 50.932
+        "passed": 288,
+        "suites": 45
       },
-      "iosSimulator": "46 passed, zero failed or skipped locally on iPhone 18 Pro simulator, iOS 27.3",
-      "iosCI": "Two runs at f44612f timed out on vocabulary recovery. Both used a single deadline for the memory probe and index rebuild.",
+      "iosSimulator": "61 passed on iOS 27.3",
       "specs": {
         "passed": 15,
-        "distinctStates": 5042,
-        "checker": "0.4.13"
+        "distinctStates": 5082
       },
       "web": {
         "scenarios": 16,
         "layoutShifts": 0,
         "recentInputShifts": 0
       },
-      "syntheticTaps": {
-        "pt": {
-          "trials": 730,
-          "classicWrong": 38,
-          "touchWrong": 8
-        },
-        "en": {
-          "trials": 849,
-          "classicWrong": 37,
-          "touchWrong": 4
-        }
+      "coreML": {
+        "passed": 4,
+        "skippedArchive": 1
       }
     },
     "unverified": [
-      "A finger on a physical iPhone: accuracy, latency, 120 Hz and memory",
-      "iOS 26",
-      "Swipes that people drew in Portuguese",
-      "Physical keyboard microphone routing"
+      "Physical keyboard latency, microphone routing and VoiceOver",
+      "Peer-reviewed PT-BR finger strokes",
+      "Cohere Metal and optional ZIP installation",
+      "First paste and submit in external Mac applications"
     ],
     "previous": {
-      "version": "0.12.3",
-      "build": 34,
-      "originBaseline": "01e14ff",
+      "version": "0.13.0",
+      "build": 35,
+      "originBaseline": "63959d4",
       "status": "release verification",
+      "testedCommit": "f44612f25a08ce8d66b9636e24aaf7e952d69b0d",
       "checks": {
         "swift": {
-          "passed": 241,
-          "suites": 34,
-          "seconds": 31.847
+          "passed": 262,
+          "suites": 37,
+          "seconds": 50.932
         },
-        "iosSimulator": "43 passed, zero failed or skipped on iPhone 18 Pro simulator, iOS 27.3",
+        "iosSimulator": "46 passed, zero failed or skipped locally on iPhone 18 Pro simulator, iOS 27.3",
+        "iosCI": "Two runs at f44612f timed out on vocabulary recovery. Both used a single deadline for the memory probe and index rebuild.",
         "specs": {
           "passed": 15,
           "distinctStates": 5042,
@@ -95,78 +175,47 @@
           "scenarios": 16,
           "layoutShifts": 0,
           "recentInputShifts": 0
+        },
+        "syntheticTaps": {
+          "pt": {
+            "trials": 730,
+            "classicWrong": 38,
+            "touchWrong": 8
+          },
+          "en": {
+            "trials": 849,
+            "classicWrong": 37,
+            "touchWrong": 4
+          }
         }
       },
       "unverified": [
         "A finger on a physical iPhone: accuracy, latency, 120 Hz and memory",
         "iOS 26",
-        "Swipes that people drew in Portuguese"
+        "Swipes that people drew in Portuguese",
+        "Physical keyboard microphone routing"
       ],
       "previous": {
-        "version": "0.12.2",
-        "build": 33,
-        "originBaseline": "fb263fa",
+        "version": "0.12.3",
+        "build": 34,
+        "originBaseline": "01e14ff",
         "status": "release verification",
         "checks": {
           "swift": {
             "passed": 241,
             "suites": 34,
-            "seconds": 20.594
+            "seconds": 31.847
           },
-          "iosSimulator": "42 tests in 2 suites passed at a8a65e1 in an iPhone 18 Pro simulator with iOS 27.3",
+          "iosSimulator": "43 passed, zero failed or skipped on iPhone 18 Pro simulator, iOS 27.3",
           "specs": {
             "passed": 15,
             "distinctStates": 5042,
             "checker": "0.4.13"
           },
-          "webCorrections": {
-            "wordsPerRun": 12,
-            "runs": 2,
-            "pageMs50KeyMs90": {
-              "build32": [
-                4,
-                4
-              ],
-              "build33": [
-                12,
-                12
-              ]
-            },
-            "pageMs80KeyMs130": {
-              "build32": [
-                2,
-                5
-              ],
-              "build33": [
-                12,
-                12
-              ]
-            },
-            "pageMs80KeyMs90": {
-              "build32": [
-                4,
-                4
-              ],
-              "build33": [
-                2,
-                3
-              ]
-            },
-            "keyboardItself": {
-              "pageMs": 50,
-              "keyMs": 90,
-              "words": 40,
-              "build33Right": 40,
-              "build32": "scrambled in both runs"
-            }
-          },
           "web": {
             "scenarios": 16,
             "layoutShifts": 0,
-            "recentInputShifts": 0,
-            "medianInitialResponseBytes": 46821,
-            "medianLcpMs": 1502,
-            "busyMac": true
+            "recentInputShifts": 0
           }
         },
         "unverified": [
@@ -175,36 +224,70 @@
           "Swipes that people drew in Portuguese"
         ],
         "previous": {
-          "version": "0.12.1",
-          "build": 32,
-          "originBaseline": "81e3044",
+          "version": "0.12.2",
+          "build": 33,
+          "originBaseline": "fb263fa",
           "status": "release verification",
           "checks": {
             "swift": {
               "passed": 241,
               "suites": 34,
-              "seconds": 20.365
+              "seconds": 20.594
             },
-            "iosSimulator": "41 tests in 2 suites passed on CI at bb65c1c (run 51814396064)",
+            "iosSimulator": "42 tests in 2 suites passed at a8a65e1 in an iPhone 18 Pro simulator with iOS 27.3",
             "specs": {
               "passed": 15,
               "distinctStates": 5042,
               "checker": "0.4.13"
             },
-            "swipes": {
-              "repositoryReplay": {
-                "strokes": 500,
-                "firstPercent": 84.6,
-                "amongThreePercent": 92.0,
-                "emptyPercent": 0.0,
-                "liftedFarOffTheKeys": 1
+            "webCorrections": {
+              "wordsPerRun": 12,
+              "runs": 2,
+              "pageMs50KeyMs90": {
+                "build32": [
+                  4,
+                  4
+                ],
+                "build33": [
+                  12,
+                  12
+                ]
+              },
+              "pageMs80KeyMs130": {
+                "build32": [
+                  2,
+                  5
+                ],
+                "build33": [
+                  12,
+                  12
+                ]
+              },
+              "pageMs80KeyMs90": {
+                "build32": [
+                  4,
+                  4
+                ],
+                "build33": [
+                  2,
+                  3
+                ]
+              },
+              "keyboardItself": {
+                "pageMs": 50,
+                "keyMs": 90,
+                "words": 40,
+                "build33Right": 40,
+                "build32": "scrambled in both runs"
               }
             },
             "web": {
               "scenarios": 16,
               "layoutShifts": 0,
               "recentInputShifts": 0,
-              "medianInitialResponseBytes": 46825
+              "medianInitialResponseBytes": 46821,
+              "medianLcpMs": 1502,
+              "busyMac": true
             }
           },
           "unverified": [
@@ -213,242 +296,36 @@
             "Swipes that people drew in Portuguese"
           ],
           "previous": {
-            "version": "0.12.0",
-            "build": 31,
-            "originBaseline": "24b2e10",
+            "version": "0.12.1",
+            "build": 32,
+            "originBaseline": "81e3044",
             "status": "release verification",
             "checks": {
               "swift": {
-                "commit": "bd7f328",
-                "passed": 240,
+                "passed": 241,
                 "suites": 34,
-                "seconds": 878.859,
-                "keyboardTests": 53,
-                "note": "The Mac was running many other builds."
+                "seconds": 20.365
               },
-              "iosSimulator": {
-                "commit": "bd7f328",
-                "passed": 39,
-                "failed": 0,
-                "skipped": 0,
-                "seconds": 32.776,
-                "keyboardImagesInspected": true
-              },
+              "iosSimulator": "41 tests in 2 suites passed on CI at bb65c1c (run 51814396064)",
               "specs": {
                 "passed": 15,
                 "distinctStates": 5042,
-                "checker": "0.4.14"
-              },
-              "web": {
-                "scenarios": 16,
-                "widthsAtATime": 1,
-                "layoutShifts": 0,
-                "recentInputShifts": 0,
-                "medianInitialResponseBytes": 46821
-              },
-              "keyboardDictionary": {
-                "words": {
-                  "ptBR": 112425,
-                  "enUS": 30300
-                },
-                "offered": {
-                  "ptBR": 112232,
-                  "enUS": 28756
-                },
-                "hidden": {
-                  "ptBR": 744,
-                  "enUS": 391
-                },
-                "reproducible": true,
-                "listedWordsThatBecomeAnother": "0 of 139429 without iOS dictionaries, each language first",
-                "withIOSDictionaries": {
-                  "ordinaryPortugueseThatChange": "0 of 92869",
-                  "ordinaryEnglishThatChange": "5 of 24010, all without their apostrophe",
-                  "namesThatChange": {
-                    "ptBRFirst": "9 of 19184",
-                    "enUSFirst": "2 of 4432"
-                  }
-                },
-                "wordsWithoutAccentThatBecomeAnother": {
-                  "words": 17845,
-                  "ptBRFirst": 25,
-                  "enUSFirst": 38
-                },
-                "missing": {
-                  "order": "0.11.0, then 0.12.0",
-                  "everydayWords": [
-                    194,
-                    0
-                  ],
-                  "everydayWordsTotal": 1020,
-                  "shopReviewsPercent": [
-                    4.74,
-                    2.18
-                  ],
-                  "unreadSentencesPercent": [
-                    3.33,
-                    0.9
-                  ]
-                },
-                "heldOut": {
-                  "sentencesPerLanguage": 400,
-                  "order": "0.11.0, then 0.12.0",
-                  "priorityOrder": [
-                    "pt/pt",
-                    "pt/en",
-                    "en/en",
-                    "en/pt"
-                  ],
-                  "lettersSavedPercent": [
-                    [
-                      36.7,
-                      37.9
-                    ],
-                    [
-                      35.6,
-                      37.1
-                    ],
-                    [
-                      41.2,
-                      41.2
-                    ],
-                    [
-                      40.6,
-                      40.8
-                    ]
-                  ],
-                  "slipsFixedPercent": [
-                    [
-                      67.9,
-                      68.3
-                    ],
-                    [
-                      67.5,
-                      68.1
-                    ],
-                    [
-                      74.2,
-                      73.9
-                    ],
-                    [
-                      74.0,
-                      73.7
-                    ]
-                  ],
-                  "slipsWrong": [
-                    [
-                      183,
-                      171
-                    ],
-                    [
-                      185,
-                      171
-                    ],
-                    [
-                      190,
-                      181
-                    ],
-                    [
-                      194,
-                      183
-                    ]
-                  ],
-                  "slips": [
-                    5686,
-                    5686,
-                    4725,
-                    4725
-                  ],
-                  "correctWordsChanged": [
-                    [
-                      1,
-                      1
-                    ],
-                    [
-                      1,
-                      1
-                    ],
-                    [
-                      1,
-                      1
-                    ],
-                    [
-                      1,
-                      1
-                    ]
-                  ],
-                  "correctWords": [
-                    2386,
-                    2386,
-                    2797,
-                    2797
-                  ]
-                }
+                "checker": "0.4.13"
               },
               "swipes": {
-                "order": "0.11.0, then 0.12.0",
-                "howWeSwipe": {
-                  "strokes": 7124,
-                  "people": 402,
-                  "emptyPercent": [
-                    22.6,
-                    0.0
-                  ],
-                  "firstPercent": [
-                    52.4,
-                    82.2
-                  ],
-                  "amongThreePercent": [
-                    62.0,
-                    91.6
-                  ]
-                },
-                "futo": {
-                  "strokes": 7340,
-                  "people": 103,
-                  "emptyPercent": [
-                    12.8,
-                    0.0
-                  ],
-                  "firstPercent": [
-                    60.8,
-                    88.7
-                  ],
-                  "amongThreePercent": [
-                    72.6,
-                    97.0
-                  ]
-                },
                 "repositoryReplay": {
                   "strokes": 500,
                   "firstPercent": 84.6,
                   "amongThreePercent": 92.0,
-                  "emptyPercent": 0.0
-                },
-                "drawnPortuguese": {
-                  "noAccents": [
-                    87.5,
-                    98.4
-                  ],
-                  "lastLetterAccented": [
-                    76.9,
-                    94.8
-                  ],
-                  "otherAccents": [
-                    89.9,
-                    98.2
-                  ],
-                  "names": [
-                    90.5,
-                    97.9
-                  ]
-                },
-                "realTouches": {
-                  "words": 40,
-                  "right": 40,
-                  "fixedOnTheWay": "obrigado, delivered in one slow frame",
-                  "repeatedStrokes": "20 that the busy simulator had cut or joined"
+                  "emptyPercent": 0.0,
+                  "liftedFarOffTheKeys": 1
                 }
+              },
+              "web": {
+                "scenarios": 16,
+                "layoutShifts": 0,
+                "recentInputShifts": 0,
+                "medianInitialResponseBytes": 46825
               }
             },
             "unverified": [
@@ -457,65 +334,86 @@
               "Swipes that people drew in Portuguese"
             ],
             "previous": {
-              "version": "0.11.0",
-              "build": 30,
-              "originBaseline": "f826719",
-              "status": "iOS TestFlight 1.0 (30) from 4ac3fed",
+              "version": "0.12.0",
+              "build": 31,
+              "originBaseline": "24b2e10",
+              "status": "release verification",
               "checks": {
                 "swift": {
-                  "commit": "420b370",
-                  "passed": 237,
+                  "commit": "bd7f328",
+                  "passed": 240,
                   "suites": 34,
-                  "seconds": 8.535,
-                  "keyboardTests": 22
-                },
-                "modelIntegration": {
-                  "cohereMetalPassed": 5,
-                  "cohereCoreMLPassed": 1,
-                  "kirinkiPassed": 3,
-                  "archiveInstallerSkipped": 1
+                  "seconds": 878.859,
+                  "keyboardTests": 53,
+                  "note": "The Mac was running many other builds."
                 },
                 "iosSimulator": {
-                  "commit": "420b370",
-                  "passed": 31,
+                  "commit": "bd7f328",
+                  "passed": 39,
                   "failed": 0,
                   "skipped": 0,
-                  "seconds": 5.733,
+                  "seconds": 32.776,
                   "keyboardImagesInspected": true
                 },
                 "specs": {
                   "passed": 15,
                   "distinctStates": 5042,
-                  "checker": "0.4.13"
+                  "checker": "0.4.14"
                 },
                 "web": {
                   "scenarios": 16,
+                  "widthsAtATime": 1,
                   "layoutShifts": 0,
                   "recentInputShifts": 0,
-                  "medianInitialResponseBytes": 46812,
-                  "medianLcpMs": 1150
+                  "medianInitialResponseBytes": 46821
                 },
                 "keyboardDictionary": {
-                  "completionWords": {
-                    "ptBR": 30644,
-                    "enUS": 30297
+                  "words": {
+                    "ptBR": 112425,
+                    "enUS": 30300
                   },
-                  "swipeWords": {
-                    "ptBR": 30123,
-                    "enUS": 30146
+                  "offered": {
+                    "ptBR": 112232,
+                    "enUS": 28756
+                  },
+                  "hidden": {
+                    "ptBR": 744,
+                    "enUS": 391
                   },
                   "reproducible": true,
-                  "listedWordsThatBecomeAnother": "0 of 61628",
-                  "wordsWithoutAccentThatBecomeAnother": {
-                    "words": 4236,
-                    "ptBRFirst": 6,
-                    "enUSFirst": 9
+                  "listedWordsThatBecomeAnother": "0 of 139429 without iOS dictionaries, each language first",
+                  "withIOSDictionaries": {
+                    "ordinaryPortugueseThatChange": "0 of 92869",
+                    "ordinaryEnglishThatChange": "5 of 24010, all without their apostrophe",
+                    "namesThatChange": {
+                      "ptBRFirst": "9 of 19184",
+                      "enUSFirst": "2 of 4432"
+                    }
                   },
-                  "vulgarSuggestions": "0 of 2166 slips, each language first",
-                  "reviewedCapitalsAutomatic": "355 of 355",
-                  "releaseReplay": {
-                    "commit": "420b370",
-                    "sentencesPerLanguage": 800,
+                  "wordsWithoutAccentThatBecomeAnother": {
+                    "words": 17845,
+                    "ptBRFirst": 25,
+                    "enUSFirst": 38
+                  },
+                  "missing": {
+                    "order": "0.11.0, then 0.12.0",
+                    "everydayWords": [
+                      194,
+                      0
+                    ],
+                    "everydayWordsTotal": 1020,
+                    "shopReviewsPercent": [
+                      4.74,
+                      2.18
+                    ],
+                    "unreadSentencesPercent": [
+                      3.33,
+                      0.9
+                    ]
+                  },
+                  "heldOut": {
+                    "sentencesPerLanguage": 400,
+                    "order": "0.11.0, then 0.12.0",
                     "priorityOrder": [
                       "pt/pt",
                       "pt/en",
@@ -523,456 +421,680 @@
                       "en/pt"
                     ],
                     "lettersSavedPercent": [
-                      36.7,
-                      35.7,
-                      40.5,
-                      40.0
+                      [
+                        36.7,
+                        37.9
+                      ],
+                      [
+                        35.6,
+                        37.1
+                      ],
+                      [
+                        41.2,
+                        41.2
+                      ],
+                      [
+                        40.6,
+                        40.8
+                      ]
+                    ],
+                    "slipsFixedPercent": [
+                      [
+                        67.9,
+                        68.3
+                      ],
+                      [
+                        67.5,
+                        68.1
+                      ],
+                      [
+                        74.2,
+                        73.9
+                      ],
+                      [
+                        74.0,
+                        73.7
+                      ]
+                    ],
+                    "slipsWrong": [
+                      [
+                        183,
+                        171
+                      ],
+                      [
+                        185,
+                        171
+                      ],
+                      [
+                        190,
+                        181
+                      ],
+                      [
+                        194,
+                        183
+                      ]
+                    ],
+                    "slips": [
+                      5686,
+                      5686,
+                      4725,
+                      4725
                     ],
                     "correctWordsChanged": [
-                      4,
-                      4,
-                      4,
-                      4
+                      [
+                        1,
+                        1
+                      ],
+                      [
+                        1,
+                        1
+                      ],
+                      [
+                        1,
+                        1
+                      ],
+                      [
+                        1,
+                        1
+                      ]
                     ],
-                    "oldDictionaryChanges": [
-                      3,
-                      3,
-                      4,
-                      4
+                    "correctWords": [
+                      2386,
+                      2386,
+                      2797,
+                      2797
+                    ]
+                  }
+                },
+                "swipes": {
+                  "order": "0.11.0, then 0.12.0",
+                  "howWeSwipe": {
+                    "strokes": 7124,
+                    "people": 402,
+                    "emptyPercent": [
+                      22.6,
+                      0.0
+                    ],
+                    "firstPercent": [
+                      52.4,
+                      82.2
+                    ],
+                    "amongThreePercent": [
+                      62.0,
+                      91.6
                     ]
                   },
-                  "heldOut": {
-                    "sentencesPerLanguage": 800,
-                    "order": "build 29, then 290ddab",
-                    "ptBRFirst": {
-                      "lettersSavedPercent": [
-                        27.0,
-                        36.9
-                      ],
-                      "correctWordsChanged": [
-                        8,
-                        4
-                      ],
-                      "correctWords": 4773,
-                      "slipsWrongPercent": [
-                        19.6,
-                        5.9
-                      ],
-                      "accentsWrong": [
-                        3,
-                        0
-                      ],
-                      "medianKeyMs": [
-                        5.5,
-                        0.15
-                      ],
-                      "p95KeyMs": [
-                        22.1,
-                        1.6
-                      ]
-                    },
-                    "enUSFirst": {
-                      "lettersSavedPercent": [
-                        28.2,
-                        40.6
-                      ],
-                      "correctWordsChanged": [
-                        5,
-                        4
-                      ],
-                      "correctWords": 5517,
-                      "slipsWrongPercent": [
-                        12.3,
-                        5.0
-                      ],
-                      "medianKeyMs": [
-                        5.5,
-                        0.11
-                      ],
-                      "p95KeyMs": [
-                        19.9,
-                        1.2
-                      ]
-                    }
+                  "futo": {
+                    "strokes": 7340,
+                    "people": 103,
+                    "emptyPercent": [
+                      12.8,
+                      0.0
+                    ],
+                    "firstPercent": [
+                      60.8,
+                      88.7
+                    ],
+                    "amongThreePercent": [
+                      72.6,
+                      97.0
+                    ]
+                  },
+                  "repositoryReplay": {
+                    "strokes": 500,
+                    "firstPercent": 84.6,
+                    "amongThreePercent": 92.0,
+                    "emptyPercent": 0.0
+                  },
+                  "drawnPortuguese": {
+                    "noAccents": [
+                      87.5,
+                      98.4
+                    ],
+                    "lastLetterAccented": [
+                      76.9,
+                      94.8
+                    ],
+                    "otherAccents": [
+                      89.9,
+                      98.2
+                    ],
+                    "names": [
+                      90.5,
+                      97.9
+                    ]
+                  },
+                  "realTouches": {
+                    "words": 40,
+                    "right": 40,
+                    "fixedOnTheWay": "obrigado, delivered in one slow frame",
+                    "repeatedStrokes": "20 that the busy simulator had cut or joined"
                   }
                 }
               },
               "unverified": [
-                "Typing, memory and the state of the iOS dictionaries on a physical iPhone",
-                "Swipe accuracy on a physical keyboard"
+                "A finger on a physical iPhone: accuracy, latency, 120 Hz and memory",
+                "iOS 26",
+                "Swipes that people drew in Portuguese"
               ],
               "previous": {
-                "version": "0.10.0",
-                "build": 29,
-                "originBaseline": "8669230",
-                "status": "iOS TestFlight 1.0 (29) from 8b9293e",
+                "version": "0.11.0",
+                "build": 30,
+                "originBaseline": "f826719",
+                "status": "iOS TestFlight 1.0 (30) from 4ac3fed",
                 "checks": {
                   "swift": {
-                    "commit": "b14c53d",
-                    "passed": 222,
+                    "commit": "420b370",
+                    "passed": 237,
                     "suites": 34,
-                    "seconds": 5.399,
-                    "firstRunFailed": "Companion watchdog received an incomplete HTTP response during concurrent builds",
-                    "isolatedRerunPassed": true
+                    "seconds": 8.535,
+                    "keyboardTests": 22
+                  },
+                  "modelIntegration": {
+                    "cohereMetalPassed": 5,
+                    "cohereCoreMLPassed": 1,
+                    "kirinkiPassed": 3,
+                    "archiveInstallerSkipped": 1
                   },
                   "iosSimulator": {
-                    "passed": 30,
+                    "commit": "420b370",
+                    "passed": 31,
+                    "failed": 0,
                     "skipped": 0,
-                    "seconds": 15.866,
-                    "keyboardPNGs": 39,
-                    "rejectedZeroTestRun": true
+                    "seconds": 5.733,
+                    "keyboardImagesInspected": true
                   },
                   "specs": {
                     "passed": 15,
-                    "distinctStates": 5047,
+                    "distinctStates": 5042,
                     "checker": "0.4.13"
                   },
-                  "offlineDictionary": {
-                    "failedAssertionsBefore": 68,
-                    "failedAssertionsAfter": 0,
-                    "prefixPriorityRegression": "transcri with en_US first",
-                    "ptBR": {
-                      "suggestions": 416,
-                      "indexed": 30046
+                  "web": {
+                    "scenarios": 16,
+                    "layoutShifts": 0,
+                    "recentInputShifts": 0,
+                    "medianInitialResponseBytes": 46812,
+                    "medianLcpMs": 1150
+                  },
+                  "keyboardDictionary": {
+                    "completionWords": {
+                      "ptBR": 30644,
+                      "enUS": 30297
                     },
-                    "enUS": {
-                      "suggestions": 388,
-                      "indexed": 30038
+                    "swipeWords": {
+                      "ptBR": 30123,
+                      "enUS": 30146
                     },
-                    "oldBucketOrderPreserved": true,
-                    "reproducible": true
+                    "reproducible": true,
+                    "listedWordsThatBecomeAnother": "0 of 61628",
+                    "wordsWithoutAccentThatBecomeAnother": {
+                      "words": 4236,
+                      "ptBRFirst": 6,
+                      "enUSFirst": 9
+                    },
+                    "vulgarSuggestions": "0 of 2166 slips, each language first",
+                    "reviewedCapitalsAutomatic": "355 of 355",
+                    "releaseReplay": {
+                      "commit": "420b370",
+                      "sentencesPerLanguage": 800,
+                      "priorityOrder": [
+                        "pt/pt",
+                        "pt/en",
+                        "en/en",
+                        "en/pt"
+                      ],
+                      "lettersSavedPercent": [
+                        36.7,
+                        35.7,
+                        40.5,
+                        40.0
+                      ],
+                      "correctWordsChanged": [
+                        4,
+                        4,
+                        4,
+                        4
+                      ],
+                      "oldDictionaryChanges": [
+                        3,
+                        3,
+                        4,
+                        4
+                      ]
+                    },
+                    "heldOut": {
+                      "sentencesPerLanguage": 800,
+                      "order": "build 29, then 290ddab",
+                      "ptBRFirst": {
+                        "lettersSavedPercent": [
+                          27.0,
+                          36.9
+                        ],
+                        "correctWordsChanged": [
+                          8,
+                          4
+                        ],
+                        "correctWords": 4773,
+                        "slipsWrongPercent": [
+                          19.6,
+                          5.9
+                        ],
+                        "accentsWrong": [
+                          3,
+                          0
+                        ],
+                        "medianKeyMs": [
+                          5.5,
+                          0.15
+                        ],
+                        "p95KeyMs": [
+                          22.1,
+                          1.6
+                        ]
+                      },
+                      "enUSFirst": {
+                        "lettersSavedPercent": [
+                          28.2,
+                          40.6
+                        ],
+                        "correctWordsChanged": [
+                          5,
+                          4
+                        ],
+                        "correctWords": 5517,
+                        "slipsWrongPercent": [
+                          12.3,
+                          5.0
+                        ],
+                        "medianKeyMs": [
+                          5.5,
+                          0.11
+                        ],
+                        "p95KeyMs": [
+                          19.9,
+                          1.2
+                        ]
+                      }
+                    }
                   }
                 },
                 "unverified": [
-                  "Physical keyboard swipe accuracy and memory pressure"
+                  "Typing, memory and the state of the iOS dictionaries on a physical iPhone",
+                  "Swipe accuracy on a physical keyboard"
                 ],
                 "previous": {
                   "version": "0.10.0",
                   "build": 29,
-                  "originBaseline": "f991a00",
-                  "status": "release verification",
+                  "originBaseline": "8669230",
+                  "status": "iOS TestFlight 1.0 (29) from 8b9293e",
                   "checks": {
                     "swift": {
-                      "passed": 231,
+                      "commit": "b14c53d",
+                      "passed": 222,
                       "suites": 34,
-                      "seconds": 3.473,
-                      "buildSystem": "swiftbuild"
-                    },
-                    "modelIntegration": {
-                      "cohereMetalPassed": 5,
-                      "cohereCoreMLPassed": 2,
-                      "kirinkiPassed": 3,
-                      "optionalSkipped": 0,
-                      "seconds": 4.813
+                      "seconds": 5.399,
+                      "firstRunFailed": "Companion watchdog received an incomplete HTTP response during concurrent builds",
+                      "isolatedRerunPassed": true
                     },
                     "iosSimulator": {
-                      "source": "8df20d3",
-                      "run": "51151468623",
-                      "passed": 32,
-                      "suites": 3,
-                      "excluded": [
-                        "phase0DeviceTelemetryAndBenchmarks"
-                      ],
-                      "oversizeNegativeControl": "expected assertion failed"
-                    },
-                    "kirinkiIntegration": {
-                      "measuredOnBuild": 29,
-                      "firstEncoderMs": {
-                        "unprepared": 419.87,
-                        "prepared": 47.17
-                      },
-                      "passed": 3,
-                      "realWeights": true,
-                      "correctionsApplied": "40/48"
-                    },
-                    "web": {
-                      "scenarios": 16,
-                      "layoutShifts": 0,
-                      "recentInputShifts": 0,
-                      "medianInitialResponseBytes": 46766,
-                      "medianLcpMs": 1506
-                    },
-                    "spokenNumbers": {
-                      "source": "b1f71dd",
-                      "ambiguousOperandsPreserved": true,
-                      "positiveAndNegativeSignsPreserved": true,
-                      "clockCorrection": "8:30"
+                      "passed": 30,
+                      "skipped": 0,
+                      "seconds": 15.866,
+                      "keyboardPNGs": 39,
+                      "rejectedZeroTestRun": true
                     },
                     "specs": {
                       "passed": 15,
-                      "distinctStates": 5042,
+                      "distinctStates": 5047,
                       "checker": "0.4.13"
                     },
-                    "companionReplyBytes": {
-                      "words": 208,
-                      "json": 19522,
-                      "jsonLZFSE": 8191,
-                      "srbr": 3044,
-                      "srbrLZFSE": 2175,
-                      "audioSent": 1568469
+                    "offlineDictionary": {
+                      "failedAssertionsBefore": 68,
+                      "failedAssertionsAfter": 0,
+                      "prefixPriorityRegression": "transcri with en_US first",
+                      "ptBR": {
+                        "suggestions": 416,
+                        "indexed": 30046
+                      },
+                      "enUS": {
+                        "suggestions": 388,
+                        "indexed": 30038
+                      },
+                      "oldBucketOrderPreserved": true,
+                      "reproducible": true
                     }
                   },
                   "unverified": [
-                    "Kirinki memory, microphone and first dictation on an iPhone",
-                    "Safari/Firefox AV1 playback"
+                    "Physical keyboard swipe accuracy and memory pressure"
                   ],
                   "previous": {
-                    "version": "0.9.1",
-                    "build": 25,
-                    "originBaseline": "0370a0b",
+                    "version": "0.10.0",
+                    "build": 29,
+                    "originBaseline": "f991a00",
                     "status": "release verification",
                     "checks": {
                       "swift": {
-                        "passed": 207,
-                        "suites": 32,
-                        "seconds": 1.222,
+                        "passed": 231,
+                        "suites": 34,
+                        "seconds": 3.473,
                         "buildSystem": "swiftbuild"
                       },
-                      "cohereMetalIntegration": {
-                        "passed": 5,
-                        "realWeights": true,
-                        "revision": "6a63cfa"
+                      "modelIntegration": {
+                        "cohereMetalPassed": 5,
+                        "cohereCoreMLPassed": 2,
+                        "kirinkiPassed": 3,
+                        "optionalSkipped": 0,
+                        "seconds": 4.813
                       },
-                      "coreMLArchives": {
-                        "ran": false,
-                        "reason": "archives absent on host"
+                      "iosSimulator": {
+                        "source": "8df20d3",
+                        "run": "51151468623",
+                        "passed": 32,
+                        "suites": 3,
+                        "excluded": [
+                          "phase0DeviceTelemetryAndBenchmarks"
+                        ],
+                        "oversizeNegativeControl": "expected assertion failed"
+                      },
+                      "kirinkiIntegration": {
+                        "measuredOnBuild": 29,
+                        "firstEncoderMs": {
+                          "unprepared": 419.87,
+                          "prepared": 47.17
+                        },
+                        "passed": 3,
+                        "realWeights": true,
+                        "correctionsApplied": "40/48"
+                      },
+                      "web": {
+                        "scenarios": 16,
+                        "layoutShifts": 0,
+                        "recentInputShifts": 0,
+                        "medianInitialResponseBytes": 46766,
+                        "medianLcpMs": 1506
+                      },
+                      "spokenNumbers": {
+                        "source": "b1f71dd",
+                        "ambiguousOperandsPreserved": true,
+                        "positiveAndNegativeSignsPreserved": true,
+                        "clockCorrection": "8:30"
                       },
                       "specs": {
-                        "passed": 14,
-                        "distinctStates": 4579,
+                        "passed": 15,
+                        "distinctStates": 5042,
                         "checker": "0.4.13"
                       },
-                      "ios": {
-                        "localSimulator": false,
-                        "ciSuite": "KeyboardControllerTests",
-                        "compileCacheHits": "22/23"
-                      },
-                      "browser": {
-                        "scenarios": 16,
-                        "observedShifts": 0,
-                        "recentInputShifts": 0,
-                        "initialWire": 46539,
-                        "afterInputBytes": 11545330,
-                        "afterInputBytesBefore": 28134115,
-                        "maxSettleLateMs": 50
-                      },
-                      "films": {
-                        "av1Bytes": 23090008,
-                        "h264Bytes": 44890766,
-                        "beforeBytes": 56194666,
-                        "minVMAF": 96.04
-                      },
-                      "ci": {
-                        "swiftCoreWarmSeconds": 51,
-                        "swiftCoreBeforeSeconds": 154
+                      "companionReplyBytes": {
+                        "words": 208,
+                        "json": 19522,
+                        "jsonLZFSE": 8191,
+                        "srbr": 3044,
+                        "srbrLZFSE": 2175,
+                        "audioSent": 1568469
                       }
                     },
                     "unverified": [
-                      "Safari/Firefox AV1 playback",
-                      "physical devices",
-                      "App Store/TestFlight upload"
+                      "Kirinki memory, microphone and first dictation on an iPhone",
+                      "Safari/Firefox AV1 playback"
                     ],
                     "previous": {
-                      "version": "0.8.2",
-                      "build": 23,
-                      "originBaseline": "eac78ea",
-                      "status": "local keyboard verification",
+                      "version": "0.9.1",
+                      "build": 25,
+                      "originBaseline": "0370a0b",
+                      "status": "release verification",
                       "checks": {
                         "swift": {
-                          "discovered": 198,
-                          "passed": 197,
-                          "suites": 33,
-                          "skipped": 1,
-                          "realCoreMLArchive": false,
-                          "realMetal": true
+                          "passed": 207,
+                          "suites": 32,
+                          "seconds": 1.222,
+                          "buildSystem": "swiftbuild"
                         },
-                        "ios": {
-                          "passed": 31,
-                          "suites": 2,
-                          "simulator": "iPhone 18 Pro",
-                          "keyboardPNGs": 39,
-                          "emojiWidths": [
-                            320,
-                            440,
-                            852
-                          ],
-                          "recoveryHeadroomMiB": 32,
-                          "hardwareTyping": false
+                        "cohereMetalIntegration": {
+                          "passed": 5,
+                          "realWeights": true,
+                          "revision": "6a63cfa"
                         },
-                        "bilingual": {
-                          "bundledCases": 24,
-                          "bundledMissesBefore": 24,
-                          "bundledMissesAfter": 0,
-                          "uiKitCases": 30,
-                          "uiKitMissesAfter": 0
+                        "coreMLArchives": {
+                          "ran": false,
+                          "reason": "archives absent on host"
                         },
                         "specs": {
-                          "passed": 11,
-                          "distinctStates": 2184,
-                          "checker": "0.4.12"
+                          "passed": 14,
+                          "distinctStates": 4579,
+                          "checker": "0.4.13"
+                        },
+                        "ios": {
+                          "localSimulator": false,
+                          "ciSuite": "KeyboardControllerTests",
+                          "compileCacheHits": "22/23"
                         },
                         "browser": {
                           "scenarios": 16,
                           "observedShifts": 0,
                           "recentInputShifts": 0,
-                          "coldBodyBytes": 45240
+                          "initialWire": 46539,
+                          "afterInputBytes": 11545330,
+                          "afterInputBytesBefore": 28134115,
+                          "maxSettleLateMs": 50
+                        },
+                        "films": {
+                          "av1Bytes": 23090008,
+                          "h264Bytes": 44890766,
+                          "beforeBytes": 56194666,
+                          "minVMAF": 96.04
+                        },
+                        "ci": {
+                          "swiftCoreWarmSeconds": 51,
+                          "swiftCoreBeforeSeconds": 154
                         }
                       },
-                      "baseline080": {
-                        "version": "0.8.0",
-                        "build": 21,
-                        "reports": [
-                          "docs/ios-benchmarks.md",
-                          "docs/web-benchmarks.md"
-                        ]
-                      },
+                      "unverified": [
+                        "Safari/Firefox AV1 playback",
+                        "physical devices",
+                        "App Store/TestFlight upload"
+                      ],
                       "previous": {
-                        "version": "0.7.0",
-                        "build": 20,
-                        "originBaseline": "e9808da",
-                        "status": "release verification",
+                        "version": "0.8.2",
+                        "build": 23,
+                        "originBaseline": "eac78ea",
+                        "status": "local keyboard verification",
                         "checks": {
                           "swift": {
-                            "passed": 180,
-                            "suites": 30
-                          },
-                          "cohereCoreMLIntegration": {
-                            "passed": 2,
-                            "suites": 1,
-                            "aneRatio": 1.0,
-                            "ptBrMs": 145.6,
-                            "enUsMs": 160.9,
-                            "codeSwitchMs": 171.3,
-                            "zipInstallSeconds": 2.697
+                            "discovered": 198,
+                            "passed": 197,
+                            "suites": 33,
+                            "skipped": 1,
+                            "realCoreMLArchive": false,
+                            "realMetal": true
                           },
                           "ios": {
-                            "passed": 24,
+                            "passed": 31,
                             "suites": 2,
                             "simulator": "iPhone 18 Pro",
-                            "hardware": false
+                            "keyboardPNGs": 39,
+                            "emojiWidths": [
+                              320,
+                              440,
+                              852
+                            ],
+                            "recoveryHeadroomMiB": 32,
+                            "hardwareTyping": false
+                          },
+                          "bilingual": {
+                            "bundledCases": 24,
+                            "bundledMissesBefore": 24,
+                            "bundledMissesAfter": 0,
+                            "uiKitCases": 30,
+                            "uiKitMissesAfter": 0
                           },
                           "specs": {
-                            "passed": 10,
-                            "traces": 10,
-                            "distinctStates": 2168,
+                            "passed": 11,
+                            "distinctStates": 2184,
                             "checker": "0.4.12"
                           },
-                          "reviews": {
-                            "crossModel": "gpt-6.3-astra high (round 1 + round 2 fixes verified)",
-                            "securityGate": "claude-opus-5-5 high (round 1 findings fixed + delta re-check)"
-                          },
-                          "signatures": [
-                            "macOS",
-                            "iOS"
+                          "browser": {
+                            "scenarios": 16,
+                            "observedShifts": 0,
+                            "recentInputShifts": 0,
+                            "coldBodyBytes": 45240
+                          }
+                        },
+                        "baseline080": {
+                          "version": "0.8.0",
+                          "build": 21,
+                          "reports": [
+                            "docs/ios-benchmarks.md",
+                            "docs/web-benchmarks.md"
                           ]
                         },
                         "previous": {
-                          "version": "0.6.0",
-                          "build": 19,
-                          "originBaseline": "bdd5a00",
+                          "version": "0.7.0",
+                          "build": 20,
+                          "originBaseline": "e9808da",
                           "status": "release verification",
                           "checks": {
                             "swift": {
-                              "passed": 162,
-                              "suites": 29
+                              "passed": 180,
+                              "suites": 30
+                            },
+                            "cohereCoreMLIntegration": {
+                              "passed": 2,
+                              "suites": 1,
+                              "aneRatio": 1.0,
+                              "ptBrMs": 145.6,
+                              "enUsMs": 160.9,
+                              "codeSwitchMs": 171.3,
+                              "zipInstallSeconds": 2.697
                             },
                             "ios": {
-                              "passed": 13,
+                              "passed": 24,
+                              "suites": 2,
                               "simulator": "iPhone 18 Pro",
-                              "keyPlanePNGs": 12,
                               "hardware": false
                             },
                             "specs": {
-                              "passed": 7,
-                              "traces": 7,
-                              "checker": "0.4.10"
+                              "passed": 10,
+                              "traces": 10,
+                              "distinctStates": 2168,
+                              "checker": "0.4.12"
                             },
-                            "browser": {
-                              "engine": "Chrome",
-                              "widths": [
-                                375,
-                                1440
-                              ],
-                              "locales": [
-                                "pt-BR",
-                                "en-US"
-                              ],
-                              "observedShifts": 0,
-                              "coldBodyBytes": 56304
+                            "reviews": {
+                              "crossModel": "gpt-6.3-astra high (round 1 + round 2 fixes verified)",
+                              "securityGate": "claude-opus-5-5 high (round 1 findings fixed + delta re-check)"
                             },
                             "signatures": [
                               "macOS",
                               "iOS"
                             ]
                           },
-                          "prior": {
-                            "version": "0.5.0",
-                            "build": 8,
-                            "originBaseline": "841441f",
-                            "status": "local validation",
+                          "previous": {
+                            "version": "0.6.0",
+                            "build": 19,
+                            "originBaseline": "bdd5a00",
+                            "status": "release verification",
                             "checks": {
-                              "glide": {
-                                "isolated": 3,
-                                "syntheticTraces": 45,
-                                "firstChoiceBefore": 44,
-                                "firstChoiceAfter": 45,
-                                "hardware": false
-                              },
-                              "bilingual": {
-                                "targeted": 9,
-                                "checker": "deterministic doubles"
-                              },
-                              "mobilePasses": [
-                                "break-ui",
-                                "fix-layout-shift",
-                                "mobile-native",
-                                "review-animations",
-                                "emil-design-eng"
-                              ],
                               "swift": {
-                                "passed": 157,
-                                "suites": 28
+                                "passed": 162,
+                                "suites": 29
                               },
                               "ios": {
-                                "passed": 10,
+                                "passed": 13,
                                 "simulator": "iPhone 18 Pro",
-                                "manual": [
-                                  "installed keyboard on simulator without Full Access",
-                                  "T to O swipe, alternative, two more swipes, single Backspace",
-                                  "nao → não, ill unchanged, dont → don't"
-                                ]
+                                "keyPlanePNGs": 12,
+                                "hardware": false
                               },
                               "specs": {
-                                "passed": 6
-                              },
-                              "review": {
-                                "spec": "four findings addressed",
-                                "standards": "touch cancellation, concurrent loading, export fallback and shared transcript selection addressed"
+                                "passed": 7,
+                                "traces": 7,
+                                "checker": "0.4.10"
                               },
                               "browser": {
                                 "engine": "Chrome",
                                 "widths": [
-                                  320,
-                                  390,
+                                  375,
                                   1440
                                 ],
                                 "locales": [
                                   "pt-BR",
                                   "en-US"
                                 ],
-                                "checks": [
-                                  "version",
-                                  "copy",
-                                  "theme",
-                                  "tabs",
-                                  "overflow",
-                                  "page exceptions"
-                                ]
+                                "observedShifts": 0,
+                                "coldBodyBytes": 56304
                               },
-                              "cccc": {
-                                "version": "1.8.0",
-                                "KeyboardGlideDecoder.suggestions": 11,
-                                "KeyboardAutocorrectEngine.suggestions": 35
+                              "signatures": [
+                                "macOS",
+                                "iOS"
+                              ]
+                            },
+                            "prior": {
+                              "version": "0.5.0",
+                              "build": 8,
+                              "originBaseline": "841441f",
+                              "status": "local validation",
+                              "checks": {
+                                "glide": {
+                                  "isolated": 3,
+                                  "syntheticTraces": 45,
+                                  "firstChoiceBefore": 44,
+                                  "firstChoiceAfter": 45,
+                                  "hardware": false
+                                },
+                                "bilingual": {
+                                  "targeted": 9,
+                                  "checker": "deterministic doubles"
+                                },
+                                "mobilePasses": [
+                                  "break-ui",
+                                  "fix-layout-shift",
+                                  "mobile-native",
+                                  "review-animations",
+                                  "emil-design-eng"
+                                ],
+                                "swift": {
+                                  "passed": 157,
+                                  "suites": 28
+                                },
+                                "ios": {
+                                  "passed": 10,
+                                  "simulator": "iPhone 18 Pro",
+                                  "manual": [
+                                    "installed keyboard on simulator without Full Access",
+                                    "T to O swipe, alternative, two more swipes, single Backspace",
+                                    "nao → não, ill unchanged, dont → don't"
+                                  ]
+                                },
+                                "specs": {
+                                  "passed": 6
+                                },
+                                "review": {
+                                  "spec": "four findings addressed",
+                                  "standards": "touch cancellation, concurrent loading, export fallback and shared transcript selection addressed"
+                                },
+                                "browser": {
+                                  "engine": "Chrome",
+                                  "widths": [
+                                    320,
+                                    390,
+                                    1440
+                                  ],
+                                  "locales": [
+                                    "pt-BR",
+                                    "en-US"
+                                  ],
+                                  "checks": [
+                                    "version",
+                                    "copy",
+                                    "theme",
+                                    "tabs",
+                                    "overflow",
+                                    "page exceptions"
+                                  ]
+                                },
+                                "cccc": {
+                                  "version": "1.8.0",
+                                  "KeyboardGlideDecoder.suggestions": 11,
+                                  "KeyboardAutocorrectEngine.suggestions": 35
+                                }
                               }
                             }
                           }

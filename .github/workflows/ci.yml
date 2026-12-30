@@ -95,7 +95,8 @@ jobs:
             ios-kbd-27-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Package.resolved', 'ios/project.yml') }}-
             ios-kbd-27-v2-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Exercise the keyboard, host and recovery on an iPhone simulator
+      - name: Build the keyboard and host for simulator tests
+        id: keyboard_build
         shell: bash
         run: |
           set -euo pipefail
@@ -110,6 +111,11 @@ jobs:
                   if device["name"].startswith("iPhone"):
                       print(device["udid"])
                       sys.exit(0)')
+          if [[ -z "$destination" ]]; then
+            echo "::error::No iOS 26+ iPhone simulator available for UIKit tests."
+            exit 1
+          fi
+          echo "device=$destination" >> "$GITHUB_OUTPUT"
           args=(
             -project ios/SussurroIOS.xcodeproj
             -scheme SussurroIOS
@@ -120,18 +126,26 @@ jobs:
             DEBUG_INFORMATION_FORMAT=dwarf
             ONLY_ACTIVE_ARCH=YES
           )
+          xcodebuild build-for-testing "${args[@]}" -destination "platform=iOS Simulator,id=$destination"
+
+      - name: Exercise the keyboard, host and recovery on an iPhone simulator
+        env:
+          SIMULATOR_ID: ${{ steps.keyboard_build.outputs.device }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(
+            -project ios/SussurroIOS.xcodeproj
+            -scheme SussurroIOS
+            -derivedDataPath "$RUNNER_TEMP/keyboard-build"
+          )
           # After a failure, collecting simulator diagnostics outlived the job's time limit and hid the result.
-          if [[ -z "$destination" ]]; then
-            echo "::error::No iOS 26+ iPhone simulator available for UIKit tests."
-            exit 1
-          else
-            xcodebuild test "${args[@]}" -destination "platform=iOS Simulator,id=$destination" \
-              -parallel-testing-enabled NO -collect-test-diagnostics never -only-testing:SussurroIOSTests \
-              -skip-testing:'SussurroIOSTests/SussurroIOSTests/phase0DeviceTelemetryAndBenchmarks()' \
-              -resultBundlePath "$RUNNER_TEMP/keyboard.xcresult"
-            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/keyboard.xcresult" |
-              python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r["passedTests"] > 0 and r["failedTests"] == 0 else 1)'
-          fi
+          xcodebuild test-without-building "${args[@]}" -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -parallel-testing-enabled NO -collect-test-diagnostics never -only-testing:SussurroIOSTests \
+            -skip-testing:'SussurroIOSTests/SussurroIOSTests/phase0DeviceTelemetryAndBenchmarks()' \
+            -resultBundlePath "$RUNNER_TEMP/keyboard.xcresult"
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/keyboard.xcresult" |
+            python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r["passedTests"] > 0 and r["failedTests"] == 0 else 1)'
 
       - name: Inspect the keyboard embedded in the tested host
         run: python3 Scripts/audit_ios_app.py "$RUNNER_TEMP/keyboard-build/Build/Products/Debug-iphonesimulator/SussurroIOS.app"
