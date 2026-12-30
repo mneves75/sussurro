@@ -43,6 +43,10 @@ Keep the source version and build number aligned across the project, website and
 
 Use `cccc --no-cache --min 0` on the production routines exercised by new tests. Skip isolated tests at cognitive complexity 5 or lower unless the routine uses a regular expression. Investigate parser warnings before relying on a score. Keep consumer tests for complex behavior. For a full web field, commit the letters before testing a rejected Space.
 
+## Keyboard prompts and vocabulary
+
+In the keyboard controller suite, change the document identifier and dismiss the keyboard with a draft open. Confirm the next character reaches the new field. Measure actual hit targets across the strip at 320, 440 and 852 pt. Check Open, Close and Paste after reusing a Full Access hint. Test a saved spelling as a replacement target separately from a duplicate import, a case conflict and a protected source.
+
 ## Keyboard dictionary
 
 For typed corrections, send touch events through the key plane. Direct `keyPlane(_:didPerform:)` calls omit coordinates and passed in build 35 while Space discarded the highlighted word on a phone. Check Space both immediately and after the highlight, one Backspace, and tapping a longer completion. Replay with `python3 Scripts/keyboard-replay/replay.py Scripts/keyboard-replay/sentences --typed` and with `--taps`. Report untouched mistakes separately from replacements with the wrong word. The typed replay times the engine at word boundaries, not the screen.
