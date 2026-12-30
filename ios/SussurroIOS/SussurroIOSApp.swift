@@ -26,6 +26,7 @@ struct SussurroIOSApp: App {
                 model.handleIncomingURL(url)
             }
             .onChange(of: scenePhase) { _, phase in
+                model.scenePhaseChanged(to: phase)
                 if phase == .active {
                     model.refreshSetupStatus()
                     Task { await model.processSharedInbox() }
@@ -110,6 +111,21 @@ final class AppModel {
     private let bridge = KeyboardBridgeStore()
     private let wal = AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory())
     private var failedRecoveryJobs = Set<String>()
+    /// A shared file that failed, with everything that could change the result of another try.
+    private struct InboxAttempt: Hashable {
+        let name: String
+        let size: Int?
+        let modified: Date?
+        let language: SupportedLanguage
+        let mode: TranscriptMode
+        let engine: CompanionEnginePreference
+        let pairing: Int
+        let coreML: Bool
+        let kirinki: Bool
+    }
+    private var failedInboxAttempts = Set<InboxAttempt>()
+    private var backgroundEntries = 0
+    private var isInBackground = false
     private let keychainStore = CompanionKeychainStore()
     private let companionClient: CompanionClient
     private let companionSession: CompanionSessionController
@@ -849,7 +865,24 @@ final class AppModel {
         return await transcribeAndSave(samples: samples, sourceName: sourceName, keyboardJobID: nil, recoveryID: id)
     }
 
-    func processSharedFiles(in inbox: URL) async {
+    /// The system can take the GPU from a background app, so a failure that touches the background is not the file's.
+    func scenePhaseChanged(to phase: ScenePhase) {
+        isInBackground = phase == .background
+        if isInBackground { backgroundEntries &+= 1 }
+    }
+
+    private func inboxAttempt(_ name: String, _ values: URLResourceValues) -> InboxAttempt {
+        InboxAttempt(
+            name: name, size: values.fileSize, modified: values.contentModificationDate,
+            language: selectedLanguage, mode: selectedMode, engine: companionPreference,
+            pairing: companionSyncRevision, coreML: coreMLInstalled, kirinki: kirinkiInstalled)
+    }
+
+    /// `recognize` replaces the speech engines in tests.
+    func processSharedFiles(
+        in inbox: URL,
+        recognize: (@MainActor ([Float], UUID, String) async -> Bool)? = nil
+    ) async {
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: inbox,
             includingPropertiesForKeys: [.isRegularFileKey],
@@ -859,17 +892,46 @@ final class AppModel {
         }
 
         var refused = false
+        // Reported after the loop, so that a later success cannot hide them. They are not repeated.
+        var failedStatus: String?
+        var failedBanners: [String] = []
         for fileURL in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            var attempt: (key: InboxAttempt, values: URLResourceValues)?
+            let startedInBackground = isInBackground
+            let entries = backgroundEntries
+            // Decoding costs seconds of CPU for a long file, so a failure waits for the next launch.
+            // A setting changed during the attempt leaves unclear which one failed, so that attempt does not count.
+            defer {
+                if let attempt, !Task.isCancelled, !startedInBackground, entries == backgroundEntries,
+                   attempt.key == inboxAttempt(attempt.key.name, attempt.values) {
+                    failedInboxAttempts.insert(attempt.key)
+                }
+            }
             do {
-                guard try fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+                let values = try fileURL.resourceValues(
+                    forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey])
+                guard values.isRegularFile == true else { continue }
                 let id = UUID(uuidString: String(fileURL.lastPathComponent.prefix(36))) ?? UUID()
                 if let existing = history.first(where: { $0.id == id }),
                    await historyStore.clipURL(for: existing.audioFileName) != nil {
                     try FileManager.default.removeItem(at: fileURL)
                     continue
                 }
+                let key = inboxAttempt(fileURL.lastPathComponent, values)
+                guard !failedInboxAttempts.contains(key) else { continue }
+                attempt = (key, values)
                 let samples = try await AudioFileDecoder.decode16kMonoFloat(url: fileURL)
-                guard await recover(samples, id: id, sourceName: fileURL.lastPathComponent) else { continue }
+                let name = fileURL.lastPathComponent
+                let recognized = if let recognize {
+                    await recognize(samples, id, name)
+                } else {
+                    await recover(samples, id: id, sourceName: name)
+                }
+                guard recognized else {
+                    failedStatus = statusText
+                    continue
+                }
+                attempt = nil
                 try FileManager.default.removeItem(at: fileURL)
                 handoffBanner = fileURL.lastPathComponent
             } catch AudioDecodeError.fileTooLarge, AudioDecodeError.audioTooLong {
@@ -877,10 +939,12 @@ final class AppModel {
                 try? FileManager.default.removeItem(at: fileURL)
                 refused = true
             } catch {
-                handoffBanner = "\(fileURL.lastPathComponent): \(localizedMessage(error))"
+                failedBanners.append("\(fileURL.lastPathComponent): \(localizedMessage(error))")
             }
         }
-        if refused { handoffBanner = fileLimitMessage }
+        if let failedStatus { statusText = failedStatus }
+        let notices = (refused ? [fileLimitMessage] : []) + failedBanners
+        if !notices.isEmpty { handoffBanner = notices.joined(separator: "\n") }
     }
 
     func loadWords(for entryID: UUID) async -> [TimedWord] {

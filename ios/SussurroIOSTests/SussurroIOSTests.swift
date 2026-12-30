@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Metal
 import SussurroCore
@@ -45,6 +46,35 @@ private final class KeyRecorder: SussurroKeyPlaneDelegate {
 private struct LexiconOnlyChecker: KeyboardSpellChecking {
     func isWordValid(_ word: String, language: String) -> Bool { false }
     func guesses(forWord word: String, language: String) -> [String] { [] }
+}
+
+/// A private folder standing in for the App Group inbox.
+private struct SyntheticInbox {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+
+    init() throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    @discardableResult
+    func addAudio(_ name: String, frames: AVAudioFrameCount = 1600) throws -> URL {
+        let file = url.appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: file)
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        // The file is finished when the writer is released at the end of this scope.
+        try AVAudioFile(forWriting: file, settings: format.settings).write(from: buffer)
+        return file
+    }
+
+    func files() -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: url.path))?.sorted() ?? []
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: url)
+    }
 }
 
 struct SussurroIOSTests {
@@ -611,6 +641,150 @@ struct SussurroIOSTests {
         #expect(FileManager.default.fileExists(atPath: empty.path))
         #expect(!FileManager.default.fileExists(atPath: tooLarge.path))
         #expect(FileManager.default.fileExists(atPath: unreadable.path))
+    }
+
+    /// Decoding a long file costs seconds of CPU, so each failure waits for the next launch.
+    @MainActor @Test func failedSharedFilesWaitForTheNextLaunch() async throws {
+        let inbox = try SyntheticInbox()
+        defer { inbox.remove() }
+        let failing = try inbox.addAudio("a-fails.wav")
+        try inbox.addAudio("b-works.wav")
+
+        let model = AppModel()
+        var decodes: [String: Int] = [:]
+        @MainActor func scan(_ model: AppModel, times: Int = 1) async {
+            for _ in 0..<times {
+                await model.processSharedFiles(in: inbox.url) { _, _, name in
+                    decodes[name, default: 0] += 1
+                    model.statusText = name
+                    return name == "b-works.wav"
+                }
+            }
+        }
+
+        await scan(model, times: 5)
+        #expect(decodes == ["a-fails.wav": 1, "b-works.wav": 1])
+        #expect(inbox.files() == ["a-fails.wav"])
+        #expect(model.statusText == "a-fails.wav", "the later success must not hide the failure")
+
+        // Anything that can change the result earns one more try.
+        let changes: [@MainActor () -> Void] = [
+            { model.selectedLanguage = model.selectedLanguage == .en ? .pt : .en },
+            { model.selectedMode = model.selectedMode == .clean ? .verbatim : .clean },
+            { model.companionPreference = model.companionPreference == .localOnly ? .auto : .localOnly },
+            { model.coreMLInstalled.toggle() },
+            { model.kirinkiInstalled.toggle() },
+            { _ = try? inbox.addAudio(failing.lastPathComponent, frames: 3200) },
+        ]
+        for (index, change) in changes.enumerated() {
+            change()
+            await scan(model, times: 3)
+            #expect(decodes["a-fails.wav"] == index + 2, "change \(index)")
+        }
+
+        await scan(AppModel(), times: 3)
+        #expect(decodes["a-fails.wav"] == changes.count + 2, "the next launch tries again, once")
+        #expect(inbox.files() == ["a-fails.wav"])
+    }
+
+    @MainActor @Test func interruptedSharedFilesAreRetried() async throws {
+        let inbox = try SyntheticInbox()
+        defer { inbox.remove() }
+        try inbox.addAudio("interrupted.wav")
+        let model = AppModel()
+        var decodes = 0
+
+        // Leaving the foreground can take the GPU away from a running recognition.
+        for _ in 0..<2 {
+            await model.processSharedFiles(in: inbox.url) { _, _, _ in
+                decodes += 1
+                model.scenePhaseChanged(to: .background)
+                model.scenePhaseChanged(to: .active)
+                return false
+            }
+        }
+        #expect(decodes == 2)
+
+        // A follow-up scan can also start after the app has left.
+        model.scenePhaseChanged(to: .background)
+        for _ in 0..<2 {
+            await model.processSharedFiles(in: inbox.url) { _, _, _ in
+                decodes += 1
+                return false
+            }
+        }
+        #expect(decodes == 4)
+
+        // The app can return while such a scan is still running.
+        await model.processSharedFiles(in: inbox.url) { _, _, _ in
+            decodes += 1
+            model.scenePhaseChanged(to: .active)
+            return false
+        }
+        #expect(decodes == 5)
+
+        // The key of a failure must match the settings that produced it.
+        let language = model.selectedLanguage
+        await model.processSharedFiles(in: inbox.url) { _, _, _ in
+            decodes += 1
+            model.selectedLanguage = language == .en ? .pt : .en
+            return false
+        }
+        model.selectedLanguage = language
+        #expect(decodes == 6)
+
+        for _ in 0..<2 {
+            await Task {
+                await model.processSharedFiles(in: inbox.url) { _, _, _ in
+                    decodes += 1
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return false
+                }
+            }.value
+        }
+        #expect(decodes == 8)
+
+        for _ in 0..<2 {
+            await model.processSharedFiles(in: inbox.url) { _, _, _ in
+                decodes += 1
+                return false
+            }
+        }
+        #expect(decodes == 9)
+        #expect(inbox.files() == ["interrupted.wav"])
+    }
+
+    @MainActor @Test func unreadableSharedFileReportsOncePerLaunch() async throws {
+        let inbox = try SyntheticInbox()
+        defer { inbox.remove() }
+        try Data("not audio".utf8).write(to: inbox.url.appendingPathComponent("a-unreadable.m4a"))
+        try Data("not audio".utf8).write(to: inbox.url.appendingPathComponent("a2-unreadable.m4a"))
+        try inbox.addAudio("b-works.wav")
+        let model = AppModel()
+
+        await model.processSharedFiles(in: inbox.url) { _, _, _ in true }
+        #expect(model.handoffBanner?.hasPrefix("a-unreadable.m4a: ") == true)
+        #expect(model.handoffBanner?.contains("\na2-unreadable.m4a: ") == true, "every failure is reported")
+
+        // A dismissed banner stays dismissed, so the file was not read again.
+        model.handoffBanner = nil
+        await model.processSharedFiles(in: inbox.url) { _, _, _ in true }
+        #expect(model.handoffBanner == nil)
+        #expect(inbox.files() == ["a-unreadable.m4a", "a2-unreadable.m4a"])
+
+        // A refused file in the same scan must not replace the only report of another failure.
+        let relaunched = AppModel()
+        let tooLarge = inbox.url.appendingPathComponent("c-large.m4a")
+        try Data("not audio".utf8).write(to: tooLarge)
+        let sparse = try FileHandle(forWritingTo: tooLarge)
+        try sparse.truncate(atOffset: UInt64(AudioFileDecoder.defaultMaxInputFileBytes) + 1)
+        try sparse.close()
+        await relaunched.processSharedFiles(in: inbox.url) { _, _, _ in true }
+        #expect(relaunched.handoffBanner?.contains("a-unreadable.m4a: ") == true)
+        // The test target compiles its own copy of the strings.
+        let language = try #require(AppUILanguage(rawValue: relaunched.uiLanguage.rawValue))
+        #expect(relaunched.handoffBanner?.contains(L10n.fileLimits(language)) == true)
+        #expect(inbox.files() == ["a-unreadable.m4a", "a2-unreadable.m4a"])
     }
 
     @Test func appGroupHandoffAndWALRoundTrip() throws {
