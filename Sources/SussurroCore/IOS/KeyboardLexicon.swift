@@ -110,16 +110,53 @@ public final class KeyboardLexicon: Sendable {
         func file(_ name: String) -> Data {
             bundle.url(forResource: name, withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data()
         }
-        return KeyboardLexicon(portuguese: file("Lexicon-pt_br"), english: file("Lexicon-en"))
+        // The extension’s own caches folder. Losing the file only costs one more build.
+        return indexed(portuguese: file("Lexicon-pt_br"), english: file("Lexicon-en"),
+                       at: URL.cachesDirectory.appendingPathComponent("KeyboardIndex")).lexicon
+    }
+
+    /// Maps the index that this build saved at `file` for these lists. Anything else there is ignored: the index is
+    /// built, and then saved for the next launch without making this one wait.
+    static func indexed(portuguese: Data, english: Data, at file: URL) -> (lexicon: KeyboardLexicon, save: Task<Void, Never>?) {
+        let key = KeyboardIndexFile.key(portuguese: portuguese, english: english)
+        if let key, let mapped = KeyboardLexicon(mapping: file, key: key, portuguese: portuguese, english: english) {
+            return (mapped, nil)
+        }
+        let built = KeyboardLexicon(portuguese: portuguese, english: english)
+        guard let key, built.isReady else { return (built, nil) }
+        return (built, Task.detached(priority: .utility) {
+            built.save(to: file, key: key, portuguese: portuguese, english: english)
+        })
+    }
+
+    @discardableResult
+    func save(to file: URL, key: Data, portuguese: Data, english: Data) -> Bool {
+        KeyboardIndexFile.write(to: file, key: key) { writer in
+            self.portuguese.write(to: &writer, source: portuguese)
+            self.english.write(to: &writer, source: english)
+        }
+    }
+
+    init?(mapping file: URL, key: Data, portuguese: Data, english: Data) {
+        guard var reader = KeyboardIndexFile.read(file, key: key),
+              let first = RankedWords(&reader, source: portuguese),
+              let second = RankedWords(&reader, source: english), reader.isAtEnd else { return nil }
+        self.portuguese = first
+        self.english = second
+        self.hiddenHashes = Self.hashes(first.hidden, second.hidden)
     }
 
     public init(portuguese: Data, english: Data) {
         self.portuguese = RankedWords(portuguese)
         self.english = RankedWords(english)
+        self.hiddenHashes = Self.hashes(self.portuguese.hidden, self.english.hidden)
+    }
+
+    private static func hashes(_ portuguese: Set<String>, _ english: Set<String>) -> [UInt64] {
         var hashes = Set<UInt64>()
-        for w in self.portuguese.hidden { hashes.insert(Self.fnv64(w)) }
-        for w in self.english.hidden { hashes.insert(Self.fnv64(w)) }
-        self.hiddenHashes = hashes.sorted()
+        for w in portuguese { hashes.insert(fnv64(w)) }
+        for w in english { hashes.insert(fnv64(w)) }
+        return hashes.sorted()
     }
 
     @inline(__always)
@@ -379,6 +416,41 @@ struct RankedWords: Sendable {
         }
         self.lines = lines.mapValues { $0.sorted { $0.octave < $1.octave } }
         self.beamIndex = WordBeamIndex(lines: self.lines)
+    }
+
+    /// A line is saved as five numbers. Its words are a place in `source`, the list it came from.
+    fileprivate func write(to file: inout KeyboardIndexFile.Writer, source: Data) {
+        var table: [UInt32] = []
+        for letter in lines.keys.sorted() {
+            for line in lines[letter] ?? [] {
+                table += [UInt32(letter), UInt32(line.octave) | (line.isReviewed ? 0x100 : 0) | (line.isOffered ? 0x200 : 0),
+                          line.spacing.bitPattern, UInt32(line.words.startIndex - source.startIndex), UInt32(line.words.count)]
+            }
+        }
+        table.withUnsafeBufferPointer { file.append($0) }
+        Array(hidden.sorted().joined(separator: "\n").utf8).withUnsafeBufferPointer { file.append($0) }
+        beamIndex.write(to: &file)
+    }
+
+    fileprivate init?(_ file: inout KeyboardIndexFile.Reader, source: Data) {
+        guard let table: IndexColumn<UInt32> = file.column(), table.count % 5 == 0,
+              let excluded: IndexColumn<UInt8> = file.column() else { return nil }
+        var lines: [UInt8: [Line]] = [:]
+        for at in stride(from: 0, to: table.count, by: 5) {
+            let shape = table[at + 1], start = Int(table[at + 3]), length = Int(table[at + 4])
+            guard table[at] <= UInt8.max, start <= source.count, length <= source.count - start else { return nil }
+            let from = source.startIndex + start
+            var line = Line(octave: Int(shape & 0xFF), isReviewed: shape & 0x100 != 0, isOffered: shape & 0x200 != 0,
+                            words: source[from..<from + length])
+            line.spacing = Float(bitPattern: table[at + 2])
+            lines[UInt8(table[at]), default: []].append(line)
+        }
+        guard let beamIndex = WordBeamIndex(&file) else { return nil }
+        self.lines = lines
+        self.hidden = excluded.withUnsafeBufferPointer { bytes in
+            Set(bytes.split(separator: UInt8(ascii: "\n")).map { String(decoding: $0, as: UTF8.self) })
+        }
+        self.beamIndex = beamIndex
     }
 
     func completions(for typed: [UInt8], limit: Int) -> [Match] {
