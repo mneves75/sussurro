@@ -245,6 +245,11 @@ public struct KeyboardAutocorrectEngine: Sendable {
     private static let commonNextWordsPT: [String] = ["que", "para", "com", "não", "está"]
     private static let commonNextWordsEN: [String] = ["the", "to", "for", "and", "with"]
 
+    /// Cumulative replay trials. None participates in the automatic edit decision.
+    public enum CompletionMode: String, CaseIterable, Sendable {
+        case baseline, reorder, retrieve, split
+    }
+    public var completionMode: CompletionMode = .baseline
     public var isAutocorrectEnabled: Bool
 
     public init(isAutocorrectEnabled: Bool = true) {
@@ -390,9 +395,13 @@ public struct KeyboardAutocorrectEngine: Sendable {
             cachedRankedCompletions = value
             return value
         }
-        func completions(besides shown: String? = nil) -> [String] {
-            collectCompletions(for: token, besides: shown, customMatches: customPrefixMatches,
-                               ranked: rankedCompletions(), system: systemCompletions)
+        func completions(besides shown: String? = nil, allowSplit: Bool = false) -> [String] {
+            let matches = collectCompletions(for: token, besides: shown, customMatches: customPrefixMatches,
+                                             ranked: rankedCompletions(), system: systemCompletions)
+            guard shown == nil, completionMode != .baseline, customPrefixMatches.isEmpty,
+                  rejectedTargets.isEmpty, pendingRevert == nil, let ranking else { return matches }
+            return contextualCompletions(matches, token: token, context: context, ranking: ranking,
+                                         ranked: rankedCompletions(), allowSplit: allowSplit)
         }
 
         // A strong local cue can disambiguate two valid spellings. “Do” and “no” are English words too.
@@ -457,7 +466,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         }
         let touchWords = touch.map { [$0.replacement] + $0.alternatives } ?? []
         guard let best = fixes.first, best.word != token else {
-            return completionSlots(token, matches: deduplicatedPreservingOrder(completions() + touchWords))
+            return completionSlots(token, matches: deduplicatedPreservingOrder(completions(allowSplit: touchWords.isEmpty && fixes.isEmpty) + touchWords))
         }
         let lead = fixes.dropFirst().first.map { $0.score - best.score } ?? 1
         // A longer ending always needs a tap. Even one last letter must win clearly.
@@ -583,6 +592,62 @@ public struct KeyboardAutocorrectEngine: Sendable {
             }
         }
         return matches
+    }
+
+    /// Evaluate this only after deciding against a correction. Keep all existing alternatives
+    /// when the text has a non-word boundary, special casing, or a protected previous word.
+    private func contextualCompletions(_ matches: [String], token: String, context: String,
+                                       ranking: KeyboardLexicon.Ranking, ranked: [KeyboardLexicon.Candidate],
+                                       allowSplit: Bool) -> [String] {
+        let before = context.dropLast(token.count)
+        guard token.count >= 2, token.allSatisfy(\.isLetter), !hasInnerCapitalizationOrAcronym(token),
+              before.isEmpty || before.last == " ", let pairs = CompletionPairs.shared else { return matches }
+        let lower = token.lowercased()
+        if completionMode == .split, allowSplit, matches.isEmpty, let pair = pairs.split(lower, ranking: ranking),
+           !vocabulary.protects(pair.left, endOf: pair.left), !vocabulary.protects(pair.right, endOf: pair.right) {
+            return [applyCaseShape(pair.left, matching: token) + " " + pair.right]
+        }
+        let preceding = before.dropLast()
+        guard let last = preceding.split(whereSeparator: \.isWhitespace).last, preceding.last?.isLetter == true,
+              last.allSatisfy(\.isLetter), !hasInnerCapitalizationOrAcronym(String(last)),
+              let pair = pairs.completion(after: last.lowercased(), prefix: lower, ranking: ranking),
+              !vocabulary.protects(pair.left, endOf: String(preceding)),
+              !vocabulary.protects(pair.right, endOf: pair.right) else { return matches }
+
+        // Do not displace a name, a spelling variant, a system guess or an accent-only fix.
+        guard matches.count == 2, matches.allSatisfy({ word in
+            let key = word.lowercased()
+            return key != lower && key.hasPrefix(lower) && ranked.contains { $0.isOffered && $0.word == key }
+        }) else { return matches }
+        if matches[0].lowercased() == pair.right { return matches }
+        if matches[1].lowercased() == pair.right { return [matches[1], matches[0]] }
+        guard completionMode != .reorder, ranking.offersOrdinary(pair.right, in: pair.language),
+              ranking.completions(for: token, limit: 32).contains(where: { $0.isOffered && $0.word == pair.right })
+        else { return matches }
+        return [applyCaseShape(pair.right, matching: token), matches[0]]
+    }
+
+    /// Synthetic replay only. The target is never provided to suggestions or retained by the engine.
+    public func completionStages(contextBefore: String, primaryLanguage: SupportedLanguage,
+                                 lexicon: KeyboardLexicon, target: String)
+        -> (lookup: Bool, shaped: Bool, eligible: Bool, expanded: Bool) {
+        let context = String(contextBefore.suffix(256))
+        let token = currentWordPrefix(in: context)
+        let ranking = lexicon.ranking(after: context.dropLast(token.count), primary: primaryLanguage)
+        let raw = ranking.rawCompletions(for: token)
+        let lookup = raw.contains { $0.lowercased() == target.lowercased() }
+        let shaped = raw.contains { applyCaseShape($0, matching: token) == target }
+        guard lexicon.isReady, lexicon.allowsSuggestion(token), !ProtectedSpanScanner.protectsEnd(of: context),
+              token.count <= 24, token != target, !token.contains("’"),
+              !vocabulary.protects(token.lowercased(), endOf: contextBefore) else {
+            return (lookup, shaped, false, false)
+        }
+        func containsTarget(limit: Int) -> Bool {
+            ranking.completions(for: token, limit: limit).contains {
+                $0.isOffered && applyCaseShape($0.word, matching: token) == target
+            }
+        }
+        return (lookup, shaped, containsTarget(limit: 8), containsTarget(limit: 32))
     }
 
     private func completionSlots(_ token: String, matches: [String]) -> [KeyboardSuggestion] {

@@ -100,7 +100,7 @@
     "arch.p1Detail": "Release build benchmark. INT4 decoder by default on Mac, with one-click switching to INT8 or Neural Engine (ANE); on iPhone 18 Pro Max (A20 Pro GPU), bundled Q8/Q4 hits 31.5 ms (164.9× RT) at 238.2 MB peak memory.",
     "arch.p2MetricA": "15 specs",
     "arch.p2LabelA": "formal TLA+ state machines",
-    "arch.p2MetricB": "5,042",
+    "arch.p2MetricB": "5,082",
     "arch.p2LabelB": "distinct states checked with Everystate",
     "arch.p2Title": "Formally verified state machines",
     "arch.p2Text": "Everystate 0.4.13 checks fifteen TLA+ models in <code>Specs/</code>, including engine routing (2,360), keyboard capture ownership (5), and model install lifecycle (30). <code>everystate conform</code> checks real Swift traces in <code>swift test</code>.",

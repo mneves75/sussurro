@@ -54,6 +54,33 @@ extension AudioCaptureEngine {
     }
 }
 
+/// Each observer owns its own counter. Stop must see an unresolved route change even
+/// before the configuration queue has had a chance to inspect the hardware.
+final class CaptureInputRoute: Sendable {
+    private let uid: String?
+    private let onInterruption: @Sendable () -> Void
+    private let pending = Mutex(0)
+
+    init(uid: String?, onInterruption: @escaping @Sendable () -> Void) {
+        self.uid = uid
+        self.onInterruption = onInterruption
+    }
+
+    var isChanging: Bool { pending.withLock { $0 > 0 } }
+    func beginChange() { pending.withLock { $0 += 1 } }
+
+    func isOriginalInput(_ currentUID: String?) -> Bool {
+        guard let uid, !uid.isEmpty else { return false }
+        return uid == currentUID
+    }
+
+    func didResume() { pending.withLock { $0 -= 1 } }
+
+    func interruptIfUnresolved() {
+        if isChanging { onInterruption() }
+    }
+}
+
 /// Captures microphone audio strictly on demand so Bluetooth headphones stay in A2DP when idle.
 public final class AudioCaptureEngine: Sendable {
     public static let maxCaptureSamples = 16_000 * 60 * 30 // 30 minutes max (~115 MB Float32)
@@ -76,6 +103,7 @@ public final class AudioCaptureEngine: Sendable {
         var levelHandler: (@Sendable ([Float]) -> Void)?
         var firstPCMHandler: (@Sendable () -> Void)?
         var configObserver: NSObjectProtocol?
+        var inputRoute: CaptureInputRoute?
         var lifecycle = AudioCaptureLifecycleMachine()
     }
 
@@ -132,6 +160,7 @@ public final class AudioCaptureEngine: Sendable {
     public func start(
         pinnedDeviceUID: String?,
         onFirstPCM: (@Sendable () -> Void)? = nil,
+        onInterruption: (@Sendable () -> Void)? = nil,
         onLevels: @escaping @Sendable ([Float]) -> Void
     ) throws {
         // A tuple, not an enum payload: Swift 6.3 cannot prove an engine bound from an enum pattern is disconnected.
@@ -200,14 +229,22 @@ public final class AudioCaptureEngine: Sendable {
                 if let observer = s.configObserver {
                     NotificationCenter.default.removeObserver(observer)
                 }
+                #if os(macOS)
+                let route = onInterruption.map {
+                    CaptureInputRoute(uid: pinnedDeviceUID ?? Self.inputUID(newEngine), onInterruption: $0)
+                }
+                #else
+                let route: CaptureInputRoute? = nil
+                #endif
+                s.inputRoute = route
                 s.configObserver = NotificationCenter.default.addObserver(
                     forName: .AVAudioEngineConfigurationChange,
                     object: newEngine,
                     queue: nil
                 ) { [weak self] _ in
-                    guard let self else { return }
-                    self.configQueue.async { [weak self] in
-                        self?.handleConfigurationChange()
+                    route?.beginChange()
+                    self?.configQueue.async { [weak self] in
+                        self?.handleConfigurationChange(route: route)
                     }
                 }
 
@@ -309,8 +346,10 @@ public final class AudioCaptureEngine: Sendable {
             let steps = max(1, clampedMs / 30)
             for _ in 0..<steps {
                 if Task.isCancelled { break }
-                let stillCapturing = state.withLock { $0.isCapturing }
-                if !stillCapturing { break }
+                // A same-device restart briefly disables the tap. Give its handler
+                // the rest of the existing drain budget to confirm the route.
+                let (capturing, route) = state.withLock { ($0.isCapturing, $0.inputRoute) }
+                if !capturing, route?.isChanging != true { break }
                 try? await Task.sleep(for: .milliseconds(30))
             }
         }
@@ -321,14 +360,16 @@ public final class AudioCaptureEngine: Sendable {
     }
 
     public func stop() -> CapturedAudio {
-        let (tornDown, captured, peak) = state.withLock { s -> ((AVAudioEngine?, NSObjectProtocol?), [Float], Float) in
+        let (tornDown, captured, peak, route) = state.withLock { s -> ((AVAudioEngine?, NSObjectProtocol?), [Float], Float, CaptureInputRoute?) in
+            let route = s.inputRoute
             let detached = Self.detachSessionLocked(&s)
             let captured = s.samples
             let peak = s.peakLevel
             s.samples.removeAll(keepingCapacity: false)
             s.peakLevel = 0
-            return (detached, captured, peak)
+            return (detached, captured, peak, route)
         }
+        route?.interruptIfUnresolved()
         scheduleRetirement(engine: tornDown.0, observer: tornDown.1)
         return CapturedAudio(
             samples: captured,
@@ -561,16 +602,45 @@ public final class AudioCaptureEngine: Sendable {
         }
     }
 
-    private func handleConfigurationChange() {
+    #if os(macOS)
+    private static func inputUID(_ engine: AVAudioEngine) -> String? {
+        guard let unit = engine.inputNode.audioUnit else { return nil }
+        var device = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global,
+                                   0, &device, &size) == noErr,
+              AudioDeviceManager.isDeviceAlive(deviceID: device) else { return nil }
+        return AudioDeviceManager.deviceUID(deviceID: device)
+    }
+    #endif
+
+    private func handleConfigurationChange(route: CaptureInputRoute?) {
         // Pause tap callbacks and extract engine reference outside the lock before calling removeTap (prevents tap-drain deadlock).
         let engineToReconfigure = state.withLock { s -> AVAudioEngine? in
-            guard s.isCapturing, let eng = s.engine else { return nil }
+            guard s.inputRoute === route, s.isCapturing, let eng = s.engine else { return nil }
             s.isCapturing = false
             return eng
         }
         guard let eng = engineToReconfigure else { return }
+        #if os(macOS)
+        if let route, !route.isOriginalInput(Self.inputUID(eng)) {
+            route.interruptIfUnresolved()
+            return
+        }
+        if let route, eng.isRunning {
+            let format = eng.inputNode.outputFormat(forBus: 0)
+            let unchanged = state.withLock { s in
+                guard s.engine === eng, s.inputFormat == format else { return false }
+                route.didResume()
+                s.isCapturing = true
+                return true
+            }
+            if unchanged { return }
+        }
+        #endif
         eng.inputNode.removeTap(onBus: 0)
 
+        var failed = false
         let detachedOnFailure: (AVAudioEngine?, NSObjectProtocol?) = state.withLock { s in
             guard s.engine === eng else { return (nil, nil) }
             do {
@@ -578,12 +648,23 @@ public final class AudioCaptureEngine: Sendable {
                 if !eng.isRunning {
                     try eng.start()
                 }
+                #if os(macOS)
+                if let route, !route.isOriginalInput(Self.inputUID(eng)) {
+                    throw AudioCaptureError.pinnedDeviceUnavailable
+                }
+                #endif
+                route?.didResume()
                 s.isCapturing = true
                 return (nil, nil)
             } catch {
+                if route != nil {
+                    failed = true
+                    return (nil, nil)
+                }
                 return Self.detachSessionLocked(&s)
             }
         }
+        if failed { route?.interruptIfUnresolved() }
         scheduleRetirement(engine: detachedOnFailure.0, observer: detachedOnFailure.1)
     }
 
@@ -592,7 +673,8 @@ public final class AudioCaptureEngine: Sendable {
             meter: (@Sendable ([Float]) -> Void, [Float])?,
             firstPCM: (@Sendable () -> Void)?
         ) = state.withLock { s in
-            guard s.isCapturing, let converter = s.converter, let normalizedFormat = s.normalizedInputFormat else {
+            guard s.isCapturing, s.inputRoute?.isChanging != true,
+                  let converter = s.converter, let normalizedFormat = s.normalizedInputFormat else {
                 return (nil, nil)
             }
             let frames = AVAudioFrameCount(chunk.frameLength)
@@ -690,6 +772,7 @@ public final class AudioCaptureEngine: Sendable {
         }
         let observer = s.configObserver
         s.configObserver = nil
+        s.inputRoute = nil
         s.engine = nil
         s.inputFormat = nil
         s.normalizedInputFormat = nil
@@ -706,7 +789,12 @@ public final class AudioCaptureEngine: Sendable {
         guard let engine else { return }
         let drain = retirementDrain
         drain.markEnqueued()
+        let queue = configQueue
         Task(priority: .utility) { [weak self] in
+            // A route change may already be removing the tap outside the state lock.
+            await withCheckedContinuation { continuation in
+                queue.async { continuation.resume() }
+            }
             await drain.retire(engine)
             self?.state.withLock { s in
                 s.lifecycle.apply(.completeOneRetirement)

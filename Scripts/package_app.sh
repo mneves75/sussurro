@@ -211,6 +211,11 @@ codesign "${CODESIGN_ARGS[@]}" \
   "$APP"
 
 codesign --verify --deep --strict --verbose=2 "$APP"
+if [[ "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" != "$MARKETING_VERSION" ||
+      "$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")" != "$BUILD_NUMBER" ]]; then
+  echo "ERROR: signed app version differs from version.env" >&2
+  exit 1
+fi
 if [[ "$CONF" == "release" && "${ALLOW_ADHOC_RELEASE:-0}" != "1" ]]; then
   CODESIGN_INFO=$(codesign -dv --verbose=4 "$APP" 2>&1)
   grep -q "Authority=Developer ID Application" <<<"$CODESIGN_INFO"

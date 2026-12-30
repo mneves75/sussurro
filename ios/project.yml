@@ -201,6 +201,7 @@ targets:
       - path: SussurroKeyboard/KeyboardViewController.swift
       - path: SussurroKeyboard/KeyboardEmojiController.swift
       - path: SussurroKeyboard/KeyboardDictationEngine.swift
+      - path: SussurroKeyboard/KeyboardSpeechPreview.swift
       - path: SussurroKeyboard/ContainingAppOpener.swift
       - path: SussurroKeyboard/SussurroKeyboardLayout.swift
       - path: SussurroKeyboard/SussurroKeyboardPalette.swift

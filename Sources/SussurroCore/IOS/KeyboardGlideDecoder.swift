@@ -18,7 +18,17 @@ public struct KeyboardGlideDecoder: Sendable {
     /// The user's own words rank like the two thousandth word of a list.
     private static let personalRank: Float = 11
 
-    public init() {}
+    public enum LanguagePolicy: Sendable {
+        case fixed
+        /// Replay only until a second, Portuguese cohort confirms the trade-off.
+        case geometry
+    }
+
+    private let languagePolicy: LanguagePolicy
+
+    public init(languagePolicy: LanguagePolicy = .fixed) {
+        self.languagePolicy = languagePolicy
+    }
 
     /// Up to three words, likeliest first. `context` is the text before the cursor, whose language counts.
     public func words(along path: [CGPoint], centers: [Character: CGPoint], lexicon: KeyboardLexicon, after context: String = "",
@@ -36,9 +46,21 @@ public struct KeyboardGlideDecoder: Sendable {
             search.consider(prior: 0, rank: { Self.personalRank }, spell: { $0 += letters }, word: { word })
         }
         let detail = Self.resample(stroke, Self.samples * 2)
-        let ranked = search.pool.map { candidate in
+        let shape = Self.normalized(search.trace)
+        let scored = search.pool.map { candidate in
             let letters = candidate.letters.map { keys.centers[Int($0)] }
-            return (word: candidate.word, cost: candidate.prior + Self.distance(search.trace, detail, letters))
+            let distance = Self.distance(search.trace, shape, detail, letters)
+            return (candidate: candidate, distance: distance)
+        }
+        let useGeometry = languagePolicy == .geometry && !ranking.isClear
+        let best = useGeometry ? scored.lazy.filter { $0.candidate.penalty == 0 }.map(\.distance).min() : nil
+        // Change only the final ordering. The quick pass sees exactly the same candidates and costs.
+        let ranked = scored.map { candidate, distance in
+            var cost = candidate.prior + distance
+            if let best, candidate.penalty > 0, best - distance > candidate.penalty {
+                cost -= candidate.penalty / 2
+            }
+            return (word: candidate.word, cost: cost)
         }.sorted { $0.cost < $1.cost }
         var words: [String] = []
         for (word, _) in ranked where words.count < 3 {
@@ -49,7 +71,7 @@ public struct KeyboardGlideDecoder: Sendable {
     }
 
     /// How far a stroke is from the straight lines between `letters`.
-    private static func distance(_ trace: [Point], _ detail: [Point], _ letters: [Point]) -> Float {
+    private static func distance(_ trace: [Point], _ shapeTrace: [Point], _ detail: [Point], _ letters: [Point]) -> Float {
         let ideal = resample(letters, samples)
         // Corners come early or late, so each point may wait for the other path.
         let band = 5
@@ -65,8 +87,16 @@ public struct KeyboardGlideDecoder: Sendable {
         }
         let warped = last[samples - 1] / Float(samples)
         // The same word drawn too high, too wide or too small keeps its shape.
-        let shape = zip(normalized(trace), normalized(ideal)).reduce(0) { $0 + squared($1.0 - $1.1) } / Float(samples)
-        let missed = letters.dropFirst().dropLast().map { letter in detail.map { squared($0 - letter) }.min() ?? 0 }.max() ?? 0
+        let shape = zip(shapeTrace, normalized(ideal)).reduce(0) { $0 + squared($1.0 - $1.1) } / Float(samples)
+        var missed: Float = 0
+        for letter in letters.dropFirst().dropLast() {
+            var closest = Float.infinity
+            for point in detail {
+                closest = min(closest, squared(point - letter))
+                if closest <= missed { break }
+            }
+            missed = max(missed, closest)
+        }
         let start = squared(trace[0] - letters[0]), end = squared(trace[samples - 1] - letters[letters.count - 1])
         return 12 * warped.squareRoot() + 3.5 * shape.squareRoot() + 2.5 * missed.squareRoot() + 5 * start.squareRoot() + 2 * end.squareRoot()
     }
@@ -134,6 +164,7 @@ public struct KeyboardGlideDecoder: Sendable {
         struct Candidate {
             let word: String
             let letters: [UInt8]
+            let penalty: Float
             let prior: Float
             let score: Float
         }
@@ -170,13 +201,15 @@ public struct KeyboardGlideDecoder: Sendable {
             guard count > 1, starts[Int(spelled[0])], ends[Int(spelled[count - 1])] else { return }
             var length: Float = 0
             for i in 1..<count { length += keys.distances[Int(spelled[i - 1]) * 26 + Int(spelled[i])] }
-            let prior = prior + KeyboardGlideDecoder.rarity * rank()
+            let penalty = prior
+            let prior = penalty + KeyboardGlideDecoder.rarity * rank()
             var walk = Walk(length: length, count: samples), sum: Float = 0
             for i in 0..<samples {
                 sum += squared(trace[i] - walk.point(i, count: count) { keys.centers[Int(spelled[$0])] }).squareRoot()
                 if i % 8 == 7, prior + sum * 11 / Float(samples) >= limit { return }
             }
-            pool.append(Candidate(word: word(), letters: Array(spelled[..<count]), prior: prior, score: prior + sum * 11 / Float(samples)))
+            pool.append(Candidate(word: word(), letters: Array(spelled[..<count]), penalty: penalty,
+                                  prior: prior, score: prior + sum * 11 / Float(samples)))
             if pool.count == poolSize * 2 { shrink() }
         }
 

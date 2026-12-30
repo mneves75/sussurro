@@ -15,7 +15,7 @@ public enum ProtectedSpanScanner {
     private static let simNaoBytes = Array("sim/nao".utf8)
 
     /// Whether the text ends inside a link, an email address, code, a path or a name like “@joao”, “#sao” and “valor_nao”.
-    static func protectsEnd(of text: String) -> Bool {
+    public static func protectsEnd(of text: String) -> Bool {
         let start = text.lastIndex(where: \.isWhitespace).map(text.index(after:)) ?? text.startIndex
         let chunk = text[start...]
         // A leading underscore only starts WhatsApp italics, and “sim/nao” is neither a link nor a path.

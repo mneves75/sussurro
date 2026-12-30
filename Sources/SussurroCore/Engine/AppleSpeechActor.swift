@@ -4,6 +4,7 @@ import Speech
 
 public enum AppleSpeechError: Error, LocalizedError, Sendable {
     case localeUnsupported(String)
+    case modelNotInstalled
     case emptyAudio
     case converterFailed
 
@@ -11,6 +12,8 @@ public enum AppleSpeechError: Error, LocalizedError, Sendable {
         switch self {
         case let .localeUnsupported(id):
             "Apple Speech does not support locale '\(id)' on this device."
+        case .modelNotInstalled:
+            "On-device speech recognition is unavailable for this language. Open Sussurro to recover the recording."
         case .emptyAudio:
             "No audible samples to transcribe with Apple Speech."
         case .converterFailed:
@@ -27,7 +30,13 @@ public actor AppleSpeechActor: TranscriptionEngine {
         case dictationTranscriber
     }
 
-    public init() {}
+    private let installedOnly: Bool
+    private let hints: [String]
+
+    public init(installedOnly: Bool = false, approvedHints: [String] = []) {
+        self.installedOnly = installedOnly
+        hints = Array(approvedHints.lazy.filter { !$0.isEmpty && $0.utf8.count <= 128 }.prefix(64))
+    }
 
     public func status() async -> EngineStatus {
         .ready(quantization: .int8, encoder: .neuralEngine)
@@ -62,30 +71,24 @@ public actor AppleSpeechActor: TranscriptionEngine {
         if SpeechTranscriber.isAvailable,
            let stLocale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
             let module = SpeechTranscriber(locale: stLocale, preset: .timeIndexedTranscriptionWithAlternatives)
-            let status = await AssetInventory.status(forModules: [module])
-            if status == .supported || status == .downloading {
-                if let installRequest = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
-                    try await installRequest.downloadAndInstall()
-                }
-            } else if status == .unsupported {
-                throw AppleSpeechError.localeUnsupported(requested.identifier)
-            }
-            return (module, .speechTranscriber, stLocale)
+            if try await prepare(module) { return (module, .speechTranscriber, stLocale) }
         }
         if let dtLocale = await DictationTranscriber.supportedLocale(equivalentTo: requested) {
             let module = DictationTranscriber(locale: dtLocale, preset: .longDictation)
-            let status = await AssetInventory.status(forModules: [module])
-            if status == .unsupported {
-                throw AppleSpeechError.localeUnsupported(requested.identifier)
-            }
-            if status == .supported || status == .downloading {
-                if let installRequest = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
-                    try await installRequest.downloadAndInstall()
-                }
-            }
-            return (module, .dictationTranscriber, dtLocale)
+            if try await prepare(module) { return (module, .dictationTranscriber, dtLocale) }
         }
+        if installedOnly { throw AppleSpeechError.modelNotInstalled }
         throw AppleSpeechError.localeUnsupported(requested.identifier)
+    }
+
+    private func prepare(_ module: any SpeechModule) async throws -> Bool {
+        let status = await AssetInventory.status(forModules: [module])
+        if status == .installed { return true }
+        guard !installedOnly, status == .supported || status == .downloading else { return false }
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+            try await request.downloadAndInstall()
+        }
+        return await AssetInventory.status(forModules: [module]) == .installed
     }
 
     public func transcribe(
@@ -124,9 +127,12 @@ public actor AppleSpeechActor: TranscriptionEngine {
         let audioFile = try AVAudioFile(forReading: url)
         let audioSeconds = Double(audioFile.length) / max(audioFile.processingFormat.sampleRate, 1.0)
 
+        let context = AnalysisContext()
+        if !hints.isEmpty { context.contextualStrings[.general] = hints }
         let analyzer = try await SpeechAnalyzer(
             inputAudioFile: audioFile,
             modules: [resolved.module],
+            analysisContext: context,
             finishAfterFile: true
         )
 

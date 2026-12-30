@@ -79,6 +79,20 @@ struct KeyboardSettingsIOSView: View {
                 typingSection
             }
 
+            Section {
+                LearningLink(model: model)
+#if DEBUG || SUSSURRO_DIAGNOSTICS
+                if model.keyboardPrefs.presentationMode == .full {
+                    Toggle(l.resolvedIsPortuguese ? "Prévia do ditado local" : "Local dictation preview",
+                           isOn: typingBinding(\.previewLocalDictation))
+                    Toggle(l.resolvedIsPortuguese ? "Testar sugestões por contexto" : "Test contextual completions",
+                           isOn: typingBinding(\.testContextualCompletions))
+                    Toggle(l.resolvedIsPortuguese ? "Testar deslize bilíngue" : "Test bilingual swipe ranking",
+                           isOn: typingBinding(\.testSwipeGeometry))
+                }
+#endif
+            }
+
             Section(l.resolvedIsPortuguese ? "Resposta e Visual" : "Feedback & Appearance") {
                 if model.keyboardPrefs.presentationMode == .full {
                     Toggle(l.resolvedIsPortuguese ? "Pop-up nas teclas" : "Key pop-ups", isOn: Binding(
@@ -134,6 +148,7 @@ struct KeyboardSettingsIOSView: View {
                 TextField(L10n.testKeyboardFieldPrompt(l), text: $practiceText, axis: .vertical)
                     .lineLimit(2...5)
                     .focused($practicing)
+                    .practiceReceipt(focused: practicing && model.keyboardPrefs.typing.calibrateTouches) {}
                     .id("practice")
             } header: {
                 Text(l.resolvedIsPortuguese ? "Testar Teclado" : "Try the Keyboard")

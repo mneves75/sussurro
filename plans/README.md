@@ -38,4 +38,4 @@ The three changes can be verified independently. Keep the local API port configu
 
 ## After build 36
 
-[Keyboard, dictation and learning plan](011-hex-keyboard-dictation.md) compares Sussurro with Hex, sets the implementation order and defines device acceptance checks. See the [pinned source review](011-hex-source-review.md) and [bilingual replay with the offline ranking experiment](011-hex-replay.md). Proposed, with no product changes.
+[Keyboard, dictation and learning plan](011-hex-keyboard-dictation.md) compares Sussurro with Hex. The [implementation record](011-implementation.md) covers the new behavior, test results and remaining device checks. See the [pinned source review](011-hex-source-review.md) and [original bilingual replay](011-hex-replay.md) for the baseline.

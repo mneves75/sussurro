@@ -287,6 +287,12 @@ struct BugRegressionPropertyTests {
             afterInput: ""
         )
         #expect(!initial.matchesForInsertion(switchedField))
+        let unknown = KeyboardDocumentSnapshot(documentID: nil, beforeInput: "", selectedText: nil, afterInput: "")
+        let empty = KeyboardDocumentSnapshot(documentID: docA, beforeInput: "", selectedText: nil, afterInput: "")
+        #expect(!unknown.matchesForInsertion(unknown))
+        #expect(!unknown.matchesForInsertion(empty))
+        #expect(!empty.matchesForInsertion(unknown))
+        #expect(empty.matchesForInsertion(empty))
     }
 
     // MARK: - 4. PasteDelivery, AudioCaptureLifecycle & CompanionSession FSMs + TLA+ Conform

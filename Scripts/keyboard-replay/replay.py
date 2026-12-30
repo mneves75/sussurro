@@ -1,15 +1,22 @@
 """Type sentences through the keyboard's suggestion engine on an iOS simulator and count what Space would do.
 
-usage: replay.py <folder> [--sentences 120] [--simulator booted] [--state modern|old] [--examples] [--accents] [--strip TEXT ...] [--unknown]
+usage: replay.py <folder> [--sentences 120] [--simulator booted] [--state modern|old|none] [--completions] [--examples] [--accents] [--strip TEXT ...] [--unknown]
 
 <folder> holds pt.txt and en.txt, one correct sentence per line. The simulator must be booted. iOS may keep its old
 Portuguese dictionary for the life of a process, so the runner starts new processes until it gets the requested one.
+
+--completions emits JSON lines for each priority and cumulative mode. Use completion-holdout as <folder>.
+All nonempty proper prefixes count, including protected tokens. Input omits accents. Exact spelling and
+case count for first/offer, and saved counts the remaining letters once at the earliest offer. eligible
+uses the original eight-per-language pool after shaping and filtering. expanded uses 32. The timing covers
+only suggestion calls. The none state simulates missing checker dictionaries. All modes must agree on Space.
 
 --unknown reads one word per line instead and writes Scripts/Unknown-*.txt: the words that iOS rejects. A capital
 means that iOS knows the word only as a name.
 """
 import argparse
 import json
+import random
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +28,7 @@ REPO = HERE.parents[1]
 CORE = REPO / "Sources/SussurroCore"
 KEYBOARD = REPO / "ios/SussurroKeyboard"
 ENGINE = [CORE / "IOS/KeyboardAutocorrectEngine.swift", CORE / "IOS/KeyboardLexicon.swift", CORE / "IOS/TypingDistance.swift",
-          CORE / "IOS/TouchAutocorrectDecoder.swift",
+          CORE / "IOS/TouchAutocorrectDecoder.swift", CORE / "IOS/KeyboardCompletionPairs.swift",
           CORE / "IOS/KeyboardGlideDecoder.swift", CORE / "Pipeline/ReplacementDictionary.swift", CORE / "Models/TranscriptionTypes.swift"]
 # The settings file mentions this type, which lives next to the CloudKit code. The swipe decoder needs the import.
 STUB = """import CoreGraphics
@@ -118,12 +125,35 @@ def describe_accents(first, words, strips, examples):
         print("  " + ", ".join(changed))
 
 
+def completion_comparison(rows):
+    """Bootstrap paired sentences, keeping all prefixes of each utterance together."""
+    if [r["mode"] for r in rows] != ["baseline", "reorder", "retrieve", "split"]:
+        raise ValueError("incomplete completion replay")
+    baseline = rows[0]["sentences"]
+    for row in rows:
+        pairs = list(zip(baseline, row.pop("sentences"), strict=True))
+        if not pairs or any(a[0] != b[0] for a, b in pairs) or row["spaceDifferences"] or not row["prefixes"]:
+            raise ValueError("completion replay changed Space or has unmatched inputs")
+        samples = [(a[0], b[1] - a[1]) for a, b in pairs if a[0]]
+        if not samples or sum(n for n, _ in samples) != row["prefixes"]:
+            raise ValueError("missing sentence counts")
+        rng = random.Random(1129)
+        differences = []
+        for _ in range(2000):
+            draw = rng.choices(samples, k=len(samples))
+            differences.append(100 * sum(d for _, d in draw) / sum(n for n, _ in draw))
+        differences.sort()
+        row["delta95pp"] = [round(differences[i], 2) for i in (49, 1949)]
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--sentences", type=int, default=120)
     parser.add_argument("--simulator", default="booted")
-    parser.add_argument("--state", choices=("modern", "old"), default="modern")
+    parser.add_argument("--state", choices=("modern", "old", "none"), default="modern")
+    parser.add_argument("--completions", action="store_true", help="compare all tap-only modes on every nonempty proper prefix")
     parser.add_argument("--examples", action="store_true", help="list the wrong corrections")
     parser.add_argument("--accents", action="store_true", help="type every listed Portuguese word that has an accent without it")
     parser.add_argument("--taps", action="store_true", help="compare classic vs touch-coordinate decoding on noisy Gaussian taps")
@@ -131,10 +161,20 @@ def main():
     parser.add_argument("--strip", nargs="+", metavar="TEXT", help="only show the suggestions for these texts; * marks what Space inserts")
     parser.add_argument("--unknown", action="store_true", help="list the words that iOS does not know")
     options = parser.parse_args()
+    if options.state == "none" and not options.completions:
+        parser.error("--state none is available only with --completions")
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         build(folder)
         tool = folder / "replay"
+        if options.completions:
+            for typed in ("pt", "en"):
+                for first in ("pt", "en"):
+                    raw = spawn(options, tool, options.folder / f"{typed}.txt", first, options.sentences,
+                                options.state, "completions")
+                    for row in completion_comparison(json.loads(raw)):
+                        print(json.dumps(dict(text=typed, priority=first, state=options.state, **row), sort_keys=True))
+            return
         if options.unknown:
             write_unknown(options, tool, folder)
             return

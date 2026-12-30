@@ -537,6 +537,7 @@ public enum PasteOutcome: Equatable, Sendable {
     case copiedFocusChanged
     case copiedNotEditableTarget
     case copiedOnly
+    case savedToHistory
     case failed(String)
 
     public var badgeText: String {
@@ -548,6 +549,9 @@ public enum PasteOutcome: Equatable, Sendable {
         case .copiedFocusChanged: "Focus Changed — Copied"
         case .copiedNotEditableTarget: "No Text Field — Copied"
         case .copiedOnly: "Copied"
+        case .savedToHistory:
+            Locale.preferredLanguages.first?.lowercased().hasPrefix("pt") == true
+                ? "Salvo no histórico" : "Saved to History"
         case let .failed(reason): "Copy Failed: \(reason)"
         }
     }

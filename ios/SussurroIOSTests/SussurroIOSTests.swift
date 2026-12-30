@@ -740,7 +740,7 @@ struct SussurroIOSTests {
 
         // 1. Apple SpeechAnalyzer (skip in simulator where asset downloads are unavailable)
         #if !targetEnvironment(simulator)
-        let appleSpeech = AppleSpeechActor()
+        let appleSpeech = AppleSpeechActor(installedOnly: true)
         for clip in decodedClips {
             do {
                 let res = try await appleSpeech.transcribe(
@@ -753,6 +753,30 @@ struct SussurroIOSTests {
                 )
                 print(String(format: "[PHASE0][AppleSpeech] %@ (%.2fs): %.1f ms | text=\"%@\"",
                              clip.name, res.timing.audioSeconds, res.timing.totalMs, res.text))
+                // The controlled A/B changes only the recognizer hints. Both passes use
+                // the same explicit vocabulary for final spelling. No user data or Companion.
+                let terms = switch clip.name {
+                case "pt_br_sample": ["Sussurro", "iPhone"]
+                case "code_switch_sample": ["Metal", "Swift"]
+                default: ["Marcus", "benchmark"]
+                }
+                let distractors = clip.lang == .pt ? ["sussurros", "Marcos"] : ["markets", "bench mark"]
+                func hits(_ text: String, terms: [String]) -> Int {
+                    terms.filter { text.localizedCaseInsensitiveContains($0) }.count
+                }
+                for (variant, hints) in [("post", [String]()), ("approved", terms), ("control", distractors)] {
+                    let result: TranscriptionResult
+                    if hints.isEmpty {
+                        result = res
+                    } else {
+                        let trial = AppleSpeechActor(installedOnly: true, approvedHints: hints)
+                        result = try await trial.transcribe(samples: clip.samples, language: clip.lang, mode: .clean,
+                                                            timestamps: false, quantization: .int8, encoder: .neuralEngine)
+                    }
+                    let final = ReplacementDictionary.apply(result.text, rules: [], vocabulary: terms)
+                    print("[SpeechHints] \(clip.name) \(variant) wanted=\(hits(final, terms: terms)) "
+                          + "controls=\(hits(final, terms: distractors)) ms=\(result.timing.totalMs)")
+                }
             } catch {
                 print("[PHASE0][AppleSpeech] \(clip.name): unavailable/error (\(error.localizedDescription))")
             }

@@ -2,7 +2,7 @@
 
 **Proposed 29 December 2026 for Sussurro 0.13.0 (36).** [Hex source review](011-hex-source-review.md) · [Measured results and reproducible experiment](011-hex-replay.md) · [Earlier touch plan](004-keyboard-decoding-v2.md)
 
-Start with **a better first suggestion, a readable local dictation preview and an inspectable personal dictionary**. Keep the current key plane, bilingual lexicon, audio ownership and history pipeline. Users should see the intended word earlier, know when the microphone has actually started and be able to undo a bad assumption. Those are independently testable improvements. This plan changes no defaults or product code.
+Start with **a better first suggestion, a readable local dictation preview and an inspectable personal dictionary**. Keep the current key plane, bilingual lexicon, audio ownership and history pipeline. Users should see the intended word earlier, know when the microphone has actually started and be able to undo a bad assumption. See the [implementation record](011-implementation.md) for the results, defaults and remaining device checks.
 
 | What we found | First action | Evidence that would change the decision |
 | --- | --- | --- |

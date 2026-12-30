@@ -93,8 +93,8 @@ public enum PasteVerifier {
     }
 
     @MainActor
-    public static func captureFocusedSnapshot(expectedPID: pid_t? = nil) -> FocusedTextSnapshot? {
-        guard AXIsProcessTrusted() else { return nil }
+    public static func captureFocusedSnapshot(expectedPID: pid_t? = nil, expectedFocus: DeliveryFocus? = nil) -> FocusedTextSnapshot? {
+        guard AXIsProcessTrusted(), !TextInjector.isSecureInputActive() else { return nil }
         let system = AXUIElementCreateSystemWide()
 
         var focusedRef: CFTypeRef?
@@ -104,6 +104,7 @@ public enum PasteVerifier {
             return nil
         }
         let element = unsafeDowncast(focusedRef, to: AXUIElement.self)
+        if let expectedFocus, !expectedFocus.contains(element) { return nil }
         AccessibilityTimeoutGuard.applyProbeTimeout(element)
 
         var pid: pid_t = 0
@@ -144,8 +145,8 @@ public enum PasteVerifier {
 
     /// Reads the non-secure focused element's plain string value (bounded) when safe for post-paste correction tracking.
     @MainActor
-    public static func readFocusedTextAndSelection(expectedPID: pid_t) -> (text: String, selection: NSRange)? {
-        guard AXIsProcessTrusted() else { return nil }
+    public static func readFocusedTextAndSelection(expectedPID: pid_t, expectedFocus: DeliveryFocus? = nil) -> (text: String, selection: NSRange)? {
+        guard AXIsProcessTrusted(), !TextInjector.isSecureInputActive() else { return nil }
         let system = AXUIElementCreateSystemWide()
 
         var focusedRef: CFTypeRef?
@@ -155,6 +156,7 @@ public enum PasteVerifier {
             return nil
         }
         let element = unsafeDowncast(focusedRef, to: AXUIElement.self)
+        if let expectedFocus, !expectedFocus.contains(element) { return nil }
         AccessibilityTimeoutGuard.applyProbeTimeout(element)
 
         var pid: pid_t = 0

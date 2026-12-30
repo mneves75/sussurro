@@ -103,6 +103,40 @@ public actor HistoryStore {
         }
     }
 
+    /// Compare the reviewed row under the same process lock as deletion and keyboard writes.
+    /// History stores dates at whole-second precision and word timing in a separate file.
+    public func replaceTranscript(
+        expected: HistoryEntry, result: TranscriptionResult, finalText: String, polishMode: PolishMode
+    ) throws -> [HistoryEntry]? {
+        try withHistoryLock {
+            var entries = try readEntries()
+            guard let index = entries.firstIndex(where: { $0.id == expected.id }),
+                  !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  clipURL(for: expected.audioFileName) != nil else { return nil }
+            let current = entries[index]
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = .sortedKeys
+            guard try encoder.encode(current) == encoder.encode(expected.strippingInlineWords()) else { return nil }
+            entries[index] = HistoryEntry(
+                id: current.id, createdAt: current.createdAt, rawText: result.text, finalText: finalText,
+                language: current.language, mode: current.mode, polishMode: polishMode, quantization: .int4,
+                sourceName: current.sourceName, audioFileName: current.audioFileName,
+                words: result.words, timing: result.timing
+            )
+            // Commit text and timing together first. A crash before compaction is recoverable
+            // through the same inline-word migration as a legacy history.
+            try writeCompactHistoryFile(entries)
+            if result.words.isEmpty {
+                removeWordsIfPresent(for: current.id)
+            } else if (try? saveWords(result.words, for: current.id)) != nil {
+                try? writeCompactHistoryFile(entries.map { $0.strippingInlineWords() })
+            }
+            return entries
+        }
+    }
+
     public func reconcileHistory(with snapshot: SyncSnapshot, maxEntries: Int) throws -> [HistoryEntry] {
         try withHistoryLock {
             let current = SyncSnapshot(entries: try readEntries(), updatedAt: Date())

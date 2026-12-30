@@ -580,6 +580,38 @@ public struct KeyboardTypingPreferences: Codable, Equatable, Sendable {
     public var predictWithAppleIntelligence = false
 
     // Older typing payloads omit this key. Keep the default implicit when re-enabled.
+    private var learningEnabled: Bool?
+    public var learnsTyping: Bool {
+        get { learningEnabled ?? true }
+        set { learningEnabled = newValue ? nil : false }
+    }
+
+    private var touchCalibrationEnabled: Bool?
+    public var calibrateTouches: Bool {
+        get { touchCalibrationEnabled ?? false }
+        set { touchCalibrationEnabled = newValue ? true : nil }
+    }
+
+    private var localPreviewEnabled: Bool?
+    public var previewLocalDictation: Bool {
+        get { localPreviewEnabled ?? false }
+        set { localPreviewEnabled = newValue ? true : nil }
+    }
+
+    #if DEBUG || SUSSURRO_DIAGNOSTICS
+    private var contextualTrial: Bool?
+    public var testContextualCompletions: Bool {
+        get { contextualTrial == true }
+        set { contextualTrial = newValue ? true : nil }
+    }
+
+    private var geometryTrial: Bool?
+    public var testSwipeGeometry: Bool {
+        get { geometryTrial == true }
+        set { geometryTrial = newValue ? true : nil }
+    }
+    #endif
+
     private var swipeTypingEnabled: Bool?
     public var swipeTyping: Bool {
         get { swipeTypingEnabled ?? true }
@@ -700,9 +732,7 @@ public struct KeyboardDocumentSnapshot: Equatable, Sendable {
     }
 
     public func matchesForInsertion(_ current: KeyboardDocumentSnapshot) -> Bool {
-        if let docA = documentID, let docB = current.documentID, docA != docB {
-            return false
-        }
+        guard let documentID, current.documentID == documentID else { return false }
         return beforeInputTail == current.beforeInputTail
             && selectedText == current.selectedText
             && afterInputHead == current.afterInputHead

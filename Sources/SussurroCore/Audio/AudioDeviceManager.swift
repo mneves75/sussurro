@@ -172,7 +172,7 @@ public enum AudioDeviceManager {
         return bufferList.reduce(0) { $0 + Int($1.mNumberChannels) } > 0
     }
 
-    private static func deviceUID(deviceID: AudioDeviceID) -> String? {
+    static func deviceUID(deviceID: AudioDeviceID) -> String? {
         stringProperty(deviceID: deviceID, selector: kAudioDevicePropertyDeviceUID)
     }
 

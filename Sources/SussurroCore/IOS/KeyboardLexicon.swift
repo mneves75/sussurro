@@ -20,12 +20,26 @@ public final class KeyboardLexicon: Sendable {
         let isClear: Bool
 
         /// Words that extend `typed` or spell it with other accents, likeliest first.
-        func completions(for typed: String) -> [Candidate] {
+        func completions(for typed: String, limit: Int = 8) -> [Candidate] {
             // An accent finishes the word, so “ta” offers “tá” next to the more common “também”.
-            let items = candidates(for: typed) { $0.completions(for: $1, limit: 8) }.map {
+            let items = candidates(for: typed) { $0.completions(for: $1, limit: limit) }.map {
                 (key: $0.rank - ($0.word.count == typed.count ? 2 : 0), candidate: $0)
             }
             return items.sorted { $0.key < $1.key }.map(\.candidate)
+        }
+
+        /// Replay inspects the original lookup before bilingual filtering and slot selection.
+        func rawCompletions(for typed: String) -> [String] {
+            guard let keys = TypingDistance.keys(typed) else { return [] }
+            return KeyboardLexicon.languages(first: first).flatMap {
+                lexicon.words(in: $0).completions(for: keys, limit: 8).map(\.word)
+            }
+        }
+
+        func offersOrdinary(_ word: String, in language: SupportedLanguage) -> Bool {
+            guard let keys = TypingDistance.keys(word), let m = lexicon.words(in: language).match(keys),
+                  m.word == word, m.isOffered, !m.isVulgar else { return false }
+            return allowsSuggestion(word)
         }
 
         /// Words at most one slip away from `typed`, including the word itself, in no particular order.
@@ -504,5 +518,57 @@ struct RankedWords: Sendable {
         }
         let isCapital = (65...90).contains(letter) || (0xC0...0xDE).contains(letter)
         return isCapital ? letter | 0x20 : letter
+    }
+}
+
+
+/// Sparse counts from independent example phrases. Invalid input disables the experiment.
+struct CompletionPairs: Sendable {
+    static let shared = CompletionPairs(KeyboardCompletionPairs.data)
+
+    struct Pair: Sendable {
+        let language: SupportedLanguage
+        let left: String
+        let right: String
+        let count: Int
+    }
+    private let rows: [String: [Pair]]
+    private let joined: [String: [Pair]]
+
+    init?(_ data: String) {
+        var rows: [String: [Pair]] = [:]
+        var joined: [String: [Pair]] = [:]
+        for line in data.split(separator: "\n") {
+            let parts = line.split(separator: " ")
+            guard parts.count == 4, parts[0] == "pt" || parts[0] == "en",
+                  parts[1...2].allSatisfy({ $0.allSatisfy(\.isLowercase) && $0.count <= 24 }),
+                  let count = Int(parts[3]), (3...255).contains(count) else { return nil }
+            let pair = Pair(language: parts[0] == "pt" ? .pt : .en, left: String(parts[1]),
+                            right: String(parts[2]), count: count)
+            rows[pair.left, default: []].append(pair)
+            joined[pair.left + pair.right, default: []].append(pair)
+        }
+        guard !rows.isEmpty else { return nil }
+        self.rows = rows
+        self.joined = joined
+    }
+
+    func completion(after previous: String, prefix: String, ranking: KeyboardLexicon.Ranking) -> Pair? {
+        guard let row = rows[previous] else { return nil }
+        let matches = row.filter { $0.right.hasPrefix(prefix) && $0.right != prefix }
+        guard let best = matches.max(by: { $0.count < $1.count }),
+              matches.filter({ $0.count * 2 > best.count }).count == 1,
+              !ranking.isClear || best.language == ranking.first,
+              ranking.offersOrdinary(previous, in: best.language) else { return nil }
+        return best
+    }
+
+    func split(_ token: String, ranking: KeyboardLexicon.Ranking) -> Pair? {
+        guard let options = joined[token], options.count == 1, let pair = options.first,
+              min(pair.left.count, pair.right.count) >= 2,
+              !ranking.isClear || ranking.first == pair.language,
+              ranking.offersOrdinary(pair.left, in: pair.language),
+              ranking.offersOrdinary(pair.right, in: pair.language) else { return nil }
+        return pair
     }
 }

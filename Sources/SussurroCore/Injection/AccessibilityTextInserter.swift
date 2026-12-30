@@ -195,7 +195,9 @@ public enum AccessibilityTextInserter {
     }
 
     @MainActor
-    public static func tryInsert(_ text: String, expectedPID: pid_t? = nil) -> DirectAXInsertionResult {
+    public static func tryInsert(
+        _ text: String, expectedPID: pid_t? = nil, expectedFocus: DeliveryFocus? = nil
+    ) -> DirectAXInsertionResult {
         guard !text.isEmpty else {
             return .ineligible(reason: "empty_text")
         }
@@ -219,6 +221,9 @@ public enum AccessibilityTextInserter {
         let element = unsafeDowncast(focusedRef, to: AXUIElement.self)
         AccessibilityTimeoutGuard.applyProbeTimeout(element)
 
+        if let expectedFocus, !expectedFocus.contains(element) {
+            return .ineligible(reason: "focus_changed")
+        }
         var pid: pid_t = 0
         guard AXUIElementGetPid(element, &pid) == .success else {
             return .ineligible(reason: "pid_unreadable")
@@ -260,6 +265,10 @@ public enum AccessibilityTextInserter {
             return .ineligible(reason: "unverifiable_baseline")
         }
 
+        guard expectedFocus?.matches(DeliveryFocus.capture(expectedPID: pid)) ?? true,
+              !TextInjector.isSecureInputActive() else {
+            return .ineligible(reason: "focus_changed")
+        }
         AccessibilityTimeoutGuard.applyProbeTimeout(element, seconds: 0.25)
         let writeStatus = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString)
         guard writeStatus == .success else {

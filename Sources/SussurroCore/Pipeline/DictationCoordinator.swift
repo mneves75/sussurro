@@ -129,8 +129,9 @@ public final class DictationCoordinator {
     private var reloadTask: Task<Void, Never>?
     private var settingsSaveTask: Task<Void, Never>?
     private var historyLoadTask: Task<Void, Never>?
-    private var recordingTargetPID: pid_t?
+    private var recordingFocus: DeliveryFocus?
     private var recordingContext: DictationContextSnapshot?
+    private var microphoneSession: MicrophoneSession?
     private var livePreviewStabilizer = LivePreviewStabilizer()
     private var forcePolishCurrentRecording = false
     private var isDrainingStop = false
@@ -365,7 +366,28 @@ public final class DictationCoordinator {
         }
 
         let capturedContext = DictationContextSnapshot.captureFrontmost()
+        let capturedFocus = DeliveryFocus.capture(expectedPID: capturedContext.frontmostPID)
         let caretAnchor = CaretAnchorLocator.captureFocusedCaretAnchor(expectedPID: capturedContext.frontmostPID)
+        let isClamshellClosed = ClamshellDetector.isClamshellClosed()
+        let availableUIDs = Set(AudioDeviceManager.listInputDevices().map(\.uid))
+        let effectiveDeviceUID = ClamshellDetector.resolveInputDeviceUID(
+            pinnedUID: settings.pinnedInputDeviceUID,
+            clamshellUID: settings.clamshellInputDeviceUID,
+            isClamshellClosed: isClamshellClosed,
+            availableUIDs: availableUIDs
+        )
+
+        beginRecording(handsFree: handsFree, forcePolish: forcePolish, context: capturedContext,
+                       focus: capturedFocus, caretAnchor: caretAnchor) { interruption, levels in
+            try captureEngine.start(pinnedDeviceUID: effectiveDeviceUID, onInterruption: interruption, onLevels: levels)
+        }
+    }
+
+    typealias OpenMicrophone = (_ interruption: @escaping @Sendable () -> Void,
+                                _ levels: @escaping @Sendable ([Float]) -> Void) throws -> Void
+
+    func beginRecording(handsFree: Bool, forcePolish: Bool, context capturedContext: DictationContextSnapshot,
+                        focus capturedFocus: DeliveryFocus?, caretAnchor: CaretAnchor?, open: OpenMicrophone) {
         let effects = lifecycle.send(.startRecording)
         guard effects.contains(.startCapture) else { return }
         forcePolishCurrentRecording = forcePolish
@@ -394,43 +416,56 @@ public final class DictationCoordinator {
             }
         }
 
-        let isClamshellClosed = ClamshellDetector.isClamshellClosed()
-        let availableUIDs = Set(AudioDeviceManager.listInputDevices().map(\.uid))
-        let effectiveDeviceUID = ClamshellDetector.resolveInputDeviceUID(
-            pinnedUID: settings.pinnedInputDeviceUID,
-            clamshellUID: settings.clamshellInputDeviceUID,
-            isClamshellClosed: isClamshellClosed,
-            availableUIDs: availableUIDs
-        )
-
         do {
-            try captureEngine.start(pinnedDeviceUID: effectiveDeviceUID) { [weak self] levels in
-                Task { @MainActor [weak self] in
-                    self?.audioLevels = levels
-                }
-            }
+            let session = try startMicrophone(open: open)
             systemAudioMuter.muteIfNeeded(enabled: settings.muteOutputWhileRecording)
             playCue(named: "Tink")
             recordingContext = capturedContext
-            recordingTargetPID = capturedContext.frontmostPID
+            recordingFocus = capturedFocus
             activeCaretAnchor = caretAnchor
             phase = .recording(handsFree: handsFree, startedAt: Date(), livePreview: nil)
             startKeepWarmLoop()
             // After an idle unload or a language change the engine loads while the user speaks, not after.
-            Task { await prepareEngine() }
+            Task {
+                await engine.prepare(for: session.settings.language, quantization: session.settings.quantization,
+                                     encoder: session.settings.encoderPreference)
+            }
             if settings.livePreviewEnabled {
-                startLivePreviewLoop(handsFree: handsFree)
+                startLivePreviewLoop(settings: session.settings)
             }
         } catch {
             systemAudioMuter.restoreIfNeeded()
             forcePolishCurrentRecording = false
             _ = lifecycle.send(.cancelRecording)
             recordingContext = nil
-            recordingTargetPID = nil
+            recordingFocus = nil
             activeCaretAnchor = nil
             livePreviewTranscript = nil
             showTransientError(error.localizedDescription)
         }
+    }
+
+    @discardableResult
+    private func startMicrophone(open: OpenMicrophone) throws -> MicrophoneSession {
+        let session = MicrophoneSession(settings: settings)
+        try open({ [weak self] in
+            session.interrupt()
+            Task { @MainActor [weak self] in
+                guard let self, self.microphoneSession === session else { return }
+                if self.isTestingMic {
+                    self.stopMicTest()
+                } else {
+                    self.stopRecording()
+                }
+            }
+        }) { [weak self] levels in
+            Task { @MainActor [weak self] in
+                guard let self, self.microphoneSession === session else { return }
+                self.audioLevels = levels
+            }
+        }
+        microphoneSession = session
+        return session
     }
 
     public func stopRecording() {
@@ -440,9 +475,9 @@ public final class DictationCoordinator {
         guard case .recording = phase, !isDrainingStop else { return }
         stopRecordingLoops()
         let gen = lifecycle.state.generation
-        let targetPID = recordingTargetPID
+        let focus = recordingFocus
         let capturedContext = recordingContext
-        let tailDrainMs = settings.pttTailDrainMs
+        let tailDrainMs = microphoneSession?.wasInterrupted == true ? 0 : settings.pttTailDrainMs
         playCue(named: "Pop")
 
         if tailDrainMs > 0 {
@@ -458,7 +493,7 @@ public final class DictationCoordinator {
                 self.stopDrainTask = nil
                 self.completeStopRecording(
                     captured: captured,
-                    targetPID: targetPID,
+                    focus: focus,
                     context: capturedContext
                 )
             }
@@ -466,7 +501,7 @@ public final class DictationCoordinator {
             let captured = captureEngine.stop()
             completeStopRecording(
                 captured: captured,
-                targetPID: targetPID,
+                focus: focus,
                 context: capturedContext
             )
         }
@@ -474,13 +509,17 @@ public final class DictationCoordinator {
 
     private func completeStopRecording(
         captured: CapturedAudio,
-        targetPID: pid_t?,
+        focus: DeliveryFocus?,
         context: DictationContextSnapshot?
     ) {
         systemAudioMuter.restoreIfNeeded()
+        guard let session = microphoneSession else { return }
+        microphoneSession = nil
+        let interruptedName = preferPortugueseUI ? "Microfone interrompido" : "Microphone interrupted"
+        let sourceName = session.wasInterrupted ? interruptedName : "Microphone"
         let forcePolish = forcePolishCurrentRecording
         forcePolishCurrentRecording = false
-        recordingTargetPID = nil
+        recordingFocus = nil
         recordingContext = nil
         audioLevels = Array(repeating: 0.05, count: 12)
         pttMonitor.resetState()
@@ -506,7 +545,7 @@ public final class DictationCoordinator {
         guard effects.contains(.runTranscription(generation: lifecycle.state.generation)) else { return }
         let gen = lifecycle.state.generation
         let initialProgress = TranscriptionProgress(
-            sourceName: "Microphone",
+            sourceName: sourceName,
             stage: .transcribing,
             startedAt: Date(),
             completedChunks: 0,
@@ -521,10 +560,10 @@ public final class DictationCoordinator {
         activeTranscriptionTask = Task { [weak self] in
             await self?.finalizeTranscription(
                 samples: captured.samples,
-                sourceName: "Microphone",
+                sourceName: sourceName,
                 sourceFileURL: nil,
-                shouldPaste: true,
-                targetAppPID: targetPID,
+                microphone: session,
+                focus: focus,
                 context: context,
                 forcePolish: forcePolish,
                 saveAudioSamples: self?.settings.saveAudioInHistory == true ? captured.samples : nil,
@@ -580,8 +619,9 @@ public final class DictationCoordinator {
         stopDrainTask = nil
         isDrainingStop = false
         stopRecordingLoops()
+        microphoneSession = nil
         captureEngine.cancel()
-        recordingTargetPID = nil
+        recordingFocus = nil
         recordingContext = nil
         audioLevels = Array(repeating: 0.05, count: 12)
         if !preserveTap { pttMonitor.resetState() }
@@ -629,10 +669,9 @@ public final class DictationCoordinator {
         let effects = lifecycle.send(.startMicTest)
         guard effects.contains(.startCapture) else { return }
         do {
-            try captureEngine.start(pinnedDeviceUID: settings.pinnedInputDeviceUID) { [weak self] levels in
-                Task { @MainActor [weak self] in
-                    self?.audioLevels = levels
-                }
+            try startMicrophone { interruption, levels in
+                try captureEngine.start(pinnedDeviceUID: settings.pinnedInputDeviceUID,
+                                        onInterruption: interruption, onLevels: levels)
             }
             isTestingMic = true
         } catch {
@@ -646,6 +685,7 @@ public final class DictationCoordinator {
         pendingCaptureWaitTask = nil
         guard isTestingMic else { return }
         _ = lifecycle.send(.stopMicTest)
+        microphoneSession = nil
         captureEngine.cancel()
         audioLevels = Array(repeating: 0.05, count: 12)
         isTestingMic = false
@@ -755,8 +795,8 @@ public final class DictationCoordinator {
                     samples: samples,
                     sourceName: sourceName,
                     sourceFileURL: url,
-                    shouldPaste: false,
-                    targetAppPID: nil,
+                    microphone: nil,
+                    focus: nil,
                     saveAudioSamples: self.settings.saveAudioInHistory ? samples : nil,
                     generation: gen
                 )
@@ -950,24 +990,27 @@ public final class DictationCoordinator {
         samples: [Float],
         sourceName: String,
         sourceFileURL: URL?,
-        shouldPaste: Bool,
-        targetAppPID: pid_t?,
+        microphone: MicrophoneSession?,
+        focus: DeliveryFocus?,
         context: DictationContextSnapshot? = nil,
         forcePolish: Bool = false,
         saveAudioSamples: [Float]?,
         generation: UInt64
     ) async {
-        let language = settings.language
-        let mode = settings.transcriptMode
-        let quantization = settings.quantization
-        let encoder = settings.encoderPreference
+        let job = microphone?.settings ?? settings
+        let interrupted = microphone?.wasInterrupted == true
+        let shouldPaste = microphone != nil && !interrupted
+        let language = job.language
+        let mode = job.transcriptMode
+        let quantization = job.quantization
+        let encoder = job.encoderPreference
         let basePolishMode = context?.resolvedPolishMode(defaultMode: settings.polishMode, overrides: settings.appOverrides) ?? settings.polishMode
         let polishMode: PolishMode = (forcePolish && basePolishMode == .off) ? settings.onDemandPolishMode : basePolishMode
         let terminalSingleLine = context?.resolvedTerminalSingleLinePaste(defaultValue: settings.terminalSingleLinePaste, overrides: settings.appOverrides) ?? settings.terminalSingleLinePaste
         let autoSubmitKey = context?.resolvedAutoSubmitKey(defaultKey: settings.autoSubmitKey, overrides: settings.appOverrides) ?? settings.autoSubmitKey
-        let timestampsEnabled = settings.wordTimestampsEnabled
-        let rules = settings.replacementRules
-        let vocabulary = settings.personalVocabulary
+        let timestampsEnabled = job.wordTimestampsEnabled
+        let rules = job.replacementRules
+        let vocabulary = job.personalVocabulary
         let totalAudioSec = Double(samples.count) / 16_000.0
 
         phase = .transcribing(TranscriptionProgress(
@@ -1019,7 +1062,7 @@ public final class DictationCoordinator {
             } else {
                 postPolishText = replaced
             }
-            let finalText = await TranscriptionHookRunner.apply(postPolishText, enabled: settings.transcriptionHookEnabled)
+            let finalText = await TranscriptionHookRunner.apply(postPolishText, enabled: !interrupted && settings.transcriptionHookEnabled)
             try Task.checkCancellation()
             guard generation == lifecycle.state.generation else { return }
 
@@ -1072,10 +1115,16 @@ public final class DictationCoordinator {
                     history.removeAll { $0.id == entryID }
                 }
                 guard !Task.isCancelled, generation == lifecycle.state.generation else { return }
-                // If history disk save fails, fall back to copying text and transition lifecycle cleanly out of busy state.
-                ClipboardManager.writeText(finalText, transient: false)
                 let errEffects = lifecycle.send(.finishTranscribeError(generation: generation))
-                showTransientError("Failed to save history (\(error.localizedDescription)); copied transcript to clipboard.")
+                if interrupted {
+                    let message = preferPortugueseUI
+                        ? "Falha ao salvar a gravação interrompida no histórico."
+                        : "Could not save the interrupted recording to History."
+                    showTransientError("\(message) \(error.localizedDescription)")
+                } else {
+                    ClipboardManager.writeText(finalText, transient: false)
+                    showTransientError("Failed to save history (\(error.localizedDescription)); copied transcript to clipboard.")
+                }
                 applyPostIdleEffects(errEffects)
                 return
             }
@@ -1112,18 +1161,19 @@ public final class DictationCoordinator {
                     finalText,
                     autoPaste: settings.autoPasteEnabled,
                     restoreDelayMs: settings.restoreClipboardDelayMs,
-                    expectedAppPID: targetAppPID,
+                    expectedAppPID: context?.frontmostPID,
+                    expectedFocus: focus,
                     terminalSingleLinePaste: terminalSingleLine,
                     directAXInsertion: settings.directAXInsertionEnabled,
-                    autoSubmitKey: autoSubmitKey,
+                    autoSubmitKey: focus == nil ? .off : autoSubmitKey,
                     onVerification: { [weak self] verdict in
                         guard let self else { return }
                         self.lastPasteVerificationVerdict = verdict
                         if verdict.isConfirmed,
                            self.settings.autoLearnDictionaryEnabled,
-                           let targetAppPID {
+                           let focus {
                             self.correctionMonitor.beginWatching(
-                                targetPID: targetAppPID,
+                                focus: focus,
                                 pastedText: finalText,
                                 existingRulesProvider: { [weak self] in self?.settings.replacementRules ?? [] },
                                 onSuggestion: { [weak self] suggestion in
@@ -1133,12 +1183,15 @@ public final class DictationCoordinator {
                         }
                     }
                 )
-                : .copiedOnly
+                : .savedToHistory
 
             guard generation == lifecycle.state.generation else { return }
-            let finishEvent: DictationLifecycleMachine.Event = didPolish
-                ? .finishPolish(generation: generation)
-                : .finishTranscribeDirect(generation: generation)
+            let finishEvent: DictationLifecycleMachine.Event
+            if !shouldPaste {
+                finishEvent = .finishHistoryOnly(generation: generation)
+            } else {
+                finishEvent = didPolish ? .finishPolish(generation: generation) : .finishTranscribeDirect(generation: generation)
+            }
             let effects = lifecycle.send(finishEvent)
             activeTranscriptionTask = nil
             phase = .result(entry, outcome)
@@ -1203,33 +1256,36 @@ public final class DictationCoordinator {
         }
     }
 
-    private func startLivePreviewLoop(handsFree: Bool) {
+    private func startLivePreviewLoop(settings: AppSettings) {
         livePreviewTask?.cancel()
         let gen = lifecycle.state.generation
         livePreviewTask = Task { [weak self] in
+            var lastCount = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled,
                       let self,
                       gen == self.lifecycle.state.generation,
                       case let .recording(hf, startedAt, _) = self.phase else { break }
-                let snapshot = self.captureEngine.snapshotSamples()
-                guard snapshot.count >= 6_400 else { continue }
+                guard let window = self.captureEngine.previewSamples(after: lastCount) else { continue }
+                lastCount = window.count
                 _ = self.lifecycle.send(.launchLivePreview)
                 let previewRes = try? await self.engine.transcribe(
-                    samples: snapshot,
-                    language: self.settings.language,
-                    mode: self.settings.transcriptMode,
+                    samples: window.samples,
+                    language: settings.language,
+                    mode: settings.transcriptMode,
                     timestamps: false,
-                    quantization: self.settings.quantization,
-                    encoder: self.settings.encoderPreference
+                    quantization: settings.quantization,
+                    encoder: settings.encoderPreference
                 )
                 _ = self.lifecycle.send(.finishLivePreview(generation: gen))
-                if let raw = previewRes?.text, !raw.isEmpty,
+                if !Task.isCancelled, let raw = previewRes?.text, !raw.isEmpty,
                    gen == self.lifecycle.state.generation,
                    self.phase.isRecording {
-                    let clean = ReplacementDictionary.apply(raw, rules: self.settings.replacementRules, vocabulary: self.settings.personalVocabulary)
-                    let stabilized = self.livePreviewStabilizer.update(with: clean)
+                    let clean = ReplacementDictionary.apply(raw, rules: settings.replacementRules, vocabulary: settings.personalVocabulary)
+                    let stabilized = window.count > window.samples.count
+                        ? self.livePreviewStabilizer.updateSlidingWindow(with: clean)
+                        : self.livePreviewStabilizer.update(with: clean)
                     let displayConfirmed = (!self.lastAFMOutput.isEmpty && stabilized.confirmed == self.lastAFMInput)
                         ? self.lastAFMOutput
                         : stabilized.confirmed
@@ -1267,7 +1323,7 @@ public final class DictationCoordinator {
         liveAFMTask?.cancel()
         isLiveAFMRefining = true
         let refiner = liveAFMRefiner
-        let language = settings.language
+        let language = microphoneSession?.settings.language ?? settings.language
         let mode = effectiveLivePolishMode(for: recordingContext)
         let context = recordingContext
         let snapshotVolatile = volatile

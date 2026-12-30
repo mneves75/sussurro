@@ -102,6 +102,28 @@ public struct LivePreviewStabilizer: Sendable {
         confirmedCharCount = 0
     }
 
+    /// Once the audio window slides, the beginning of the next hypothesis may be
+    /// in the middle of the last one. Keep a prefix only at a unique word overlap.
+    /// The final transcription always starts from the complete audio.
+    mutating func updateSlidingWindow(with hypothesis: String) -> LivePreviewTranscript {
+        let words = hypothesis.split(whereSeparator: \.isWhitespace).map(String.init)
+        let normalized = words.map(Self.normalizeWord)
+        guard normalized.count >= 2, confirmedWordCount > 0 else { return update(with: hypothesis) }
+        var overlap = 1
+        var anchor: Int?
+        for index in max(0, confirmedWordCount - 96)...min(confirmedWordCount, previousNormalized.count) {
+            let count = zip(previousNormalized[index...], normalized).prefix(while: { $0 == $1 }).count
+            if count > overlap {
+                overlap = count
+                anchor = index
+            } else if count == overlap {
+                anchor = nil
+            }
+        }
+        guard let anchor, anchor > 0 else { return update(with: hypothesis) }
+        return update(with: (previousWords.prefix(anchor) + words).joined(separator: " "))
+    }
+
     public mutating func update(with hypothesis: String) -> LivePreviewTranscript {
         let trimmed = hypothesis.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {

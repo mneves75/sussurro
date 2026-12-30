@@ -32,14 +32,20 @@ struct TypingContext {
 @MainActor
 final class HostText: NSObject, UIKeyInput {
     private let proxy: @MainActor () -> any UITextDocumentProxy
+    #if SUSSURRO_DIAGNOSTICS
+    private let timings: KeyboardTimings?
+    #endif
     /// The text after the last edit, as far as the keyboard knows.
     private(set) var written: TypingContext?
     /// What the host may show until then, oldest first.
     private var older: [KeyboardDocumentSnapshot] = []
     var hasText: Bool { proxy().hasText }
 
-    init(_ proxy: @escaping @MainActor () -> any UITextDocumentProxy) {
+    init(timings: KeyboardTimings? = nil, _ proxy: @escaping @MainActor () -> any UITextDocumentProxy) {
         self.proxy = proxy
+        #if SUSSURRO_DIAGNOSTICS
+        self.timings = timings
+        #endif
     }
 
     func read() -> TypingContext {
@@ -51,6 +57,11 @@ final class HostText: NSObject, UIKeyInput {
             return written
         }
         // The host is up to date, or something else has changed the text.
+        #if SUSSURRO_DIAGNOSTICS
+        if let written, !written.isConfirmed, written.target == shown.target {
+            timings?.confirmKey()
+        }
+        #endif
         older = []
         written = shown
         return shown
@@ -78,6 +89,9 @@ final class HostText: NSObject, UIKeyInput {
         guard let last = written else { return }
         let next = TypingContext(last, replacing: count, with: text)
         guard next.target != last.target else { return }
+        #if SUSSURRO_DIAGNOSTICS
+        timings?.mark(.editRequested, since: .lift)
+        #endif
         older.append(last.target)
         // Some apps always return the same text. That one stays first.
         if older.count > 64 { older.remove(at: 1) }
