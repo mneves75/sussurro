@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Keyboard (`pt-BR`)
+
+- Restores common Portuguese accents on 6–7 letter typos and frequent 5-letter words with centered taps while keeping unknown 5-letter names (`fadil`) literal (`score <= 1.55`), and lowers the spatial touch accent penalty (`accentCost = 0.25`).
+- Restores Portuguese-only accented words whose bare spelling collides with English (`irmã`, `chão`, `mão`, `vídeo`, `câmera`, `sofá`, `café`, `áudio`, `João`, `francês`, `cadê`) without overriding Portuguese words accepted by iOS (`ele mascara`) or ambiguous English phrases (`no audio`, `do audio`, `no cafe`).
+- Moves consonant chat abbreviations (`amgs`, `sla`, `qnd`, `oque`, etc.) to unoffered `?` entries, blocks `?` entries from leaking through system guesses/completions while preserving user personal vocabulary, removes 48 English leaks/typos and subtitle nicknames (`germanabh`, `samuholmes`), promotes ~190 everyday `pt-BR` terms, and adds 8 post-2009 `pt-BR` words.
+
 ## [0.15.0] - 2026-12-30
 
 Build 40 makes slow paths faster and lighter. The ratios below were measured on a Mac with synthetic data. The iPhone gains still need to be timed on a device.
