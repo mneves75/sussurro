@@ -372,8 +372,11 @@ public enum L10n {
     public static func removeVocabularyWord(_ l: AppUILanguage, word: String) -> String {
         l.resolvedIsPortuguese ? "Remover \(word)" : "Remove \(word)"
     }
+    public static func learningTitle(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Aprendizado" : "Learning"
+    }
     public static func learnedWordsTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Palavras aprendidas no teclado" : "Keyboard learned words"
+        l.resolvedIsPortuguese ? "Palavras aprendidas" : "Learned words"
     }
     public static func learnedWordsCountA11y(_ l: AppUILanguage, count: Int, pending: Int = 0) -> String {
         if l.resolvedIsPortuguese {
@@ -387,20 +390,25 @@ public enum L10n {
         return "\(learned) and \(pending) pending"
     }
     public static func clearLearnedWords(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Limpar aprendidas" : "Clear learned"
+        l.resolvedIsPortuguese ? "Apagar aprendizado" : "Erase learning"
     }
     public static func clearLearnedWordsConfirmTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Limpar palavras aprendidas?" : "Clear learned words?"
+        l.resolvedIsPortuguese ? "Apagar aprendizado?" : "Erase learning?"
     }
-    public static func clearLearnedWordsConfirmMessage(_ l: AppUILanguage, count: Int, pending: Int = 0) -> String {
-        if count == 0 && pending == 0 {
-            return l.resolvedIsPortuguese
-                ? "Os registros locais expirados do teclado serão removidos. Esta ação não pode ser desfeita."
-                : "Expired local keyboard word records will be removed. This can't be undone."
+    public static func clearLearnedWordsConfirmMessage(_ l: AppUILanguage, count: Int, pending: Int,
+                                                       rejections: Int, calibration: Bool) -> String {
+        let pt = l.resolvedIsPortuguese
+        var items: [String] = []
+        if count + pending > 0 { items.append(learnedWordsCountA11y(l, count: count, pending: pending)) }
+        if rejections > 0 {
+            items.append(pt ? "Correções recusadas (\(rejections))" : "Rejected corrections (\(rejections))")
         }
-        return l.resolvedIsPortuguese
-            ? "O teclado vai esquecer \(learnedWordsCountA11y(l, count: count, pending: pending)). Esta ação não pode ser desfeita."
-            : "The keyboard will forget \(learnedWordsCountA11y(l, count: count, pending: pending)). This can't be undone."
+        if calibration { items.append(pt ? "Calibração de toques" : "Touch calibration") }
+        items.append(pt ? "Registros temporários ou expirados" : "Temporary or expired records")
+        let list = items.joined(separator: "\n")
+        return pt
+            ? "O teclado vai apagar estes dados locais.\n\n\(list)\n\nO vocabulário pessoal e as substituições serão mantidos. Esta ação não pode ser desfeita."
+            : "The keyboard will erase these local records.\n\n\(list)\n\nPersonal vocabulary and replacements will be kept. This can’t be undone."
     }
     public static func textReplacementsTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Substituições de Texto" : "Text Replacements"

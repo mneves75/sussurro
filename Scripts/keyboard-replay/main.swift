@@ -81,6 +81,137 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
     return String(letters)
 }
 
+private struct NoSpelling: KeyboardSpellChecking {
+    func isWordValid(_ word: String, language: String) -> Bool { word == KeyboardAutocorrectEngine.healthProbeWord }
+    func guesses(forWord word: String, language: String) -> [String] { [] }
+}
+
+private struct CompletionReport: Encodable {
+    let mode: String
+    var prefixes = 0, lookup = 0, shaped = 0, eligible = 0, expanded = 0
+    var first = 0, offered = 0, eligibleFirst = 0, eligibleOffered = 0
+    var letters = 0, saved = 0, correct = 0, changed = 0, mistakes = 0, wrong = 0, untouched = 0
+    var joins = 0, splitsOffered = 0, spaceDifferences = 0
+    var gains = 0, losses = 0
+    var sentences: [[Int]] = []
+    var medianMS = 0.0, p95MS = 0.0
+}
+
+/// Rotate which mode sees each input first. Target checks and expanded lookup are outside the timer.
+@MainActor private func compareCompletions(_ lines: ArraySlice<Substring>, first: SupportedLanguage,
+                                          lexicon: KeyboardLexicon, checker: any KeyboardSpellChecking) throws {
+    guard lexicon.isReady else { exit(65) }
+    let modes = KeyboardAutocorrectEngine.CompletionMode.allCases
+    var reports = modes.map { CompletionReport(mode: $0.rawValue) }
+    var times = modes.map { _ in [Double]() }
+    var engine = KeyboardAutocorrectEngine()
+    var turn = 0
+    func trial(_ input: String, timed: Bool = false) -> [[KeyboardSuggestion]] {
+        var strips = modes.map { _ in [KeyboardSuggestion]() }
+        for index in modes.indices {
+            let i = (index + turn) % modes.count
+            engine.completionMode = modes[i]
+            let start = ContinuousClock.now
+            let result = engine.suggestions(contextBefore: input, primaryLanguage: first, checker: checker,
+                                            learnedWords: [], personalVocabulary: [], replacementRules: [],
+                                            lexiconTerms: [], lexicon: lexicon)
+            let duration = start.duration(to: .now).components
+            if timed { times[i].append(Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15) }
+            strips[i] = result
+        }
+        turn += 1
+        let baseline = strips[0].first(where: \.willAutoReplace)?.replacement
+        for i in modes.indices where strips[i].first(where: \.willAutoReplace)?.replacement != baseline {
+            reports[i].spaceDifferences += 1
+        }
+        return strips
+    }
+
+    var random = Seeded(state: 20_261_229)
+    for line in lines {
+        let totals = reports.map { ($0.prefixes, $0.first) }
+        defer {
+            for i in modes.indices {
+                let deltas = [reports[i].prefixes - totals[i].0, reports[i].first - totals[i].1]
+                reports[i].sentences.append(deltas)
+            }
+        }
+        var before = ""
+        let pieces = line.split(separator: " ")
+        for (index, piece) in pieces.enumerated() {
+            defer { before += piece + " " }
+            let word = piece.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?"))
+            guard !word.isEmpty else { continue }
+            let correct = trial(before + word)
+            var saved = modes.map { _ in false }
+            for i in modes.indices {
+                reports[i].correct += 1
+                reports[i].letters += word.count
+                if let edit = correct[i].first(where: \.willAutoReplace), edit.replacement != word {
+                    reports[i].changed += 1
+                }
+            }
+            let plain = word.folding(options: .diacriticInsensitive, locale: nil)
+            for length in 1..<word.count {
+                let input = before + plain.prefix(length)
+                let strips = trial(input, timed: true)
+                let wasFirst = strips[0].first { $0.kind != .keepLiteral && $0.kind != .nextWord }?.replacement == word
+                let stages = engine.completionStages(contextBefore: input, primaryLanguage: first, lexicon: lexicon, target: word)
+                for i in modes.indices {
+                    reports[i].prefixes += 1
+                    if stages.lookup { reports[i].lookup += 1 }
+                    if stages.shaped { reports[i].shaped += 1 }
+                    if stages.eligible { reports[i].eligible += 1 }
+                    if stages.expanded { reports[i].expanded += 1 }
+                    let choices = strips[i].filter { $0.kind != .keepLiteral && $0.kind != .nextWord }
+                    if wasFirst && choices.first?.replacement != word { reports[i].losses += 1 }
+                    if choices.first?.replacement == word {
+                        if !wasFirst { reports[i].gains += 1 }
+                        reports[i].first += 1
+                        if stages.eligible { reports[i].eligibleFirst += 1 }
+                    }
+                    if choices.contains(where: { $0.replacement == word }) {
+                        reports[i].offered += 1
+                        if stages.eligible { reports[i].eligibleOffered += 1 }
+                        if !saved[i] { reports[i].saved += word.count - length; saved[i] = true }
+                    }
+                }
+            }
+            guard word.allSatisfy(\.isLetter) else { continue }
+            var mistakes: [String] = []
+            if plain != word { mistakes.append(plain) }
+            if word.count >= 3 { mistakes.append(slip(plain, &random)) }
+            for typed in mistakes where typed != word {
+                let strips = trial(before + typed)
+                for i in modes.indices {
+                    reports[i].mistakes += 1
+                    let result = strips[i].first(where: \.willAutoReplace)?.replacement ?? typed
+                    if result == typed { reports[i].untouched += 1 }
+                    else if result != word { reports[i].wrong += 1 }
+                }
+            }
+            if word == piece, index + 1 < pieces.count {
+                let next = pieces[index + 1].trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?"))
+                guard !next.isEmpty, next.allSatisfy(\.isLetter) else { continue }
+                let strips = trial(before + word + next)
+                for i in modes.indices {
+                    reports[i].joins += 1
+                    if strips[i].contains(where: { !$0.willAutoReplace && $0.replacement == word + " " + next }) {
+                        reports[i].splitsOffered += 1
+                    }
+                }
+            }
+        }
+    }
+    for i in modes.indices {
+        let sorted = times[i].sorted()
+        guard !sorted.isEmpty else { exit(65) }
+        reports[i].medianMS = sorted[sorted.count / 2]
+        reports[i].p95MS = sorted[sorted.count * 95 / 100]
+    }
+    print(String(decoding: try JSONEncoder().encode(reports), as: UTF8.self))
+}
+
 @main struct Replay {
     @MainActor static func main() async throws {
         let arguments = CommandLine.arguments
@@ -92,6 +223,11 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
         // A moment after the first question iOS swaps its old Portuguese dictionary for the current one, or never does.
         // A missing dictionary accepts every word, so it must reject the probe first. Exit 75 asks for another process.
         func isLoaded(_ code: String) -> Bool { !spelling.isWordValid(KeyboardAutocorrectEngine.healthProbeWord, language: code) }
+        if arguments[5] == "none", arguments.contains("completions") {
+            try compareCompletions(lines.prefix(limit), first: first, lexicon: await KeyboardLexicon.load(from: bundle),
+                                   checker: NoSpelling())
+            return
+        }
         var isModern = false
         for _ in 0..<20 where !isModern {
             isModern = isLoaded("pt_BR") && spelling.isWordValid("aguentar", language: "pt_BR")
@@ -109,6 +245,11 @@ private func slip(_ word: String, _ random: inout Seeded) -> String {
         }
 
         let lexicon = await KeyboardLexicon.load(from: bundle)
+        if arguments.contains("completions") {
+            try compareCompletions(lines.prefix(limit), first: first, lexicon: lexicon, checker: spelling)
+            guard isLoaded("pt_BR"), spelling.isWordValid("aguentar", language: "pt_BR") == isModern else { exit(75) }
+            return
+        }
         var engine = KeyboardAutocorrectEngine()
         func strip(_ text: String, _ trace: TouchTrace? = nil) -> [KeyboardSuggestion] {
             engine.suggestions(contextBefore: text, primaryLanguage: first, checker: spelling, learnedWords: [], personalVocabulary: [],

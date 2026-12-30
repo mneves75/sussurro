@@ -25,6 +25,7 @@ final class SussurroStripView: UIView {
         case paste
         case fullAccessHint
         case fieldChanged
+        case copyReply
         case message
         case aiPrompt
     }
@@ -194,7 +195,7 @@ final class SussurroStripView: UIView {
         ]
         let detail = status == .warm
             ? (uiLanguage.resolvedIsPortuguese ? "Microfone ativo" : "Microphone active")
-            : status.title(in: uiLanguage)
+            : voiceStatus.displayedTitle
         voiceKey.configure(
             title: status.action(in: uiLanguage),
             recording: status.capturing,

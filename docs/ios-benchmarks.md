@@ -1,5 +1,9 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.14.0 (build 38)
+
+The [implementation record](../plans/011-implementation.md) separates unchanged mistakes from wrong replacements, reports swipe results by language priority and explains which experiments remain disabled. These timings measure the engine. Screen and host timings still need a physical device.
+
 ## Touch autocorrect, fluidity and lookup speed (build 35, source 0.13.0)
 
 Measured on December 28, 2026 on an M5 Pro Mac (shared with other agent workloads, `loadavg` varying from ~20 to ~500 during measurement) and an iPhone 18 Pro simulator (`45E686C2-B01C-4022-8B55-DE344866A9EF`, iOS 27.3, Xcode 27.3). No physical iPhone finger input, physical keyboard memory or physical extension microphone was tested.

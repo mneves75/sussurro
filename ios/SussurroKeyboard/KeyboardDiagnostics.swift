@@ -137,3 +137,51 @@ struct KeyboardStrokeProbe {
     var capture = false
     var raw: [CGPoint] = []
 }
+
+/// Durations are collected only in instrumented builds. No field content, identifiers or input samples.
+@MainActor
+final class KeyboardTimings {
+    enum Origin { case launch, touch, lift, movement, edit, speech, stop }
+    enum Event {
+        case frame, acceptedKey, vocabulary, feedback, lifted, editRequested, hostConfirmed
+        case useful, settled, keyWork, swipeRanked, firstPCM, firstWord, finalText
+        case persisted, offered, requested, observed, refused, unknown
+    }
+    enum Phase { case launch, lists, typing, emoji, capture, preview, recognition, dismissed }
+
+    #if SUSSURRO_DIAGNOSTICS
+    private var origins: [Origin: ContinuousClock.Instant] = [:]
+    private var seen: [Origin: Set<Event>] = [:]
+    private(set) var durations: [Event: [Duration]] = [:]
+    private(set) var memory: [Phase: (peak: UInt64, minimumAvailable: UInt64)] = [:]
+
+    func confirmKey() {
+        guard seen[.lift]?.contains(.editRequested) == true else { return }
+        mark(.hostConfirmed, since: .lift)
+        mark(.acceptedKey, since: .launch)
+    }
+    #endif
+
+    func begin(_ origin: Origin) {
+        #if SUSSURRO_DIAGNOSTICS
+        origins[origin] = .now
+        seen[origin] = []
+        #endif
+    }
+
+    func mark(_ event: Event, since origin: Origin) {
+        #if SUSSURRO_DIAGNOSTICS
+        guard let start = origins[origin], seen[origin, default: []].insert(event).inserted else { return }
+        if durations[event, default: []].count >= 2048 { durations[event]?.removeFirst(1024) }
+        durations[event, default: []].append(start.duration(to: .now))
+        #endif
+    }
+
+    func sample(_ phase: Phase) {
+        #if SUSSURRO_DIAGNOSTICS
+        let current = MachMemoryTelemetry.sample()
+        memory[phase] = (max(memory[phase]?.peak ?? 0, current.physFootprintBytes),
+                         min(memory[phase]?.minimumAvailable ?? .max, current.availableBytes))
+        #endif
+    }
+}

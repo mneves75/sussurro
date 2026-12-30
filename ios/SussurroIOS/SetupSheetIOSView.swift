@@ -4,10 +4,9 @@ import SwiftUI
 import UIKit
 
 /// Hex-inspired Setup Sheet with live permission monitors, "Continue" mic CTA (App Review 5.1.1(iv)),
-/// and embedded test field to confirm Keyboard Full Access in real time.
+/// and optional typing and dictation practice.
 struct SetupSheetIOSView: View {
     @Bindable var model: AppModel
-    @State private var confirmationText = ""
     @Environment(\.dismiss) private var dismiss
 
     private var l: AppUILanguage { model.uiLanguage }
@@ -98,14 +97,7 @@ struct SetupSheetIOSView: View {
                 }
 
                 Section {
-                    TextField(
-                        model.keyboardAdded && model.fullAccessConfirmed
-                            ? L10n.testKeyboardReadyPrompt(l)
-                            : L10n.testKeyboardFieldPrompt(l),
-                        text: $confirmationText,
-                        axis: .vertical
-                    )
-                    .lineLimit(2...4)
+                    KeyboardPracticeView(model: model)
                 } footer: {
                     if !model.keyboardAdded || !model.fullAccessConfirmed {
                         Text(L10n.fullAccessHint(l))

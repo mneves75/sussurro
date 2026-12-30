@@ -3,6 +3,7 @@ import SwiftUI
 
 struct HistoryIOSView: View {
     @Bindable var model: AppModel
+    @State private var importingTerms = false
     @State private var searchText = ""
 
     private var l: AppUILanguage { model.uiLanguage }
@@ -73,5 +74,12 @@ struct HistoryIOSView: View {
             prompt: l.resolvedIsPortuguese ? "Buscar transcrições ou origem" : "Search transcripts or source"
         )
         .navigationTitle(L10n.historyTitle(l))
+        .toolbar {
+            Button(l.resolvedIsPortuguese ? "Importar vocabulário" : "Import vocabulary",
+                   systemImage: "text.badge.plus") { importingTerms = true }
+        }
+        .sheet(isPresented: $importingTerms) {
+            VocabularyReviewView(model: model, entry: nil)
+        }
     }
 }

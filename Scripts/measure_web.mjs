@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
+import { checkFilmTarget, checkInstallTargets } from "./site_targets.mjs";
 
 const revision = process.argv[2] || "working";
 const out = resolve(process.argv[3] || ".scratch/attempts/" + revision.replace(/[^a-z0-9.-]/gi, "_"));
@@ -141,7 +142,8 @@ async function measure({ width, height, mobile, lang, theme }) {
         })),
       })))).observe({ type: "layout-shift", buffered: true });
     } + ")(" + JSON.stringify(lang) + ")" });
-    await send("Page.navigate", { url: origin + "/" + name + "/" });
+    const pageURL = origin + "/" + name + "/";
+    await send("Page.navigate", { url: pageURL });
     await waitFor(() => evaluate('document.readyState === "complete" && document.querySelector(".watch:not([hidden])") !== null'));
     await sleep(900);
     const load = await evaluate(`(() => {
@@ -158,7 +160,14 @@ async function measure({ width, height, mobile, lang, theme }) {
       const { pins } = JSON.parse(await readFile("Package.resolved", "utf8"));
       const pin = pins.find(pin => pin.identity === "cohere-metal");
       assert.equal(await evaluate(`document.querySelector('[data-i18n="inst.s1Text"] > code').textContent`), pin.state.revision.slice(0, 7));
-      assert.equal(await evaluate(`document.querySelector('meta[name="apple-itunes-app"]').content`), "app-id=6846757434");
+      const version = (await readFile("version.env", "utf8")).match(/^MARKETING_VERSION=(.+)$/m)[1];
+      assert.equal(await evaluate('document.querySelector(".release-link strong").textContent'), version);
+      checkInstallTargets(await evaluate(`({
+        install: document.querySelector('[data-i18n="hero.ctaInstall"]').closest("a").href,
+        source: document.querySelector('[data-i18n="hero.ctaGithub"]').closest("a").href,
+        clone: document.querySelector("#install #cmd-clone").textContent.trim(),
+        banner: document.querySelector('meta[name="apple-itunes-app"]').content,
+      })`), pageURL);
       assert.equal(await evaluate(`document.querySelector('[data-i18n="rel.tap"]').textContent`), lang === "pt-BR" ? "Com um toque" : "Tap a suggestion");
       assert.match(await evaluate(`document.querySelector('[data-i18n="inst.keyboard"]').textContent`), lang === "pt-BR" ? /Ajustes/ : /Settings/);
       assert.equal(await evaluate("document.querySelectorAll('.reqs > div > dt + dd:not(:empty)').length"), 4);
@@ -318,6 +327,12 @@ async function measure({ width, height, mobile, lang, theme }) {
           new RegExp("^" + stem.replace(/[.]/g, "\\.") + "(?:\\.av1)?\\.mp4$"));
         assert.equal(await evaluate('document.querySelector("track").getAttribute("src")'), stem + ".vtt");
         assert.equal(await evaluate('document.querySelector("track").srclang'), lang);
+        if (revision === "working") {
+          checkFilmTarget(await evaluate('document.querySelector(".film-error a").href'), pageURL, id, lang);
+          // AV1 playback can succeed even if the linked H.264 download is missing.
+          const fallback = await stat(resolve("docs", stem + ".mp4"));
+          assert.ok(fallback.isFile() && fallback.size > 0, stem);
+        }
       }
       const start = await evaluate("performance.now()");
       await click(".watch", "start " + id);

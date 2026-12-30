@@ -177,7 +177,33 @@ import AppKit
 public final class PostPasteCorrectionMonitor {
     private var watchTask: Task<Void, Never>?
 
-    public init() {}
+    typealias Sample = (text: String, selection: NSRange)
+    private let currentFocus: @MainActor (pid_t?) -> DeliveryFocus?
+    private let read: @MainActor (DeliveryFocus) -> Sample?
+    private let checkpoints: [Duration]
+
+    public convenience init() {
+        self.init(
+            currentFocus: DeliveryFocus.capture,
+            read: { PasteVerifier.readFocusedTextAndSelection(expectedPID: $0.pid, expectedFocus: $0) },
+            checkpoints: [.seconds(3), .seconds(4), .seconds(7)]
+        )
+    }
+
+    init(
+        currentFocus: @escaping @MainActor (pid_t?) -> DeliveryFocus?,
+        read: @escaping @MainActor (DeliveryFocus) -> Sample?,
+        checkpoints: [Duration]
+    ) {
+        self.currentFocus = currentFocus
+        self.read = read
+        self.checkpoints = checkpoints
+    }
+
+    private func sample(_ focus: DeliveryFocus) -> Sample? {
+        guard focus.field != nil, focus.matches(currentFocus(focus.pid)) else { return nil }
+        return read(focus)
+    }
 
     public func cancel() {
         watchTask?.cancel()
@@ -185,7 +211,7 @@ public final class PostPasteCorrectionMonitor {
     }
 
     public func beginWatching(
-        targetPID: pid_t,
+        focus: DeliveryFocus,
         pastedText: String,
         existingRulesProvider: @escaping @MainActor () -> [ReplacementRule],
         onSuggestion: @escaping @MainActor (DictionaryCorrectionSuggestion) -> Void
@@ -193,7 +219,7 @@ public final class PostPasteCorrectionMonitor {
         cancel()
         let normalizedPasted = pastedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedPasted.isEmpty,
-              let baseline = PasteVerifier.readFocusedTextAndSelection(expectedPID: targetPID) else {
+              let baseline = sample(focus) else {
             return
         }
 
@@ -209,13 +235,11 @@ public final class PostPasteCorrectionMonitor {
         )
         guard exactRange.location != NSNotFound else { return }
 
-        watchTask = Task { @MainActor [weak self] in
-            let checkpoints: [Int] = [3, 4, 7] // t = 3s, 7s, 14s max, then stops completely
-            for seconds in checkpoints {
-                try? await Task.sleep(for: .seconds(seconds))
-                guard !Task.isCancelled, self != nil else { return }
-                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID,
-                      let current = PasteVerifier.readFocusedTextAndSelection(expectedPID: targetPID) else {
+        watchTask = Task { @MainActor [weak self, checkpoints] in
+            for delay in checkpoints {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self,
+                      let current = self.sample(focus) else {
                     return
                 }
                 let rules = existingRulesProvider()
@@ -225,6 +249,7 @@ public final class PostPasteCorrectionMonitor {
                     insertedRange: exactRange,
                     existingRules: rules
                 ) {
+                    guard focus.matches(self.currentFocus(focus.pid)) else { return }
                     onSuggestion(suggestion)
                     return
                 }

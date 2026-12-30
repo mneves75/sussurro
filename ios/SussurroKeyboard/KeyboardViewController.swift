@@ -5,7 +5,6 @@ import os
 import SussurroCore
 import Synchronization
 import UIKit
-import UniformTypeIdentifiers
 
 /// Overlay that only intercepts touches landing on its interactive subviews (style menu);
 /// callouts are non-interactive so typing passes straight through to the key plane.
@@ -103,7 +102,20 @@ class KeyboardViewController: UIInputViewController {
     private var undoInsertion: (target: KeyboardDocumentSnapshot, text: String)?
     private var successfulDictations = 0
     private var dictationDocumentSnapshot: KeyboardDocumentSnapshot?
-    private var pendingRedirectText: String?
+    private struct InsertionOffer {
+        let target: KeyboardDocumentSnapshot
+        let text: String
+        let isDictation: Bool
+        let expires: ContinuousClock.Instant
+    }
+    private var offer: InsertionOffer?
+    private var offerExpiry: Task<Void, Never>?
+    private var pendingReceipt: (target: KeyboardDocumentSnapshot, practiceID: UUID?)?
+    private let previewView = KeyboardPreviewView()
+    private let speechPreview = KeyboardSpeechPreview()
+    private var recordingSettings: AppSettings?
+    private var recordingPreferences: IOSKeyboardPreferences?
+    private var timings: KeyboardTimings { keyPlane.timings }
     private var isPushToTalkActive = false
     private var interactionMachine = KeyboardInteractionMachine()
     private lazy var voiceHaptic = UIImpactFeedbackGenerator(style: .rigid)
@@ -116,7 +128,7 @@ class KeyboardViewController: UIInputViewController {
     private var aiPromptTask: Task<Void, Never>?
 
     // Typing state
-    private lazy var hostText = HostText { [unowned self] in textDocumentProxy }
+    private lazy var hostText = HostText(timings: timings) { [unowned self] in textDocumentProxy }
     private var lexiconWords: [String] = []
     private var currentSuggestions: [KeyboardSuggestion] = []
     private var suggestionsToken = ""
@@ -129,6 +141,8 @@ class KeyboardViewController: UIInputViewController {
     private var pendingSuggestionTarget: KeyboardDocumentSnapshot?
     private var predictionTask: Task<Void, Never>?
     private var lastAutocorrection: PendingKeyboardCorrection?
+    private var correctionGeneration: String?
+    private var suggestionGeneration: String?
     private var expectedAfterSpace: KeyboardDocumentSnapshot?
     /// Tap points of consecutive real-finger ASCII letters, in pitch units of `tapTraceGeometry`.
     /// Consumed only through `TouchTrace`'s self-validation against the current token.
@@ -136,6 +150,22 @@ class KeyboardViewController: UIInputViewController {
     private var tapTracePoints: [CGPoint] = []
     private var needsBoundaryGuess = false
     private var tapTraceGeometry: TouchGeometry?
+    private var allShortTaps = true
+    private struct PracticeSample {
+        let id: UUID
+        let generation: String
+        let trace: TouchTrace
+        let geometry: TouchGeometry
+        let landscape: Bool
+    }
+    private struct StandingWord {
+        let word: String
+        let generation: String
+        let afterSpace: KeyboardDocumentSnapshot
+        let practice: PracticeSample?
+    }
+    private var standingWord: StandingWord?
+    private var practiceBinding: (id: UUID, document: UUID)?
     private var suppressedAutocorrectWord: String?
     private var lastDocumentID: UUID?
     private var showEmojiPanel = false
@@ -192,6 +222,8 @@ class KeyboardViewController: UIInputViewController {
     override func loadView() {
         // Mirror Hex: preserve UIKit's inputView geometry & sizing flags instead of forcing self-sizing,
         // and wire both `inputView` and `view` to `KeyboardInputView`.
+        timings.begin(.launch)
+        timings.sample(.launch)
         super.loadView()
         let system = inputView
         let input = KeyboardInputView(frame: system?.frame ?? .zero, inputViewStyle: system?.inputViewStyle ?? .keyboard)
@@ -240,8 +272,12 @@ class KeyboardViewController: UIInputViewController {
         stripTarget = nil
         hostText.forget()
         undoInsertion = nil
-        pendingRedirectText = nil
-        stripView.hideChip(.fieldChanged)
+        invalidateOffer()
+        standingWord = nil
+        pendingReceipt = nil
+        dictationDocumentSnapshot = nil
+        endPreview()
+        timings.sample(.dismissed)
         stripView.hideChip(.undoDictation)
         cancelLaunchWork()
         abandonWarmWait()
@@ -284,7 +320,7 @@ class KeyboardViewController: UIInputViewController {
         Self.activeControllers[keyboardID] = WeakController(self)
         Self.registerSupersededRetirement(keeping: keyboardID)
         lastDocumentID = KeyboardDocumentProxySafety.documentIdentifier(of: textDocumentProxy)
-        keyboardSessionID = Int(Date().timeIntervalSince1970)
+        keyboardSessionID = Int.random(in: 1...Int.max)
         reloadPreferences()
         logFieldTraits("appear")
         layoutEngine = KeyboardLayoutEngine()
@@ -355,6 +391,16 @@ class KeyboardViewController: UIInputViewController {
     private func refreshFromHost() {
         guard isShown else { return }
         let context = hostText.read()
+        observeDelivery(context)
+        if let offer, !context.isConfirmed || offer.target != context.target || !hasFullAccess { invalidateOffer() }
+        if let start = dictationDocumentSnapshot, !context.isConfirmed || context.target != start {
+            dictationDocumentSnapshot = nil
+            endPreview()
+        }
+        if let staged = standingWord, context.isConfirmed {
+            let token = autocorrectEngine.currentWordPrefix(in: context.before)
+            if !stillPrecedes(token, at: context, staged: staged) { standingWord = nil }
+        }
         if context.target.documentID != lastDocumentID {
             lastDocumentID = context.target.documentID
             expectedAfterSpace = nil
@@ -378,6 +424,9 @@ class KeyboardViewController: UIInputViewController {
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        endPreview()
+        standingWord = nil
+        invalidateOffer()
         memoryWarned = true
         memoryWarnedAt = Date()
         cancelLaunchWork()
@@ -448,6 +497,10 @@ class KeyboardViewController: UIInputViewController {
             let lists = await KeyboardLexicon.load(from: bundle)
             guard !Task.isCancelled, let self, self.isShown else { return }
             self.wordLists = lists
+            if lists.isReady {
+                self.timings.mark(.vocabulary, since: .launch)
+                self.timings.sample(.lists)
+            }
             // A word can already be on the strip when a delayed load completes.
             if !self.suggestionsToken.isEmpty, self.suggestionTask == nil, self.stripTarget != nil {
                 self.refreshSuggestions()
@@ -500,7 +553,11 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         let previous = prefs
         let settings = appSettings
         reloadPreferences()
+        if !prefs.typing.previewLocalDictation || prefs.presentationMode != previous.presentationMode { endPreview() }
+        if previous.typing != prefs.typing || previous.presentationMode != prefs.presentationMode { standingWord = nil }
         if learnedWordsStore.reload() {
+            standingWord = nil
+            suppressedAutocorrectWord = nil
             lastGlide = nil
             currentSuggestions = []
             stripView.setSuggestions([])
@@ -582,6 +639,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             self.handleInputModeList(from: self.keyPlane, with: event)
         }
         view.addSubview(keyPlane)
+        view.addSubview(previewView)
         inputView?.noteMountedSubview(keyPlane)
 
         overlayHost.backgroundColor = .clear
@@ -690,6 +748,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         let keysY = stripY + metrics.stripHeight
         let keyArea = CGRect(x: 0, y: keysY, width: bounds.width, height: max(0, bounds.height - keysY))
         keyPlane.frame = keyArea
+        previewView.frame = keyArea
         overlayHost.frame = bounds
 
         emojiController.layout(in: keyArea, metrics: metrics)
@@ -800,6 +859,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     private func applyPalette() {
         palette = .make(theme: prefs.theme, traitCollection: view.traitCollection)
         keyPlane.apply(palette: palette)
+        previewView.apply(palette: palette)
         stripView.apply(palette: palette)
         emojiController.apply(palette: palette)
         if let styleMenu, !styleMenu.isHidden {
@@ -810,6 +870,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     private func applyModeVisibility() {
         // Keep the insertion point stable until the persisted transcript is delivered.
         let dictationActive = isDictating || isTranscribing
+        if !dictationActive && !previewView.isHidden { endPreview() }
         keyPlane.isHidden = showEmojiPanel && !dictationActive
         keyPlane.isUserInteractionEnabled = !dictationActive
         keyPlane.accessibilityElementsHidden = dictationActive
@@ -872,6 +933,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     }
 
     private func clearTapTrace() {
+        allShortTaps = true
         tapTraceLetters.removeAll(keepingCapacity: true)
         tapTracePoints.removeAll(keepingCapacity: true)
         tapTraceGeometry = nil
@@ -892,6 +954,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                 clearTapTrace()
                 return
             }
+            allShortTaps = allShortTaps && plane.currentLetterIsShortTap
             tapTraceLetters.append(ch)
             tapTracePoints.append(geometry.pitchPoint(point))
             return
@@ -976,8 +1039,13 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         suggestionsToken = autocorrectEngine.currentWordPrefix(in: before)
         autocorrectEngine.isAutocorrectEnabled = prefs.typing.autocorrection && autocorrectEnabledForField
             && suppressedAutocorrectWord?.lowercased() != suggestionsToken.lowercased()
+        #if DEBUG || SUSSURRO_DIAGNOSTICS
+        autocorrectEngine.completionMode = prefs.typing.testContextualCompletions ? .split : .baseline
+        #endif
         let quick = QuickSpelling(spellChecker, allowGuesses: pass == .boundary)
-        let learned = learnedWordsStore.suggestionSnapshot()
+        let learned = prefs.typing.learnsTyping && canLearnTypedWords && target.documentID != nil
+            ? learnedWordsStore.suggestionSnapshot() : (words: [], rejections: [], generation: nil)
+        suggestionGeneration = learned.generation
         currentSuggestions = autocorrectEngine.suggestions(
             contextBefore: before,
             primaryLanguage: language,
@@ -988,9 +1056,13 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             lexiconTerms: lexiconWords,
             pendingRevert: lastAutocorrection?.edit,
             lexicon: wordLists,
-            touchTrace: currentTouchTrace(),
+            touchTrace: calibratedTrace(for: context),
             rejectedCorrections: learned.rejections
         )
+        if currentSuggestions.contains(where: { $0.replacement != suggestionsToken }) {
+            timings.mark(.useful, since: .edit)
+        }
+        if pass != .typing || !quick.skippedGuesses { timings.mark(.settled, since: .edit) }
         needsBoundaryGuess = quick.skippedGuesses && !currentSuggestions.contains(where: \.willAutoReplace)
         if KeyboardDiagnostics.enabled, KeyboardDiagnostics.practiceActive, !suggestionsToken.isEmpty {
             KeyboardDiagnostics.event("ac.slots", "token=\(suggestionsToken) auto=\(autocorrectEngine.isAutocorrectEnabled) "
@@ -1080,6 +1152,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     private func refreshAfterEdit(deferSpelling: Bool = false, swiped: SwipedWord? = nil) {
         lastGlide = swiped
         let context = hostText.read()
+        observeDelivery(context)
         syncCapitalization(before: context.before)
         rebuildKeys()
         guard deferSpelling, isShown else {
@@ -1100,6 +1173,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     /// Space / closing punctuation / return: applies an active `primary(autoReplace: true)` correction.
     private func commitWordBoundary(_ boundary: String, context supplied: TypingContext? = nil) {
         let context = supplied ?? hostText.read()
+        let previous = standingWord
+        standingWord = nil
         guard context.isConfirmed else {
             // The host may have refused the last edit, so a correction could delete the wrong letters.
             hostText.insertText(boundary)
@@ -1123,6 +1198,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
            token == suggestionsToken, let target = stripTarget,
            let correction = primary.commit(token: token, boundary: boundary, target: target,
                                            current: currentDocumentSnapshot(), before: before, input: hostText) {
+            correctionGeneration = suggestionGeneration
             lastAutocorrection = correction
             clearTapTrace()
             KeyboardDiagnostics.event("ac.commit", KeyboardDiagnostics.practiceActive ? "from=\(token) to=\(primary.replacement)" : "")
@@ -1134,8 +1210,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             KeyboardDiagnostics.event("ac.keep", "why=\(why)" + (KeyboardDiagnostics.practiceActive ? " token=\(token)" : ""))
         }
 
-        if !token.isEmpty, context.target.selectedText.isEmpty, !context.target.cursorInsideWord {
-            recordStandingWordIfNeeded(token)
+        if boundary == " ", !suppressed {
+            stageOrConfirm(token: token, context: context, previous: previous)
         }
         hostText.insertText(boundary)
         lastAutocorrection = nil
@@ -1167,14 +1243,77 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         )
     }
 
-    private func recordStandingWordIfNeeded(_ token: String) {
-        guard prefs.typing.autocorrection, canLearnTypedWords, token.utf8.count <= LearnedWordsStore.maxWordBytes else { return }
-        guard !learnedWordsStore.contains(token) else { return }
-        let known = wordLists?.contains(token) == true
-            || spellChecker.isWordValid(token, language: KeyboardAutocorrectEngine.ptBRLocale)
-            || spellChecker.isWordValid(token, language: KeyboardAutocorrectEngine.enUSLocale)
-        guard !known else { return }
-        learnedWordsStore.recordStandingWord(token, sessionID: keyboardSessionID)
+    private var passiveLearningEnabled: Bool {
+        guard prefs.typing.autocorrection, prefs.typing.learnsTyping, canLearnTypedWords,
+              let defaults = keyboardDefaults else { return false }
+        let live = IOSKeyboardPreferences.load(from: defaults).typing
+        return live.learnsTyping && live.autocorrection
+    }
+
+    private func stillPrecedes(_ next: String, at context: TypingContext, staged: StandingWord) -> Bool {
+        let expected = staged.afterSpace
+        guard context.target.documentID == expected.documentID, context.target.selectedText.isEmpty,
+              context.target.afterInputHead == expected.afterInputHead, let before = context.before,
+              before.hasSuffix(next) else { return false }
+        return before.dropLast(next.count).hasSuffix(expected.beforeInputTail)
+    }
+
+    private var landscape: Bool {
+        if traitCollection.userInterfaceIdiom == .pad, let bounds = view.window?.windowScene?.screen.bounds {
+            return bounds.width > bounds.height
+        }
+        return traitCollection.verticalSizeClass == .compact
+    }
+
+    private func practiceID(for target: KeyboardDocumentSnapshot) -> UUID? {
+        guard prefs.typing.calibrateTouches, allShortTaps, let document = target.documentID,
+              let id = PracticeDictationReceipt.activeID else { return nil }
+        if practiceBinding?.id != id { practiceBinding = (id, document) }
+        return practiceBinding?.document == document ? id : nil
+    }
+
+    private func calibratedTrace(for context: TypingContext) -> TouchTrace? {
+        guard let trace = currentTouchTrace() else { return nil }
+        guard let geometry = tapTraceGeometry, let defaults = keyboardDefaults, context.isConfirmed,
+              practiceID(for: context.target) != nil, passiveLearningEnabled else { return trace }
+        return KeyboardTouchCalibration.adjusted(trace, geometry: geometry, practice: true, in: defaults,
+                                                 landscape: landscape)
+    }
+
+    private func stageOrConfirm(token: String, context: TypingContext, previous: StandingWord?) {
+        let target = context.target
+        guard isShown, !token.isEmpty, target.documentID != nil, target.documentID == lastDocumentID,
+              target.selectedText.isEmpty, !target.cursorInsideWord, let wordLists, wordLists.isReady,
+              !ProtectedSpanScanner.protectsEnd(of: target.beforeInputTail),
+              let trace = currentTouchTrace(), trace.points(for: token) != nil,
+              let generation = learnedWordsStore.currentGeneration, passiveLearningEnabled else { return }
+
+        let practice = practiceID(for: target)
+        if let previous, previous.generation == generation, stillPrecedes(token, at: context, staged: previous) {
+            if let sample = previous.practice, sample.id == practice, let defaults = keyboardDefaults,
+               sample.geometry == tapTraceGeometry, sample.landscape == landscape {
+                KeyboardTouchCalibration.recordAccepted(sample.trace, geometry: sample.geometry, practice: true,
+                    in: defaults, landscape: landscape, expectedGeneration: sample.generation)
+            }
+            if previous.practice == nil {
+                learnedWordsStore.recordStandingWord(previous.word, sessionID: keyboardSessionID, generation: generation)
+            }
+        }
+
+        let sample: PracticeSample?
+        if let practice, let geometry = tapTraceGeometry, let defaults = keyboardDefaults,
+           wordLists.contains(token) {
+            sample = PracticeSample(id: practice, generation: KeyboardTouchCalibration.generation(in: defaults),
+                                    trace: trace, geometry: geometry, landscape: landscape)
+        } else {
+            guard token.utf8.count <= LearnedWordsStore.maxWordBytes, token.count >= 3,
+                  !learnedWordsStore.contains(token), !wordLists.contains(token),
+                  !spellChecker.isWordValid(token, language: KeyboardAutocorrectEngine.ptBRLocale),
+                  !spellChecker.isWordValid(token, language: KeyboardAutocorrectEngine.enUSLocale) else { return }
+            sample = nil
+        }
+        let expected = TypingContext(context, replacing: 0, with: " ").target
+        standingWord = StandingWord(word: token, generation: generation, afterSpace: expected, practice: sample)
     }
 
     private func insertCharacter(_ character: String) {
@@ -1205,6 +1344,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         default: allowPeriod = true
         }
         if layoutEngine.handleSpaceTap(contextBefore: context.before, returnToLetters: returnToLetters, allowPeriod: allowPeriod) {
+            standingWord = nil
             hostText.deleteBackward()
             hostText.insertText(". ")
             lastAutocorrection = nil
@@ -1246,9 +1386,9 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
            correction.revert(at: context.target, before: context.before, keepBoundary: false, input: hostText) {
             lastAutocorrection = nil
             suppressedAutocorrectWord = correction.edit.originalWord
-            if prefs.typing.autocorrection, canLearnTypedWords {
+            if passiveLearningEnabled, context.target.documentID != nil, let correctionGeneration {
                 learnedWordsStore.recordCorrectionRejection(typed: correction.edit.originalWord,
-                                                            correction: correction.edit.correctedWord)
+                                                            correction: correction.edit.correctedWord, generation: correctionGeneration)
             }
             KeyboardDiagnostics.event("ac.revert", KeyboardDiagnostics.practiceActive ? "to=\(correction.edit.originalWord)" : "")
             refreshAfterEdit()
@@ -1289,6 +1429,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     }
 
     private func applySuggestion(_ suggestion: KeyboardSuggestion) {
+        standingWord = nil
         let context = hostText.read()
         if let pendingSuggestionTarget {
             refreshSuggestions(context: context)
@@ -1311,19 +1452,18 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                 refreshAfterEdit()
                 return
             }
-            if prefs.typing.autocorrection, canLearnTypedWords {
-                learnedWordsStore.recordStandingWord(correction.edit.originalWord, sessionID: keyboardSessionID)
+            if passiveLearningEnabled, context.target.documentID != nil, let correctionGeneration {
                 learnedWordsStore.recordCorrectionRejection(typed: correction.edit.originalWord,
-                                                            correction: correction.edit.correctedWord)
+                                                            correction: correction.edit.correctedWord, generation: correctionGeneration)
             }
             lastAutocorrection = nil
         case .keepLiteral:
-            if canLearnTypedWords {
+            if prefs.typing.learnsTyping, canLearnTypedWords, context.target.documentID != nil, let suggestionGeneration {
                 if let primary = currentSuggestions.first(where: \.willAutoReplace) {
                     learnedWordsStore.recordCorrectionRejection(typed: suggestion.replacement,
-                                                                correction: primary.replacement)
+                                                                correction: primary.replacement, generation: suggestionGeneration)
                 }
-                learnedWordsStore.learnExplicitly(suggestion.replacement)
+                learnedWordsStore.learnExplicitly(suggestion.replacement, generation: suggestionGeneration)
             }
             hostText.insertText(" ")
             lastAutocorrection = nil
@@ -1336,14 +1476,6 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         }
         suppressedAutocorrectWord = nil
         refreshAfterEdit()
-    }
-
-    /// Dictated or AI text copied for the redirect chip: device-local (no Universal Clipboard) and self-expiring.
-    private func copyEphemeral(_ text: String) {
-        UIPasteboard.general.setItems(
-            [[UTType.plainText.identifier: text]],
-            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)]
-        )
     }
 
     private func configureHistoryMenu() {
@@ -1375,10 +1507,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     private func historyAction(text: String, target: KeyboardDocumentSnapshot) -> UIAction {
         let label = String(text.prefix(64)).replacingOccurrences(of: "\n", with: " ")
         return UIAction(title: label + (text.count > 64 ? "…" : "")) { [weak self] _ in
-            guard let self, self.isShown, self.hasFullAccess, !self.isDictating,
-                  !self.isTranscribing, !self.isAIPromptMode,
-                  self.textDocumentProxy.isSecureTextEntry != true,
-                  target.matchesForInsertion(self.currentDocumentSnapshot()) else { return }
+            guard let self, let current = self.insertionContext(),
+                  target.matchesForInsertion(current.target) else { return }
             self.dismissTransientChips()
             self.undoInsertion = (target, text)
             self.hostText.insertText(text)
@@ -1397,6 +1527,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     }
 
     private func dismissTransientChips() {
+        invalidateOffer()
         if stripView.activeChip == .undoDictation {
             stripView.hideChip(.undoDictation)
             interactionMachine.apply(.clearUndoOrDismissHint)
@@ -1412,7 +1543,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     private func handleUndoDictation() {
         stripView.hideChip(.undoDictation)
         interactionMachine.apply(.clearUndoOrDismissHint)
-        guard let undo = undoInsertion else { return }
+        pendingReceipt = nil
+        guard hasFullAccess, isShown, let undo = undoInsertion else { return }
         undoInsertion = nil
         let context = hostText.read()
         guard context.isConfirmed, undo.target.canUndo(undo.text, current: context.target, beforeInput: context.before) else { return }
@@ -1548,24 +1680,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             self.isRunningAIPrompt = false
             if let generated, !generated.isEmpty {
                 self.closeAIPromptBar()
-                if !targetSnapshot.matchesForInsertion(self.currentDocumentSnapshot()) {
-                    self.pendingRedirectText = generated
-                    if self.hasFullAccess {
-                        self.copyEphemeral(generated)
-                    }
-                    self.stripView.showChip(
-                        .fieldChanged,
-                        message: KeyboardCopy.fieldChangedCopied(self.uiLanguage),
-                        actionTitle: L10n.kbdPaste(self.uiLanguage),
-                        dismissible: true,
-                        autoHideAfter: .seconds(8)
-                    )
-                    return
-                }
-                self.undoInsertion = (targetSnapshot, generated)
-                self.hostText.insertText(generated)
-                self.showUndoChip()
-                self.refreshAfterEdit()
+                self.deliverGeneratedReply(generated, startedAt: context.isConfirmed ? targetSnapshot : nil)
             } else {
                 self.aiPromptStatus = KeyboardCopy.aiUnavailable(self.uiLanguage)
                 self.refreshAIPromptBar()
@@ -1679,32 +1794,135 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         hostText.read().target
     }
 
-    /// Inserts an already-persisted transcript only if the field/cursor is unchanged since dictation
-    /// began; otherwise copies it and offers Paste (the text is already safe in `HistoryStore`).
-    private func deliverPersistedTranscript(_ text: String) {
-        let inserted = text + " "
-        let startSnapshot = dictationDocumentSnapshot
+    private func insertionContext(allowCopy: Bool = false) -> TypingContext? {
+        guard isShown, hasFullAccess, !isDictating, !isTranscribing, !isAIPromptMode,
+              textDocumentProxy.isSecureTextEntry != true else { return nil }
+        if let type = textDocumentProxy.textContentType ?? nil,
+           [UITextContentType.password, .newPassword, .oneTimeCode, .creditCardNumber, .creditCardSecurityCode].contains(type) {
+            return nil
+        }
+        let context = hostText.read()
+        guard context.isConfirmed, context.target.documentID != nil,
+              allowCopy || (context.target.selectedText.isEmpty && !context.target.cursorInsideWord) else { return nil }
+        return context
+    }
+
+    private func invalidateOffer() {
+        offerExpiry?.cancel()
+        offerExpiry = nil
+        offer = nil
+        stripView.hideChip(.fieldChanged)
+        stripView.hideChip(.copyReply)
+    }
+
+    /// Only the final from an already committed history entry reaches this method.
+    func deliverPersistedTranscript(_ text: String, startedAt: KeyboardDocumentSnapshot?) {
         dictationDocumentSnapshot = nil
-        guard isShown, hasFullAccess else { return }
-        if let startSnapshot, !startSnapshot.matchesForInsertion(currentDocumentSnapshot()) {
-            pendingRedirectText = inserted
-            if hasFullAccess {
-                copyEphemeral(text)
-            }
-            stripView.showChip(
-                .fieldChanged,
-                message: KeyboardCopy.fieldChangedCopied(uiLanguage),
-                actionTitle: L10n.kbdPaste(uiLanguage),
-                dismissible: true,
-                autoHideAfter: .seconds(8)
-            )
+        timings.mark(.persisted, since: .stop)
+        endPreview()
+        deliverOrOffer(text + " ", startedAt: startedAt, isDictation: true)
+        if isShown && UIAccessibility.isVoiceOverRunning {
+            UIAccessibility.post(notification: .announcement,
+                                 argument: uiLanguage.resolvedIsPortuguese ? "Ditado salvo" : "Dictation saved")
+        }
+    }
+
+    func deliverGeneratedReply(_ text: String, startedAt: KeyboardDocumentSnapshot?) {
+        deliverOrOffer(text, startedAt: startedAt, isDictation: false)
+    }
+
+    private func deliveryRefused(isDictation: Bool) {
+        if isDictation { timings.mark(.refused, since: .stop) }
+        guard isShown, !isDictating, !isTranscribing, !isAIPromptMode else { return }
+        let pt = uiLanguage.resolvedIsPortuguese
+        showStatusMessage(isDictation ? (pt ? "Ditado salvo no Histórico" : "Dictation saved in History")
+                                      : (pt ? "Resposta não inserida" : "Reply not inserted"))
+    }
+
+    private func deliverOrOffer(_ text: String, startedAt: KeyboardDocumentSnapshot?, isDictation: Bool) {
+        invalidateOffer()
+        pendingReceipt = nil
+        guard let destination = insertionContext(allowCopy: !isDictation) else {
+            deliveryRefused(isDictation: isDictation)
             return
         }
-        undoInsertion = (currentDocumentSnapshot(), inserted)
-        hostText.insertText(inserted)
+        let copyReply = !isDictation && (!destination.target.selectedText.isEmpty || destination.target.cursorInsideWord)
+        if !copyReply, startedAt?.matchesForInsertion(destination.target) == true {
+            insertResult(text, at: destination, isDictation: isDictation)
+            return
+        }
+        if isDictation { timings.mark(.offered, since: .stop) }
+        offer = InsertionOffer(target: destination.target, text: text, isDictation: isDictation,
+                               expires: .now + .seconds(12))
+        let pt = uiLanguage.resolvedIsPortuguese
+        let message = isDictation ? (pt ? "Ditado salvo" : "Dictation saved") : (pt ? "Resposta pronta" : "Reply ready")
+        let action = copyReply ? (pt ? "Copiar" : "Copy") : (pt ? "Inserir aqui" : "Insert here")
+        stripView.showChip(copyReply ? .copyReply : .fieldChanged, message: message, actionTitle: action, dismissible: true)
+        offerExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled else { return }
+            guard let self else { return }
+            let expiredReply = offer?.isDictation == false && (stripView.activeChip == .copyReply || stripView.activeChip == .fieldChanged)
+            invalidateOffer()
+            if expiredReply { deliveryRefused(isDictation: false) }
+        }
+    }
+
+    private func insertResult(_ text: String, at context: TypingContext, isDictation: Bool) {
+        standingWord = nil
+        undoInsertion = (context.target, text)
+        if isDictation {
+            let expected = TypingContext(context, replacing: 0, with: text)
+            pendingReceipt = (expected.target, PracticeDictationReceipt.activeID)
+            timings.mark(.requested, since: .stop)
+        }
+        hostText.insertText(text)
         lastAutocorrection = nil
         refreshAfterEdit()
         showUndoChip()
+    }
+
+    private func observeDelivery(_ context: TypingContext) {
+        guard let pendingReceipt, context.isConfirmed else { return }
+        self.pendingReceipt = nil
+        guard pendingReceipt.target == context.target else {
+            timings.mark(.unknown, since: .stop)
+            return
+        }
+        timings.mark(.observed, since: .stop)
+        successfulDictations += 1
+        if let practice = pendingReceipt.practiceID, practice == PracticeDictationReceipt.activeID {
+            PracticeDictationReceipt.markDelivered()
+        }
+    }
+
+    private func endPreview() {
+        speechPreview.stop()
+        previewView.display(nil)
+    }
+
+    private func beginPreview(jobID: String) {
+        #if DEBUG || SUSSURRO_DIAGNOSTICS
+        guard prefs.typing.previewLocalDictation, !isDictationBarMode, let start = dictationDocumentSnapshot,
+              let settings = recordingSettings else { return }
+        speechPreview.start(jobID: jobID, language: settings.language, isEligible: { [weak self] in
+            guard let self, self.isShown, self.hasFullAccess, self.activeJobID == jobID,
+                  self.interactionMachine.state == .recordingInKeyboard, !self.isDictationBarMode,
+                  self.prefs.typing.previewLocalDictation, self.canLearnTypedWords,
+                  self.dictationDocumentSnapshot == start,
+                  KeyboardLaunchWork.allowsOptionalWork(headroomBytes: self.availableMemoryBytes(),
+                                                       memoryWarned: self.memoryWarned) else { return false }
+            let current = self.hostText.read()
+            return current.isConfirmed && start.matchesForInsertion(current.target)
+        }, onUpdate: { [weak self] transcript in
+            guard let self else { return }
+            if transcript != nil, self.previewView.isHidden {
+                self.timings.mark(.firstWord, since: .speech)
+                self.timings.sample(.preview)
+            }
+            self.previewView.display(transcript)
+        })
+        #endif
     }
 
     private func startInKeyboardDictation() {
@@ -1715,8 +1933,15 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         closeStyleMenu()
         if isAIPromptMode { closeAIPromptBar() }
         keyPlane.resetTouches(reason: "dictationStart")
-        // Capture the target field BEFORE any async capture/transcription starts.
-        dictationDocumentSnapshot = currentDocumentSnapshot()
+        invalidateOffer()
+        standingWord = nil
+        pendingReceipt = nil
+        endPreview()
+        timings.begin(.speech)
+        // No automatic insertion or live words without a confirmed initial destination.
+        dictationDocumentSnapshot = insertionContext()?.target
+        recordingSettings = appSettings
+        recordingPreferences = prefs
 
         let warm = (bridge.readSnapshot()?.warmUntil ?? 0) > Date().timeIntervalSince1970
         let headroom = KeyboardMemoryBudget.allowsCaptureStart(
@@ -1778,6 +2003,9 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                       !self.isWarmRemoteActive, self.activeJobID == jobID else { return }
                 if self.isStartingDictation {
                     self.interactionMachine.apply(.firstAudioChunkArrived)
+                    self.timings.mark(.firstPCM, since: .speech)
+                    self.timings.sample(.capture)
+                    self.beginPreview(jobID: jobID)
                     self.refreshVoiceStatus()
                 }
                 self.stripView.setLevel(level)
@@ -1786,6 +2014,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                     let slice = chunk.count <= remaining ? chunk : Array(chunk.prefix(remaining))
                     self.capturedSamples.append(contentsOf: slice)
                     self.walContinuation?.yield(slice)
+                    self.speechPreview.append(slice, jobID: jobID)
                 }
                 if self.isDictating, self.capturedSamples.count >= KeyboardMemoryBudget.maxInKeyboardSampleCount {
                     self.stopInKeyboardDictation()
@@ -1881,6 +2110,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     /// Cancel button: tells the warm host to cancel, or stops capture and discards the WAL.
     private func cancelDictation() {
         guard isDictating || isStoppingLocalCapture else { return }
+        endPreview()
         warmMeterTask?.cancel()
         if isWarmRemoteActive {
             let jobID = activeJobID ?? UUID().uuidString
@@ -1915,6 +2145,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             showStatusMessage(L10n.noSpeechCaptured(uiLanguage))
             return
         }
+        timings.begin(.stop)
+        speechPreview.stop()
         let warm = isWarmRemoteActive
         warmMeterTask?.cancel()
         interactionMachine.apply(.stopDictation)
@@ -1950,6 +2182,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         if !isShown {
             KeyboardWebCapturePool.shared.park(ownerID: keyboardID)
         }
+        let settings = recordingSettings ?? appSettings
+        let options = recordingPreferences ?? prefs
         let samples = capturedSamples
         capturedSamples.removeAll(keepingCapacity: false)
         activeJobID = nil
@@ -1970,38 +2204,43 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         Task { [weak self] in
             guard let self else { return }
             await drain?.value
+            await self.speechPreview.waitForRelease()
+            self.timings.sample(.recognition)
             self.reloadPreferences()
             do {
                 let result: TranscriptionResult
-                if let paired = CompanionKeychainStore().load(),
+                if self.hasFullAccess, options.hasConfirmedCompanionConsent,
+                   options.companionPreferenceRaw != CompanionEnginePreference.localOnly.rawValue,
+                   let paired = CompanionKeychainStore().load(),
                    prefs.hasConfirmedCompanionConsent,
                    prefs.companionPreferenceRaw != CompanionEnginePreference.localOnly.rawValue {
                     await self.companionClient.configure(with: paired)
                     if let remoteRes = try? await self.companionClient.transcribe(
                         samples: samples,
-                        language: self.appSettings.language,
-                        mode: self.appSettings.transcriptMode,
+                        language: settings.language,
+                        mode: settings.transcriptMode,
                         timestamps: false,
                         quantization: .int4,
                         encoder: .gpu
                     ) {
                         result = remoteRes
                     } else {
-                        result = try await self.transcribeOnDeviceInKeyboard(samples: samples, settings: self.appSettings)
+                        result = try await self.transcribeOnDeviceInKeyboard(samples: samples, settings: settings)
                     }
                 } else {
-                    result = try await self.transcribeOnDeviceInKeyboard(samples: samples, settings: self.appSettings)
+                    result = try await self.transcribeOnDeviceInKeyboard(samples: samples, settings: settings)
                 }
 
+                self.timings.mark(.finalText, since: .stop)
                 let replaced = ReplacementDictionary.apply(
                     result.text,
-                    rules: self.appSettings.replacementRules,
-                    vocabulary: self.appSettings.personalVocabulary
+                    rules: settings.replacementRules,
+                    vocabulary: settings.personalVocabulary
                 )
                 let styled = DictationStyleFormatter.format(
                     replaced,
-                    options: self.prefs.formatting,
-                    language: self.appSettings.language
+                    options: options.formatting,
+                    language: settings.language
                 )
                 let text = styled.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty {
@@ -2009,8 +2248,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                         id: UUID(uuidString: jobID) ?? UUID(),
                         rawText: result.text,
                         finalText: text,
-                        language: self.appSettings.language,
-                        mode: self.appSettings.transcriptMode,
+                        language: settings.language,
+                        mode: settings.transcriptMode,
                         polishMode: .off,
                         quantization: .int8,
                         sourceName: L10n.keyboardTitle(self.uiLanguage),
@@ -2021,8 +2260,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                     try await self.historyStore.prepend(entry, maxEntries: 200)
                     await self.walWriter.discard(jobID: jobID)
                     self.interactionMachine.apply(.transcriptionSucceeded(persistedBeforeInsert: true))
-                    self.deliverPersistedTranscript(text)
-                    self.successfulDictations += 1
+                    self.deliverPersistedTranscript(text, startedAt: self.dictationDocumentSnapshot)
                     self.reportPresence(isVisible: true, force: true)
                 } else {
                     await self.walWriter.discard(jobID: jobID)
@@ -2077,8 +2315,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                     }
                     // The host persists to HistoryStore before publishing `.ready` (Zero-Vanishing-Text).
                     self.interactionMachine.apply(.transcriptionSucceeded(persistedBeforeInsert: true))
-                    self.deliverPersistedTranscript(text)
-                    self.successfulDictations += 1
+                    self.deliverPersistedTranscript(text, startedAt: self.dictationDocumentSnapshot)
                     self.refreshVoiceStatus()
                     return
                 }
@@ -2099,7 +2336,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             settings: settings,
             headroomBytes: availableMemoryBytes(),
             memoryWarned: memoryWarned,
-            memoryWarnedAgo: warnedAgo
+            memoryWarnedAgo: warnedAgo,
+            allowModelLoad: !speechPreview.isReleasing
         )
     }
 
@@ -2114,12 +2352,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             return
         }
         lastInsertedSnapshotID = jobID
-        // After an app switch the destination may have changed. Require an explicit paste.
-        pendingRedirectText = text + " "
-        stripView.showChip(.fieldChanged,
-                           message: uiLanguage.resolvedIsPortuguese ? "Ditado pronto" : "Dictation ready",
-                           actionTitle: L10n.kbdPaste(uiLanguage), dismissible: true,
-                           autoHideAfter: .seconds(15))
+        deliverPersistedTranscript(text, startedAt: nil)
     }
 
     private func openContainingApp(request: KeyboardLaunchRequest) {
@@ -2177,6 +2410,7 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
 
     /// Writes the word of a finished swipe. The app may have changed the text since `target`, but the field must be the same.
     func finishGlide(_ path: [CGPoint], centers: [Character: CGPoint], target: KeyboardDocumentSnapshot) {
+        standingWord = nil
         let stroke = KeyboardDiagnostics.stroke
         let context = hostText.read()
         guard let wordLists, acceptsGlide(at: context.target), context.target.documentID == target.documentID else {
@@ -2185,11 +2419,17 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
             return
         }
         let before = context.before ?? ""
-        let words = KeyboardGlideDecoder().words(
+        #if DEBUG || SUSSURRO_DIAGNOSTICS
+        let decoder = KeyboardGlideDecoder(languagePolicy: prefs.typing.testSwipeGeometry ? .geometry : .fixed)
+        #else
+        let decoder = KeyboardGlideDecoder()
+        #endif
+        let words = decoder.words(
             along: path, centers: centers, lexicon: wordLists, after: before,
             primary: prefs.typing.language.resolve(dictation: appSettings.language),
-            personal: learnedWordsStore.allWords() + appSettings.personalVocabulary + lexiconWords
+            personal: (prefs.typing.learnsTyping && canLearnTypedWords ? learnedWordsStore.suggestionSnapshot().words : []) + appSettings.personalVocabulary + lexiconWords
         )
+        timings.mark(.swipeRanked, since: .lift)
         let choices = words.enumerated().map { index, word in
             let text = switch shiftState {
             // “iPhone” keeps its spelling at the start of a sentence.
@@ -2223,6 +2463,13 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
         if isAIPromptMode, handleAIPromptAction(action) {
             return
         }
+        switch action {
+        case .character, .space, .shift: break
+        default: standingWord = nil
+        }
+        timings.sample(.typing)
+        timings.begin(.edit)
+        defer { timings.mark(.keyWork, since: .edit) }
         noteTapTrace(for: action, plane: plane)
         switch action {
         case let .character(value):
@@ -2247,6 +2494,7 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
             cancelPrediction()
             dismissTransientChips()
             showEmojiPanel = true
+            timings.sample(.emoji)
             refreshSuggestions()
             applyModeVisibility()
         case .space:
@@ -2279,8 +2527,11 @@ extension KeyboardViewController: SussurroStripViewDelegate {
 
     func strip(_ strip: SussurroStripView, didRequestLearn word: String) {
         // Same field policy as passive learning: a long-press in a password/OTP/email field never persists the token.
-        guard canLearnTypedWords else { return }
-        learnedWordsStore.learnExplicitly(word)
+        let context = hostText.read()
+        guard prefs.typing.learnsTyping, canLearnTypedWords, context.isConfirmed, context.target.documentID != nil,
+              let suggestionGeneration, context.target == stripTarget,
+              currentSuggestions.contains(where: { $0.replacement == word }) else { return }
+        learnedWordsStore.learnExplicitly(word, generation: suggestionGeneration)
         triggerHaptic()
         if learnedWordsStore.contains(word) {
             strip.flashConfirmation(KeyboardCopy.learned(word, uiLanguage))
@@ -2297,15 +2548,29 @@ extension KeyboardViewController: SussurroStripViewDelegate {
             strip.hideChip(.fullAccessHint)
             interactionMachine.apply(.clearUndoOrDismissHint)
             openContainingApp(request: .setup)
-        case .fieldChanged:
-            strip.hideChip(.fieldChanged)
-            if let text = pendingRedirectText {
-                pendingRedirectText = nil
-                undoInsertion = (currentDocumentSnapshot(), text)
-                hostText.insertText(text)
-                showUndoChip()
-                refreshAfterEdit()
+        case .copyReply:
+            guard strip.activeChip == .copyReply, let pending = offer, !pending.isDictation else { return }
+            invalidateOffer()
+            guard ContinuousClock.now < pending.expires, let current = insertionContext(allowCopy: true),
+                  pending.target.matchesForInsertion(current.target) else {
+                deliveryRefused(isDictation: false)
+                return
             }
+            UIPasteboard.general.setItems(
+                [["public.utf8-plain-text": pending.text]],
+                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)]
+            )
+            strip.flashConfirmation(uiLanguage.resolvedIsPortuguese ? "Resposta copiada" : "Reply copied")
+        case .fieldChanged:
+            let pending = offer
+            invalidateOffer()
+            guard let pending else { return }
+            guard ContinuousClock.now < pending.expires, let destination = insertionContext(),
+                  pending.target.matchesForInsertion(destination.target) else {
+                deliveryRefused(isDictation: pending.isDictation)
+                return
+            }
+            insertResult(pending.text, at: destination, isDictation: pending.isDictation)
         case .message:
             strip.hideChip(.message)
         case .aiPrompt:
@@ -2317,8 +2582,8 @@ extension KeyboardViewController: SussurroStripViewDelegate {
         switch chip {
         case .undoDictation, .fullAccessHint:
             interactionMachine.apply(.clearUndoOrDismissHint)
-        case .fieldChanged:
-            pendingRedirectText = nil
+        case .fieldChanged, .copyReply:
+            invalidateOffer()
         case .aiPrompt:
             closeAIPromptBar()
         case .paste, .message:

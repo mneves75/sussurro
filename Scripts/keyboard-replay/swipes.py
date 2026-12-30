@@ -29,10 +29,14 @@ def main():
     parser.add_argument("--first", choices=("pt", "en"), default="en")
     parser.add_argument("--limit", type=int, default=100_000)
     parser.add_argument("--examples", action="store_true", help="list the misses")
+    parser.add_argument("--timing", action="store_true", help="trial for doubled letters using optional x,y,seconds samples")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         tool = build(Path(folder))
-        run = subprocess.run([tool, KEYBOARD, options.strokes, options.first, str(options.limit)], stdout=subprocess.PIPE, text=True)
+        command = [tool, KEYBOARD, options.strokes, options.first, str(options.limit)]
+        if options.timing:
+            command.append("--timing")
+        run = subprocess.run(command, stdout=subprocess.PIPE, text=True)
     print("\n".join(line for line in run.stdout.splitlines() if options.examples or not line.startswith("miss\t")))
     raise SystemExit(run.returncode)
 

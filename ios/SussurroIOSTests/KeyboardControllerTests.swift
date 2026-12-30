@@ -51,7 +51,7 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
     var connected = true
     var textContentType: UITextContentType?
     override func value(forKey key: String) -> Any? {
-        if key == "documentIdentifier" && !connected { return nil }
+        if key == "documentIdentifier", !MainActor.assumeIsolated({ connected }) { return nil }
         return super.value(forKey: key)
     }
     var spellCheckingType = UITextSpellCheckingType.default
@@ -93,7 +93,8 @@ private class TypingController: KeyboardViewController {
     override var keyboardDefaults: UserDefaults? { UserDefaults(suiteName: suite) }
     override var learningDefaultsNamespace: String { suite }
     override var textDocumentProxy: any UITextDocumentProxy { field }
-    override var hasFullAccess: Bool { false }
+    var access = false
+    override var hasFullAccess: Bool { access }
     override var needsInputModeSwitchKey: Bool { false }
 }
 
@@ -500,6 +501,17 @@ struct KeyboardControllerTests {
                 plane.touchesMoved([touch], with: event)
                 plane.touchesEnded([touch], with: nil)
                 #expect(keyboard.field.text == word, "Swiped \(word) within one frame")
+
+                // A delayed frame can arrive with the lift, without any touchesMoved.
+                keyboard.field.text = ""
+                keyboard.textDidChange(nil)
+                let fast = GlideTouch()
+                fast.point = path[0]
+                plane.touchesBegan([fast], with: nil)
+                fast.point = touch.point
+                fast.time = touch.time
+                plane.touchesEnded([fast], with: event)
+                #expect(keyboard.field.text == word, "Swiped \(word) entirely in the lift event")
             }
         }
     }
@@ -838,7 +850,7 @@ struct KeyboardControllerTests {
         #expect(field.text == "Agora faca ")
         field.connected = true
         enter("zqxvplm")
-        #expect(LearnedWordsStore(suiteName: keyboard.suite).pendingCount > 0)
+        #expect(LearnedWordsStore(suiteName: keyboard.suite).pendingCount == 0, "A programmatic edit has no tap evidence")
         #expect(plane.keys.first?.rawLabel == "1")
         #expect(!plane.keys.contains { $0.kind == .emoji })
         for style in [UIUserInterfaceStyle.dark, .light, .dark] {
@@ -1026,6 +1038,151 @@ struct KeyboardControllerTests {
         touch.time = ProcessInfo.processInfo.systemUptime
         plane.touchesBegan([touch], with: nil)
         plane.touchesEnded([touch], with: nil)
+    }
+
+    @Test func onlyLearnAfterTheHostKeepsTheSeparatorAndNextWord() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            let store = LearnedWordsStore(suiteName: keyboard.suite)
+            @MainActor func word(_ value: String) throws {
+                for ch in value { try tapCenterLetter(String(ch), on: plane) }
+                // WebKit batches the insertions of a turn. Accept the letters before testing the separator.
+                if field.page != nil { field.landInsertion() }
+                let space = try #require(plane.keys.first { $0.kind == .space })
+                let touch = GlideTouch()
+                touch.point = CGPoint(x: space.frame.midX, y: space.frame.midY)
+                touch.time = ProcessInfo.processInfo.systemUptime
+                plane.touchesBegan([touch], with: nil)
+                plane.touchesEnded([touch], with: nil)
+            }
+            @MainActor func count() -> Int {
+                store.reload()
+                return store.pendingCount
+            }
+            field.limit = 7
+            field.page = ""
+            try word("zqxvplm")
+            field.landInsertion()
+            #expect(field.page == "zqxvplm")
+            #expect(field.text == "zqxvplm ")
+            field.text = try #require(field.page)
+            keyboard.textDidChange(nil)
+            #expect(count() == 0)
+            field.limit = .max
+            field.page = nil
+            field.text = ""
+            keyboard.textDidChange(nil)
+            try word("zqxvplm")
+            #expect(count() == 0)
+            keyboard.keyPlane(plane, didPerform: .backspace(isRepeat: false))
+            keyboard.keyPlane(plane, didPerform: .space)
+            try word("hoje")
+            #expect(count() == 0)
+            try word("zqxvplm")
+            store.clearAll()
+            try word("hoje")
+            #expect(count() == 0)
+            keyboard.field.documentIdentifier = UUID()
+            keyboard.field.text = ""
+            keyboard.textDidChange(nil)
+            KeyboardBridgeStore().postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
+            try await Task.sleep(for: .milliseconds(100))
+            try word("zqxvplm")
+            #expect(count() == 0)
+            try word("hoje")
+            #expect(count() == 1)
+            for session in 2...3 {
+                keyboard.beginAppearanceTransition(false, animated: false)
+                keyboard.endAppearanceTransition()
+                keyboard.beginAppearanceTransition(true, animated: false)
+                keyboard.endAppearanceTransition()
+                try await waitUntil { keyboard.glideTarget != nil }
+                try word("zqxvplm")
+                try word("hoje")
+                store.reload()
+                #expect(store.contains("zqxvplm") == (session == 3))
+            }
+        }
+    }
+
+    @Test func deliveryIsIndependentOfLearningEligibility() async throws {
+        try await withKeyboard { keyboard, _ in
+            keyboard.access = true
+            let field = keyboard.field
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            for kind: UIKeyboardType in [.URL, .emailAddress, .webSearch] {
+                field.keyboardType = kind
+                field.textContentType = kind == .emailAddress ? .emailAddress : nil
+                field.text = ""
+                keyboard.textDidChange(nil)
+                keyboard.deliverPersistedTranscript("Busca", startedAt: TypingContext(field).target)
+                #expect(field.text == "Busca ")
+                field.isSecureTextEntry = true
+                keyboard.deliverPersistedTranscript("Recusado", startedAt: TypingContext(field).target)
+                #expect(field.text == "Busca " && strip.activeChip == .message)
+                field.isSecureTextEntry = false
+            }
+        }
+    }
+
+    @Test func aGeneratedReplyDoesNotReplaceASelectionOrCopyToAnotherField() async throws {
+        try await withKeyboard { keyboard, _ in
+            let field = keyboard.field
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            keyboard.access = true
+            let clipboard = UIPasteboard.general.changeCount
+            field.selectedText = "original"
+            keyboard.deliverGeneratedReply("reply", startedAt: TypingContext(field).target)
+            #expect(strip.activeChip == .copyReply && field.text.isEmpty)
+            field.documentIdentifier = UUID()
+            keyboard.strip(strip, didTapChipAction: .copyReply)
+            #expect(strip.activeChip == .message && UIPasteboard.general.changeCount == clipboard)
+            field.isSecureTextEntry = true
+            keyboard.deliverGeneratedReply("private", startedAt: TypingContext(field).target)
+            #expect(strip.activeChip == .message && field.text.isEmpty)
+            field.isSecureTextEntry = false
+            field.selectedText = nil
+            keyboard.deliverGeneratedReply("reply", startedAt: TypingContext(field).target)
+            #expect(field.text == "reply" && UIPasteboard.general.changeCount == clipboard)
+        }
+    }
+
+    @Test func savedDictationRechecksTheOfferedDestination() async throws {
+        try await withKeyboard { keyboard, _ in
+            let field = keyboard.field
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            let initial = TypingContext(field).target
+            keyboard.access = true
+            let clipboard = UIPasteboard.general.changeCount
+            field.documentIdentifier = UUID()
+            keyboard.textDidChange(nil)
+            keyboard.deliverPersistedTranscript("Flamengo", startedAt: initial)
+            #expect(field.text.isEmpty && strip.activeChip == .fieldChanged)
+            #expect(UIPasteboard.general.changeCount == clipboard)
+            field.documentIdentifier = UUID()
+            keyboard.strip(strip, didTapChipAction: .fieldChanged)
+            #expect(field.text.isEmpty)
+            keyboard.deliverPersistedTranscript("Flamengo", startedAt: nil)
+            keyboard.access = false
+            keyboard.strip(strip, didTapChipAction: .fieldChanged)
+            #expect(field.text.isEmpty)
+            keyboard.access = true
+            field.connected = false
+            keyboard.deliverPersistedTranscript("Flamengo", startedAt: TypingContext(field).target)
+            #expect(field.text.isEmpty && strip.activeChip != .fieldChanged)
+            field.connected = true
+            keyboard.deliverPersistedTranscript("Flamengo", startedAt: nil)
+            keyboard.strip(strip, didTapChipAction: .fieldChanged)
+            keyboard.strip(strip, didTapChipAction: .fieldChanged)
+            #expect(field.text == "Flamengo ")
+            keyboard.strip(strip, didTapChipAction: .undoDictation)
+            #expect(field.text.isEmpty)
+            keyboard.deliverPersistedTranscript("Hoje", startedAt: TypingContext(field).target)
+            #expect(field.text == "Hoje ")
+            field.selectedText = "Hoje"
+            keyboard.deliverPersistedTranscript("skip", startedAt: TypingContext(field).target)
+            #expect(field.text == "Hoje " && strip.activeChip != .fieldChanged)
+        }
     }
 
     @Test func typedCorrectionMatchesStripAndUndo() async throws {

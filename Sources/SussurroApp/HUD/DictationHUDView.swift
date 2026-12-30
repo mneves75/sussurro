@@ -415,6 +415,7 @@ struct DictationHUDView: View {
     private func resultCapsule(entry: HistoryEntry, outcome: PasteOutcome) -> some View {
         let icon: String = switch outcome {
         case .insertedDirectly, .pasted: "checkmark.circle.fill"
+        case .savedToHistory: "clock.arrow.circlepath"
         case .copiedSecureInput: "lock.shield.fill"
         case .copiedFocusChanged: "macwindow.badge.plus"
         case .copiedNotEditableTarget: "cursorarrow.click.badge.clock"
@@ -424,7 +425,7 @@ struct DictationHUDView: View {
         let tint: Color = switch outcome {
         case .insertedDirectly, .pasted: .green
         case .copiedSecureInput, .copiedFocusChanged, .copiedNotEditableTarget: .orange
-        case .copiedNoAccessibility, .copiedOnly: .blue
+        case .copiedNoAccessibility, .copiedOnly, .savedToHistory: .blue
         case .failed: .red
         }
         let latencyText = String(format: "%.0f ms", entry.timing.totalMs)

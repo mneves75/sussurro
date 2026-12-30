@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.13.0 (build 36) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
+**Status:** v0.14.0 (build 38) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | `SussurroCore` | SwiftPM Library | Cross-platform domain, 15 formally modeled state machines (`DictationLifecycleMachine`, `PTTStateMachine`, the `KeyboardBridgeStore` capture handoff, `IOSHostWork`, `KeyboardInteractionMachine`, `KeyboardPlaneMachine`, `KeyboardAudioStream`, `KeyboardCaptureOwnership`, `WarmSessionMachine`, `PasteDeliveryMachine`, `AudioCaptureLifecycleMachine`, `CompanionSessionMachine`, `CompanionSessionController`, `EngineRoutingMachine`, `ModelInstallLifecycleMachine`), `HistoryStore`, `ReplacementDictionary`, `FoundationModelsPolisher`, `SubtitleFormatter`, `CohereCoreMLActor`, `KirinkiCoreMLActor`, `KirinkiEditActor`, `OfflineITNFormatter`, `VerifiedArchiveInstaller`, `AppleSpeechActor`, `KeyboardBridge`, `CompanionBinaryResponseCodec`, `MachMemoryTelemetry` |
 | `SussurroMac` (or `#if os(macOS)` inside `SussurroCore`) | SwiftPM | macOS-only `AudioDeviceManager`, `CarbonHotKeyManager`, `ModifierPTTMonitor`, `TextInjector`, `DictationCoordinator`, and Phase 5 `CompanionServer` |
-| `SussurroIOS` | `dev.mneves.Sussurro.ios` | Host app: Liquid Glass Live Studio, History + word-synced playback, File Transcriber, Model Manager, Companion pairing, CloudKit sync, Onboarding, and Phase 0 Hardware Diagnostics |
+| `SussurroIOS` | `dev.mneves.Sussurro.ios` | Host app: Liquid Glass Live Studio, History + word-synced playback, File Transcriber, Model Manager, Companion pairing, Onboarding, and Phase 0 Hardware Diagnostics |
 | `SussurroKeyboard` | `dev.mneves.Sussurro.ios.keyboard` | Custom Keyboard Extension (`UIInputViewController`): App Review 4.4.1 Full-Access-OFF QWERTY + Voice Bar, extracted `KeyboardEmojiController` + `KeyboardDictationEngine`, `WebKitKeyboardCapture`, `LoadGuard` + `os_proc_available_memory` gating |
 | `SussurroWidgets` | `dev.mneves.Sussurro.ios.widgets` | ActivityKit Live Activity + Dynamic Island recording HUD, Control Center toggle, Lock Screen widget, Action Button `AppIntents` |
 | `SussurroShare` | `dev.mneves.Sussurro.ios.share` | Share Extension accepting `public.audio` and `public.movie` (WhatsApp, Voice Memos, Files) |
@@ -56,6 +56,8 @@ The strip shares space among occupied slots. A lone undo label gets the entire s
 Apple Intelligence is independent and optional.
 
 **Touch and dictionary corrections.** The keyboard keeps a bounded trace of letter taps. A trace applies only when its letters match the current token. The suggestion bar and Space use the same correction rules. A tap outside the central half of a key can trigger a bounded search over nearby words. With centered taps, the dictionary still considers missing, repeated and swapped letters. Uncertain completions require a tap. Local lookup runs on the next main-actor turn. A pause of 150 ms allows iOS guesses and completions if the document still matches. At a word boundary, an unresolved guess can run immediately. The keyboard never waits for a tap-only completion to insert a space.
+
+A typed candidate waits in memory for a confirmed separator and the next word in the same eligible document. Three sessions can promote it. The Learning screen displays pending counts, searchable learned words and active directional rejections. The practice receipt is short-lived and separate from History. Ordinary keyboard use does not apply practice calibration.
 
 A first Backspace undo suppresses a correction for the session. A second rejection of the same normalized pair creates a longer suppression. Its duration follows `days < 4^(hard-1)` with a 180-day limit. The store retains at most 2,000 pairs and 128 KiB.
 
@@ -105,9 +107,11 @@ Check taps, accents, spacebar trackpad, deletion, cancellation, mixed-language w
 
 `SussurroStripView` shares one 44-point row between voice status, suggestions and temporary actions. `KeyboardVoiceLayout` reserves a fixed trailing target for Dictate and Stop at each width. The language badge shows the dictation setting, including `PT-BR` for Portuguese. The typing dictionary can differ.
 
-Starting capture keeps the key rows in place and pauses editing until cancellation or transcription finishes. Stop submits the recording. Cancel discards it and clears the pending touch so lifting a held finger cannot restart capture. The controller checks the destination before inserting a saved result.
+Starting capture keeps the key rows in place and pauses editing until cancellation or transcription finishes. Stop submits the recording. Cancel discards it and clears the pending touch so lifting a held finger cannot restart capture. The controller checks document identity, surrounding text and selection before inserting a saved result. A changed, eligible field gets a single-use offer for 12 seconds. The tap repeats the destination checks. A second change invalidates it. An unverifiable destination leaves the transcript in History.
 
-The meter shows recent levels from local samples or the warm host. Only levels cross the App Group bridge during warm recording. Reduce Motion keeps the bars at a fixed height and varies opacity. Use synthetic text to test both modes, including a moved cursor, a long press, cancellation and returning to typing.
+Debug and diagnostics builds can enable a local speech preview in a full-height keyboard with an installed locale. At most 12 blocks of 3,072 samples are queued. A stalled consumer stops preview without dropping recorded audio. Only the final saved result can reach the field.
+
+The meter shows recent levels from local samples or the warm host. Only levels cross the App Group bridge during warm recording. Reduce Motion keeps the dots in fixed positions and varies opacity. Use synthetic text to test both modes, including a moved cursor, a long press, cancellation and returning to typing.
 
 ## 2. Protocol-Isolated Transports & Inference Engines
 
@@ -158,7 +162,7 @@ One preview cursor belongs to each live recording. It ignores unchanged sample c
 ## 3. Zero-Vanishing-Audio & Zero-Vanishing-Text
 
 - **Audio WAL.** While recording, the keyboard appends 16 kHz samples to a per-job `.f32` file in the shared container. The writer holds an exclusive lock through recognition and commit. A nonblocking recovery read skips a live owner. A failure closes the file for recovery. Cancellation and successful persistence discard the file before releasing the lock.
-- **Text Persistence First:** `HistoryStore.prepend(...)` (under the App Group history lock) commits **before** `UITextDocumentProxy.insertText(...)` or pasteboard insertion. `Specs/IOSCaptureHandoff.tla` covers the App Group handoff: each request records at most once, and each transcript is taken at most once.
+- **Text Persistence First:** `HistoryStore.prepend(...)` (under the App Group history lock) commits **before** requesting an edit through `HostText`. `Specs/IOSCaptureHandoff.tla` covers the App Group handoff: each request records at most once, and each transcript is taken at most once.
 
 ---
 

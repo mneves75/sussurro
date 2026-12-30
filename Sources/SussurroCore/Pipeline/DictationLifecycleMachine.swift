@@ -86,6 +86,7 @@ public struct DictationLifecycleMachine: Sendable {
         case finishLivePreview(generation: UInt64)
         case finishTranscribeToPolish(generation: UInt64)
         case finishTranscribeDirect(generation: UInt64)
+        case finishHistoryOnly(generation: UInt64)
         case finishTranscribeError(generation: UInt64)
         case finishPolish(generation: UInt64)
         case startMicTest
@@ -202,6 +203,13 @@ public struct DictationLifecycleMachine: Sendable {
             state.historyPersisted = true
             state.pasted = true
             return [.persistHistoryAndPaste(generation: gen), .scheduleHUDDismiss]
+
+        case let .finishHistoryOnly(gen):
+            guard gen == state.generation, state.phase == .transcribing || state.phase == .polishing else { return [] }
+            state.phase = .result
+            state.historyPersisted = true
+            state.pasted = false
+            return [.scheduleHUDDismiss]
 
         case let .finishTranscribeError(gen):
             guard gen == state.generation, state.phase == .transcribing || state.phase == .polishing else { return [] }

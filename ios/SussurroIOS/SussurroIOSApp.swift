@@ -61,9 +61,6 @@ final class AppModel {
     var warmRemainingSeconds: Int = 0
     var replacementRules: [ReplacementRule] = AppSettings.defaultStarterRules
     var personalVocabulary: [String] = []
-    var learnedWordsCount: Int = 0
-    var pendingLearnedWordsCount: Int = 0
-    var hasStoredLearnedWords: Bool = false
     var pairedCompanion: CompanionPairingRecord?
     var needsCompanionConsentConfirmation: Bool {
         pairedCompanion != nil && !keyboardPrefs.hasConfirmedCompanionConsent
@@ -109,7 +106,7 @@ final class AppModel {
     }
 
     private let captureEngine = AudioCaptureEngine()
-    private let historyStore: HistoryStore
+    let historyStore: HistoryStore
     private let bridge = KeyboardBridgeStore()
     private let wal = AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory())
     private var failedRecoveryJobs = Set<String>()
@@ -204,9 +201,6 @@ final class AppModel {
         self.ruleTombstones = savedSettings.ruleTombstones
         self.replacementRules = savedSettings.replacementRules
         self.personalVocabulary = savedSettings.personalVocabulary
-        self.learnedWordsCount = learnedWordsStore.count
-        self.pendingLearnedWordsCount = learnedWordsStore.pendingCount
-        self.hasStoredLearnedWords = learnedWordsStore.hasStoredData
 
         self.companionSession.onStateChange = { [weak self] in
             self?.syncCompanionObservableState()
@@ -319,10 +313,6 @@ final class AppModel {
             fullAccessConfirmed: fullAccessConfirmed
         )
 
-        learnedWordsStore.reload()
-        learnedWordsCount = learnedWordsStore.count
-        pendingLearnedWordsCount = learnedWordsStore.pendingCount
-        hasStoredLearnedWords = learnedWordsStore.hasStoredData
         coreMLInstalled = CohereCoreMLModelStore.installed() != nil
         kirinkiInstalled = KirinkiCoreMLModelStore.installed() != nil
 
@@ -581,7 +571,7 @@ final class AppModel {
         }
     }
 
-    private func finishWork() {
+    func finishWork() {
         work.finish()
         if work.inboxPending {
             Task { [weak self] in
@@ -701,7 +691,7 @@ final class AppModel {
         return polished.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? styled : polished
     }
 
-    private func transcribeBestAvailable(
+    func transcribeBestAvailable(
         samples: [Float],
         language: SupportedLanguage,
         mode: TranscriptMode,
@@ -1017,18 +1007,25 @@ final class AppModel {
     }
 
     func addVocabularyWord(_ word: String) {
-        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !personalVocabulary.contains(where: { $0.lowercased() == trimmed.lowercased() }) else {
-            return
-        }
+        addVocabularyWords([word])
+    }
+
+    func addVocabularyWords(_ words: [String]) {
+        var keys = Set(personalVocabulary.map { $0.lowercased() })
+        let additions = words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && keys.insert($0.lowercased()).inserted }
+        guard !additions.isEmpty else { return }
         var tombstones = loadVocabularyTombstones()
-        tombstones.removeValue(forKey: trimmed.lowercased())
-        saveVocabularyTombstones(tombstones)
         var addedAt = loadDateMap(forKey: Self.vocabAddedAtKey)
-        addedAt[trimmed.lowercased()] = Date()
+        let now = Date()
+        for word in additions {
+            let key = word.lowercased()
+            tombstones.removeValue(forKey: key)
+            addedAt[key] = now
+        }
+        saveVocabularyTombstones(tombstones)
         saveDateMap(addedAt, forKey: Self.vocabAddedAtKey)
-        personalVocabulary.append(trimmed)
+        personalVocabulary.append(contentsOf: additions)
         persistSettings()
     }
 
@@ -1044,11 +1041,53 @@ final class AppModel {
         persistSettings()
     }
 
-    func clearLearnedWords() -> Bool {
-        let completed = learnedWordsStore.clearAll()
-        learnedWordsCount = 0
-        pendingLearnedWordsCount = 0
-        hasStoredLearnedWords = !completed
+    func reviewLearning() -> LearnedWordsStore.Review {
+        learnedWordsStore.review()
+    }
+
+    var calibrationSummary: KeyboardTouchCalibration.Summary? {
+        guard let defaults = bridge.sharedDefaults else { return nil }
+        return KeyboardTouchCalibration.summary(in: defaults)
+    }
+
+    var hasCalibrationData: Bool {
+        guard let defaults = bridge.sharedDefaults else { return false }
+        return KeyboardTouchCalibration.hasData(in: defaults)
+    }
+
+    func setLearning(_ enabled: Bool) {
+        keyboardPrefs.typing.learnsTyping = enabled
+        if !enabled { keyboardPrefs.typing.calibrateTouches = false }
+        persistSettings()
+        if !enabled { resetTouchCalibration() }
+    }
+
+    func setTouchCalibration(_ enabled: Bool) {
+        keyboardPrefs.typing.calibrateTouches = enabled
+        persistSettings()
+        if !enabled { resetTouchCalibration() }
+    }
+
+    func resetTouchCalibration() {
+        if let defaults = bridge.sharedDefaults { KeyboardTouchCalibration.reset(in: defaults) }
+        bridge.postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
+    }
+
+    enum LearningRemoval {
+        case word(String)
+        case rejection(RejectedCorrectionPair)
+        case all
+    }
+
+    func removeLearning(_ item: LearningRemoval) -> Bool {
+        let completed: Bool
+        switch item {
+        case .word(let word): completed = learnedWordsStore.remove(word)
+        case .rejection(let pair): completed = learnedWordsStore.removeRejection(pair)
+        case .all:
+            completed = learnedWordsStore.clearAll()
+            resetTouchCalibration()
+        }
         bridge.postDarwinNotification(KeyboardBridgeStore.presenceChangedNotification)
         bridge.postDarwinNotification(KeyboardBridgeStore.preferencesChangedNotification)
         return completed

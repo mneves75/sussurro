@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-29
+
+Build 38 targets App Store version `1.0` for iPhone and iPad. The Mac and source version is `0.14.0`.
+
+### Added
+
+- **Keyboard → Learning** lets you inspect words and rejected corrections, forget a spelling, restore a particular suggestion or turn learning off. You can still use your own vocabulary and undo a correction.
+- Practice distinguishes typing, Full Access and a delivered dictation. You can voluntarily rate practice dictations and calibrate taps in the practice field. The ratings disappear when you leave.
+- Review vocabulary conflicts and compare a new transcription with the saved one before replacing it. A concurrent edit or deletion stops the replacement.
+
+### Changed
+
+- The keyboard waits for the next word to confirm that an unfamiliar spelling and its space stayed in the field. A rejected space no longer counts toward learning.
+- A dotted meter shows recording activity. Stop stays under the same finger. After a field change, **Insert here** can offer the saved dictation once for 12 seconds in an eligible field. History keeps the transcript.
+- Mac dictation rechecks the focused window and field before paste and delayed Return. Interrupted speech can be recovered from History. Long previews use overlapping windows while the final pass receives the complete recording.
+
+The experimental completion and swipe rankings remain off. Live words in the keyboard are available only in development builds. See [measurements and device checks](plans/011-implementation.md).
+
 ## [0.13.0] - 2026-12-29
 
 Source build 36 targets App Store version `1.0 (36)` for iPhone and iPad. The Mac project version is `0.13.0 (36)`. Build 35 was internal TestFlight only.

@@ -80,6 +80,7 @@ final class SussurroKeyPlaneView: UIView {
         var probe = KeyboardStrokeProbe()
     }
 
+    let timings = KeyboardTimings()
     weak var delegate: SussurroKeyPlaneDelegate?
     /// Receives the raw touch events of the globe key; the controller hands them to `handleInputModeList(from:with:)`
     /// (tap advances to the next keyboard, hold or slide up lists the keyboards).
@@ -99,6 +100,7 @@ final class SussurroKeyPlaneView: UIView {
     /// Non-nil only during synchronous delivery of a real finger's `.character` action, carrying the
     /// landing point in view coordinates. Never set for synthetic, slide-to-menu or accent commits.
     private(set) var currentLetterTouchPoint: CGPoint?
+    private(set) var currentLetterIsShortTap = false
     private var metrics: KeyboardMetrics?
     private var shiftState: ShiftState = .lower
     private var spaceLabel = ""
@@ -273,6 +275,10 @@ final class SussurroKeyPlaneView: UIView {
     override func draw(_ rect: CGRect) {
         guard let palette, let metrics else { return }
         let pressed = pressedKeyIDs().union(lingeringKeyIDs)
+        defer {
+            timings.mark(.frame, since: .launch)
+            if !pressed.isEmpty { timings.mark(.feedback, since: .touch) }
+        }
         let radius = metrics.keyCornerRadius
         let scale = max(1, contentScaleFactor)
         let trackpadActive = isTrackpadActive
@@ -443,6 +449,7 @@ final class SussurroKeyPlaneView: UIView {
             // Writing the previous letter can take longer than a frame. The finger must not wait for that.
             if SussurroKeyboardLayout.key(at: point, in: keys) != nil { playKeyFeedback() }
             finishTouches(before: touch)
+            timings.begin(.touch)
             // Space and layer switches can synchronously replace the entire key map.
             guard let key = SussurroKeyboardLayout.key(at: point, in: keys) else { continue }
 
@@ -461,11 +468,11 @@ final class SussurroKeyPlaneView: UIView {
                 scheduleTrackpad(for: id)
             case let .character(value):
                 // The thumb may still be on Space or hold Shift.
+                record.began = touch.timestamp
                 let isAlone = touches.count == 1 && tracked.values.allSatisfy { keyModel(withID: $0.keyID)?.kind == .shift }
                 if isAlone, value.first?.isLetter == true, let target = delegate?.glideTarget {
                     record.glideTarget = target
                     record.isInsideWord = delegate?.startsWord == false
-                    record.began = touch.timestamp
                     record.path = [point]
                 }
                 if KeyboardDiagnostics.enabled, value.first?.isLetter == true {
@@ -577,6 +584,7 @@ final class SussurroKeyPlaneView: UIView {
             let isDoubtful = record.isInsideWord || left - record.began > Self.longestRestBeforeSwipe
             guard reach > (isDoubtful ? Self.doubtfulSwipeDistance : Self.swipeDistance) else { return false }
             record.mode = .glide
+            timings.begin(.movement)
             touchTasks.removeValue(forKey: id)?.cancel()
             if calloutOwner == id { hideKeyCallout() }
             if let key = keyModel(withID: record.keyID) { invalidateKey(key) }
@@ -674,7 +682,14 @@ final class SussurroKeyPlaneView: UIView {
             let id = ObjectIdentifier(touch)
             touchTasks[id]?.cancel()
             touchTasks[id] = nil
-            guard let record = tracked.removeValue(forKey: id) else { continue }
+            guard var record = tracked.removeValue(forKey: id) else { continue }
+            timings.begin(.lift)
+            if record.mode == .glide { timings.mark(.lifted, since: .movement) }
+            // A delayed turn can bring the entire stroke with the lift.
+            if record.mode == .key || record.mode == .glide,
+               record.glideTarget != nil, let samples = event?.coalescedTouches(for: touch), !samples.isEmpty {
+                _ = trackGlide(&record, id: id, samples: samples)
+            }
             let key = keyModel(withID: record.keyID)
             if record.mode != .glide, let key { invalidateKey(key) }
             let isGlobe = key?.kind == .globe && onInputModeListEvent != nil
@@ -687,7 +702,7 @@ final class SussurroKeyPlaneView: UIView {
                 logUnpromoted(record, outcome: record.committed ? "none" : "tap")
                 if !record.committed, let key, !isGlobe,
                    bounds.insetBy(dx: -20, dy: -20).contains(touch.location(in: self)) {
-                    commit(key, point: touch.location(in: self))
+                    commit(key, point: touch.location(in: self), duration: touch.timestamp - record.began)
                 }
                 if calloutOwner == id { hideKeyCallout(lingers: true) }
                 if let key, key.isFunction || key.kind == .space, keyModel(withID: key.id)?.kind == key.kind {
@@ -759,15 +774,19 @@ final class SussurroKeyPlaneView: UIView {
         }
     }
 
-    private func commit(_ key: KeyboardKeyModel, point: CGPoint? = nil) {
+    private func commit(_ key: KeyboardKeyModel, point: CGPoint? = nil, duration: TimeInterval? = nil) {
         switch key.kind {
         case let .character(value):
             if let point, value.count == 1, let lower = value.lowercased().first, lower >= "a", lower <= "z" {
                 currentLetterTouchPoint = point
+                currentLetterIsShortTap = duration.map { $0 > 0 && $0 <= Self.longestRestBeforeSwipe } ?? false
             } else {
                 currentLetterTouchPoint = nil
             }
-            defer { currentLetterTouchPoint = nil }
+            defer {
+                currentLetterTouchPoint = nil
+                currentLetterIsShortTap = false
+            }
             emit(.character(value))
         case .space: emit(.space)
         case .returnKey: emit(.returnKey)

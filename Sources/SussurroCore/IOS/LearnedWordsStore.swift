@@ -45,6 +45,11 @@ public final class LearnedWordsStore {
         var entries: Value
     }
 
+    // Selective erasure publishes all three envelopes, even for empty categories.
+    // A missing envelope in this generation means the defaults cache has not caught up.
+    private static let retainedPrefix = "retained-"
+    private var requiresAllEnvelopes: Bool { generation.hasPrefix(Self.retainedPrefix) }
+
     private static let clearPendingKey = "sussurro.keyboard.clearPending"
 
     /// Durable per-namespace epoch token in a no-backup file inside the shared App Group container
@@ -206,6 +211,22 @@ public final class LearnedWordsStore {
         failClosedRejectionsInMemory()
     }
 
+    private var lastPreferences: Data?
+    private var learningAllowed = false
+
+    /// A notification can lag behind the next key. Decode only when the shared value changes.
+    private var allowsLearning: Bool {
+        guard let defaults else { return false }
+        guard let data = defaults.data(forKey: IOSKeyboardPreferences.storageKey) else {
+            return defaults.object(forKey: IOSKeyboardPreferences.storageKey) == nil
+        }
+        if data != lastPreferences {
+            lastPreferences = data
+            learningAllowed = (try? JSONDecoder().decode(IOSKeyboardPreferences.self, from: data))?.typing.learnsTyping == true
+        }
+        return learningAllowed
+    }
+
     private var isCurrent: Bool {
         Self.isUsableToken(generation) && defaults?.bool(forKey: Self.clearPendingKey) != true
             && epochs.readToken() == generation
@@ -235,21 +256,47 @@ public final class LearnedWordsStore {
         generation = epochs.readToken() ?? writeFreshTokenLocked()
         guard Self.isUsableToken(generation) else { return }
 
-        // Only data written for this installation and generation may affect typing.
-        if let stored = load([String].self, key: Self.defaultsKey) {
+        let stored = load([String].self, key: Self.defaultsKey)
+        let waiting = load([String: PendingWord].self, key: Self.pendingKey)
+        let rejected = load([String: RejectionEntry].self, key: Self.rejectionsKey)
+        // The epoch file may be visible before App Group preferences. Refuse writes,
+        // including pruning, until a later reload sees the complete retained set.
+        if requiresAllEnvelopes, stored == nil || waiting == nil || rejected == nil {
+            resetMemory()
+            return
+        }
+        if let stored {
             words = stored.suffix(Self.maxWords).filter { $0.utf8.count <= Self.maxWordBytes }
             lowerSet = Set(words.map { $0.lowercased() })
         }
-        if let decoded = load([String: PendingWord].self, key: Self.pendingKey) {
+        if let decoded = waiting {
             pending = decoded.filter { $0.key.utf8.count <= Self.maxWordBytes }
             prunePendingIfNeeded()
             if prunePersisted, pending != decoded { savePendingLocked() }
         }
-        if let decoded = load([String: RejectionEntry].self, key: Self.rejectionsKey) {
+        if let decoded = rejected {
             rejections = decoded
             pruneRejections(now: Date().timeIntervalSince1970)
             if prunePersisted, rejections != decoded { saveRejectionsLocked(token: generation) }
         }
+    }
+
+    /// Keep this token with a staged observation. Erasing even one item invalidates earlier work.
+    public var currentGeneration: String? { isCurrent ? generation : nil }
+
+    public struct Review: Sendable {
+        public let words: [String]
+        public let pendingCount: Int
+        public let pairs: [RejectedCorrectionPair]
+        public let hasStoredData: Bool
+    }
+
+    public func review() -> Review {
+        reload()
+        let active = computeRejectedPairs(at: Date().timeIntervalSince1970)
+        return Review(words: words, pendingCount: pending.count,
+                      pairs: active.sorted { ($0.typed, $0.correction) < ($1.typed, $1.correction) },
+                      hasStoredData: hasStoredData)
     }
 
     public var count: Int { allWords().count }
@@ -289,11 +336,11 @@ public final class LearnedWordsStore {
     }
 
     /// Explicitly adds a word to the persistent custom dictionary (long-press learn or left-slot keep).
-    public func learnExplicitly(_ rawWord: String) {
+    public func learnExplicitly(_ rawWord: String, generation: String? = nil) {
         guard rawWord.utf8.count <= Self.maxWordBytes else { return }
         let trimmed = rawWord.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { return }
-        updateVocabulary { learnLocked(trimmed) }
+        updateVocabulary(expectedGeneration: generation) { learnLocked(trimmed) }
     }
 
     private func learnLocked(_ trimmed: String) {
@@ -315,12 +362,13 @@ public final class LearnedWordsStore {
     }
 
     /// Records a word left standing by the user in `sessionID`; learns after `sessionsToLearn` distinct sessions.
-    public func recordStandingWord(_ rawWord: String, sessionID: Int, at now: Date = Date()) {
+    public func recordStandingWord(_ rawWord: String, sessionID: Int, at now: Date = Date(),
+                                   generation: String? = nil) {
         guard rawWord.utf8.count <= Self.maxWordBytes else { return }
         let trimmed = rawWord.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3,
               trimmed.rangeOfCharacter(from: .decimalDigits) == nil else { return }
-        updateVocabulary {
+        updateVocabulary(expectedGeneration: generation) {
             guard !lowerSet.contains(trimmed.lowercased()) else { return }
             recordLocked(trimmed, sessionID: sessionID, at: now)
         }
@@ -346,21 +394,60 @@ public final class LearnedWordsStore {
         }
     }
 
-    public func remove(_ word: String) {
+    @discardableResult
+    public func remove(_ word: String) -> Bool {
         let key = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !key.isEmpty else { return }
-        updateVocabulary {
+        guard !key.isEmpty else { return false }
+        return erase {
             words.removeAll { $0.lowercased() == key }
             lowerSet.remove(key)
             pending.removeValue(forKey: key)
         }
     }
 
+    @discardableResult
+    public func removeRejection(_ pair: RejectedCorrectionPair) -> Bool {
+        erase {
+            rejections.removeValue(forKey: Self.rejectionKey(pair.typed, pair.correction))
+        }
+    }
+
+    private static func rejectionKey(_ typed: String, _ correction: String) -> String {
+        "\(typed.utf8.count):\(typed)\(correction)"
+    }
+
+    // A second instance may have added unrelated entries since the review screen opened.
+    // Read under the same lock and encode the retained entries before retiring the old generation.
+    private func erase(_ change: () -> Void) -> Bool {
+        guard let defaults else { return false }
+        let saved = epochs.withLock {
+            reloadLocked(prunePersisted: false)
+            guard isCurrent else { return false }
+            change()
+            if words.isEmpty && pending.isEmpty && rejections.isEmpty { return clearLocked() }
+            let next = Self.retainedPrefix + UUID().uuidString
+            let encoder = JSONEncoder()
+            guard let keptWords = try? encoder.encode(Generation(gen: next, entries: words)),
+                  let keptPending = try? encoder.encode(Generation(gen: next, entries: pending)),
+                  let keptPairs = try? encoder.encode(Generation(gen: next, entries: rejections)),
+                  keptPairs.count <= Self.maxRejectionBytes,
+                  isCurrent, epochs.writeToken(next) else { return false }
+            generation = next
+            defaults.set(keptWords, forKey: Self.defaultsKey)
+            defaults.set(keptPending, forKey: Self.pendingKey)
+            defaults.set(keptPairs, forKey: Self.rejectionsKey)
+            return true
+        }
+        if saved != true { resetMemory() }
+        return saved == true
+    }
+
     /// Two-tier negative learning modelled on `TextInputCore`'s rejections database: a first revert is
     /// soft only (session suppression lives in the controller); repeating the rejection of the same
     /// `(typed, correction)` pair promotes hard rejections that decay logarithmically
     /// (`days < 4^(hard - 1)` within 180 days, so 1 hard rejection lasts 1 day, 2 last 4, 3 last 16).
-    public func recordCorrectionRejection(typed: String, correction: String, at now: Date = Date()) {
+    public func recordCorrectionRejection(typed: String, correction: String, at now: Date = Date(),
+                                           generation expected: String? = nil) {
         let t = typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let c = correction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard t.count >= 2, c.count >= 2, t.utf8.count <= 128, c.utf8.count <= 128, t != c,
@@ -370,8 +457,9 @@ public final class LearnedWordsStore {
                 reloadLocked(prunePersisted: false)
                 guard isCurrent else { return false }
             }
+            guard allowsLearning, expected == nil || expected == generation else { return false }
             let epoch = now.timeIntervalSince1970
-            let key = "\(t.utf8.count):\(t)\(c)"
+            let key = Self.rejectionKey(t, c)
             var entry = rejections[key] ?? RejectionEntry(typed: t, correction: c, soft: 0, hard: 0, lastSoftAt: 0, lastHardAt: 0)
             if entry.lastSoftAt > 0, epoch - entry.lastSoftAt > Double(Self.pendingDays) * 86_400 {
                 entry = RejectionEntry(typed: t, correction: c, soft: 0, hard: 0, lastSoftAt: 0, lastHardAt: 0)
@@ -394,9 +482,10 @@ public final class LearnedWordsStore {
         if !wrote { resetMemory() }
     }
 
-    public func suggestionSnapshot() -> (words: [String], rejections: Set<RejectedCorrectionPair>) {
+    public func suggestionSnapshot() -> (words: [String], rejections: Set<RejectedCorrectionPair>, generation: String?) {
+        guard allowsLearning else { return ([], [], nil) }
         let pairs = rejectedPairs()
-        return (words, pairs)
+        return (words, pairs, Self.isUsableToken(generation) ? generation : nil)
     }
 
     public func rejectedPairs() -> Set<RejectedCorrectionPair> {
@@ -495,15 +584,15 @@ public final class LearnedWordsStore {
         }
     }
 
-    private func updateVocabulary(_ update: () -> Void) {
+    private func updateVocabulary(expectedGeneration: String? = nil, _ update: () -> Void) {
         guard let defaults else { return }
         let saved = epochs.withLock {
             if !isCurrent { reloadLocked(prunePersisted: false) }
-            guard isCurrent else { return false }
+            guard allowsLearning, isCurrent, expectedGeneration == nil || expectedGeneration == generation else { return false }
             let previous = words
             update()
             if previous != words {
-                if words.isEmpty {
+                if words.isEmpty && !requiresAllEnvelopes {
                     defaults.removeObject(forKey: Self.defaultsKey)
                 } else {
                     guard let data = try? JSONEncoder().encode(Generation(gen: generation, entries: words)) else { return false }
@@ -517,7 +606,7 @@ public final class LearnedWordsStore {
     }
 
     private func savePendingLocked() {
-        if pending.isEmpty {
+        if pending.isEmpty && !requiresAllEnvelopes {
             defaults?.removeObject(forKey: Self.pendingKey)
         } else if let data = try? JSONEncoder().encode(Generation(gen: generation, entries: pending)) {
             defaults?.set(data, forKey: Self.pendingKey)
@@ -547,12 +636,13 @@ public final class LearnedWordsStore {
 
     private func saveRejectionsLocked(token: String) {
         guard let defaults else { return }
-        guard !rejections.isEmpty, Self.isUsableToken(token), token == generation,
-              let data = try? JSONEncoder().encode(Generation(gen: token, entries: rejections)),
-              data.count <= Self.maxRejectionBytes else {
-            if rejections.isEmpty { defaults.removeObject(forKey: Self.rejectionsKey) }
+        if rejections.isEmpty && !requiresAllEnvelopes {
+            defaults.removeObject(forKey: Self.rejectionsKey)
             return
         }
+        guard Self.isUsableToken(token), token == generation,
+              let data = try? JSONEncoder().encode(Generation(gen: token, entries: rejections)),
+              data.count <= Self.maxRejectionBytes else { return }
         defaults.set(data, forKey: Self.rejectionsKey)
         cachedRejectionsKey = nil
         cachedRejectionsValue = []

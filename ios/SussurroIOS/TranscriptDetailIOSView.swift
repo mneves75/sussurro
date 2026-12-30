@@ -38,7 +38,11 @@ enum TranscriptShare: Identifiable, UIViewControllerRepresentable {
 struct TranscriptDetailIOSView: View {
     static let exportDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("Export", isDirectory: true)
 
-    let entry: HistoryEntry
+    private let initialEntry: HistoryEntry
+    @State private var acceptedEntry: HistoryEntry?
+    private var entry: HistoryEntry { acceptedEntry ?? initialEntry }
+    @State private var reviewingWord = false
+    @State private var retranscribing = false
     let model: AppModel
 
     @State private var words: [TimedWord] = []
@@ -52,6 +56,11 @@ struct TranscriptDetailIOSView: View {
     @State private var exportURL: URL?
     @State private var exportFailed = false
     @State private var share: TranscriptShare?
+
+    init(entry: HistoryEntry, model: AppModel) {
+        initialEntry = entry
+        self.model = model
+    }
 
     private var l: AppUILanguage { model.uiLanguage }
 
@@ -112,6 +121,10 @@ struct TranscriptDetailIOSView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
+                Button(l.resolvedIsPortuguese ? "Adicionar ao vocabulário" : "Add to vocabulary",
+                       systemImage: "text.badge.plus") { reviewingWord = true }
+                Button(l.resolvedIsPortuguese ? "Transcrever novamente" : "Transcribe again",
+                       systemImage: "waveform") { retranscribing = true }
                 Divider()
 
                 Picker(l.resolvedIsPortuguese ? "Formato" : "Export Format", selection: $exportFormat) {
@@ -133,6 +146,17 @@ struct TranscriptDetailIOSView: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $reviewingWord) {
+            VocabularyReviewView(model: model, entry: entry)
+        }
+        .sheet(isPresented: $retranscribing) {
+            RetranscriptionView(original: entry, model: model) { saved in
+                acceptedEntry = saved
+                words = saved.words
+                showRaw = false
+                rebuildExportFile()
+            }
+        }
         .sheet(item: $share) { $0 }
         .navigationTitle(entry.sourceName.isEmpty ? L10n.historyTitle(l) : entry.sourceName)
         .task {

@@ -35,3 +35,7 @@ The three changes can be verified independently. Keep the local API port configu
 [English dictation and launch](007-english-dictation.md) covers ambiguous amounts, warm-up retries and the keyboard ledger. Its final fixtures were integrated in `b1f71dd`.
 
 [Interrupted recovery, corrections and concurrent pairing](010-integrated-replay.md) records the independent checks added after plans 007–009. Implemented and verified at `5d3c2fe`.
+
+## After build 36
+
+[Keyboard, dictation and learning plan](011-hex-keyboard-dictation.md) compares Sussurro with Hex. The [implementation record](011-implementation.md) covers the new behavior, test results and remaining device checks. See the [pinned source review](011-hex-source-review.md) and [original bilingual replay](011-hex-replay.md) for the baseline.

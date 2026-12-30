@@ -4,16 +4,6 @@ import SwiftUI
 /// Hex-inspired Dictation Settings page (pt-BR & en-US).
 struct DictationSettingsIOSView: View {
     @Bindable var model: AppModel
-    @State private var newFind = ""
-    @State private var newReplace = ""
-    @State private var newVocabularyWord = ""
-    @State private var showClearLearnedConfirm = false
-    @State private var clearIncomplete = false
-
-    private var trimmedNewVocabularyWord: String {
-        newVocabularyWord.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private var l: AppUILanguage { model.uiLanguage }
 
     var body: some View {
@@ -143,45 +133,62 @@ struct DictationSettingsIOSView: View {
                 }
             }
 
-            personalVocabularySection
-
-            Section(L10n.textReplacementsTitle(l)) {
-                VStack(alignment: .leading, spacing: 14) {
-                    TextField(l.resolvedIsPortuguese ? "Ouvido como" : "Heard as", text: $newFind)
-                    TextField(l.resolvedIsPortuguese ? "Substituir por" : "Replace with", text: $newReplace)
-                    Button(l.resolvedIsPortuguese ? "Adicionar" : "Add") {
-                        let f = newFind.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !f.isEmpty else { return }
-                        model.addReplacementRule(find: f, replace: newReplace)
-                        newFind = ""
-                        newReplace = ""
-                    }
-                    .disabled(newFind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-
-                ForEach(model.replacementRules) { rule in
-                    HStack {
-                        Text(rule.find)
-                        Image(systemName: "arrow.right")
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        Text(rule.replace)
-                        Spacer()
-                        Button(role: .destructive) {
-                            model.removeReplacementRule(id: rule.id)
-                        } label: {
-                            Label(l.resolvedIsPortuguese ? "Remover regra" : "Remove rule", systemImage: "trash")
-                                .labelStyle(.iconOnly)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-            }
+            VocabularySections(model: model, showLearning: true)
         }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.dictationTitle(l))
+    }
+}
+
+struct VocabularySections: View {
+    @Bindable var model: AppModel
+    let showLearning: Bool
+    private var l: AppUILanguage { model.uiLanguage }
+    @State private var newFind = ""
+    @State private var newReplace = ""
+    @State private var newVocabularyWord = ""
+
+    private var trimmedNewVocabularyWord: String {
+        newVocabularyWord.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        personalVocabularySection
+
+        Section(L10n.textReplacementsTitle(l)) {
+            VStack(alignment: .leading, spacing: 14) {
+                TextField(l.resolvedIsPortuguese ? "Ouvido como" : "Heard as", text: $newFind)
+                TextField(l.resolvedIsPortuguese ? "Substituir por" : "Replace with", text: $newReplace)
+                Button(l.resolvedIsPortuguese ? "Adicionar" : "Add") {
+                    let f = newFind.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !f.isEmpty else { return }
+                    model.addReplacementRule(find: f, replace: newReplace)
+                    newFind = ""
+                    newReplace = ""
+                }
+                .disabled(newFind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            ForEach(model.replacementRules) { rule in
+                HStack {
+                    Text(rule.find)
+                    Image(systemName: "arrow.right")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(rule.replace)
+                    Spacer()
+                    Button(role: .destructive) {
+                        model.removeReplacementRule(id: rule.id)
+                    } label: {
+                        Label(l.resolvedIsPortuguese ? "Remover regra" : "Remove rule", systemImage: "trash")
+                            .labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+        }
     }
 
     private var personalVocabularySection: some View {
@@ -218,45 +225,7 @@ struct DictationSettingsIOSView: View {
                 words.forEach { model.removeVocabularyWord($0) }
             }
 
-            HStack(spacing: 12) {
-                Image(systemName: "keyboard")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text(L10n.learnedWordsTitle(l))
-                Spacer()
-                Text("\(model.learnedWordsCount)")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: 44)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L10n.learnedWordsTitle(l))
-            .accessibilityValue(L10n.learnedWordsCountA11y(l, count: model.learnedWordsCount, pending: model.pendingLearnedWordsCount))
-
-            if clearIncomplete && model.hasStoredLearnedWords {
-                Text(l.resolvedIsPortuguese
-                     ? "Não foi possível concluir a exclusão. Tente novamente."
-                     : "Couldn’t finish clearing learned words. Try again.")
-                    .foregroundStyle(.secondary)
-            }
-            Button(L10n.clearLearnedWords(l), role: .destructive) {
-                showClearLearnedConfirm = true
-            }
-            .frame(minHeight: 44)
-            .disabled(!model.hasStoredLearnedWords)
-            .confirmationDialog(
-                L10n.clearLearnedWordsConfirmTitle(l),
-                isPresented: $showClearLearnedConfirm,
-                titleVisibility: .visible
-            ) {
-                Button(L10n.clearLearnedWords(l), role: .destructive) {
-                    clearIncomplete = !model.clearLearnedWords()
-                }
-                Button(L10n.cancel(l), role: .cancel) {}
-            } message: {
-                Text(L10n.clearLearnedWordsConfirmMessage(l, count: model.learnedWordsCount, pending: model.pendingLearnedWordsCount))
-            }
+            if showLearning { LearningLink(model: model) }
         } header: {
             Text(L10n.personalVocabularyTitle(l))
         } footer: {

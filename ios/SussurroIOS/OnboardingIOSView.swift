@@ -17,14 +17,8 @@ struct OnboardingIOSView: View {
     }
 
     @State private var step: Step = .welcome
-    @State private var practiceText = ""
 
     private var l: AppUILanguage { model.uiLanguage }
-
-    private var practiceCompleted: Bool {
-        let wordCount = practiceText.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
-        return wordCount >= 3 || (model.fullAccessConfirmed && !practiceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    }
 
     var body: some View {
         NavigationStack {
@@ -165,26 +159,7 @@ struct OnboardingIOSView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(L10n.yourTurnTitle(l))
                 .font(.title.bold())
-            Text(L10n.yourTurnSubtitle(l))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            TextField(L10n.testKeyboardFieldPrompt(l), text: $practiceText, axis: .vertical)
-                .lineLimit(3...6)
-                .textFieldStyle(.roundedBorder)
-
-            HStack(spacing: 8) {
-                Image(systemName: practiceCompleted ? "checkmark.circle.fill" : "keyboard")
-                    .foregroundStyle(practiceCompleted ? .green : .secondary)
-                    .accessibilityHidden(true)
-                Text(
-                    practiceCompleted
-                        ? L10n.setupCompleteTitle(l)
-                        : (model.fullAccessConfirmed ? L10n.readyPill(l) : L10n.fullAccessNotConfirmed(l))
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
+            KeyboardPracticeView(model: model)
         }
     }
 

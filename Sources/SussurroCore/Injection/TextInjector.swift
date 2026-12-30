@@ -54,27 +54,30 @@ public enum TextInjector {
         autoPaste: Bool,
         restoreDelayMs: Int,
         expectedAppPID: pid_t? = nil,
+        expectedFocus: DeliveryFocus? = nil,
         terminalSingleLinePaste: Bool = false,
         directAXInsertion: Bool = true,
         autoSubmitKey: AutoSubmitKey = .off,
         pasteboard: NSPasteboard = .general,
         onVerification: (@MainActor @Sendable (PasteVerificationVerdict) -> Void)? = nil
     ) -> PasteOutcome {
-        inject(
+        let focus = expectedFocus ?? (autoPaste ? DeliveryFocus.capture(expectedPID: expectedAppPID) : nil)
+        return inject(
             text,
             autoPaste: autoPaste,
             restoreDelayMs: restoreDelayMs,
             expectedAppPID: expectedAppPID,
+            expectedFocus: focus,
             terminalSingleLinePaste: terminalSingleLinePaste,
             directAXInsertion: directAXInsertion,
-            autoSubmitKey: autoSubmitKey,
+            autoSubmitKey: focus?.field == nil ? .off : autoSubmitKey,
             pasteboard: pasteboard,
             onVerification: onVerification,
             isAccessibilityTrusted: { isAccessibilityTrusted() },
             isSecureInputActive: { isSecureInputActive() },
             frontmostPIDProvider: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
             assessTarget: { DeliveryTargetAssessment.assessFocusedElement(expectedPID: $0) },
-            directInserter: { AccessibilityTextInserter.tryInsert($0, expectedPID: $1) },
+            directInserter: { AccessibilityTextInserter.tryInsert($0, expectedPID: $1, expectedFocus: focus) },
             postPasteEvent: { postCommandV(keyCode: $0) },
             postSubmitEvent: { postAutoSubmit($0) }
         )
@@ -86,6 +89,7 @@ public enum TextInjector {
         autoPaste: Bool,
         restoreDelayMs: Int,
         expectedAppPID: pid_t? = nil,
+        expectedFocus: DeliveryFocus? = nil,
         terminalSingleLinePaste: Bool = false,
         directAXInsertion: Bool = true,
         autoSubmitKey: AutoSubmitKey = .off,
@@ -94,6 +98,7 @@ public enum TextInjector {
         isAccessibilityTrusted: () -> Bool,
         isSecureInputActive: @escaping @MainActor () -> Bool,
         frontmostPIDProvider: @escaping @MainActor () -> pid_t?,
+        focusProvider: @escaping @MainActor (pid_t?) -> DeliveryFocus? = DeliveryFocus.capture,
         assessTarget: (pid_t?) -> DeliveryTargetAssessment,
         directInserter: (String, pid_t?) -> DirectAXInsertionResult,
         postPasteEvent: (CGKeyCode) -> Bool,
@@ -118,13 +123,17 @@ public enum TextInjector {
             return finishCopyFallback(.copyOnly, outcome: .copiedOnly)
         }
 
-        if isSecureInputActive() {
+        let targetPID = expectedAppPID ?? expectedFocus?.pid ?? frontmostPIDProvider()
+        @MainActor func stillFocused() -> Bool {
+            guard let targetPID, frontmostPIDProvider() == targetPID else { return false }
+            return expectedFocus?.matches(focusProvider(targetPID)) ?? true
+        }
+
+        if isSecureInputActive() || expectedFocus?.secure == true {
             return finishCopyFallback(.copySecureInput, outcome: .copiedSecureInput)
         }
 
-        if let expectedAppPID,
-           let frontmostPID = frontmostPIDProvider(),
-           frontmostPID != expectedAppPID {
+        if !stillFocused() {
             return finishCopyFallback(.copyFocusChanged, outcome: .copiedFocusChanged)
         }
 
@@ -132,22 +141,26 @@ public enum TextInjector {
             return finishCopyFallback(.copyNoAccessibility, outcome: .copiedNoAccessibility)
         }
 
-        let targetAssessment = assessTarget(expectedAppPID)
+        let targetAssessment = assessTarget(targetPID)
+        if targetAssessment == .editable(role: "AXSecureTextField") {
+            return finishCopyFallback(.copySecureInput, outcome: .copiedSecureInput)
+        }
         if targetAssessment.isCertainlyNotEditable {
             return finishCopyFallback(.copyNotEditable, outcome: .copiedNotEditableTarget)
         }
 
         if directAXInsertion && !terminalSingleLinePaste {
-            switch directInserter(payload, expectedAppPID) {
+            switch directInserter(payload, targetPID) {
             case .inserted(let method):
                 slots[slotKey]?.verify?.cancel()
                 slots[slotKey]?.verify = nil
-                let canSubmit = autoSubmitKey != .off && (expectedAppPID == nil || frontmostPIDProvider() == expectedAppPID)
+                let unchanged = stillFocused() && !isSecureInputActive()
+                let canSubmit = autoSubmitKey != .off && unchanged
                 let didSubmit = canSubmit ? postSubmitEvent(autoSubmitKey) : false
                 var machine = PasteDeliveryMachine()
                 machine.apply(.directAXInsert(autoSubmit: didSubmit))
                 assert(machine.holdsAllInvariants)
-                onVerification?(.confirmed(method: method))
+                onVerification?(unchanged ? .confirmed(method: method) : .unknown(reason: "focus_changed"))
                 return .insertedDirectly
             case .unverifiableAfterWrite(let reason):
                 slots[slotKey]?.verify?.cancel()
@@ -163,7 +176,7 @@ public enum TextInjector {
         }
 
         let beforeSnapshot = onVerification != nil
-            ? PasteVerifier.captureFocusedSnapshot(expectedPID: expectedAppPID)
+            ? PasteVerifier.captureFocusedSnapshot(expectedPID: targetPID, expectedFocus: expectedFocus)
             : nil
 
         let snapshot: ClipboardSnapshot
@@ -191,8 +204,17 @@ public enum TextInjector {
         slots[slotKey, default: PasteboardSlot()].transientChangeCount = writtenChangeCount
 
         let pasteKeyCode = PasteKeyCodeResolver.currentKeyCode()
-        // Without an expected PID ("Paste Last"), the app frontmost at ⌘V time is the only valid submit target.
-        let submitTargetPID = expectedAppPID ?? frontmostPIDProvider()
+        let unchanged = stillFocused()
+        guard pasteboard.changeCount == writtenChangeCount else {
+            clearPendingTasksAndSnapshot(slotKey)
+            return .failed("Clipboard changed before paste; saved in History")
+        }
+        guard unchanged else {
+            return finishCopyFallback(.copyFocusChanged, outcome: .copiedFocusChanged)
+        }
+        guard !isSecureInputActive() else {
+            return finishCopyFallback(.copySecureInput, outcome: .copiedSecureInput)
+        }
         receipt.markInjectionStarted()
         guard postPasteEvent(pasteKeyCode) else {
             machine.apply(.postClipboardPasteFailed)
@@ -218,14 +240,14 @@ public enum TextInjector {
                 try? await Task.sleep(for: .milliseconds(postReadGraceMs))
                 guard !Task.isCancelled else { return }
                 // Revalidate focus and Secure Input after the wait: a Cmd-Tab or password prompt must never receive Return.
-                let stillOnTarget = submitTargetPID != nil && frontmostPIDProvider() == submitTargetPID
+                let stillOnTarget = stillFocused()
                 let secureNow = isSecureInputActive()
                 if secureNow {
                     slots[slotKey]?.deliveryMachine.apply(.secureInputDuringGrace)
                 }
                 if !stillOnTarget {
                     slots[slotKey]?.deliveryMachine.apply(.focusLostDuringGrace)
-                } else if !secureNow, autoSubmitKey != .off {
+                } else if !secureNow, autoSubmitKey != .off, pasteboard.changeCount == writtenChangeCount {
                     if postSubmitEvent(autoSubmitKey) {
                         slots[slotKey]?.deliveryMachine.apply(.autoSubmitAfterGrace)
                     }
@@ -267,7 +289,13 @@ public enum TextInjector {
                         secondsSinceLastInput: PasteVerifier.secondsSinceLastUserInput(),
                         secondsSincePaste: elapsedSec
                     )
-                    let afterSnapshot = PasteVerifier.captureFocusedSnapshot(expectedPID: beforeSnapshot.pid)
+                    guard stillFocused(), !isSecureInputActive() else {
+                        onVerification(.unknown(reason: "focus_changed"))
+                        return
+                    }
+                    let afterSnapshot = PasteVerifier.captureFocusedSnapshot(
+                        expectedPID: beforeSnapshot.pid, expectedFocus: expectedFocus
+                    )
                     finalVerdict = PasteVerifier.evaluate(
                         before: beforeSnapshot,
                         after: afterSnapshot,

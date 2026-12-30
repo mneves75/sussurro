@@ -15,7 +15,7 @@ struct StateMachinePropertyTests {
                 let useCurrentGen = rng.nextInt(5) != 0
                 let targetGen = useCurrentGen ? gen : staleGen
 
-                let roll = rng.nextInt(18)
+                let roll = rng.nextInt(19)
                 let event: DictationLifecycleMachine.Event = switch roll {
                 case 0: .startRecording
                 case 1: .stopRecordingSilent
@@ -34,6 +34,7 @@ struct StateMachinePropertyTests {
                 case 14: .completeEngineReload
                 case 15: .runDeferredReload
                 case 16: .cancelTranscription
+                case 17: .finishHistoryOnly(generation: targetGen)
                 default: .dismissHUD
                 }
 
@@ -127,6 +128,14 @@ struct StateMachinePropertyTests {
         step("CancelTranscription", .cancelTranscription)
         step("StartFileTranscribe", .startFileTranscribe)
         step("FinishTranscribeDirect", .finishTranscribeDirect(generation: machine.state.generation))
+        try checkTraceConformance(trace, specName: "DictationLifecycle")
+
+        machine = DictationLifecycleMachine()
+        trace = [.init(action: nil, state: machine.state.tlcSnapshot)]
+        step("StartRecording", .startRecording)
+        step("StopRecordingSpeech", .stopRecordingSpeech)
+        step("FinishHistoryOnly", .finishHistoryOnly(generation: machine.state.generation))
+        #expect(machine.state.historyPersisted && !machine.state.pasted)
 
         try checkTraceConformance(trace, specName: "DictationLifecycle")
     }

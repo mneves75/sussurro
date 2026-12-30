@@ -8,12 +8,6 @@ enum KeyboardCopy {
         l.resolvedIsPortuguese ? "Aprendida: \(word)" : "Learned: \(word)"
     }
 
-    static func fieldChangedCopied(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese
-            ? "Campo mudou — ditado salvo e copiado"
-            : "Field changed — dictation saved & copied"
-    }
-
     static func reverted(_ word: String, _ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Mantido: \(word)" : "Kept: \(word)"
     }
@@ -454,6 +448,7 @@ final class SussurroVoiceStatusView: UIView {
     private var startedAt: ContinuousClock.Instant?
     private var tickTask: Task<Void, Never>?
 
+    var displayedTitle: String { title.text ?? "" }
     var titleWidth: CGFloat { ceil(title.intrinsicContentSize.width) + 1 }
 
     override init(frame: CGRect) {
@@ -489,7 +484,7 @@ final class SussurroVoiceStatusView: UIView {
         badge.frame = layout.language
         let width = min(144, layout.middle.width)
         meter.frame = CGRect(x: layout.middle.midX - width / 2, y: layout.middle.midY - 14, width: width, height: 28)
-        spinner.center = CGPoint(x: status == .starting ? layout.middle.midX : layout.action.midX, y: bounds.midY)
+        spinner.center = CGPoint(x: layout.action.midX, y: bounds.midY)
     }
 
     func apply(palette: SussurroKeyboardPalette) {
@@ -506,8 +501,13 @@ final class SussurroVoiceStatusView: UIView {
     }
 
     func configure(status: KeyboardVoiceStatus, language: AppUILanguage, badgeText: String) {
+        if status != self.status, window != nil, status == .recording || status == .transcribing {
+            UIAccessibility.post(notification: .announcement, argument: status.title(in: language))
+        }
         self.status = status
-        title.text = status.title(in: language)
+        title.text = status == .starting
+            ? (language.resolvedIsPortuguese ? "Preparando…" : "Preparing…")
+            : status.title(in: language)
         title.isAccessibilityElement = status == .transcribing
         badge.text = badgeText
         cancel.accessibilityLabel = L10n.cancel(language)
@@ -518,17 +518,19 @@ final class SussurroVoiceStatusView: UIView {
         case .recording: .systemRed
         case .transcribing: .systemBlue
         }
-        if status == .transcribing || status == .starting {
+        if status == .transcribing {
             spinner.startAnimating()
         } else {
             spinner.stopAnimating()
         }
-        meter.isHidden = status != .recording
+        meter.isHidden = !status.capturing
+        if status == .starting { meter.reset() }
         timer.isHidden = status != .recording
         timer.isAccessibilityElement = !timer.isHidden
         if status == .recording {
             if startedAt == nil {
                 startedAt = .now
+                timer.text = "0:00"
                 meter.reset()
             }
             startTimerIfNeeded()
@@ -539,7 +541,7 @@ final class SussurroVoiceStatusView: UIView {
     }
 
     func setLevel(_ level: Float) {
-        guard level.isFinite, !meter.isHidden else { return }
+        guard level.isFinite, status == .recording else { return }
         meter.push(CGFloat(level))
     }
 
@@ -565,9 +567,13 @@ final class SussurroVoiceStatusView: UIView {
     }
 }
 
-/// One bar per audio buffer. Compact widths show the most recent levels.
-private final class RecordingMeterView: UIView {
-    private var levels = [CGFloat](repeating: 0, count: 16)
+/// The input already has logarithmic gain. Keep the peak between paints and
+/// let it decay on subsequent buffers, without a display link or an idle timer.
+final class RecordingMeterView: UIView {
+    private(set) var levels = [CGFloat](repeating: 0, count: 36)
+    private var pendingPeak: CGFloat = 0
+    private var lastPaint: ContinuousClock.Instant?
+    private var grid: (size: CGSize, path: CGPath)?
     var color: UIColor = .systemRed {
         didSet { setNeedsDisplay() }
     }
@@ -585,27 +591,133 @@ private final class RecordingMeterView: UIView {
 
     func reset() {
         levels = Array(repeating: 0, count: levels.count)
+        pendingPeak = 0
+        lastPaint = nil
         setNeedsDisplay()
     }
 
-    func push(_ level: CGFloat) {
+    func push(_ level: CGFloat, at now: ContinuousClock.Instant = .now) {
+        guard level.isFinite else { return }
+        pendingPeak = max(pendingPeak, min(1, level))
+        if let lastPaint, lastPaint.duration(to: now) < .milliseconds(50) { return }
+        lastPaint = now
+        let previous = levels.last ?? 0
+        let value = max(previous * 0.64, pendingPeak)
+        pendingPeak = 0
         levels.removeFirst()
-        levels.append(min(1, max(0, level)))
+        levels.append(value < 0.012 ? 0 : value)
         setNeedsDisplay()
     }
 
     override func draw(_ rect: CGRect) {
         let count = min(levels.count, Int(bounds.width / 4))
-        guard count > 0 else { return }
+        guard count > 0, let context = UIGraphicsGetCurrentContext() else { return }
         let step = bounds.width / CGFloat(count)
-        let width = min(3, step * 0.46)
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        for (index, level) in levels.suffix(count).enumerated() {
-            let height = reduceMotion ? 10 : 3 + level * (bounds.height - 3)
-            let x = (CGFloat(index) + 0.5) * step
-            let bar = CGRect(x: x - width / 2, y: bounds.midY - height / 2, width: width, height: height)
-            color.withAlphaComponent(reduceMotion ? 0.35 + level * 0.65 : 1).setFill()
-            UIBezierPath(roundedRect: bar, cornerRadius: width / 2).fill()
+        if grid?.size != bounds.size {
+            let path = CGMutablePath()
+            for column in 0..<count {
+                for row in -3...3 {
+                    let center = CGPoint(x: (CGFloat(column) + 0.5) * step, y: bounds.midY + CGFloat(row * 4))
+                    path.addEllipse(in: CGRect(x: center.x - 1.35, y: center.y - 1.35, width: 2.7, height: 2.7))
+                }
+            }
+            grid = (bounds.size, path)
         }
+        guard let grid else { return }
+        context.addPath(grid.path)
+        context.clip()
+        color.setFill()
+        let fixed = UIAccessibility.isReduceMotionEnabled
+        for (column, level) in levels.suffix(count).enumerated() {
+            let x = CGFloat(column) * step
+            context.setAlpha(0.46 + level * 0.54)
+            context.fill(CGRect(x: x, y: bounds.midY - 2, width: step, height: 4))
+            for row in 1...3 {
+                let strength = fixed ? level : min(1, max(0, level * 3.6 - CGFloat(row - 1)))
+                guard strength > 0 else { continue }
+                context.setAlpha(strength * (1 - CGFloat(row) * 0.14))
+                let dy = CGFloat(row * 4)
+                context.fill(CGRect(x: x, y: bounds.midY - dy - 2, width: step, height: 4))
+                context.fill(CGRect(x: x, y: bounds.midY + dy - 2, width: step, height: 4))
+            }
+        }
+    }
+}
+
+/// Sits above the disabled keys. Its size never depends on the hypothesis.
+final class KeyboardPreviewView: UIView {
+    private let viewport = UIView()
+    private let label = UILabel()
+    private let fade = CAGradientLayer()
+    private var ink = UIColor.label
+    private var transcript: LivePreviewTranscript?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isHidden = true
+        isAccessibilityElement = true
+        accessibilityTraits = .staticText
+        viewport.clipsToBounds = true
+        viewport.isUserInteractionEnabled = false
+        label.numberOfLines = 0
+        label.isAccessibilityElement = false
+        label.lineBreakMode = .byWordWrapping
+        label.lineBreakStrategy = []
+        fade.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor]
+        addSubview(viewport)
+        viewport.addSubview(label)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitAccessibilityContrast.self]) {
+            (view: KeyboardPreviewView, _: UITraitCollection) in view.render()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func apply(palette: SussurroKeyboardPalette) {
+        backgroundColor = palette.popupFill
+        ink = palette.keyText
+        render()
+    }
+
+    func display(_ transcript: LivePreviewTranscript?) {
+        guard self.transcript != transcript else { return }
+        self.transcript = transcript
+        isHidden = transcript?.isEmpty != false
+        accessibilityLabel = isHidden ? nil : transcript?.fullText
+        render()
+    }
+
+    private func render() {
+        guard let text = transcript?.windowed(maxCharacters: 768), !text.isEmpty else {
+            label.attributedText = nil
+            return
+        }
+        let font = UIFont.preferredFont(forTextStyle: .title3, compatibleWith: traitCollection)
+        let line = NSMutableAttributedString(
+            string: text.confirmed + text.separatorBetweenParts,
+            attributes: [.font: font, .foregroundColor: ink]
+        )
+        let alpha: CGFloat = traitCollection.accessibilityContrast == .high ? 0.86 : 0.68
+        line.append(NSAttributedString(string: text.volatile,
+                                       attributes: [.font: font, .foregroundColor: ink.withAlphaComponent(alpha)]))
+        label.attributedText = line
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 32, bounds.height > 20 else { viewport.frame = .zero; return }
+        viewport.frame = bounds.insetBy(dx: 16, dy: 10)
+        let area = viewport.bounds
+        let height = ceil(label.sizeThatFits(CGSize(width: area.width, height: .greatestFiniteMagnitude)).height)
+        let overflow = max(0, height - area.height)
+        label.frame = CGRect(x: 0, y: -overflow, width: area.width, height: height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fade.frame = area
+        fade.locations = [0, NSNumber(value: Double(min(0.18, 14 / area.height))), 1]
+        viewport.layer.mask = overflow > 0 && !UIAccessibility.isReduceTransparencyEnabled ? fade : nil
+        CATransaction.commit()
     }
 }

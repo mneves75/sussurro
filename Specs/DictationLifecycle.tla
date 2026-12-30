@@ -133,6 +133,14 @@ FinishTranscribeDirect ==
     /\ UNCHANGED <<micTestActive, captureActive, engineState, pendingReload,
                    generation, livePreviewInFlight>>
 
+FinishHistoryOnly ==
+    /\ phase \in {"transcribing", "polishing"}
+    /\ phase' = "result"
+    /\ historyPersisted' = TRUE
+    /\ pasted' = FALSE
+    /\ UNCHANGED <<micTestActive, captureActive, engineState, pendingReload,
+                   generation, livePreviewInFlight>>
+
 FinishTranscribeError ==
     /\ phase \in {"transcribing", "polishing"}
     /\ phase' = "error"
@@ -215,6 +223,7 @@ Next ==
     \/ FinishLivePreview
     \/ FinishTranscribeToPolish
     \/ FinishTranscribeDirect
+    \/ FinishHistoryOnly
     \/ FinishTranscribeError
     \/ CancelTranscription
     \/ FinishPolish

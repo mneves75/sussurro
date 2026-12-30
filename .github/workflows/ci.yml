@@ -78,6 +78,12 @@ jobs:
             Sources
             Tests
             ios
+            Scripts
+
+      - name: Check signed keyboard fixtures and invalid distribution targets
+        run: |
+          python3 Scripts/test_audit_ios_app.py -v
+          node --test Scripts/site_targets.test.mjs
 
       - name: Cache iOS keyboard DerivedData
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -126,3 +132,6 @@ jobs:
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/keyboard.xcresult" |
               python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r["passedTests"] > 0 and r["failedTests"] == 0 else 1)'
           fi
+
+      - name: Inspect the keyboard embedded in the tested host
+        run: python3 Scripts/audit_ios_app.py "$RUNNER_TEMP/keyboard-build/Build/Products/Debug-iphonesimulator/SussurroIOS.app"

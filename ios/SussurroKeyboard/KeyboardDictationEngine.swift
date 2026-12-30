@@ -13,7 +13,7 @@ final class KeyboardDictationEngine {
     let kirinkiLoadGuard = LoadGuard(modelKey: "kirinkiCoreML")
     private let kirinkiActor = KirinkiCoreMLActor()
     private let coreMLActor = CohereCoreMLActor()
-    private let appleSpeechActor = AppleSpeechActor()
+    private let appleSpeechActor = AppleSpeechActor(installedOnly: true)
 
     private var isTranscribingCoreML = false
     private var releaseCoreMLAfterTranscription = false
@@ -48,12 +48,13 @@ final class KeyboardDictationEngine {
         settings: AppSettings,
         headroomBytes: UInt64,
         memoryWarned: Bool,
-        memoryWarnedAgo: TimeInterval?
+        memoryWarnedAgo: TimeInterval?,
+        allowModelLoad: Bool = true
     ) async throws -> TranscriptionResult {
         let audioSeconds = Double(samples.count) / 16_000.0
 
         // 1. English-only Kirinki-110M + Edit-14M + ITN (~27.3 MB Jetsam RAM)
-        if settings.language == .en,
+        if allowModelLoad, settings.language == .en,
            settings.preferKirinkiForEnglish,
            !kirinkiLoadGuard.isCircuitOpen,
            KirinkiCoreMLModelStore.isKeyboardEligible(),
@@ -94,7 +95,7 @@ final class KeyboardDictationEngine {
         }
 
         // 2. Multilingual Cohere Transcribe 2.0 Nano Core ML (ANE-only verified)
-        if !cohereLoadGuard.isCircuitOpen,
+        if allowModelLoad, !cohereLoadGuard.isCircuitOpen,
            CohereCoreMLActor.hasNeuralEngine,
            CohereCoreMLModelStore.isKeyboardEligible(),
            KeyboardMemoryBudget.allowsCoreMLTranscription(
