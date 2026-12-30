@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.13.0 (build 36) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
+**Status:** v0.13.1 (build 37) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -24,6 +24,10 @@
 ### Host and extension surfaces
 
 Home uses one column on compact displays and at accessibility text sizes, and two columns when space permits. The bottom safe-area bar holds the dictation action. The information button opens `AboutIOSView`, which reads both version keys from the app bundle. Settings summaries use the current model values. The share extension copies provider data during the provider callback and tells the user to open Sussurro if the system declines the handoff.
+
+Both Home capture controls share an immediate guard. The bottom button reserves space for all its labels and delays its spinner by 180 ms. A stop requests haptic feedback only when the current transcript was saved. A previous transcript may remain visible after an empty warm capture. Copy confirmations have separate identifiers so an older timer cannot clear a newer confirmation.
+
+Dictation settings keep a screen-local stack of removals. Undo checks the operation identifier, restores the original positions, reconciles deletion markers and reads the saved preferences back. A conflicting rule stays in place. The bar persists until dismissal, navigation or the last undo. History deletion remains permanent because it also removes associated files.
 
 The keyboard resolves ambiguous spellings locally in either language priority. Short cues such as “Agora faca”, “Quero que você faca”, “Quero que voce”, “Por favor, faca”, “Você esta” and “I cant” select the automatic correction. “Uma faca” and “Quero uma como esta” keep the literal. This is a small set of rules, separate from model predictions. Custom expansions and protected words take precedence. No context leaves the keyboard for this decision.
 

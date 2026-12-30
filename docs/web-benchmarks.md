@@ -1,5 +1,9 @@
 # Landing page measurements
 
+## 0.13.1 (build 37) release label
+
+On December 29, 2026, Chrome displayed the 0.13.1 dictionary Undo label and the correct changelog anchor in pt-BR and en-US at 375 and 1440 px without horizontal overflow. The 16-scenario run covered the page before this label change. It recorded no layout shifts, including after recent input. Timing and shift measurements for the updated label remain pending.
+
 ## 0.13.0 (build 35) release label
 
 On December 28, 2026, `PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working` passed all 16 scenarios in pt-BR and en-US, light and dark, on an M5 Pro Mac with zero layout shifts, including zero after recent input (`shiftSum=0`, `recentShifts=0`). Both films loaded on request in every scenario (`filmRequests: 2`). Median wire response was 46,815 B (46,046 B encoded body) and median LCP 1,060 ms (1,004–1,408 ms). Only the version label, release link anchor and meta descriptions changed on the page.

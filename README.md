@@ -6,11 +6,13 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.13.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 36). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0130---2026-12-29).
+> **Sussurro v0.13.1** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 37). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0131---2026-12-29).
 
 ## iPhone and iPad
 
-Source **0.13.0 (36)** targets **1.0 (36)** on the App Store in Brazil and the US. Public availability depends on Apple approval. Build 35 was distributed only to internal TestFlight testers.
+Source **0.13.1 (37)** targets App Store version **1.0** in Brazil and the US. Public availability depends on Apple approval.
+
+In **Dictation**, tap **Undo** after removing a word from **Personal Vocabulary** or a rule from **Text Replacements**. Tap again to restore an earlier removal. Closing the bar or leaving this screen ends the undo session. Deleting a transcript in **History** also removes its audio and word timings and cannot be undone.
 
 The keyboard uses the letters you typed, the positions of your taps and the words around them. It works offline with Portuguese and English in the same sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. The same keyboard keeps **meus pais**. Backspace undoes the last correction. Repeated rejections teach the keyboard to avoid that change. Use **Dictation → Clear learned** to erase learned words, pending words and rejected corrections.
 

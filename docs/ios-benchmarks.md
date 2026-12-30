@@ -1,5 +1,11 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## Dictation feedback and Undo (build 37, source 0.13.1)
+
+On December 29, 2026, Xcode 27.3 ran the full iOS scheme at `d20f10a` on an isolated iPhone 18 Pro simulator running iOS 27.3. All 53 tests passed with no skips. The checks include delayed progress cancellation, restoring a saved vocabulary batch twice without duplicates, preserving a newer rule, and stopping a warm recording with an older transcript but no new audio.
+
+The simulator displayed the correct About version in Portuguese and English. With the largest text size, scrolling the pairing alert brought Cancel into reach in both languages. The signed Release build installed and launched on an iPhone 18 Pro Max. This checks launch only. Haptic strength, physical keyboard microphone routing and VoiceOver remain unverified.
+
 ## Touch autocorrect, fluidity and lookup speed (build 35, source 0.13.0)
 
 Measured on December 28, 2026 on an M5 Pro Mac (shared with other agent workloads, `loadavg` varying from ~20 to ~500 during measurement) and an iPhone 18 Pro simulator (`45E686C2-B01C-4022-8B55-DE344866A9EF`, iOS 27.3, Xcode 27.3). No physical iPhone finger input, physical keyboard memory or physical extension microphone was tested.

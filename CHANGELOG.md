@@ -8,8 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.13.1] - 2026-12-29
 
+Source build 37 targets App Store version 1.0 for iPhone and iPad.
+
 ### iOS
 
+- Confirm a saved dictation only when the current recording succeeded. Stopping an empty keyboard recording no longer risks confirming an older result.
+- Open iOS Settings when microphone access was previously denied. Show progress for the selected model and keep pairing consent explicit.
 - Undo personal vocabulary and replacement rule removals in Dictation Settings. The app checks saved settings before confirming a restore.
 - Keep the dictation button stable while recording and transcribing. Show progress for longer operations and report deletion failures in History.
 - Confirm copies in Home and transcript details. Respect Reduce Motion for Home controls and the About sheet.

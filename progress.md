@@ -1,3 +1,10 @@
+# Sussurro 0.13.1 (build 37) · 2026-12-29
+
+Home confirms only a newly saved transcript. Dictation settings can undo word and rule removals while the screen remains open. See [iOS architecture](docs/ios-architecture.md) and [device and simulator checks](docs/ios-benchmarks.md).
+
+- At `d20f10a`, 265 Swift tests, 15 formal models and 53 iOS simulator tests passed. The signed Release app opened on an iPhone 18 Pro Max.
+- The App Store candidate uses 1.0 (37). At verification, 1.0 (36) was still waiting for review. Publication awaits the full release assessment and independent acceptance.
+
 # Sussurro 0.13.0 (build 35) · 2026-12-28
 
 Spatial touch decoding on Space/pause, private two-tier rejection learning, and indexed word lookup speedups. App Store review keeps `1.0 (34)` in queue; build 35 targets TestFlight (`1.0 (35)` in internal group `Sussurro Interno`) and macOS (`0.13.0 (35)`), each deployed only if its own independent security gate verdict passes on the final tree.

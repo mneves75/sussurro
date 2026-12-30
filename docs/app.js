@@ -13,7 +13,7 @@
     "nav.architecture": "Architecture",
     "nav.triggers": "Shortcuts",
     "nav.install": "Install",
-    "hero.release": "Bilingual autocorrect",
+    "hero.release": "Undo dictionary removals",
     "hero.title": "Your voice.<br><span>Your text.</span>",
     "hero.lead": "Dictate or transcribe offline in 14 languages. On iPhone and iPad, type in English and Portuguese on the same keyboard.",
     "hero.ctaInstall": "How to install",
