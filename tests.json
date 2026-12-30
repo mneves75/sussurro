@@ -29,11 +29,20 @@
       "keyPlane": 8,
       "layoutSubviews": 16,
       "refreshHighlight": 13
-    }
+    },
+    "ciRerun": {
+      "commit": "542093a",
+      "run": 52703015580,
+      "swift": "passed",
+      "ios": "cancelled twice at the job timeout",
+      "iosLogs": "unavailable",
+      "change": "Removed manual simulator startup. Split build and simulator execution. Actionlint and ShellCheck passed. Count check accepted 64 passes, rejected zero tests and rejected two failures."
+    },
+    "device": "Development archive 542093a validated. All four symbol sets matched. iMarcus readback confirmed 1.0 (39). Locked device refused launch."
   },
   "unverified": [
     "Simulator rerun for the Paste label and cold WebKit startup",
-    "Live weights, browser replay, signed build and device checks"
+    "Live weights, browser replay, distribution export and unlocked device verification"
   ],
   "previous": {
     "version": "0.14.0",

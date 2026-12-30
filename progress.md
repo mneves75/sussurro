@@ -16,7 +16,9 @@ The original Full Access instruction needed at least 256 pt at its smallest scal
 
 [Run 52701240002](https://github.com/mneves75/sussurro/actions/runs/52701240002) passed 287 Swift tests. Two of 64 simulator cases failed. When the Full Access hint became Paste, the action lost its spoken label at all three widths in both languages. The strip now assigns the new localized label on every reuse. The prompt and saved spelling checks passed.
 
-WebContent took 19.03 seconds to launch on that runner. CI now boots the simulator and starts Safari before building. The capture test still requires the actual keyboard page in ten seconds and two valid audio chunks in eight seconds.
+WebContent took 19.03 seconds to launch on that runner. The capture test requires the actual keyboard page in ten seconds and two valid audio chunks in eight seconds.
+
+[Run 52703015580](https://github.com/mneves75/sussurro/actions/runs/52703015580) passed the Swift job. With a manual simulator boot and Safari launch, both iOS attempts reached the 20-minute job limit. GitHub retained no iOS log, so the step alone cannot identify the stalled command. Xcode now manages startup. Separate build and test steps use the same device and DerivedData. The checks still reject an empty run and inspect the signed keyboard.
 
 # Sussurro 0.14.0 (build 38) · 2026-12-29
 
