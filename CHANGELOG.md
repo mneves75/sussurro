@@ -28,6 +28,18 @@ Build 40 makes slow paths faster and lighter. The ratios below were measured on 
 - The recording overlay no longer restarts its animation for each piece of preview text.
 - During playback on iPhone and iPad, only the playback controls and the words whose highlight changes are redrawn. Processor time falls by about half and an open transcript uses about 90 MB more memory.
 
+## [0.14.1] - 2026-12-30
+
+Build 39 targets App Store version 1.0 for iPhone and iPad.
+
+### Fixed
+
+- Keyboard prompts close when you switch fields or leave the keyboard. Editing a request cancels the previous answer.
+- A duplicate vocabulary entry stays visible alongside the saved spelling. A transcript can use that spelling for a new replacement with explicit confirmation. Empty replacement rules show that they remove a phrase.
+- Keyboard action and dismiss buttons use the full strip height. The Full Access shortcut fits narrow layouts and keeps the longer instructions for VoiceOver.
+- Practice steps stay in place as their labels change. The waveform shows levels with fixed bars under Reduce Motion. A second tap on Copy restarts the confirmation.
+- Live preview text and the website’s transcript times have stronger contrast.
+
 ## [0.14.0] - 2026-12-29
 
 Build 38 targets App Store version `1.0` for iPhone and iPad. The Mac and source version is `0.14.0`.

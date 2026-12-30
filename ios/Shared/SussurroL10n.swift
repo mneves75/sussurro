@@ -309,11 +309,11 @@ public enum L10n {
         l.resolvedIsPortuguese ? "Teclado Sussurro adicionado" : "Sussurro Keyboard added"
     }
     public static func fullAccessTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Acesso Completo do Teclado" : "Keyboard Full Access"
+        l.resolvedIsPortuguese ? "Acesso Total do Teclado" : "Keyboard Full Access"
     }
     public static func fullAccessHint(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Ative em Ajustes > Geral > Teclado > Teclados > Sussurro > Permitir Acesso Completo para ditar direto em qualquer app."
+            ? "Ative em Ajustes > Geral > Teclado > Teclados > Sussurro > Permitir Acesso Total para ditar direto em qualquer app."
             : "Enable in Settings > General > Keyboard > Keyboards > Sussurro > Allow Full Access for inline dictation in any app."
     }
     public static func modelReadyTitle(_ l: AppUILanguage) -> String {
@@ -429,7 +429,7 @@ public enum L10n {
     }
     public static func kbdFullAccessBanner(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Ative Acesso Completo em Ajustes > Sussurro > Teclados"
+            ? "Ative Acesso Total em Ajustes > Sussurro > Teclados"
             : "Allow Full Access in Settings > Sussurro > Keyboards"
     }
     public static func kbdOpenApp(_ l: AppUILanguage) -> String {

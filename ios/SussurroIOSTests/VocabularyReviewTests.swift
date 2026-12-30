@@ -3,6 +3,23 @@ import Testing
 @testable import SussurroIOS
 
 struct VocabularyReviewTests {
+    @Test func aSingleReviewedSpellingCanBeReusedWithoutReimportingIt() {
+        let fresh = VocabularyReview(lines: "SwiftUI", existing: [], rules: [])
+        #expect(fresh.additions == ["SwiftUI"])
+        #expect(fresh.replacementTarget == "SwiftUI")
+        let saved = VocabularyReview(lines: " SwiftUI ", existing: ["SwiftUI"], rules: [])
+        #expect(saved.additions.isEmpty)
+        #expect(saved.duplicates == 1)
+        #expect(saved.replacementTarget == "SwiftUI")
+        let redirect = ReplacementRule(find: "SwiftUI", replace: "outra grafia")
+        let conflict = VocabularyReview(lines: "SwiftUI", existing: ["SwiftUI"], rules: [redirect])
+        #expect(conflict.replacementTarget == nil)
+        #expect(conflict.conflicts.count == 1)
+        for proposal in ["swiftui", "SwiftUI\nSwiftUI", "SwiftUI\n@Ana", "@Ana"] {
+            #expect(VocabularyReview(lines: proposal, existing: ["SwiftUI"], rules: []).replacementTarget == nil)
+        }
+    }
+
     @Test func explicitImportSkipsConflictsInEitherOrderAndRejectsDuplicates() {
         let rules = [ReplacementRule(find: "Acme", replace: "ACME")]
         for variants in ["Livia\nLívia", "Lívia\nLivia"] {
