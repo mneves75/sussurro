@@ -1586,6 +1586,20 @@ public final class DictationCoordinator {
         }
     }
 
+    public func discardPartialCoreMLDownload() async {
+        guard !isInstallingCoreML else { return }
+        isInstallingCoreML = true
+        coreMLInstallStatus = ""
+        defer { isInstallingCoreML = false }
+        do {
+            try await CohereCoreMLInstaller.discardKeptDownload()
+        } catch let error as CohereCoreMLInstaller.InstallError {
+            coreMLInstallStatus = error.localizedDescription(portuguese: preferPortugueseUI)
+        } catch {
+            coreMLInstallStatus = error.localizedDescription
+        }
+    }
+
     public func removeCoreMLModel() async {
         guard !isInstallingCoreML else { return }
         let isPT = preferPortugueseUI
@@ -1672,6 +1686,20 @@ public final class DictationCoordinator {
             } else {
                 kirinkiInstallStatus = error.localizedDescription
             }
+        }
+    }
+
+    public func discardPartialKirinkiDownload() async {
+        guard !isInstallingKirinki else { return }
+        isInstallingKirinki = true
+        kirinkiInstallStatus = ""
+        defer { isInstallingKirinki = false }
+        do {
+            try await KirinkiCoreMLInstaller.discardKeptDownload()
+        } catch let error as KirinkiCoreMLInstaller.InstallError {
+            kirinkiInstallStatus = error.localizedDescription(portuguese: preferPortugueseUI)
+        } catch {
+            kirinkiInstallStatus = error.localizedDescription
         }
     }
 
