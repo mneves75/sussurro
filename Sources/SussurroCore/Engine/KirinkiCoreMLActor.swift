@@ -422,7 +422,8 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
         }
     }
 
-    private func decodeChunk(
+    /// Not private, so a test can cancel a chunk without the checks around it.
+    func decodeChunk(
         _ samples: ArraySlice<Float>,
         chunkStartSec: Double,
         cancellable: Bool = true
