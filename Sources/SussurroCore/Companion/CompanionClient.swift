@@ -13,6 +13,7 @@ public enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
     case emptyAudio
     case timeout
     case replyTimeout
+    case unreachable
 
     public var errorDescription: String? { localizedDescription(portuguese: false) }
 
@@ -36,6 +37,10 @@ public enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
             portuguese ? "O Mac não respondeu a tempo." : "Mac Companion did not respond in time."
         case .replyTimeout:
             portuguese ? "O Mac se conectou, mas não respondeu a tempo." : "Mac Companion connected but did not reply in time."
+        case .unreachable:
+            portuguese
+                ? "Não foi possível conectar ao Mac. Confira a rede e se o Sussurro está aberto no Mac."
+                : "Couldn't connect to the Mac. Check the network and that Sussurro is open on the Mac."
         }
     }
 }
@@ -128,7 +133,8 @@ public actor CompanionClient: TranscriptionEngine {
                 pinnedCertSHA256: payload.certSHA256,
                 body: body,
                 expectedEpoch: expectedEpoch,
-                replyTimeoutSeconds: timeoutSeconds
+                replyTimeoutSeconds: timeoutSeconds,
+                failsWhenUnreachable: false
             )
             if code == 401 { throw CompanionClientError.unauthorized }
             guard code == 200 else {
@@ -367,7 +373,8 @@ public actor CompanionClient: TranscriptionEngine {
         contentType: String = "application/json",
         body: Data,
         expectedEpoch: UInt64,
-        replyTimeoutSeconds: TimeInterval
+        replyTimeoutSeconds: TimeInterval,
+        failsWhenUnreachable: Bool = true
     ) async throws -> (Int, Data) {
         try Task.checkCancellation()
         guard expectedEpoch == configEpoch else { throw CompanionClientError.notConfigured }
@@ -418,7 +425,8 @@ public actor CompanionClient: TranscriptionEngine {
 
         let responseData = try await withTaskCancellationHandler {
             try await exchange(packet, on: connection, expectedEpoch: expectedEpoch,
-                               pinMismatch: { pinMismatch.withLock { $0 } }, replyTimeoutSeconds: replyTimeoutSeconds)
+                               pinMismatch: { pinMismatch.withLock { $0 } }, replyTimeoutSeconds: replyTimeoutSeconds,
+                               failsWhenUnreachable: failsWhenUnreachable)
         } onCancel: {
             connection.forceCancel()
         }
@@ -427,7 +435,7 @@ public actor CompanionClient: TranscriptionEngine {
 
     private func exchange(
         _ packet: Data, on connection: NWConnection, expectedEpoch: UInt64,
-        pinMismatch: @escaping @Sendable () -> Bool, replyTimeoutSeconds: TimeInterval
+        pinMismatch: @escaping @Sendable () -> Bool, replyTimeoutSeconds: TimeInterval, failsWhenUnreachable: Bool
     ) async throws -> Data {
         let replyTimedOut = Mutex(false)
         func checkStillWanted() throws {
@@ -446,7 +454,7 @@ public actor CompanionClient: TranscriptionEngine {
                     }
                     if isFirst { continuation.resume(with: result) }
                 }
-                connection.stateUpdateHandler = { state in
+                connection.stateUpdateHandler = { [weak connection] state in
                     switch state {
                     case .ready:
                         settle(.success(()))
@@ -456,6 +464,9 @@ public actor CompanionClient: TranscriptionEngine {
                             settle(.failure(CompanionClientError.certificatePinMismatch))
                         } else if case let .failed(error) = state {
                             settle(.failure(error))
+                        } else if failsWhenUnreachable, case let .waiting(error) = state,
+                                  let failure = Self.connectFailure(error, reason: connection?.currentPath?.unsatisfiedReason) {
+                            settle(.failure(failure))
                         }
                     case .cancelled:
                         settle(.failure(CompanionClientError.timeout))
@@ -535,6 +546,18 @@ public actor CompanionClient: TranscriptionEngine {
         try checkStillWanted()
 
         return responseData
+    }
+
+    /// The error that ends a connection attempt parked in `.waiting`, or nil to keep waiting. These errors mean the
+    /// system gave up on the attempt: it does not try again unless the network path changes. Local Network privacy also
+    /// parks a connection here, while iOS asks the user, and retries it once they allow it.
+    static func connectFailure(_ error: NWError, reason: NWPath.UnsatisfiedReason?) -> CompanionClientError? {
+        guard reason != .localNetworkDenied, case let .posix(code) = error else { return nil }
+        switch code {
+        case .ECONNREFUSED, .EHOSTUNREACH, .ENETUNREACH, .EHOSTDOWN: return .unreachable
+        case .ETIMEDOUT: return .timeout
+        default: return nil
+        }
     }
 
     private static func parseResponse(_ responseData: Data) throws -> (Int, Data) {
