@@ -24,9 +24,13 @@ WebContent took 19.03 seconds to launch on that runner. The capture test require
 
 The test review kept the three new cases. Import counts alone would miss a blocked replacement for a saved spelling. A pasted label can disappear even when its container is visible. Leaving the keyboard can keep a draft alive even when an ordinary field switch works. The production routines exercised by these cases scored 8 to 16 in `cccc`.
 
-Build 39 was installed in place on the test iPhone. The device reported version 1.0 (39) and refused launch while locked. The signed development archive at `542093a` and the CI revision have identical app, extension, site and package inputs.
+The first build 39 archive at `542093a` and the CI revision `eb7a1e3` had identical app, extension, site and package inputs. The test iPhone reported version 1.0 (39) and refused launch while locked.
 
 After the first archive, the iOS 27.3 settings resources confirmed “Permitir Acesso Total” on iPhone and iPad. The practice field, keyboard and setup now use that label. The existing prompt check also covers a key pressed after a field becomes secure and a submission after a field switch, both before the app reports the change.
+
+[Run 52714951921](https://github.com/mneves75/sussurro/actions/runs/52714951921) on `977a9d0` passed 287 Swift tests, 64 iOS tests and all 15 formal models. On the local simulator all 37 keyboard controller tests passed with no skips. The 21 emoji and voice preview screenshots matched the earlier images pixel for pixel. The permission shortcut was checked separately by its labels, hit regions and compiled strings.
+
+The revised archive and distribution export are both 1.0 (39). The package check accepted the export with the store version and rejected it with the source version. A development archive also passes the store version check. A separate check confirmed Apple Distribution signatures, store profiles and matching debug symbols for all four exported bundles. The model files matched the staged copies. The device confirmed the revised installation at its new path. The locked phone still prevents a live microphone and VoiceOver check.
 
 # Sussurro 0.14.0 (build 38) · 2026-12-29
 

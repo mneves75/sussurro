@@ -2,8 +2,8 @@
   "version": "0.14.1",
   "build": 39,
   "originBaseline": "c941fb0",
-  "status": "CI passed, distribution verification in progress",
-  "testedCommit": "eb7a1e35240325d1b78d973edf1af786bbb0c783",
+  "status": "CI and signed iOS distribution checks passed, local verification in progress",
+  "testedCommit": "977a9d00786fcc8519ccf6f2281ab8409d4aaecf",
   "checks": {
     "pass1": "11 synthetic inputs checked with the production scanner. CI passed the saved-spelling and prompt ownership cases, including revoked access, secure entry and one-time codes.",
     "pass2": "SwiftUI host sizing in pt-BR and en-US held at 40 pt for 246 and 300 pt widths, 20 pt for 600.",
@@ -20,7 +20,23 @@
       "refreshHighlight": 13,
       "strip(_:didTapChipAction:)": 11
     },
-    "device": "First signed archive 542093a verified and installed in place. The device confirmed version 1.0 (39). The locked iPhone denied launch.",
+    "device": "Installed the revised 977a9d0 archive in place. The iPhone reported 1.0 (39) at the new installation URL. The device required a passcode.",
+    "keyboard": {
+      "command": "xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:SussurroIOSTests/KeyboardControllerTests",
+      "expected": "Nonzero passes, no failures, and both draft ownership and hit testing executed",
+      "passed": 37,
+      "failed": 0,
+      "skipped": 0,
+      "screenshots": "All 21 focused captures matched the corresponding images from the 48 reviewed on 542093a."
+    },
+    "distribution": {
+      "command": "python3 Scripts/audit_ios_app.py --app-store Payload/SussurroIOS.app",
+      "expected": "Accept App Store 1.0 (39) only with the store flag",
+      "result": "passed with the flag, rejected without it",
+      "bundlesWithMatchingSymbols": 4,
+      "modelFilesMatched": 4,
+      "keyboardDiagnostics": false
+    },
     "previousAttempts": [
       {
         "commit": "5a45a2d",
@@ -44,7 +60,7 @@
       }
     ],
     "ci": {
-      "run": 52711152356,
+      "run": 52714951921,
       "swiftPassed": 287,
       "swiftSuites": 45,
       "iosPassed": 64,
@@ -61,8 +77,8 @@
     "review": "Verified the Brazilian Portuguese settings label on iOS 27.3 iPhone and iPad. Added checks for a key press and Submit that precede the field-change callback."
   },
   "unverified": [
-    "CI rerun for the permission copy and the two added scenarios",
-    "Live weights, browser replay, revised signed archive and unlocked device verification"
+    "Local Mac checks, live weights and desktop browser replay",
+    "Unlocked physical device dictation, VoiceOver and extension memory under pressure"
   ],
   "previous": {
     "version": "0.14.0",
