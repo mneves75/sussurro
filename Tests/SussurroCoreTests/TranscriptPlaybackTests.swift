@@ -93,25 +93,26 @@ struct TranscriptPlaybackTests {
         let words = (0..<300).map { word(Double($0) * 0.4, Double($0) * 0.4 + 0.3) }
         playback.load(words)
         playback.isPlaying = true
-        let changedWords = Mutex(0)
+        // A flag that did not change keeps the observers of earlier ticks, so this holds words and not callbacks.
+        let changedWords = Mutex<Set<Int>>([])
         let changedList = Mutex(0)
         var total = 0
         var worst = 0
         var previous = lit(playback)
         for tick in 1...600 {
             // Observe the way a view body does, then move the clock as the 50 ms playback task does.
-            for flag in playback.flags {
-                withObservationTracking { _ = flag.isActive } onChange: { changedWords.withLock { $0 += 1 } }
+            for (index, flag) in playback.flags.enumerated() {
+                withObservationTracking { _ = flag.isActive } onChange: { _ = changedWords.withLock { $0.insert(index) } }
             }
             withObservationTracking { _ = (playback.words, playback.flags) } onChange: { changedList.withLock { $0 += 1 } }
-            changedWords.withLock { $0 = 0 }
+            changedWords.withLock { $0 = [] }
             playback.time = Double(tick) * 0.05
             let now = lit(playback)
             let changed = changedWords.withLock { $0 }
-            #expect(changed == Set(now).symmetricDifference(previous).count, "tick \(tick)")
+            #expect(changed == Set(now).symmetricDifference(previous), "tick \(tick)")
             previous = now
-            total += changed
-            worst = max(worst, changed)
+            total += changed.count
+            worst = max(worst, changed.count)
         }
         #expect(worst <= 2)
         // 30 seconds of speech at 2.5 words a second: each of the 75 words turns on and off.
