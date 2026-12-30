@@ -108,42 +108,56 @@ struct ReplacementDictionaryTests {
         (0..<count).map { ReplacementRule(find: "\(tag)\($0)q", replace: "\(tag)R\($0)") }
     }
 
-    @Test func rulesBeyondTheStartingLimitAreCompiledOnce() {
-        let cache = ReplacementRegexCache()
+    @Test func rulesInUseAreCompiledOnce() {
+        let cache = ReplacementRegexCache(limit: 2_048)
         let rules = numberedRules(600, "a")
         for _ in 0..<3 {
             let output = ReplacementDictionary.apply("a0q e a599q", rules: rules, vocabulary: [], cache: cache)
             #expect(output == "aR0 e aR599")
         }
         #expect(cache.compiledCount == 600)
-
-        // A call with one rule, as vocabulary review makes on iOS, keeps the large set.
-        _ = ReplacementDictionary.apply("x", rules: [ReplacementRule(find: "x", replace: "y")], vocabulary: [], cache: cache)
-        _ = ReplacementDictionary.apply("a0q", rules: rules, vocabulary: [], cache: cache)
-        #expect(cache.compiledCount == 601)
     }
 
-    @Test func alternatingRuleSetsAreCompiledOnce() {
-        let cache = ReplacementRegexCache()
-        let first = numberedRules(400, "b"), second = numberedRules(300, "c")
+    @Test func alternatingRuleSetsAreCompiledOnceAndStayApart() {
+        let cache = ReplacementRegexCache(limit: 700)
+        // The second rule of each set reads what the first wrote, so a wrong order shows.
+        let first = [ReplacementRule(find: "x", replace: "y"), ReplacementRule(find: "y", replace: "um")] + numberedRules(398, "b")
+        let second = [ReplacementRule(find: "y", replace: "x"), ReplacementRule(find: "x", replace: "dois")] + numberedRules(298, "c")
         for _ in 0..<3 {
-            _ = cache.regexes(for: first)
-            _ = cache.regexes(for: second)
+            #expect(ReplacementDictionary.apply("x y b397q", rules: first, vocabulary: [], cache: cache) == "um um bR397")
+            #expect(ReplacementDictionary.apply("x y c297q", rules: second, vocabulary: [], cache: cache) == "dois dois cR297")
         }
-        #expect(cache.compiledCount == 700)
+        #expect(cache.compiledCount == 698) // both sets use “x” and “y”
     }
 
-    @Test func editedRulesDoNotGrowTheCacheWithoutLimit() {
-        // Each edit in Settings leaves the old pattern behind until the cache is full.
-        let cache = ReplacementRegexCache()
-        var rules = numberedRules(10, "d")
-        for edit in 0..<600 {
-            rules[edit % rules.count] = ReplacementRule(find: "edit\(edit)", replace: "")
-            _ = cache.regexes(for: rules)
-            #expect(cache.count <= 512)
+    @Test func fullCacheStaysBoundedAndKeepsWhatIsInUse() {
+        let cache = ReplacementRegexCache(limit: 8)
+        // More rules than fit: every rule still applies, in order, and memory stays bounded.
+        let chain = (0..<20).map { ReplacementRule(find: "s\($0)", replace: "s\($0 + 1)") }
+        for _ in 0..<3 {
+            #expect(ReplacementDictionary.apply("s0", rules: chain, vocabulary: [], cache: cache) == "s20")
+            #expect(cache.count == 8)
         }
-        // Making room never drops a pattern in use.
-        #expect(cache.compiledCount == 609)
+        #expect(cache.compiledCount == 20 + 12 + 12)
+
+        // Each edit in Settings leaves an old pattern behind. It makes room for the new one.
+        var rules = numberedRules(8, "d")
+        _ = ReplacementDictionary.apply("x", rules: rules, vocabulary: [], cache: cache)
+        let before = cache.compiledCount
+        for edit in 0..<100 {
+            rules[edit % 8] = ReplacementRule(find: "edit\(edit)", replace: "novo\(edit)")
+            let output = ReplacementDictionary.apply("edit\(edit)", rules: rules, vocabulary: [], cache: cache)
+            #expect(output == "novo\(edit)")
+            #expect(cache.count == 8)
+        }
+        #expect(cache.compiledCount == before + 100)
+    }
+
+    /// Both spellings of “é” are equal as `String`, but each pattern matches only its own.
+    @Test func canonicallyEqualRulesKeepTheirOwnPattern() {
+        let cache = ReplacementRegexCache(limit: 8)
+        let rules = [ReplacementRule(find: "\u{E9}", replace: "A"), ReplacementRule(find: "e\u{301}", replace: "B")]
+        #expect(ReplacementDictionary.apply("e\u{301} \u{E9}", rules: rules, vocabulary: [], cache: cache) == "B A")
     }
 
     @Test func spanSearchReadsOnlyTheWordsThatCanHoldOne() {

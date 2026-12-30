@@ -168,63 +168,68 @@ public enum ProtectedSpanScanner {
     }
 }
 
-/// Compiled rule patterns, shared between calls. It always keeps the patterns of the rules in use.
+/// Compiled rule patterns, shared between calls. A pattern takes about 19 KB, so there is a fixed limit.
 final class ReplacementRegexCache: Sendable {
-    private struct Key: Hashable, Sendable {
-        let find: String
+    struct Key: Hashable, Sendable {
+        /// Bytes, because `String` calls “é” and “e” + U+0301 equal while their patterns match different text.
+        let find: [UInt8]
         let wholeWord: Bool
         let caseSensitive: Bool
 
         init(_ rule: ReplacementRule) {
-            find = rule.find
+            find = Array(rule.find.utf8)
             wholeWord = rule.wholeWord
             caseSensitive = rule.caseSensitive
         }
     }
 
     private struct State {
-        var regexes: [Key: NSRegularExpression] = [:]
-        /// Twice the largest rule set seen, so a call with a few rules never evicts a large set.
-        var limit = 512
+        var entries: [Key: (regex: NSRegularExpression, lastCall: Int)] = [:]
+        var calls = 0
         var compiled = 0
     }
 
+    private let limit: Int
     private let state = Mutex(State())
 
-    var compiledCount: Int { state.withLock { $0.compiled } }
-    var count: Int { state.withLock { $0.regexes.count } }
+    init(limit: Int) {
+        self.limit = limit
+    }
 
-    /// One regex per rule, in order. Compiles outside the lock, so another caller never waits for it.
-    func regexes(for rules: [ReplacementRule]) -> [NSRegularExpression?] {
-        let keys = rules.map(Key.init)
-        var found = state.withLock { state in keys.map { state.regexes[$0] } }
-        var added: [Key: NSRegularExpression] = [:]
-        var compiled = 0
-        for index in found.indices where found[index] == nil {
-            let key = keys[index]
-            if let regex = added[key] {
-                found[index] = regex
-            } else if let regex = Self.compile(key) {
-                found[index] = regex
-                added[key] = regex
-                compiled += 1
-            }
-        }
-        guard compiled > 0 else { return found }
+    var compiledCount: Int { state.withLock { $0.compiled } }
+    var count: Int { state.withLock { $0.entries.count } }
+
+    /// Starts a call. Returns its number and the patterns already compiled, in order.
+    func begin(_ keys: [Key]) -> (call: Int, cached: [NSRegularExpression?]) {
         state.withLock { state in
-            state.compiled += compiled
-            state.limit = max(state.limit, 2 * keys.count)
-            state.regexes.merge(added) { _, new in new }
-            if state.regexes.count > state.limit {
-                let inUse = Set(keys)
-                state.regexes = state.regexes.filter { inUse.contains($0.key) }
-            }
+            state.calls += 1
+            let call = state.calls
+            return (call, keys.map { key in
+                state.entries[key]?.lastCall = call
+                return state.entries[key]?.regex
+            })
         }
-        return found
+    }
+
+    /// Compiles outside the lock, so another caller never waits for it. When the cache is full, the new pattern
+    /// takes the place of the one unused for longest. If this call uses them all, it is not kept.
+    func regex(for key: Key, call: Int) -> NSRegularExpression? {
+        if let regex = state.withLock({ $0.entries[key]?.regex }) { return regex }
+        guard let regex = Self.compile(key) else { return nil }
+        state.withLock { state in
+            state.compiled += 1
+            if state.entries.count >= limit {
+                guard let oldest = state.entries.min(by: { $0.value.lastCall < $1.value.lastCall }),
+                      oldest.value.lastCall < call else { return }
+                state.entries[oldest.key] = nil
+            }
+            state.entries[key] = (regex, call)
+        }
+        return regex
     }
 
     private static func compile(_ key: Key) -> NSRegularExpression? {
-        let escaped = NSRegularExpression.escapedPattern(for: key.find)
+        let escaped = NSRegularExpression.escapedPattern(for: String(decoding: key.find, as: UTF8.self))
         let pattern = key.wholeWord
             ? "(?<![\\p{L}\\p{N}_])\(escaped)(?![\\p{L}\\p{N}_])"
             : escaped
@@ -234,7 +239,10 @@ final class ReplacementRegexCache: Sendable {
 }
 
 public enum ReplacementDictionary {
-    private static let sharedCache = ReplacementRegexCache()
+    /// iOS ends a keyboard that uses about 60 MB, so an extension keeps fewer patterns.
+    private static let sharedCache = ReplacementRegexCache(
+        limit: Bundle.main.bundleURL.pathExtension == "appex" ? 512 : 2_048
+    )
 
     public static func apply(_ text: String, rules: [ReplacementRule]) -> String {
         apply(text, rules: rules, vocabulary: [])
@@ -248,8 +256,10 @@ public enum ReplacementDictionary {
         guard !text.isEmpty else { return text }
         var output = text
         let active = rules.filter { $0.isEnabled && !$0.find.isEmpty }
-        for (rule, regex) in zip(active, cache.regexes(for: active)) {
-            guard let regex else { continue }
+        let keys = active.map(ReplacementRegexCache.Key.init)
+        let (call, cached) = cache.begin(keys)
+        for (index, rule) in active.enumerated() {
+            guard let regex = cached[index] ?? cache.regex(for: keys[index], call: call) else { continue }
             output = applySingle(output, rule: rule, regex: regex)
         }
         if !vocabulary.isEmpty {
