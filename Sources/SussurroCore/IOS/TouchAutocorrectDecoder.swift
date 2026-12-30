@@ -62,7 +62,7 @@ public struct TouchTrace: Sendable, Equatable {
 struct TouchBeamParameters: Sendable, Equatable {
     var sigmaX = 0.29
     var sigmaY = 0.26
-    var accentCost = 1.0
+    var accentCost = 0.25
     var deletionCost = 7.0
     var insertionCost = 7.0
     var transpositionCost = 5.0
@@ -1049,7 +1049,7 @@ enum TouchBeamDecoder {
                     let code = WordBeamIndex.baseCode(byte)
                     let typedBase = Int(typedCodes[k]) - Int(UInt8(ascii: "a")) + 1
                     if code != typedBase {
-                        peak = max(peak, baseRel[k][code] + (WordBeamIndex.isAccent(byte) ? parameters.accentCost : 0))
+                        peak = max(peak, baseRel[k][code])
                     }
                     k += 1
                 }

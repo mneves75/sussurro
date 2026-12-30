@@ -242,7 +242,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
     /// From this rank on, a name is hardly likelier than a slip in a common word.
     private static let rareName: Float = 14
-    private static let commonNextWordsPT: [String] = ["que", "para", "com", "não", "está"]
+    private static let commonNextWordsPT: [String] = ["que", "para", "com", "não", "está", "estou", "tô", "oi", "olá", "pode", "vou", "preciso", "quero", "em", "de", "se", "quando", "onde", "qual", "quanto", "tá", "fazer", "mais", "já", "aqui"]
     private static let commonNextWordsEN: [String] = ["the", "to", "for", "and", "with"]
 
     public var isAutocorrectEnabled: Bool
@@ -397,7 +397,11 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
         // A strong local cue can disambiguate two valid spellings. “Do” and “no” are English words too.
         let isEnglish = ranking.map { $0.first == .en && $0.isClear } ?? false
+        let isClearPT = ranking.map { $0.first == .pt && $0.isClear } ?? false
+        let ptOnlyCue = isClearPT && ["so", "ate", "audio", "eh", "cafe", "sera"].contains(lower)
+            && token.dropFirst().allSatisfy(\.isLowercase)
         let cue = contextualLocale(for: lower, token: token, in: context).flatMap { isEnglish && $0 == Self.ptBRLocale ? nil : $0 }
+            ?? (ptOnlyCue ? Self.ptBRLocale : nil)
         if cue != nil || Self.ambiguousForms.contains(lower),
            let replacement = deterministicCorrection(for: token) {
             return correctionSlots(token, replacement: replacement, automatic: cue != nil,
@@ -414,7 +418,12 @@ public struct KeyboardAutocorrectEngine: Sendable {
             // iOS takes “im” and “thats” for words. English needs the apostrophe, but in Portuguese “whats” is WhatsApp.
             let isContraction = deterministic.contains("'")
             let isWord = validWord || (isContraction && lexicon?.lists(token, in: .pt) == true)
-            return correctionSlots(token, replacement: deterministic, automatic: !isWord || (isContraction && ranking?.first == .en),
+            let ptCollisionRestore = !isContraction && !Self.ambiguousForms.contains(lower)
+                && ranking?.first == .pt
+                && lexicon?.portugueseExactExists(token) != true
+                && !dictionaries.acceptInPortuguese(token)
+            return correctionSlots(token, replacement: deterministic,
+                                   automatic: !isWord || (isContraction && ranking?.first == .en) || ptCollisionRestore,
                                    alternative: completions(besides: deterministic).first, rejectedTargets: rejectedTargets)
         }
 
@@ -435,6 +444,20 @@ public struct KeyboardAutocorrectEngine: Sendable {
         }
         // During initial load or memory recovery an iOS guess can overwrite a listed word.
         guard let ranking else { return completionSlots(token, matches: []) }
+        // English words must not block accent restoration for Portuguese-only accented forms (e.g. irmã, vídeo, câmera, chão).
+        if validWord, !isAcronym, let lexicon, ranking.first == .pt,
+           !Self.ambiguousForms.contains(lower), !["ta", "to"].contains(lower),
+           let restore = lexicon.portugueseAccentRestore(for: token),
+           (!dictionaries.acceptInPortuguese(token) || restore.match.rank <= 12) {
+            let shortClearPT = ["ha", "la", "ne", "pe", "fe", "va", "ve", "ca", "po", "fa"].contains(lower)
+            let autoRestore = (ranking.isClear && (token.count >= 3 || shortClearPT))
+                || (token.count >= 3 && restore.match.rank + 3.0 <= restore.englishRank)
+            if autoRestore {
+                let replacement = applyCaseShape(restore.match.word, matching: token)
+                return correctionSlots(token, replacement: replacement, automatic: true,
+                                       alternative: completions(besides: replacement).first, rejectedTargets: rejectedTargets)
+            }
+        }
         if validWord || isAcronym || token.count < 2 || dictionaries.list(token) {
             return completionSlots(token, matches: completions())
         }
@@ -612,7 +635,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
     // allowed after an introductory phrase, never between subject and verb.
     private func contextualLocale(for word: String, token: String, in context: String) -> String? {
         switch word {
-        case "faca", "esta", "estao", "sao", "sera", "serao", "cant", "wont", "pais", "cafe": break
+        case "faca", "esta", "estao", "sao", "sera", "serao", "cant", "wont", "pais", "cafe", "so", "ate", "audio", "eh", "nos", "avo": break
         default: return nil
         }
         guard token.dropFirst().allSatisfy(\.isLowercase) else { return nil }
@@ -657,13 +680,40 @@ public struct KeyboardAutocorrectEngine: Sendable {
                 if let last = prefix.last, !last.isNewline && !".!?".contains(last) { return nil }
                 return Self.ptBRLocale
             }
-            if ["ele", "ela", "você", "voce", "isso", "quem", "onde"].contains(previous) { return Self.ptBRLocale }
+            if ["ele", "ela", "você", "voce", "isso", "quem", "onde", "tudo", "aqui", "já", "ja", "não", "nao",
+                "ainda", "também", "tambem", "hoje", "agora", "sempre", "nunca", "lá", "la", "aí", "ai", "nada",
+                "ninguém", "ninguem", "alguém", "alguem"].contains(previous) { return Self.ptBRLocale }
+            if word == "sera", ["que", "quando", "se", "talvez"].contains(previous) { return Self.ptBRLocale }
         case "sao", "estao", "serao":
-            if ["eles", "elas", "vocês", "voces", "quais"].contains(previous) { return Self.ptBRLocale }
+            if ["eles", "elas", "vocês", "voces", "quais", "já", "ja", "não", "nao", "todos", "todas",
+                "esses", "essas", "estes", "estas", "aqui", "lá", "la", "também", "tambem", "ainda",
+                "sempre", "nunca", "quantos", "quantas", "onde"].contains(previous) { return Self.ptBRLocale }
         case "pais":
-            if ["meu", "nosso", "neste", "nesse", "deste", "desse", "do", "no"].contains(previous) { return Self.ptBRLocale }
+            if ["meu", "nosso", "neste", "nesse", "deste", "desse", "do", "no", "o", "um",
+                "este", "esse", "aquele", "pelo", "todo", "cada", "outro"].contains(previous) { return Self.ptBRLocale }
         case "cafe":
-            if ["um", "meu", "tomar", "quero", "de", "do"].contains(previous) { return Self.ptBRLocale }
+            if ["um", "meu", "tomar", "quero", "de", "do", "no", "o", "esse", "este",
+                "aquele", "com", "sem", "mais", "bom", "outro", "da", "pelo"].contains(previous) { return Self.ptBRLocale }
+        case "nos":
+            if ["todos", "todas", "entre"].contains(previous) { return Self.ptBRLocale }
+        case "eh":
+            if ["ele", "ela", "isso", "isto", "você", "voce", "não", "nao", "que", "qual", "quem", "onde",
+                "como", "tudo", "aqui", "hoje", "agora", "também", "tambem", "já", "ja", "só", "so",
+                "esse", "essa", "este", "esta", "aquele", "aquela"].contains(previous) { return Self.ptBRLocale }
+        case "so":
+            if ["eu", "você", "voce", "ele", "ela", "não", "nao", "mas", "é", "eh", "está", "esta", "era",
+                "foi", "vai", "vou", "tem", "tinha", "quero", "preciso", "falta", "faltam", "fica", "ficou",
+                "aqui", "agora", "hoje", "amanhã", "amanha", "depois", "por", "para", "pra"].contains(previous) { return Self.ptBRLocale }
+        case "ate":
+            if ["vou", "vai", "ir", "fui", "foi", "fica", "ficou", "fiquei", "espera", "espero", "esperar",
+                "trabalha", "trabalho", "estuda", "chega", "chego", "volta", "volto", "daqui", "de", "desde",
+                "mesmo", "nem", "tudo", "aqui", "agora", "hoje"].contains(previous) { return Self.ptBRLocale }
+        case "audio":
+            if ["um", "o", "do", "no", "esse", "este", "meu", "seu", "nosso", "outro", "manda", "mandar",
+                "mandei", "envia", "enviar", "enviei", "grava", "gravar", "gravei", "ouve", "ouvir", "ouvi",
+                "escuta", "escutar", "sem", "com", "de"].contains(previous) { return Self.ptBRLocale }
+        case "avo":
+            if ["minha", "da", "na"].contains(previous) { return Self.ptBRLocale }
         case "cant", "wont":
             if ["i", "you", "he", "she", "it", "we", "they", "this", "that", "there", "who", "which", "what"].contains(previous) {
                 return Self.enUSLocale
@@ -893,7 +943,12 @@ public struct KeyboardAutocorrectEngine: Sendable {
             // more context than for a swap. Keep short unknown spellings like fadil.
             guard let index = changed, typed.count >= 5, lead >= 0.2 else { return false }
             if typed.count >= 8 { return true }
-            return intended.allSatisfy { $0 < 128 } && TypingDistance.neighbors(of: typed[index]).contains(intended[index])
+            guard TypingDistance.neighbors(of: TypingDistance.plain(typed[index]))
+                .contains(TypingDistance.plain(intended[index])) else { return false }
+            if typed.count >= 6 { return true }
+            // 5-letter substitutions with an added accent (e.g. "fadil" -> "fácil") need a very common target
+            // so unknown 5-letter names stay literal while everyday words like "então"/"estão"/"irmão" fix cleanly.
+            return intended.allSatisfy { $0 < 128 } || score <= 1.55
         }
     }
 
@@ -929,17 +984,19 @@ public struct KeyboardAutocorrectEngine: Sendable {
         var scratchA: [Double] = [Double](repeating: 0, count: 32)
         var scratchB: [Double] = [Double](repeating: 0, count: 32)
         var scratchC: [Double] = [Double](repeating: 0, count: 32)
-        var scored: [(candidate: KeyboardLexicon.Candidate, cost: Double, score: Double, order: Double, missingEnding: Int, isRareName: Bool)] = []
+        var scored: [(candidate: KeyboardLexicon.Candidate, cost: Double, score: Double, order: Double, missingEnding: Int, isRareName: Bool, isProperSlip: Bool)] = []
         scored.reserveCapacity(candidates.count)
+        let tokenStartsLower = token.first?.isLowercase == true
         for candidate in candidates {
             guard TypingDistance.keys(candidate.word, into: &keysBuf), !keysBuf.isEmpty else { continue }
             let cost = TypingDistance.cost(typed, keysBuf, scratchA: &scratchA, scratchB: &scratchB, scratchC: &scratchC)
-            let score = cost + 0.1 * Double(candidate.rank)
+            let isProperSlip = tokenStartsLower && cost >= TypingDistance.smallestSlip && candidate.word.first?.isUppercase == true
+            let score = cost + 0.1 * Double(candidate.rank) + (isProperSlip ? 0.45 : 0)
             let isRareName = cost == 0 && candidate.isOffered && candidate.rank >= Self.rareName
             // People skip accents on purpose but hit a wrong key by accident. “Doi” is “dói”, although “foi” is far more common.
             let isDeliberate = cost < TypingDistance.smallestSlip && !isRareName
             scored.append((candidate, cost, score, isDeliberate ? score - 0.35 : score,
-                           TypingDistance.missingEnding(of: typed, in: keysBuf), isRareName))
+                           TypingDistance.missingEnding(of: typed, in: keysBuf), isRareName, isProperSlip))
         }
         // Whatever iOS thinks of “lara”, it is no slip for “para”. At most it lacks a capital or an accent.
         if scored.contains(where: { $0.cost == 0 && !$0.isRareName }) {
@@ -948,14 +1005,14 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let isRareName = scored.contains(where: \.isRareName)
         var ranked: [Correction] = []
         scored.sort(by: { $0.order < $1.order })
-        for (candidate, cost, score, _, missingEnding, _) in scored where ranked.count < 2 {
+        for (candidate, cost, score, _, missingEnding, _, isProperSlip) in scored where ranked.count < 2 {
             // A word that nobody vouches for is still what the user typed.
             guard let word = candidate.isOffered ? candidate.word : cost == 0 ? token : nil,
                   !ranked.contains(where: { $0.word.lowercased() == word.lowercased() }) else { continue }
             let isSlip = cost >= TypingDistance.smallestSlip
             ranked.append(Correction(word: applyCaseShape(word, matching: token), score: score, missingEnding: missingEnding,
                                      isListed: areListed, isSlip: isSlip,
-                                     isDoubtful: isSlip && (isRareName || word.contains { $0 == " " || $0 == "-" })))
+                                     isDoubtful: isSlip && (isRareName || isProperSlip || word.contains { $0 == " " || $0 == "-" })))
         }
         return ranked
     }

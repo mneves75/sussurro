@@ -69,6 +69,8 @@ UNLISTED = {
         demónio demónios exactamente encontrámos electricidade eléctrica eléctrico espectáculo exacto género génio óptimo óptima óptimos oxigénio
         prémio prémios projecto projectos protecção quilómetros registo secção económico económica actor actriz actores objectivo colecção
         actividade actividades activo activa actual actualmente reacção selecção bebé bebés puto telemóvel autocarro agos cady dov joo
+        âs hà tú suiça ão ea eo ví ía nã
+        of to in on is this with know not at up how out him am by from an look make more off over does maybe try knew knows looks quite while sister
         ain didn doesn haven isn wouldn""",
     "en": """aii aint ajob allright alot areyou atleast butyou childrens couid didnt doa doesnt dont doyou everytime eveything eveyone faii fiind
         fiirst forthat forthe forthis foryou foryour goingto gruntlng happend havent iast iaw ieast iearn ieft iet ifhe ifwe ifyou iife iike
@@ -90,22 +92,25 @@ SHARED = """iPhone iPad iPod iMac AirPod AirPods iCloud FaceTime iMessage iOS ma
     API APIs URL HTML DNS GPT NFT NFTs USB GPS NBA NFL NSA CNN MTV IRS NGO EMT MMA UFC CPR MRI OCD TSA IMF
     iPhones iPads iPods"""
 SHORTHAND = {
-    "pt_br": """tb tbm tbem pq pqê prq oq oque rs rsrs kkk hj qm qq qnd qdo qto qnt qts qlqr nd nda td tds tdo tda bj bjo bjos bjao abç abçs att
-        mt mta mto mts mn msm msma sv tp tlg tmj kd jg nn vlw vlws flw flws fmz obg obgd obgda pfv pfvr zapzap aff affs amnh mds sdd sdds sla
-        slk slc dpois dps ngc ngm ctg cmg ctz dnv dms mlhr mlr nss pdc pdp plmdds pprt pse rlx sqn vdd vms kra cmo cnt dsclp fzr nois qro smp
-        wpp zueira zoeira stalkear shippar printar coworking vei véi véio ocê pras prum pruma aee eae iae coé uai uia vish vishe vixi afe affz
-        arre oxente dae daê noix tamos demorô parça parças parca mangar cerva sextou sabadou mitou mitar tranks tlgd msg msgs fdds findi findis
-        finde ndd amg amgs miga migas mamis papis mozão mô namo namô niver nivers aniver bdia btarde bnoite sáb obs adm adms prof profa profas
-        profs tranqui tranquis bugar bugou bugado bugada lacrar lacrou hypado shippo stalkeando printei postei deletei googlar farmar upar mlk
-        mlks brigadão brigadinho simbora bóra topzera corote whats qndo porq soh loko loka lokos valew csgo ips
+    "pt_br": """zapzap aff affs nois zueira zoeira stalkear shippar printar coworking vei véi véio ocê pras prum pruma aee eae iae coé uai uia vish vishe vixi afe affz
+        arre oxente dae daê noix tamos demorô parça parças parca mangar cerva sextou sabadou mitou mitar tranks findi findis
+        finde miga migas mamis papis mozão mô namo namô niver nivers aniver sáb obs adm adms prof profa profas
+        profs tranqui tranquis bugar bugou bugado bugada lacrar lacrou hypado shippo stalkeando printei postei deletei googlar farmar upar
+        brigadão brigadinho simbora bóra topzera corote whats loko loka lokos valew csgo ips zap
         CPF CNPJ CNH IPVA IPTU INSS FGTS IRPF ENEM USP PUC UFRJ UFRN FGV SENAI SENAC SESI ONU EUA STF STJ STM PGR CVM BNDES IBGE IBAMA OAB
         CLT ISS IPCA COFINS CSLL CDB DANFE SAMU UBS TDAH EAD MST RG RH RJ SP BH
+        CEP UTI AVC TPM HD DJ QG
         PIB PEC PSDB PMDB MDB PSB PSOL PCdoB PDT LGBT CBF MPB SBT UOL OMS ESPN TSE TCU ICMS UFMG UFRGS UFSC UFPR UFBA UERJ CNPq FHC
-        iFood Nubank Itaú PicPay PagSeguro Shopee Magalu Globoplay Sebrae Selic OLX Renner
+        iFood Nubank Itaú PicPay PagSeguro Shopee Magalu Globoplay Sebrae Selic OLX Renner Uber BTG Bradesco Santander Sicredi Sicoob
         LEDs HDR DDR AMD Casio Inspiron Marinex""",
     "en": """ngl dms dm icymi wip pov pto eow lmk tbh idk idc istg hmu imo btw brb thx ty rn irl fr ofc fomo afk tho sus simp cringe cringey yeet finna
         periodt grats cis devs NASA DIY SSN CST GMT HIIT Maxx Lyft Venmo Publix Sephora Ulta""",
 }
+# Consonant chat abbreviations stay as typed (unoffered `?`), never hijacking ordinary typos like “amga” → “amgs”.
+PROTECTED_SHORTHAND = """tb tbm tbem pq pqê prq oq oque rs rsrs kkk hj qm qq qnd qdo qndo qto qnt qts qlqr nd nda td tds tdo tda bj bjo bjos bjao abç abçs att
+    mt mta mto mts mn msm msma sv tp tlg tlgd tmj kd jg nn vlw vlws flw flws fmz obg obgd obgda pfv pfvr amnh mds sdd sdds sla slk slc dpois dps ngc ngm
+    ctg cmg ctz dnv dms mlhr mlr nss pdc pdp plmdds pprt pse rlx sqn vdd vms kra cmo cnt dsclp fzr qro smp wpp msg msgs fdds ndd amg amgs bdia btarde
+    bnoite porq soh mlk mlks"""
 
 # These are no ordinary words, so Space adds the capital. iOS turns “rodrigues” into “Rodriguez”.
 NAMES = {
@@ -405,12 +410,16 @@ def lexicon(language, found, spelling, vulgar):
             word = term.lower()
             ranks[word] = min(ranks.get(word, rank), rank)
             reviewed[word] = term
+    protected_terms = dict.fromkeys(term.lower() for term in PROTECTED_SHORTHAND.split()) if language == "pt_br" else {}
+    for word in protected_terms:
+        ranks[word] = min(ranks.get(word, EVERYDAY_RANK), EVERYDAY_RANK)
     lines = {}
     for word, rank in sorted(ranks.items(), key=lambda item: item[1]):
         # A capital key marks spellings reviewed here. A question mark follows the key of words that are never offered.
         letter, octave = fold(word)[0], min(rank.bit_length() - 1, LAST_OCTAVE)
-        written = reviewed.get(word) or spelling[word]
-        lines.setdefault(f"{letter.upper() if word in reviewed else letter}{octave:x}{' ' if written else '?'}", []).append(written or word)
+        is_protected = word in protected_terms and word not in reviewed
+        written = None if is_protected else (reviewed.get(word) or spelling[word])
+        lines.setdefault(f"{letter.upper() if (word in reviewed and not is_protected) else letter}{octave:x}{' ' if written else '?'}", []).append(written or word)
     for word in vulgar:
         lines.setdefault(fold(word)[0].upper() + "f ", []).append(word)
     print(language, len(ranks), "words,", len(lines), "lines")

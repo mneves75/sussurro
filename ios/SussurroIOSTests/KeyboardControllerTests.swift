@@ -1219,4 +1219,35 @@ struct KeyboardControllerTests {
             #expect(LearnedWordsStore(suiteName: keyboard.suite).rejectedPairs().isEmpty)
         }
     }
+
+    @Test func portugueseAccentedTapsAndContextInUIKit() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            for (typed, expected) in [
+                ("tanbem", "também "),
+                ("prpximo", "próximo "),
+                ("famila", "família "),
+                ("amga", "amiga "),
+                ("Minha irma", "Minha irmã "),
+                ("no cafe", "no café "),
+                ("o video", "o vídeo "),
+                ("fadil", "fadil "),
+            ] {
+                field.text = ""
+                keyboard.textDidChange(nil)
+                for ch in typed {
+                    if ch == " " {
+                        keyboard.keyPlane(plane, didPerform: .space)
+                    } else if ch.isUppercase {
+                        keyboard.keyPlane(plane, didPerform: .shift)
+                        try tapCenterLetter(ch.lowercased(), on: plane)
+                    } else {
+                        try tapCenterLetter(String(ch), on: plane)
+                    }
+                }
+                keyboard.keyPlane(plane, didPerform: .space)
+                #expect(field.text == expected, "UIKit tap '\(typed)' expected '\(expected)', got '\(field.text)'")
+            }
+        }
+    }
 }

@@ -266,6 +266,23 @@ public final class KeyboardLexicon: Sendable {
         }
     }
 
+    /// Whether the exact spelling (with or without accents) exists in the Portuguese list.
+    func portugueseExactExists(_ word: String) -> Bool {
+        TypingDistance.keys(word).flatMap { portuguese.match($0, anyAccent: false) } != nil
+    }
+
+    /// When a bare spelling is absent from Portuguese but exists only in accented form, returns the
+    /// offered accented candidate together with the bare word's English rank (or `.unlisted`).
+    func portugueseAccentRestore(for word: String) -> (match: RankedWords.Match, englishRank: Float)? {
+        guard let keys = TypingDistance.keys(word), !keys.isEmpty else { return nil }
+        guard portuguese.match(keys, anyAccent: false) == nil else { return nil }
+        guard let accented = portuguese.match(keys, anyAccent: true),
+              accented.isOffered, !accented.isVulgar, allowsSuggestion(accented.word),
+              accented.word.lowercased() != word.lowercased() else { return nil }
+        let englishRank = english.rank(of: keys, anyAccent: false)
+        return (accented, englishRank)
+    }
+
     /// How the lists write a word: “iPhone” for “iphone”, “sla” for “Sla”, “Apple” for “apple”.
     /// `isWord` tells whether it is right in lowercase too.
     func spelling(of word: String) -> (match: RankedWords.Match?, isWord: Bool) {

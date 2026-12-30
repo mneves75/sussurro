@@ -562,4 +562,76 @@ struct KeyboardAutocorrectAndDictionaryTests {
         let output = ReplacementDictionary.apply("Cohere não funciona.", rules: [], vocabulary: ["Cohere"])
         #expect(output == "Cohere não funciona.")
     }
+
+    @Test func portugueseAccentsSurviveEnglishCollisionsAndKeepNegativeControls() {
+        struct BilingualRealisticChecker: KeyboardSpellChecking {
+            let ptValid: Set<String> = [
+                "você", "está", "são", "irmã", "chão", "mão", "vídeo", "câmera", "sofá", "até", "lá",
+                "só", "café", "áudio", "é", "país", "avó", "tão", "cadê", "joão", "francês",
+                "amiga", "família", "minha", "no", "a", "o", "vou", "eu", "quero", "um", "ele",
+                "tudo", "aqui", "bom", "fala", "caiu", "meus", "pais", "uma", "faca", "como", "esta", "ta", "to",
+            ]
+            let enValid: Set<String> = [
+                "watch", "the", "video", "i", "ate", "lunch", "am", "so", "happy", "check", "audio",
+                "a", "cafe", "my", "where", "do", "say", "eh", "camera", "sofa", "irma", "chao",
+                "mao", "tao", "cade", "joao", "frances", "pais", "family",
+            ]
+            func isWordValid(_ word: String, language: String) -> Bool {
+                let lower = word.lowercased()
+                guard lower != KeyboardAutocorrectEngine.healthProbeWord else { return false }
+                return language == KeyboardAutocorrectEngine.enUSLocale ? enValid.contains(lower) : ptValid.contains(lower)
+            }
+            func guesses(forWord word: String, language: String) -> [String] { [] }
+        }
+        var engine = KeyboardAutocorrectEngine()
+        let checker = BilingualRealisticChecker()
+        func choices(_ text: String, _ primary: SupportedLanguage) -> [KeyboardSuggestion] {
+            engine.suggestions(contextBefore: text, primaryLanguage: primary, checker: checker,
+                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
+        }
+        func auto(_ text: String, _ primary: SupportedLanguage) -> String? {
+            choices(text, primary).first(where: \.willAutoReplace)?.replacement
+        }
+
+        for (text, expected) in [
+            ("Minha irma", "irmã"),
+            ("no chao", "chão"),
+            ("a mao", "mão"),
+            ("o video", "vídeo"),
+            ("a camera", "câmera"),
+            ("no sofa", "sofá"),
+            ("vou ate", "até"),
+            ("vou ate la", "lá"),
+            ("eu so", "só"),
+            ("no cafe", "café"),
+            ("um audio", "áudio"),
+            ("ele eh", "é"),
+            ("tudo esta", "está"),
+            ("Aqui sao", "são"),
+            ("o pais", "país"),
+            ("minha avo", "avó"),
+            ("tao", "tão"),
+            ("cade", "cadê"),
+            ("o joao", "João"),
+            ("fala frances", "francês"),
+            ("amga", "amiga"),
+            ("famila", "família"),
+        ] {
+            #expect(auto(text, .pt) == expected, "PT auto for '\(text)' got \(choices(text, .pt).map { $0.replacement + ($0.willAutoReplace ? "*" : "") })")
+        }
+
+        for text in ["Watch the video", "I ate", "I am so", "Check the audio", "a cafe", "my cafe",
+                     "where do cafe", "I say eh", "meus pais", "uma faca", "Quero uma como esta",
+                     "Você ta", "Eu to"] {
+            let lang: SupportedLanguage = text.hasPrefix("Você") || text.hasPrefix("Eu ") || text.hasPrefix("meus")
+                || text.hasPrefix("uma") || text.hasPrefix("Quero") ? .pt : .en
+            #expect(auto(text, lang) == nil, "Negative control '\(text)' must not auto-replace, got \(auto(text, lang) ?? "")")
+        }
+
+        // Protected shorthand stays literal when typed and never hijacks typos like "amga".
+        for abbr in ["amgs", "sla", "qnd", "tbm", "vlw", "obg"] {
+            #expect(auto(abbr, .pt) == nil, "Shorthand '\(abbr)' must stay literal")
+        }
+        #expect(!choices("amga", .pt).contains { $0.replacement.lowercased() == "amgs" })
+    }
 }
