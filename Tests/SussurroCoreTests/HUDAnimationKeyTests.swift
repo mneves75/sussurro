@@ -19,7 +19,7 @@ struct HUDAnimationKeyTests {
     @Test func everyOtherChangeStillAnimates() {
         var random = SplitMix64(seed: 0x4855_44)
         var previewOnly = 0
-        for _ in 0..<20_000 {
+        for _ in 0..<40_000 {
             let old = Self.phase(&random)
             let new = Self.phase(&random)
             var sameRecording = false
