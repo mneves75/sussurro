@@ -102,13 +102,15 @@ public enum AudioFileDecoder {
         guard [kAudioFormatLinearPCM, kAudioFormatAppleLossless, kAudioFormatMPEG4AAC,
                kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2].contains(codec) else { return false }
 
-        // An edit list can add silence or join ranges, which only the asset reader follows.
+        // An edit list can add silence, join ranges or change the speed. Only the asset reader follows it.
         let tracks = try await localAsset(url).loadTracks(withMediaType: .audio)
         guard tracks.count == 1 else { return false }
         let (range, segments) = try await tracks[0].load(.timeRange, .segments)
-        let fileSeconds = Double(file.length) / format.sampleRate
-        return segments.count == 1 && !segments[0].isEmpty
-            && abs(range.duration.seconds - fileSeconds) <= 1 / format.sampleRate
+        guard segments.count == 1, !segments[0].isEmpty else { return false }
+        let frame = 1 / format.sampleRate
+        let mapping = segments[0].timeMapping
+        return abs(range.duration.seconds - Double(file.length) * frame) <= frame
+            && abs(mapping.source.duration.seconds - mapping.target.duration.seconds) <= frame
     }
 
     /// Returns `nil` when the file needs the asset reader.
@@ -217,7 +219,7 @@ public enum AudioFileDecoder {
         )
     }
 
-    private static func decodeWithAssetReader(
+    static func decodeWithAssetReader(
         url: URL,
         maxDecodedSamples: Int,
         onProgress: (@Sendable (Double) -> Void)?

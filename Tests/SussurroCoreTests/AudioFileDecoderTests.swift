@@ -106,6 +106,15 @@ struct AudioFileDecoderTests {
         let once = try #require(try await Self.primary(url))
         #expect(once.count == 160_000)
 
+        // The asset reader defines the right audio. Its resampler differs by up to 91 µs, which is 0.07 on
+        // the louder stereo tone. Encoder padding left in, or a silent end, differs by more.
+        let reference = try await AudioFileDecoder.decodeWithAssetReader(
+            url: url, maxDecodedSamples: AudioFileDecoder.defaultMaxDecodedSamples, onProgress: nil
+        )
+        #expect(abs(reference.count - once.count) <= 16)
+        let worst = zip(once, reference).map { abs($0 - $1) }.dropFirst(32).dropLast(32).max() ?? 1
+        #expect(worst < 0.08)
+
         let (result, progress) = await Self.decodeRecordingProgress(url)
         #expect(try result.get() == once)
         #expect(progress == progress.sorted())
@@ -123,7 +132,7 @@ struct AudioFileDecoderTests {
         }
     }
 
-    /// The asset reader sums two channels at -3 dB, and that is what the recognizer has always heard.
+    /// The asset reader sums two channels at -3 dB, and both paths must sound the same to the recognizer.
     @Test(arguments: [(1, 0.2), (2, 0.2 * 2.0.squareRoot())])
     func theMixKeepsTheAssetReaderLevel(channels: Int, peak: Double) async throws {
         let directory = try Self.temporaryDirectory()
@@ -159,13 +168,24 @@ struct AudioFileDecoderTests {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = try Self.write(Fixture(name: "late.m4a", codec: kAudioFormatMPEG4AAC, rate: 44_100), in: directory)
-        try Self.delayAudio(in: url, seconds: 2)
+        // Nothing for two seconds, then the media from its start.
+        try Self.insertEdits(in: url, addedSeconds: 2) { duration, delay in [[delay, .max, 0x10000], [duration, 0, 0x10000]] }
 
         #expect(try await Self.primary(url) == nil)
         let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url)
         #expect(samples.count > 185_000)
         #expect(samples[..<24_000].map(abs).max() ?? 1 < 0.01)
         #expect(samples[48_000..<64_000].map(abs).max() ?? 0 > 0.15)
+    }
+
+    /// One edit as long as the media, but it plays only the first half, at half speed.
+    @Test func anEditThatChangesTheSpeedGoesToTheAssetReader() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try Self.write(Fixture(name: "slow.m4a", codec: kAudioFormatAppleLossless), in: directory)
+        try Self.insertEdits(in: url) { duration, _ in [[duration, 0, 0x8000]] }
+
+        #expect(try await Self.primary(url) == nil)
     }
 
     @Test func aTruncatedWAVKeepsEveryRemainingFrame() async throws {
@@ -190,7 +210,9 @@ struct AudioFileDecoderTests {
         _ = try Self.truncate(url, to: 0.5)
 
         await #expect(throws: (any Error).self) { _ = try await Self.primary(url) }
-        let (_, progress) = await Self.decodeRecordingProgress(url)
+        let (result, progress) = await Self.decodeRecordingProgress(url)
+        // The asset reader refuses this file too, so the import ends with an error.
+        #expect(throws: (any Error).self) { try result.get() }
         #expect(!progress.isEmpty)
         #expect(progress == progress.sorted())
     }
@@ -226,9 +248,13 @@ struct AudioFileDecoderTests {
         #expect(samples.count <= 161_000)
     }
 
-    /// Adds an edit list that starts the audio late. Apple leaves a `free` box after `moov`,
-    /// so shrinking it keeps every chunk offset in place.
-    private static func delayAudio(in url: URL, seconds: UInt32) throws {
+    /// Adds an edit list. Each entry holds its length in movie time, its start in media time and its speed.
+    /// Apple leaves a `free` box after `moov`, so shrinking it keeps every chunk offset in place.
+    private static func insertEdits(
+        in url: URL,
+        addedSeconds: UInt32 = 0,
+        entries: (_ duration: UInt32, _ added: UInt32) -> [[UInt32]]
+    ) throws {
         var data = try Data(contentsOf: url)
         func number(at offset: Int) -> UInt32 {
             data[offset..<offset + 4].reduce(0) { $0 << 8 | UInt32($1) }
@@ -255,16 +281,17 @@ struct AudioFileDecoderTests {
         let free = try box("free", from: moov.upperBound, to: data.count)
         try #require(free.lowerBound == moov.upperBound)
 
-        let delay = seconds * number(at: header.lowerBound + 20)
+        let added = addedSeconds * number(at: header.lowerBound + 20)
         let duration = number(at: trackHeader.lowerBound + 28)
-        // `edts` holding `elst` with two entries: nothing for `delay`, then the media from its start.
-        var edit = bytes([48]) + Data("edts".utf8) + bytes([40]) + Data("elst".utf8)
-        edit += bytes([0, 2, delay, .max, 0x10000, duration, 0, 0x10000])
+        let list = entries(duration, added)
+        let listSize = UInt32(16 + 12 * list.count)
+        var edit = bytes([listSize + 8]) + Data("edts".utf8) + bytes([listSize]) + Data("elst".utf8)
+        edit += bytes([0, UInt32(list.count)] + list.flatMap(\.self))
         try #require(free.count >= edit.count + 8)
 
         for (offset, value) in [
-            (header.lowerBound + 24, number(at: header.lowerBound + 24) + delay),
-            (trackHeader.lowerBound + 28, duration + delay),
+            (header.lowerBound + 24, number(at: header.lowerBound + 24) + added),
+            (trackHeader.lowerBound + 28, duration + added),
             (track.lowerBound, UInt32(track.count + edit.count)),
             (moov.lowerBound, UInt32(moov.count + edit.count)),
         ] {
