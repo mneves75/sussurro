@@ -1,5 +1,25 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## Unreleased: pt-BR keyboard dictionary & autocorrect (2026-12-30)
+
+Target release: `0.15.1 (41)` after PR `#33` (`0.14.1 (39)`) and PR `#45` (`0.15.0 (40)`, which includes `#36` mmap word-index loading). Re-run dictionary replays after merging `main` with `#36`.
+
+Measured on iPhone 18 Pro simulator (`45E686C2-B01C-4022-8B55-DE344866A9EF`, iOS 27.3) against baseline `0495ebf` (prior `0.13.0` keyboard):
+
+| Metric | Baseline (`0495ebf`) | Branch (`t3/improve-ptbr-dictionary`) |
+| --- | --- | --- |
+| `Lexicon-pt_br.txt` words (2 deterministic runs, SHA-256 `a22b3bd6...`) | 112,425 | 112,407 (+30 clean terms/acronyms, −48 English leaks/typos & subtitle nicknames; `Lexicon-en.txt` byte-identical at 30,300 words) |
+| Normal replay (`pt text, pt first`) `correct` / `no accent` / `slip` | 100.0% / 63.3% / 87.5% (5 wrong) | **100.0% / 73.3% / 88.3% (3 wrong)** |
+| Old-dict replay (`pt text, pt first`) `correct` / `no accent` / `slip` | — | **100.0% / 76.7% / 89.1% (3 wrong)** |
+| Typed replay (`pt text, pt first`) `first letter` / `no accent` / `slip` | 80.5% / 63.3% / 78.1% | **93.0% / 73.3% / 84.4% (0 wrong)** |
+| Normal / Old / Typed `correct` on all 4 priority rows (`pt/pt`, `pt/en`, `en/en`, `en/pt`) | 100.0% | **100.0% (0 wrong)** |
+| Noisy taps (`sigma=0.30`, `pt` 77 trials / `en` 100 trials) | pt 75.3% / 0 wrong; en 79.0% / 2 wrong; 0/5 dead-center | **pt 75.3% / 0 wrong; en 79.0% / 2 wrong; 0/5 dead-center** |
+| Swipe holdout (500 recorded strokes) | 84.6% top-1, 92.0% top-3, 0.0% empty (8.4 ms med, 15.5 ms p95) | **84.6% top-1, 92.0% top-3, 0.0% empty (6.5 ms med, 11.7 ms p95)** |
+| `--accents` (17,847 unaccented PT words) | pt 15,652 / 25 wrong; en 15,337 / 38 wrong (build 35, 17,845 words) | **pt 15,682 / 25 wrong; en 15,341 / 37 wrong** |
+| Bilingual `--strip` controls | Missed `irmã`, `vídeo`, `câmera`, `sofá`, `café`, `áudio`, `é`, `está`, `país`, `avó`, `tão`, `cadê`; `amga→amgs*`; `famila→Camila*` | **All positive PT controls restore; `ele mascara`, `no audio`, `oque`, `sla`, `qnd`, `meus pais`, `amga` stay literal** |
+
+Not verified: physical iPhone typing/latency/memory/mic, iOS 26, and post-`#36` mmap dictionary replay.
+
 ## 0.14.0 (build 38)
 
 The [implementation record](../plans/011-implementation.md) separates unchanged mistakes from wrong replacements, reports swipe results by language priority and explains which experiments remain disabled. These timings measure the engine. Screen and host timings still need a physical device.

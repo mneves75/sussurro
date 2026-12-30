@@ -157,6 +157,17 @@ public final class KeyboardLexicon: Sendable {
     /// Both exclusion lists must be available before any external source can offer a word.
     public var isReady: Bool { !portuguese.hidden.isEmpty && !english.hidden.isEmpty }
 
+    /// Rejects vulgar words and words explicitly marked unoffered (`?`) unless offered in `language`.
+    /// User vocabulary, contacts and replacement rules still use `allowsSuggestion(_:)`.
+    func allowsSystemSuggestion(_ word: String, in language: SupportedLanguage) -> Bool {
+        guard allowsSuggestion(word) else { return false }
+        guard let keys = TypingDistance.keys(word) else { return true }
+        if let match = words(in: language).match(keys, anyAccent: false) { return match.isOffered }
+        let other: SupportedLanguage = language == .en ? .pt : .en
+        if let match = words(in: other).match(keys, anyAccent: false), !match.isOffered { return false }
+        return true
+    }
+
     public func allowsSuggestion(_ text: String) -> Bool {
         guard isReady else { return false }
         func hidden(_ word: String) -> Bool {

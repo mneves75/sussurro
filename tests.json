@@ -1,9 +1,85 @@
 {
   "version": "0.14.0",
   "build": 38,
-  "originBaseline": "0495ebf",
-  "status": "release candidate",
-  "testedCommit": "58639aa7460a28903941873005572301f11d327f",
+  "targetRelease": "0.15.1 (41) after PR #33 and PR #45",
+  "originBaseline": "c941fb0",
+  "status": "pr candidate (no version bump)",
+  "checks": {
+    "scope": "pt-BR keyboard dictionary, accent restoration, touch decoding, bilingual cues, and system ? suggestion filter (unreleased; version kept at 0.14.0/38 to avoid colliding with PR #33 and PR #45).",
+    "swift": {
+      "passed": 289,
+      "suites": 45,
+      "seconds": 35.247
+    },
+    "releaseBlockerRegression": {
+      "passed": 10,
+      "suites": 1
+    },
+    "iosSimulator": "62 passed (74 dynamic runs), 0 failed, 0 skipped on iPhone 18 Pro iOS 27.3 (CI filter, incl. portugueseAccentedTapsAndContextInUIKit)",
+    "auditIosApp": "passed (simulator app bundle)",
+    "auditFixtureTests": "6/6 passed",
+    "siteTargetsTests": "2/2 passed",
+    "specs": {
+      "passed": 15,
+      "distinctStates": 5082,
+      "checker": "0.4.14"
+    },
+    "complexity": {
+      "tool": "cccc",
+      "files": 3,
+      "functions": 290,
+      "parseErrors": 0
+    },
+    "swipes": {
+      "trials": 500,
+      "top1Pct": 84.6,
+      "top3Pct": 92.0,
+      "emptyPct": 0.0,
+      "medianMS": 6.5,
+      "p95MS": 11.7
+    },
+    "accents": {
+      "words": 17847,
+      "ptFirstRestored": 15682,
+      "ptFirstOffered": 2123,
+      "ptFirstWrong": 25,
+      "enFirstRestored": 15341,
+      "enFirstOffered": 2417,
+      "enFirstWrong": 37
+    },
+    "syntheticTaps": {
+      "pt": {
+        "trials": 77,
+        "classicRightPct": 61.0,
+        "classicWrong": 0,
+        "touchRightPct": 75.3,
+        "touchOfferedPct": 15.6,
+        "touchWrong": 0,
+        "deadCenterNameRewrites": "0/5"
+      },
+      "en": {
+        "trials": 100,
+        "classicRightPct": 63.0,
+        "classicWrong": 4,
+        "touchRightPct": 79.0,
+        "touchOfferedPct": 13.0,
+        "touchWrong": 2,
+        "deadCenterNameRewrites": "0/5"
+      }
+    }
+  },
+  "unverified": [
+    "Physical iPhone typing latency, memory headroom, microphone routing, and VoiceOver",
+    "iOS 26",
+    "Re-running dictionary replays after PR #45 (#36 mmap word index) merges to main",
+    "Live Mac paste/submit in external applications"
+  ],
+  "previous": {
+    "version": "0.14.0",
+    "build": 38,
+    "originBaseline": "0495ebf",
+    "status": "release candidate",
+    "testedCommit": "58639aa7460a28903941873005572301f11d327f",
   "checks": {
     "scope": "Plan 011 pre-release baseline before version change and pruning. See progress.md and plans/011-implementation.md for scope.",
     "swift": {

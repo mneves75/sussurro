@@ -570,11 +570,12 @@ struct KeyboardAutocorrectAndDictionaryTests {
                 "só", "café", "áudio", "é", "país", "avó", "tão", "cadê", "joão", "francês",
                 "amiga", "família", "minha", "no", "a", "o", "vou", "eu", "quero", "um", "ele",
                 "tudo", "aqui", "bom", "fala", "caiu", "meus", "pais", "uma", "faca", "como", "esta", "ta", "to",
+                "mascara", "video", "cade", "cafe", "audio", "eh", "ate", "la", "ja", "gravei",
             ]
             let enValid: Set<String> = [
                 "watch", "the", "video", "i", "ate", "lunch", "am", "so", "happy", "check", "audio",
-                "a", "cafe", "my", "where", "do", "say", "eh", "camera", "sofa", "irma", "chao",
-                "mao", "tao", "cade", "joao", "frances", "pais", "family",
+                "a", "cafe", "my", "where", "do", "say", "eh", "camera", "sofa", "irma",
+                "tao", "cade", "pais", "family", "no", "mascara",
             ]
             func isWordValid(_ word: String, language: String) -> Bool {
                 let lower = word.lowercased()
@@ -585,9 +586,9 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
         var engine = KeyboardAutocorrectEngine()
         let checker = BilingualRealisticChecker()
-        func choices(_ text: String, _ primary: SupportedLanguage) -> [KeyboardSuggestion] {
+        func choices(_ text: String, _ primary: SupportedLanguage, checker: any KeyboardSpellChecking = checker, personal: [String] = []) -> [KeyboardSuggestion] {
             engine.suggestions(contextBefore: text, primaryLanguage: primary, checker: checker,
-                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
+                               learnedWords: [], personalVocabulary: personal, replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
         }
         func auto(_ text: String, _ primary: SupportedLanguage) -> String? {
             choices(text, primary).first(where: \.willAutoReplace)?.replacement
@@ -605,6 +606,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
             ("eu so", "só"),
             ("no cafe", "café"),
             ("um audio", "áudio"),
+            ("gravei no audio", "áudio"),
             ("ele eh", "é"),
             ("tudo esta", "está"),
             ("Aqui sao", "são"),
@@ -614,24 +616,49 @@ struct KeyboardAutocorrectAndDictionaryTests {
             ("cade", "cadê"),
             ("o joao", "João"),
             ("fala frances", "francês"),
-            ("amga", "amiga"),
             ("famila", "família"),
         ] {
             #expect(auto(text, .pt) == expected, "PT auto for '\(text)' got \(choices(text, .pt).map { $0.replacement + ($0.willAutoReplace ? "*" : "") })")
         }
 
-        for text in ["Watch the video", "I ate", "I am so", "Check the audio", "a cafe", "my cafe",
-                     "where do cafe", "I say eh", "meus pais", "uma faca", "Quero uma como esta",
-                     "Você ta", "Eu to"] {
-            let lang: SupportedLanguage = text.hasPrefix("Você") || text.hasPrefix("Eu ") || text.hasPrefix("meus")
-                || text.hasPrefix("uma") || text.hasPrefix("Quero") ? .pt : .en
-            #expect(auto(text, lang) == nil, "Negative control '\(text)' must not auto-replace, got \(auto(text, lang) ?? "")")
+        for (text, expected) in [
+            ("Minha irma", "irmã"),
+            ("o video", "vídeo"),
+            ("um audio", "áudio"),
+            ("gravei no audio", "áudio"),
+            ("o joao", "João"),
+            ("fala frances", "francês"),
+            ("Agora faca", "faça"),
+        ] {
+            #expect(auto(text, .en) == expected, "EN clear-PT auto for '\(text)' got \(choices(text, .en).map { $0.replacement + ($0.willAutoReplace ? "*" : "") })")
         }
 
-        // Protected shorthand stays literal when typed and never hijacks typos like "amga".
+        for text in ["no audio", "do audio", "no cafe", "a camera", "no sofa", "Watch the video", "I ate", "I am so",
+                     "Check the audio", "a cafe", "my cafe", "where do cafe", "I say eh"] {
+            #expect(auto(text, .en) == nil, "EN negative control '\(text)' must not auto-replace, got \(auto(text, .en) ?? "")")
+        }
+
+        for text in ["no audio", "do audio", "ele mascara", "meus pais", "uma faca", "Quero uma como esta",
+                     "Você ta", "Eu to", "oque"] {
+            #expect(auto(text, .pt) == nil, "PT negative control '\(text)' must not auto-replace, got \(auto(text, .pt) ?? "")")
+        }
+        #expect(choices("oque", .pt).contains { $0.replacement == "o que" && !$0.willAutoReplace })
+
+        // Protected shorthand stays literal when typed and never hijacks typos like "amga" or leaks via system guesses/completions.
         for abbr in ["amgs", "sla", "qnd", "tbm", "vlw", "obg"] {
             #expect(auto(abbr, .pt) == nil, "Shorthand '\(abbr)' must stay literal")
         }
+        #expect(auto("amga", .pt) == nil)
+        #expect(choices("amga", .pt).dropFirst().first?.replacement == "amiga")
         #expect(!choices("amga", .pt).contains { $0.replacement.lowercased() == "amgs" })
+        struct LeakyChecker: KeyboardSpellChecking {
+            func isWordValid(_ word: String, language: String) -> Bool { word != KeyboardAutocorrectEngine.healthProbeWord && word == "amg" }
+            func guesses(forWord word: String, language: String) -> [String] { ["amgs", "sla"] }
+            func completions(forPartialWord word: String, language: String) -> [String] { ["amgs", "sla"] }
+        }
+        let filtered = choices("amg", .pt, checker: LeakyChecker())
+        #expect(!filtered.contains { ["amgs", "sla"].contains($0.replacement.lowercased()) })
+        let personalAllowed = choices("amg", .pt, checker: LeakyChecker(), personal: ["amgs"])
+        #expect(personalAllowed.contains { $0.replacement == "amgs" })
     }
 }
