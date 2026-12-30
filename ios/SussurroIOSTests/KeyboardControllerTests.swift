@@ -1436,7 +1436,10 @@ struct KeyboardControllerTests {
             try await waitUntil { strip.primarySuggestion?.replacement == "o que" }
             let completion = try #require(strip.primarySuggestion)
             #expect(!completion.willAutoReplace)
-            keyboard.strip(strip, didSelect: completion)
+            let oQueControl = try #require(
+                strip.subviews.compactMap { $0 as? UIControl }.first { !$0.isHidden && $0.accessibilityLabel == "o que" }
+            )
+            oQueControl.sendActions(for: .touchUpInside)
             #expect(field.text == "o que ")
         }
     }
