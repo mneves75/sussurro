@@ -129,7 +129,8 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
         guard let model = preprocessor, warmedPreprocessor !== model else { return }
         currentStatus = .loading
         do {
-            _ = try decodeChunk([Float](repeating: 0, count: Self.sampleRate)[...], chunkStartSec: 0)
+            // A file import cancels the reload task that runs this. A half-done warm-up would mark the engine failed.
+            _ = try decodeChunk([Float](repeating: 0, count: Self.sampleRate)[...], chunkStartSec: 0, cancellable: false)
             _ = try await editor?.edit("warm up", applyITN: false, computeUnits: resolvedEditComputeUnits)
             guard preprocessor === model else { throw CancellationError() }
             warmedPreprocessor = model
@@ -265,38 +266,42 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
             var tokens: [(id: Int, time: Double)] = []
             var encTotal = 0.0
             var decTotal = 0.0
+            var partialText = PartialText()
             for (idx, startSample) in starts.enumerated() {
                 try Task.checkCancellation()
-                let endSample = min(startSample + Self.maxAudioSamples, samples.count)
-                let chunkStart = Double(startSample) / Double(Self.sampleRate)
-                let chunkEnd = Double(endSample) / Double(Self.sampleRate)
-                let (chunkTokens, encMs, decMs) = try decodeChunk(
-                    samples[startSample..<endSample],
-                    chunkStartSec: chunkStart
-                )
-                encTotal += encMs
-                decTotal += decMs
+                // Nothing here suspends, so without a pool per chunk Core ML's autoreleased outputs pile up until the
+                // call returns, over 800 MB for an hour of audio.
+                try autoreleasepool {
+                    let endSample = min(startSample + Self.maxAudioSamples, samples.count)
+                    let chunkStart = Double(startSample) / Double(Self.sampleRate)
+                    let chunkEnd = Double(endSample) / Double(Self.sampleRate)
+                    let (chunkTokens, encMs, decMs) = try decodeChunk(
+                        samples[startSample..<endSample],
+                        chunkStartSec: chunkStart
+                    )
+                    encTotal += encMs
+                    decTotal += decMs
 
-                let lo = idx > 0 ? chunkStart + halfOverlap : -1.0
-                let hi = idx + 1 < starts.count ? chunkEnd - halfOverlap : .infinity
-                for tok in chunkTokens where tok.time >= lo && tok.time < hi {
-                    tokens.append(tok)
-                }
+                    let lo = idx > 0 ? chunkStart + halfOverlap : -1.0
+                    let hi = idx + 1 < starts.count ? chunkEnd - halfOverlap : .infinity
+                    let kept = chunkTokens.filter { $0.time >= lo && $0.time < hi }
+                    tokens += kept
 
-                if emitProgress {
-                    let partial = Self.detokenize(vocab: vocab, tokenIDs: tokens.map(\.id))
-                    onProgress(TranscriptionProgress(
-                        sourceName: sourceName,
-                        stage: .transcribing,
-                        startedAt: startedAt,
-                        completedChunks: idx + 1,
-                        totalChunks: starts.count,
-                        processedAudioSeconds: min(audioSeconds, chunkEnd),
-                        totalAudioSeconds: audioSeconds,
-                        elapsedInferenceSeconds: elapsedMs(since: tStart, clock: clock) / 1000.0,
-                        decodeFraction: 1.0,
-                        partialText: partial
-                    ))
+                    if emitProgress {
+                        let partial = partialText.append(kept.map(\.id), vocab: vocab)
+                        onProgress(TranscriptionProgress(
+                            sourceName: sourceName,
+                            stage: .transcribing,
+                            startedAt: startedAt,
+                            completedChunks: idx + 1,
+                            totalChunks: starts.count,
+                            processedAudioSeconds: min(audioSeconds, chunkEnd),
+                            totalAudioSeconds: audioSeconds,
+                            elapsedInferenceSeconds: elapsedMs(since: tStart, clock: clock) / 1000.0,
+                            decodeFraction: 1.0,
+                            partialText: partial
+                        ))
+                    }
                 }
             }
             return (tokens, encTotal, decTotal)
@@ -329,6 +334,7 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
         var finalText = rawText
         var editMs = 0.0
         if mode == .clean, !rawText.isEmpty {
+            try Task.checkCancellation()
             if let editor {
                 let edited = try await editor.edit(rawText, applyITN: true, computeUnits: resolvedEditComputeUnits)
                 finalText = edited.text
@@ -418,7 +424,8 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
 
     private func decodeChunk(
         _ samples: ArraySlice<Float>,
-        chunkStartSec: Double
+        chunkStartSec: Double,
+        cancellable: Bool = true
     ) throws -> (tokens: [(id: Int, time: Double)], encMs: Double, decMs: Double) {
         guard let preprocessor, let decoder, let joint,
               let audioSignalBuf, let audioLengthBuf,
@@ -484,6 +491,8 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
         let s2 = enc.strides[2].intValue
 
         while t < encLen {
+            // Stop waits for a running preview, so leave as soon as it is cancelled.
+            if cancellable { try Task.checkCancellation() }
             copyEncoderSlice(from: enc, frame: t, dim: encDim, s1: s1, s2: s2, into: encStepBuf)
             let jOut = try joint.prediction(from: MLDictionaryFeatureProvider(dictionary: [
                 "encoder_step": MLFeatureValue(multiArray: encStepBuf),
@@ -619,6 +628,33 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
             arr[idx] = v
         }
         return arr
+    }
+
+    /// `detokenize` of every token so far, without reading the whole recording again after each chunk. Words before the
+    /// last word start can't change, so they are kept as text.
+    struct PartialText {
+        private var settled = ""
+        private(set) var openTokenIDs: [Int] = []
+
+        mutating func append(_ tokenIDs: [Int], vocab: [String]) -> String {
+            openTokenIDs += tokenIDs
+            // Cut only before "▁" and an ASCII letter or sign, which no neighbouring piece can join into one character.
+            let cut = openTokenIDs.lastIndex { id in
+                guard id >= 0, id < vocab.count else { return false }
+                var scalars = vocab[id].unicodeScalars.makeIterator()
+                guard scalars.next() == "\u{2581}", let next = scalars.next() else { return false }
+                return next.isASCII && next.value > 32
+            }
+            if let cut, cut > 0 {
+                settled = Self.join(settled, detokenize(vocab: vocab, tokenIDs: Array(openTokenIDs[..<cut])))
+                openTokenIDs.removeFirst(cut)
+            }
+            return Self.join(settled, detokenize(vocab: vocab, tokenIDs: openTokenIDs))
+        }
+
+        private static func join(_ head: String, _ tail: String) -> String {
+            head.isEmpty ? tail : tail.isEmpty ? head : head + " " + tail
+        }
     }
 
     static func detokenize(vocab: [String], tokenIDs: [Int]) -> String {
