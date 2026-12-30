@@ -102,40 +102,21 @@ struct KirinkiLongAudioCoreMLIntegrationTests {
         return status == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : nil
     }
 
-    /// Stop waits for a running preview, which is a single chunk.
-    @Test func cancelStopsADecodeInsideItsChunkAndTheNextOneIsWhole() async throws {
+    /// Stop waits for a running preview, which is a single chunk, so the decode loop itself has to notice the cancel.
+    /// The chunk is cancelled from the start and the encoder never looks, so only that loop can throw here.
+    @Test func aCancelledChunkStopsInTheDecodeLoopAndTheNextOneIsWhole() async throws {
         let actor = try Self.makeActor()
         let samples = try await Self.speech(seconds: 15)
         let reference = try await Self.transcribe(actor, samples)
-        let clock = ContinuousClock()
-        var fastest = Duration.seconds(60)
-        var encoderMs = Double.infinity
-        for _ in 0..<3 {
-            let start = clock.now
-            encoderMs = min(encoderMs, try await Self.transcribe(actor, samples).timing.encoderMs)
-            fastest = min(fastest, clock.now - start)
-        }
 
-        // A cancel can also land before the chunk starts or after it ends. Only one that ends the call after the
-        // encoder ran, half its best time or later, proves that the decode loop stopped.
-        var stoppedInside = 0
-        var attempts = 0
-        while stoppedInside < 3, attempts < 60 {
-            let preview = Task {
-                let start = clock.now
-                do {
-                    _ = try await Self.transcribe(actor, samples)
-                    return false
-                } catch is CancellationError {
-                    return clock.now - start > .milliseconds(encoderMs / 2)
-                }
+        func cancelledChunk(cancellable: Bool) -> Task<Int, any Error> {
+            Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return try await actor.decodeChunk(samples[...], chunkStartSec: 0, cancellable: cancellable).tokens.count
             }
-            try await Task.sleep(for: fastest * (1 + attempts % 6) / 8)
-            preview.cancel()
-            if try await preview.value { stoppedInside += 1 }
-            attempts += 1
         }
-        #expect(stoppedInside == 3, "\(stoppedInside) of \(attempts) cancels stopped the decode loop")
+        await #expect(throws: CancellationError.self) { try await cancelledChunk(cancellable: true).value }
+        #expect(try await cancelledChunk(cancellable: false).value > 0)
 
         let after = try await Self.transcribe(actor, samples)
         #expect(!after.text.isEmpty)
