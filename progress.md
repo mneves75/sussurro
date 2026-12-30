@@ -1,15 +1,11 @@
 # Sussurro 0.15.1 (build 41) · 2026-12-30
 
-Local reversible integration of `#33 (780080f) → #45 (e352fce) → #46 (9ddd425)` on `release/0.15.1` from `c941fb0`.
+The local candidate combines #33 (f3a641c), #45 (b08fdd8) and #46 (9ddd425). The combined test run is pending.
 
-- Zero runtime/code conflicts across all three PRs (`KeyboardLexicon.swift`, `TouchAutocorrectDecoder.swift`, `KeyboardControllerTests.swift`, `docs/ios-architecture.md` auto-merged cleanly).
-- Extended `KeyboardIndexFileTests.mappedEqualsBuilt()` to verify `#36` mmap + `#46` `allowsSystemSuggestion`, `portugueseExactExists` and `portugueseAccentRestore` round-trip equivalence.
-- `ios/AppReviewNotes.txt` intentionally stays at `BUILD 38`, matching the active App Store review submission (`1.0 (38)`).
-- Target: `main`/Pages, tag `v0.15.1`, signed Mac package (keeping verified `0.12.3 (34)` backup), internal TestFlight `1.0 (41)`.
+- The mapped index test compares spelling, accent restoration and system suggestions with a fresh index in both language priorities.
+- The review notes match the submitted build 1.0 (39). Build 41 targets the Mac and internal TestFlight.
 
-# Unreleased · pt-BR keyboard dictionary & autocorrect · 2026-12-30
-
-Target release: **`0.15.1 (41)`** after PR `#33` (`0.14.1 (39)`) and PR `#45` (`0.15.0 (40)`, incl. `#36` mmap word index). Premature `0.14.1 (39)` bump was reverted so this PR introduces zero version collision on `main`.
+## Dictionary checks on #46 before integration
 
 - **Fixes (plus both independent review rounds):** plain-letter neighbor check and `score <= 1.55` for 5-letter accented substitutions (`fadil` preserved); `accentCost = 0.25` in `TouchAutocorrectDecoder`; Step 2b `portugueseAccentRestore` before Step 3 (prevents EN surnames `Chao`/`Mao`/`Joao`/`Frances` short-circuiting while never overriding PT words accepted by iOS like `ele mascara`); unified `contextualLocale` with strict `!isEnglish` veto and removed EN-colliding `no`/`do` cues from `audio`; `ambiguousForms` protects `oque` (offer-only); `allowsSystemSuggestion` prevents `?` entries from leaking through system guesses/completions while keeping personal vocabulary allowed; reverted unused `commonNextWordsPT` tail; `Lexicon-pt_br.txt` regenerated deterministically twice (`a22b3bd6...`, 112,407 words; 30 clean additions, 48 removals incl. English leaks/typos & `germanabh`/`samuholmes`; `Lexicon-en.txt` byte-identical at 30,300 words).
 - **Verified locally (iPhone 18 Pro simulator, iOS 27.3):** `./init.sh check` passed **289/289 Swift tests in 45 suites** (`35.247s`), **15 TLA+ models (5,082 distinct states)**, zero `@unchecked Sendable`, zero `SUSSURRO_DIAGNOSTICS`; `ReleaseBlockerRegressionTests` **10/10** on `0.14.0 (38)`; `keyboardVocabularyReplay` passed; `swipes.py` **84.6% top-1 / 92.0% top-3 / 0.0% empty** (`6.5 ms` med / `11.7 ms` p95); `replay.py` normal/old/typed **100.0% correct** on all 4 rows (`pt/pt no accent` `63.3% → 73.3%` normal / `76.7%` old / `73.3%` typed; `pt/pt typed first letter` `80.5% → 93.0%`; `pt/pt slip` wrong `5 → 3` normal, `0` typed); `--taps` `0/5` dead-center rewrites; `--accents` **pt 15,682 restored / 25 wrong**, **en 15,341 restored / 37 wrong**; UIKit `SussurroIOSTests` **62/62 passed** (`74` dynamic runs, incl. `portugueseAccentedTapsAndContextInUIKit` via real key-plane touches); `audit_ios_app.py` passed; `test_audit_ios_app.py` 6/6; `site_targets.test.mjs` 2/2; `cccc 1.8.0 --no-cache --min 0` 0 parse errors across 290 functions.
@@ -17,7 +13,7 @@ Target release: **`0.15.1 (41)`** after PR `#33` (`0.14.1 (39)`) and PR `#45` (`
 
 # Sussurro 0.15.0 (build 40) · 2026-12-30
 
-Twelve performance changes (#32 and #34 to #44), each measured before and after. The App Store submission stays at 1.0 (38). Build 39 belongs to #33.
+Twelve performance changes (#32 and #34 to #44), each measured before and after. The App Store submission stays at 1.0 (39), from #33.
 
 - Each change passed the Swift and iOS suites on its own branch. The results for the combined tree are in the release pull request.
 - Not verified on a physical iPhone: launch time and memory with the saved word index, whether the keyboard can write that file without Full Access, Stop to text in a warm session, a real Tailscale network and system 26.
@@ -62,7 +58,13 @@ The key that detects a stale prompt is discarded. Forwarding it could send priva
 
 The iPhone waveform and the Mac menu and History windows share the Reduce Motion change. They keep bar heights fixed and vary opacity with the input level. The Mac visual behavior was checked in source.
 
-Chrome ran both languages and themes at 375, 390 and 768 px. All 456 actions and 120 gesture checks passed without browser errors or layout shifts. The four concurrent desktop cases reached the startup or navigation deadline. Before release, run those cases individually at 1440 px with the same deadlines, then check the Mac package and live models.
+On the Mac, `./init.sh check` passed all 287 tests in 45 suites, including vocabulary replay. All 15 formal models passed with 5,082 distinct states. Four Core ML tests exercised live models. The optional archive installer case skipped because its ZIP was unavailable. A separate run using the external model cache passed all five Cohere Metal tests.
+
+The signed Mac app reported 0.14.1 (39) at `977a9d0`. The strict signature check passed. The app used Developer ID and the hardened runtime, included the Metal bundle and had microphone access with debugging disabled.
+
+Chrome ran both languages and themes at 375, 390, 768 and 1440 px. The desktop cases timed out during Chrome startup or navigation on both external drives. With profiles on the internal SSD, all four desktop cases passed in sequence with the original 12-second deadlines. Across 16 scenarios, 608 actions and 160 gesture checks completed without a browser error or a layout shift, including shifts after input. The replay also checked cancellation when the control leaves the viewport.
+
+[Run 52761253469](https://github.com/mneves75/sussurro/actions/runs/52761253469) on `780080f` confirmed 287 Swift tests, 64 simulator tests, all 15 formal models and the embedded keyboard audit. The only changes since the signed source at `977a9d0` are documentation and verification records.
 
 # Sussurro 0.14.0 (build 38) · 2026-12-29
 

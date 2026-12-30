@@ -10,7 +10,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 ## iPhone and iPad
 
-Source **0.15.1 (41)** is for the Mac and for internal TestFlight (`1.0 (41)`). The App Store submission in Brazil and the US is still **1.0 (38)**. Public availability depends on Apple approval.
+Source **0.15.1 (41)** is for the Mac and for internal TestFlight (`1.0 (41)`). The App Store submission in Brazil and the US is **1.0 (39)**. Public availability depends on Apple approval.
 
 The keyboard uses the letters you typed, the positions of your taps and the words around them. It works offline with Portuguese and English in the same sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. The same keyboard keeps **meus pais**. Backspace undoes the last correction. Repeated rejections teach the keyboard to avoid that change. Open **Keyboard → Learning** or **Dictation → Learning** to see what the keyboard remembers. You can turn learning off, forget a word, restore an individual suggestion or clear everything learned. Personal vocabulary and explicit replacements stay available.
 
