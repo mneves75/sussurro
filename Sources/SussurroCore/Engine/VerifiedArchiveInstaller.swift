@@ -296,7 +296,7 @@ public enum VerifiedArchiveInstaller {
 
         var hasher = SHA256()
         var totalBytes: Int64 = 0
-        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+        while let chunk = try readChunk(from: input, upTo: 1 << 20), !chunk.isEmpty {
             try Task.checkCancellation()
             let chunkBytes = Int64(chunk.count)
             guard chunkBytes <= maxBytes - totalBytes else {
@@ -328,10 +328,15 @@ public enum VerifiedArchiveInstaller {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+        while let chunk = try readChunk(from: handle, upTo: 1 << 20), !chunk.isEmpty {
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// `FileHandle` autoreleases what it reads. Without a pool here, a read loop keeps the whole file in memory.
+    private static func readChunk(from handle: FileHandle, upTo count: Int) throws -> Data? {
+        try autoreleasepool { try handle.read(upToCount: count) }
     }
 
     public static func isDirectory(_ url: URL, _ fm: FileManager = .default) -> Bool {
@@ -588,7 +593,7 @@ public enum VerifiedArchiveInstaller {
         var crc = UInt32(zlib.crc32(0, nil, 0))
         while remaining > 0 {
             let ask = Int(min(64 * 1024, remaining))
-            guard let chunk = try archive.read(upToCount: ask), !chunk.isEmpty else {
+            guard let chunk = try readChunk(from: archive, upTo: ask), !chunk.isEmpty else {
                 throw InstallError.invalidBundle("unexpected EOF")
             }
             remaining -= UInt64(chunk.count)
@@ -617,7 +622,7 @@ public enum VerifiedArchiveInstaller {
 
         while remaining > 0 && !reachedEnd {
             let ask = Int(min(UInt64(chunkSize), remaining))
-            guard let input = try archive.read(upToCount: ask), !input.isEmpty else {
+            guard let input = try readChunk(from: archive, upTo: ask), !input.isEmpty else {
                 throw InstallError.invalidBundle("unexpected EOF in deflate stream")
             }
             remaining -= UInt64(input.count)
