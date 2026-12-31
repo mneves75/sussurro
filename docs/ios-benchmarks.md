@@ -2,7 +2,36 @@
 
 ## 0.15.1 (build 41) — integrated candidate (#33 + #45 + #46, 2026-12-30)
 
-Build 41 combines #33 (`f3a641c`), #45 (`b08fdd8`, including the memory-mapped index from #36) and #46 (`9ddd425`). The replay below ran on #46 before integration, on an iPhone 18 Pro simulator with iOS 27.3. It compares `2e9cbc2` with the 0.13.0 keyboard at `0495ebf`. The combined run is still pending.
+Build 41 combines #33 (`f3a641c`), #45 (`0cd48a6`, including the memory-mapped index from #36) and #46 (`9ddd425`). The integrated replay ran at `ce5523e` on an iPhone 18 Pro simulator with iOS 27.3. After `b08fdd8`, #45 changed only its changelog entry.
+
+### Results after integration
+
+The replay preserved all 210 correct Portuguese words and 221 correct English words with either language first. That held for both versions of the iOS Portuguese dictionary and for simulated typing. On the 30 Portuguese inputs with a missing accent, it restored 22 automatically and offered the other 8. The old dictionary restored 23 and offered 7.
+
+In the table, “unchanged” includes cases where a tap would have applied the right suggestion. “Wrong” means Space would have inserted a different word. The first three rows cover the same 128 single slips. The noisy taps use a separate sample.
+
+| Input and first language | Trials | Corrected | Unchanged | Wrong |
+| --- | ---: | ---: | ---: | ---: |
+| Portuguese, PT first, normal | 128 | 113 | 12 | 3 |
+| Portuguese, PT first, old dictionary | 128 | 114 | 11 | 3 |
+| Portuguese, PT first, typed | 128 | 108 | 20 | 0 |
+| Portuguese, EN first, typed | 128 | 107 | 21 | 0 |
+| English, either priority, typed | 115 | 104 | 8 | 3 |
+| Portuguese, PT first, noisy taps | 77 | 58 | 19 | 0 |
+| English, EN first, noisy taps | 100 | 79 | 19 | 2 |
+
+Other errors are harder. With Portuguese first, typing two slips in a word led to 7 correct replacements, 56 unchanged mistakes and 7 wrong replacements in 70 trials. Omitting the last letter led to 39 correct, 85 unchanged and 4 wrong in 128 trials.
+
+- For 17,847 Portuguese spellings stripped of accents, PT first restored 15,682, offered 2,123 and changed 25 to another word. EN first restored 15,341, offered 2,417 and changed 37 to another word.
+- Both priorities marked `meu pais` for correction to `meu país` and preserved `meus pais`, `ele mascara`, `no audio` and `oque`. Only PT first corrected `no cafe` automatically. Centered taps kept all five unknown names intact in both priorities. The UIKit test also kept `fadil` when Space followed centered touches. With no touch coordinates, `--strip` marked `fadil` for replacement with `fácil` in both priorities.
+- Of 500 recorded English swipes, 84.6% ranked first, 92.0% ranked in the first three and none returned an empty result. The median was 13.4 ms and p95 was 28.4 ms. Accuracy matched #46. The slower time was measured in a separate run, without a paired baseline.
+- Typed timings cover the suggestion engine at the word boundary. For PT first the median was 1.041 ms and p95 was 6.999 ms per traced typo.
+
+Physical iPhone typing, latency, memory, microphone routing and system 26 remain unverified.
+
+### Before integration
+
+The following measurements compare #46 (`2e9cbc2`) with the 0.13.0 keyboard at `0495ebf` on the same simulator model and OS version.
 
 | Metric | Baseline (`0495ebf`) | Branch (`t3/improve-ptbr-dictionary`) |
 | --- | --- | --- |
@@ -17,8 +46,6 @@ Build 41 combines #33 (`f3a641c`), #45 (`b08fdd8`, including the memory-mapped i
 | Bilingual `--strip` controls | Missed `irmã`, `vídeo`, `câmera`, `sofá`, `café`, `áudio`, `é`, `está`, `país`, `avó`, `tão`, `cadê`; `amga→amgs*`; `famila→Camila*` | **All positive PT controls restore; `ele mascara`, `no audio`, `oque`, `sla`, `qnd`, `meus pais`, `amga` stay literal** |
 
 The count excludes the separate list of blocked terms. A case-sensitive comparison gives 30 new spellings and 48 removed spellings. Six pairs refer to the same abbreviations (`AVC`, `DJ`, `HD`, `QG`, `TPM` and `UTI`). The 108 terms newly marked `?` still count as entries.
-
-Physical iPhone typing, latency, memory, microphone routing, iOS 26 and the replay with the combined index remain unverified.
 
 ## 0.14.1 (build 39)
 

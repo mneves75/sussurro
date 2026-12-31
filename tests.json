@@ -4,10 +4,10 @@
   "originBaseline": "c941fb0a27f203c8d70abfb8ac6e9b1ba43318b2",
   "integrated": {
     "pr33": "f3a641caada8360379786d87d546de7c6c55f7d6",
-    "pr45": "b08fdd84ef53162e2228681c4426f53c9827a845",
+    "pr45": "0cd48a6c75470381b80b6368fbda6a6bc2799fb7",
     "pr46": "9ddd4251f42e20cbaaac80cebd157d6312ad5606"
   },
-  "status": "Local release candidate. Combined validation pending.",
+  "status": "Combined local checks passed. Publication pending.",
   "unverified": [
     "Physical iPhone typing, microphone routing, VoiceOver, memory pressure, index writes without Full Access and warm dictation latency",
     "Live Mac paste, Apple Intelligence cancellation, a real Tailscale network and the Local Network prompt",
@@ -16,19 +16,122 @@
   "checks": {
     "native": {
       "command": "./init.sh check",
-      "expected": "All 15 models and the native suite pass, including keyboardVocabularyReplay and mappedEqualsBuilt."
+      "expected": "All 15 models and the native suite pass, including keyboardVocabularyReplay and mappedEqualsBuilt.",
+      "commit": "ce5523e10ccb7b0f30356a92b421da9c9402c81a",
+      "passed": 348,
+      "suites": 54,
+      "seconds": 137.871,
+      "models": 15,
+      "distinctStates": 5082
     },
     "keyboard": {
       "command": "python3 Scripts/keyboard-replay/swipes.py and replay.py (normal, old, typed, taps, accents, strip)",
-      "expected": "Compare both language priorities and preserve valid words, names and ambiguous phrases."
+      "expected": "Compare both language priorities and preserve valid words, names and ambiguous phrases.",
+      "commit": "ce5523e10ccb7b0f30356a92b421da9c9402c81a",
+      "simulator": "iPhone 18 Pro, iOS 27.3",
+      "preserved": {
+        "pt": 210,
+        "en": 221,
+        "languagePriorities": 2,
+        "modes": [
+          "normal",
+          "old",
+          "typed"
+        ]
+      },
+      "typedPortugueseFirst": {
+        "slips": {
+          "trials": 128,
+          "corrected": 108,
+          "unchanged": 20,
+          "wrong": 0
+        },
+        "missingAccents": {
+          "trials": 30,
+          "restored": 22,
+          "offered": 8,
+          "wrong": 0
+        },
+        "medianMS": 1.041,
+        "p95MS": 6.999
+      },
+      "taps": {
+        "pt": {
+          "trials": 77,
+          "corrected": 58,
+          "unchanged": 19,
+          "wrong": 0
+        },
+        "en": {
+          "trials": 100,
+          "corrected": 79,
+          "unchanged": 19,
+          "wrong": 2
+        },
+        "centeredNamesRewritten": "0/5 in each priority"
+      },
+      "accents": {
+        "words": 17847,
+        "ptFirstRestored": 15682,
+        "ptFirstOffered": 2123,
+        "ptFirstWrong": 25,
+        "enFirstRestored": 15341,
+        "enFirstOffered": 2417,
+        "enFirstWrong": 37
+      },
+      "swipes": {
+        "trials": 500,
+        "top1Pct": 84.6,
+        "top3Pct": 92,
+        "emptyPct": 0,
+        "medianMS": 13.4,
+        "p95MS": 28.4
+      },
+      "withoutTouchCoordinates": "Both priorities offer o que on tap and preserve meus pais. Both mark fadil for automatic replacement by fácil."
     },
     "ios": {
       "command": "xcodebuild test-without-building -only-testing:SussurroIOSTests, then Scripts/audit_ios_app.py",
-      "expected": "Nonzero passes including Portuguese key-plane touches, zero failures and a valid simulator payload."
+      "expected": "Nonzero passes including Portuguese key-plane touches, zero failures and a valid simulator payload.",
+      "commit": "ce5523e10ccb7b0f30356a92b421da9c9402c81a",
+      "simulator": "iPhone 18 Pro, iOS 27.3",
+      "passed": 69,
+      "failed": 0,
+      "skipped": 0,
+      "attachments": 48,
+      "verified": [
+        "portugueseAccentedTapsAndContextInUIKit",
+        "swipesFlamengoAndShortWords",
+        "typedCorrectionMatchesStripAndUndo",
+        "fullWebFieldsKeepTheWord",
+        "slowHostsNeverLoseText",
+        "keyboardWebKitDeliversOnlyCurrentAudiblePCM"
+      ],
+      "simulatorPayload": "passed",
+      "excluded": "phase0DeviceTelemetryAndBenchmarks (device only)",
+      "execution": "The initial launch stalled before tests. The same simulator products passed via xctestrun from a byte-identical temporary copy on the internal SSD."
     },
     "models": {
       "command": "./init.sh check-models",
-      "expected": "Exercise Core ML and Metal with real weights. Report any skipped inputs."
+      "expected": "Exercise Core ML and Metal with real weights. Report any skipped inputs.",
+      "commit": "ce5523e10ccb7b0f30356a92b421da9c9402c81a",
+      "coreMLPassed": 9,
+      "metalPassed": 5,
+      "negativeControl": {
+        "pr": 38,
+        "commit": "e84481612722537bff8e24ec14b129ac3c6543fb",
+        "unchangedInputs": [
+          "KirinkiCoreMLActor.swift",
+          "KirinkiLongAudioTests.swift",
+          "init.sh"
+        ],
+        "chunks": 70,
+        "medianStepMB": 0,
+        "withoutFixMB": 2.984375,
+        "expectedFailures": 2,
+        "observedFailures": 2
+      },
+      "skipped": 0,
+      "installer": "Originally skipped without the archive. All 9 Core ML tests then passed using the verified 518807947-byte ZIP pinned in Scripts/fetch_cohere_coreml.sh. The 5 Metal tests used the cached weights in a separate run."
     },
     "preflight": {
       "commit": "28e3389915c30ae557fb0d77fa47cf4fb78fb057",
@@ -54,6 +157,46 @@
         "newlyUnoffered": 108,
         "sha256PT": "a22b3bd6f7ebd1eb686972c2225f34aab6b633633f67c8cf3a686493bc70800f"
       }
+    },
+    "mac": {
+      "command": "INSTALL_APPS=0 ./Scripts/package_app.sh release",
+      "commit": "ce5523e10ccb7b0f30356a92b421da9c9402c81a",
+      "version": "0.15.1 (41)",
+      "developerID": true,
+      "hardenedRuntime": true,
+      "audioInput": true,
+      "deepStrictVerification": true
+    },
+    "iosDistribution": {
+      "command": "xcodebuild archive and -exportArchive, then python3 Scripts/audit_ios_app.py --app-store",
+      "commit": "ce5523e10ccb7b0f30356a92b421da9c9402c81a",
+      "version": "1.0 (41)",
+      "distributionSignatures": 4,
+      "matchingDSYMs": 4,
+      "debugEntitlement": false,
+      "diagnostics": false,
+      "ipaSHA256": "3f526f37b2e89ea559cf63033c4fbed43df08ead92cb509ca1fd85e751f8d8a1"
+    },
+    "website": {
+      "command": "PROBE=1 node Scripts/measure_web.mjs working (one width per invocation)",
+      "widths": [
+        375,
+        390,
+        768,
+        1440
+      ],
+      "languages": [
+        "pt-BR",
+        "en-US"
+      ],
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "scenarios": 16,
+      "actions": 608,
+      "errors": 0,
+      "layoutShifts": 0
     }
   },
   "ptbr_dictionary_pr46": {
