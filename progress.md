@@ -1,3 +1,29 @@
+# Sussurro 0.15.1 (build 41) · 2026-12-31
+
+Build 41 combines #33 (`f3a641c`), #45 (`0cd48a6`) and #46 (`9ddd425`). Merging the published 0.15.0 (`85d3825`) into the release branch produced `0f64156` with the same tree as `bfa5ce6`. Both PR checks passed on `0f64156`.
+
+The Mac package and the second run of 348 Swift and 69 iOS tests used `bfa5ce6`. The iOS export, model tests and keyboard replays used `ce5523e`. The app sources, tests, word lists and build settings match across these revisions.
+
+- `./init.sh check` passed 348 tests in 54 suites and checked 5,082 states across 15 models.
+- The [integrated replay](docs/ios-benchmarks.md#results-after-integration) preserved 210 correct Portuguese words and 221 English words with either language first. Of 128 simulated Portuguese slips with PT first, Space corrected 108, left 20 unchanged and inserted zero wrong words. All five centered names survived. Without coordinates, the engine would replace `fadil` with `fácil`.
+- All 500 recorded English swipes returned a word. Top-1 was 84.6%, top-3 was 92.0% and p95 was 28.4 ms.
+- The iOS suite passed 69 tests with zero failures or skips. Only the device telemetry benchmark was excluded. The simulator initially stalled while loading from the external drive. Both the replay and the simulator suite finished on the internal SSD with identical inputs. The 48 keyboard attachments cover key layouts, appearance changes, emoji and recording previews.
+- All nine Core ML tests and five Metal tests passed. The installer initially skipped without its ZIP. It passed on the second run with the pinned 518,807,947-byte archive.
+- On 70 audio chunks the middle memory step was 0 MB. With the fix removed from #45, the two long-audio tests failed as expected and the step was 2.984375 MB. The actor, tests and runner matched the build 41 sources byte for byte.
+- Mac 0.15.1 (41) passed strict signature verification. All four exported iOS bundles identified themselves as 1.0 (41) and passed the distribution signature, profile, entitlement and dSYM checks.
+- The website passed 608 actions across 16 combinations of width, language and appearance. No layout shifts or errors were recorded.
+- Compared the candidate with a direct merge of #45 and #46. Production sources, scripts, word lists and iOS tests match. The only test delta is in `KeyboardIndexFileTests`.
+- On `28e3389`, all six package audit fixtures and both site target tests passed. The app, project, website and release notes agree on 0.15.1 (41).
+- The mapped index test compares spelling, accent restoration and system suggestions with a fresh index in both language priorities.
+- The review notes match the submitted build 1.0 (39). Build 41 targets the Mac and internal TestFlight.
+
+## Dictionary checks on #46 before integration
+
+- Portuguese context restores accents before the keyboard offers an English surname. The tests keep `ele mascara` and `no audio` literal. Centered touches also preserve the name `fadil`. `oque` offers `o que` on tap. Personal vocabulary stays available.
+- Both generator runs produced the same Portuguese file (`a22b3bd6…`). It contains 112,407 ranked entries, with 24 additions, 42 removals and 6 capitalization changes. Another 108 entries now carry `?`. The 30,300 English entries are unchanged.
+- **Verified locally (iPhone 18 Pro simulator, iOS 27.3):** `./init.sh check` passed **289/289 Swift tests in 45 suites** (`35.247s`), **15 TLA+ models (5,082 distinct states)**, zero `@unchecked Sendable`, zero `SUSSURRO_DIAGNOSTICS`; `ReleaseBlockerRegressionTests` **10/10** on `0.14.0 (38)`; `keyboardVocabularyReplay` passed; `swipes.py` **84.6% top-1 / 92.0% top-3 / 0.0% empty** (`6.5 ms` med / `11.7 ms` p95); `replay.py` normal/old/typed **100.0% correct** on all 4 rows (`pt/pt no accent` `63.3% → 73.3%` normal / `76.7%` old / `73.3%` typed; `pt/pt typed first letter` `80.5% → 93.0%`; `pt/pt slip` wrong `5 → 3` normal, `0` typed); `--taps` `0/5` dead-center rewrites; `--accents` **pt 15,682 restored / 25 wrong**, **en 15,341 restored / 37 wrong**; UIKit `SussurroIOSTests` **62/62 passed** (`74` dynamic runs, incl. `portugueseAccentedTapsAndContextInUIKit` via real key-plane touches); `audit_ios_app.py` passed; `test_audit_ios_app.py` 6/6; `site_targets.test.mjs` 2/2; `cccc 1.8.0 --no-cache --min 0` 0 parse errors across 290 functions.
+- **Unverified:** physical iPhone typing, latency, memory, microphone routing, iOS 26 and live Mac paste.
+
 # Sussurro 0.15.0 (build 40) · 2026-12-30
 
 Twelve performance changes (#32 and #34 to #44), each measured before and after. The App Store submission stays at 1.0 (39), from #33.

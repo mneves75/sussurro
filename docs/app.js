@@ -13,7 +13,7 @@
     "nav.architecture": "Architecture",
     "nav.triggers": "Shortcuts",
     "nav.install": "Install",
-    "hero.release": "Less waiting, less memory",
+    "hero.release": "pt-BR keyboard and performance",
     "hero.title": "Your voice.<br><span>Your text.</span>",
     "hero.lead": "Dictate or transcribe offline in 14 languages. On iPhone and iPad, type in English and Portuguese on the same keyboard.",
     "hero.ctaInstall": "How to install",

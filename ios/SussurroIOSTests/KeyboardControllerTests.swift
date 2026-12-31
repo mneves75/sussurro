@@ -1458,4 +1458,72 @@ struct KeyboardControllerTests {
             #expect(LearnedWordsStore(suiteName: keyboard.suite).rejectedPairs().isEmpty)
         }
     }
+
+    @Test func portugueseAccentedTapsAndContextInUIKit() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            @MainActor func tapKey(_ kind: KeyboardKeyModel.Kind) throws {
+                let key = try #require(plane.keys.first { $0.kind == kind })
+                let touch = GlideTouch()
+                touch.point = CGPoint(x: key.frame.midX, y: key.frame.midY)
+                touch.time = ProcessInfo.processInfo.systemUptime
+                plane.touchesBegan([touch], with: nil)
+                plane.touchesEnded([touch], with: nil)
+            }
+            @MainActor func typeWord(_ typed: String) throws {
+                field.text = ""
+                keyboard.textDidChange(nil)
+                for ch in typed {
+                    if ch == " " {
+                        try tapKey(.space)
+                    } else if ch.isUppercase {
+                        try tapKey(.shift)
+                        try tapCenterLetter(ch.lowercased(), on: plane)
+                    } else {
+                        try tapCenterLetter(String(ch), on: plane)
+                    }
+                }
+            }
+            for (typed, expected) in [
+                ("tanbem", "também "),
+                ("prpximo", "próximo "),
+                ("famila", "família "),
+                ("amga", "amga "),
+                ("Minha irma", "Minha irmã "),
+                ("no cafe", "no café "),
+                ("o video", "o vídeo "),
+                ("fadil", "fadil "),
+                ("no audio", "no audio "),
+                ("oque", "oque "),
+            ] {
+                try typeWord(typed)
+                try tapKey(.space)
+                #expect(field.text == expected, "UIKit tap '\(typed)' expected '\(expected)', got '\(field.text)'")
+            }
+
+            // Protected shorthand "oque" offers "o que" on tap without auto-replacing.
+            // Run before Backspace undo so the 1.2 s revert confirmation chip does not hide the suggestion slots.
+            try typeWord("oque")
+            try await waitUntil { strip.primarySuggestion?.replacement == "o que" }
+            let completion = try #require(strip.primarySuggestion)
+            #expect(!completion.willAutoReplace)
+            let oQueControl = try #require(
+                strip.subviews.compactMap { $0 as? UIControl }.first { !$0.isHidden && $0.accessibilityLabel == "o que" }
+            )
+            oQueControl.sendActions(for: .touchUpInside)
+            #expect(field.text == "o que ")
+
+            // Space after strip highlight, followed by one-Backspace undo, through real key-plane touches.
+            try typeWord("tanbem")
+            try await waitUntil { strip.primarySuggestion?.replacement == "também" }
+            #expect(strip.primarySuggestion?.willAutoReplace == true)
+            try tapKey(.space)
+            #expect(field.text == "também ")
+            try tapKey(.backspace)
+            #expect(field.text == "tanbem")
+            try tapKey(.space)
+            #expect(field.text == "tanbem ")
+        }
+    }
 }

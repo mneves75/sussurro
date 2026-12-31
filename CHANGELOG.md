@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-31
+
+Build 41 integrates PR #33 (`0.14.1` build 39), PR #45 (`0.15.0` build 40, twelve performance wins) and PR #46 (`pt-BR` keyboard dictionary and autocorrect). It targets the Mac app and internal TestFlight `1.0 (41)`. The App Store review submission stays on `1.0 (39)`.
+
+### Keyboard (`pt-BR`)
+
+- Restores common Portuguese accents on 6–7 letter typos and frequent 5-letter words with centered taps while keeping unknown 5-letter names (`fadil`) literal (`score <= 1.55`), and lowers the spatial touch accent penalty (`accentCost = 0.25`).
+- Restores Portuguese-only accented words whose bare spelling collides with English (`irmã`, `chão`, `mão`, `vídeo`, `câmera`, `sofá`, `café`, `áudio`, `João`, `francês`, `cadê`) without overriding Portuguese words accepted by iOS (`ele mascara`) or ambiguous English phrases (`no audio`, `do audio`, `no cafe`).
+- Keeps 108 chat abbreviations, including `amgs`, `sla`, `qnd` and `oque`, out of suggestions from the Portuguese list. You can still type them, save your own spelling or tap **o que** to expand `oque`.
+- The Portuguese list gains 24 entries and drops 42. Six existing abbreviations now use capital letters, including `UTI` and `AVC`.
+
 ## [0.15.0] - 2026-12-30
 
 Build 40 makes slow paths faster and lighter. The ratios below were measured on a Mac with synthetic data. The iPhone gains still need to be timed on a device.

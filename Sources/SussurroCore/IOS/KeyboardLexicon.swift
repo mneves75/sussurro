@@ -200,6 +200,17 @@ public final class KeyboardLexicon: Sendable {
     /// Both exclusion lists must be available before any external source can offer a word.
     public var isReady: Bool { !portuguese.hidden.isEmpty && !english.hidden.isEmpty }
 
+    /// Rejects vulgar words and words explicitly marked unoffered (`?`) unless offered in `language`.
+    /// User vocabulary, contacts and replacement rules still use `allowsSuggestion(_:)`.
+    func allowsSystemSuggestion(_ word: String, in language: SupportedLanguage) -> Bool {
+        guard allowsSuggestion(word) else { return false }
+        guard let keys = TypingDistance.keys(word) else { return true }
+        if let match = words(in: language).match(keys, anyAccent: false) { return match.isOffered }
+        let other: SupportedLanguage = language == .en ? .pt : .en
+        if let match = words(in: other).match(keys, anyAccent: false), !match.isOffered { return false }
+        return true
+    }
+
     public func allowsSuggestion(_ text: String) -> Bool {
         guard isReady else { return false }
         func hidden(_ word: String) -> Bool {
@@ -321,6 +332,23 @@ public final class KeyboardLexicon: Sendable {
         return base.split(separator: "-").allSatisfy { part in
             TypingDistance.keys(part).flatMap { words(in: language).match($0) } != nil
         }
+    }
+
+    /// Whether the exact spelling (with or without accents) exists in the Portuguese list.
+    func portugueseExactExists(_ word: String) -> Bool {
+        TypingDistance.keys(word).flatMap { portuguese.match($0, anyAccent: false) } != nil
+    }
+
+    /// When a bare spelling is absent from Portuguese but exists only in accented form, returns the
+    /// offered accented candidate together with the bare word's English rank (or `.unlisted`).
+    func portugueseAccentRestore(for word: String) -> (match: RankedWords.Match, englishRank: Float)? {
+        guard let keys = TypingDistance.keys(word), !keys.isEmpty else { return nil }
+        guard portuguese.match(keys, anyAccent: false) == nil else { return nil }
+        guard let accented = portuguese.match(keys, anyAccent: true),
+              accented.isOffered, !accented.isVulgar, allowsSuggestion(accented.word),
+              accented.word.lowercased() != word.lowercased() else { return nil }
+        let englishRank = english.rank(of: keys, anyAccent: false)
+        return (accented, englishRank)
     }
 
     /// How the lists write a word: “iPhone” for “iphone”, “sla” for “Sla”, “Apple” for “apple”.

@@ -42,7 +42,7 @@ struct KeyboardIndexFileTests {
                 let spelled = lexicon.spelling(of: query)
                 out.append(ranking.completions(for: query, limit: 32).map { "\($0.word) \($0.rank) \($0.isOffered)" }.joined())
                 out.append(ranking.neighbors(of: query).map { "\($0.word) \($0.rank) \($0.isOffered)" }.joined())
-                out.append("\(ranking.rank(of: query)) \(spelled.match?.word ?? "") \(spelled.isWord) \(lexicon.contains(query)) \(lexicon.allowsSuggestion(query))")
+                out.append("\(ranking.rank(of: query)) \(spelled.match?.word ?? "") \(spelled.isWord) \(lexicon.contains(query)) \(lexicon.allowsSuggestion(query)) \(lexicon.allowsSystemSuggestion(query, in: .pt)) \(lexicon.allowsSystemSuggestion(query, in: .en)) \(lexicon.portugueseExactExists(query)) \(lexicon.portugueseAccentRestore(for: query)?.match.word ?? "")")
             }
         }
         return out
@@ -64,7 +64,7 @@ struct KeyboardIndexFileTests {
         #expect(mapped.isReady)
 
         let queries = ["a", "vc", "você", "voce", "mostrarao", "transcri", "cafezinho", "iphones", "usa", "Sla", "mother's",
-                       "encontra-se", "meu pais", "thw", "teh", "zzzzzz", "", "👍", String(repeating: "ção", count: 90)]
+                       "encontra-se", "meu pais", "oque", "mascara", "audio", "cafe", "irma", "dms", "thw", "teh", "zzzzzz", "", "👍", String(repeating: "ção", count: 90)]
         #expect(Self.answers(mapped, queries) == Self.answers(built, queries))
     }
 
