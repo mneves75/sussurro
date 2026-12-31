@@ -15,7 +15,7 @@ The Mac package and the second run of 348 Swift and 69 iOS tests used `bfa5ce6`.
 - Compared the candidate with a direct merge of #45 and #46. Production sources, scripts, word lists and iOS tests match. The only test delta is in `KeyboardIndexFileTests`.
 - On `28e3389`, all six package audit fixtures and both site target tests passed. The app, project, website and release notes agree on 0.15.1 (41).
 - The mapped index test compares spelling, accent restoration and system suggestions with a fresh index in both language priorities.
-- The review notes match the submitted build 1.0 (39). Build 41 targets the Mac and internal TestFlight.
+- Build 41 replaced 39 in App Review on 2026-12-31. The uploaded file matches the verified export by MD5 and size. The labels in the review notes exist in the 41 sources, the notes read back from App Store Connect match `ios/AppReviewNotes.txt`, and strict validation found zero errors or warnings.
 
 ## Dictionary checks on #46 before integration
 

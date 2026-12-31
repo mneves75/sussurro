@@ -15,7 +15,7 @@ A user can pair the app with their own Mac running Sussurro and use it for recog
 Cancel sends nothing. Local On-Device Only turns off recognition on the Mac, and Unpair removes the pairing. A pairing saved without this consent stays off until the user confirms it.
 Users can also copy, share or export their own transcripts through iOS.
 
-WHERE TO SEE THIS IN BUILD 39
+WHERE TO SEE THIS IN BUILD 41
 1. First onboarding screen: data notice and Privacy Policy link.
 2. Home > info button (About Sussurro): data notice and Privacy Policy link.
 3. Home > Privacy & Sync: data notice, Privacy Policy link and Mac pairing.
