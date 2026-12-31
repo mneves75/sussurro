@@ -1,3 +1,30 @@
+# Sussurro 0.15.0 (build 40) · 2026-12-31
+
+## Keyboard fluency, zero-copy mmap lexicon, and expanded PT-BR / EN vocabulary
+
+Work started on `c941fb0`, merged `origin/main` (`f3a641c`, `v0.14.1` build `39`) cleanly with zero conflicts, and targets `0.15.0 (40)` on macOS/GitHub Pages and `1.0 (40)` on App Store Connect.
+
+- **Zero-copy `mmap` index & RAM reduction:** `KeyboardIndexFile` v2 maps the compiled lexicon read-only with `O_NOFOLLOW`, regular-file checks, Mach-O `LC_UUID` + source CRC-32 keying, atomic `.tmp` + `rename` writes, and full internal structural validation in `WordBeamIndex.init?` (offsets strictly increasing, zero-length words rejected, bucket/edge/terminal/subrange bounds checked). `KeyboardLexicon.load(from:)` coalesces concurrent cold builds (`SharedLoadBox.coldWrites`) so memory-warning recovery finishes in 2.14 s even in Debug `-Onone`. Cold mapped load dropped from `134.51 ms` (+25.50 MB dirty RAM) to `2.74 ms` (+0.47 MB dirty RAM) — **49.1× faster** and **54.3× less dirty RAM**. `LearnedWordsStore.EpochStore` caches `lstat` snapshots (`3.75 µs/key` vs `113.84 µs/key`, **30.3× faster**) and fails closed (`nil`) if a concurrent write races the read.
+- **Fluid typed autocorrection & PT-BR context:** Mid-word typing defers slow `UITextChecker.guesses` and multi-probe accent scans (`28 µs/key` vs `122 µs/key`, **4.4× faster**). Real-tap decoding fixes accented PT-BR neighbor slips (`rapidp→rápido`, `tambwm→também`, `coracai→coração`, `otimp→ótimo`, `vocw→você`, `famila→família`), 3–4 letter slips (`amd→and`), same-length adjacent transpositions (`teh→the`), timing-independent border vs centered accents (`fuca→fica` vs `fuça`), and unambiguous PT-BR contextual forms (`eu só`, `vou até`, `manda um áudio/vídeo`, `abre a câmera`, `na área`, `não dá`, `minha avó`/`meu avô`, `o público`, `vou lá`, `pra cá`, `a pé`, `com fé`, `isso é`, `a série`, `entre nós`) while preserving English (`no audio`, `no video`, `so good`, `I ate`) and Portuguese clitics (`para nos ajudar`, `todos nos ajudaram`). `?`-marked unoffered words are filtered across all candidate sources, including multi-word contacts.
+- **Expanded bilingual vocabulary:** Regenerated deterministically (`Lexicon-pt_br.txt` 117,384 words + `Lexicon-en.txt` 99,280 words = **216,664 words**, +51% offered words, zero vulgar leaks, zero hijacked ordinary words; `Uber` moved to `CAPITALIZED`; `doi`, `helô`, `AMD` excluded from hijacking).
+- **Swipe & UIKit hot paths:** `KeyboardGlideDecoder` uses octave-major `scanOffered`, `canBeatLimit` pruning, 3-op UTF-8 last-letter rejection, zero-`sqrt` walks, and an `order`-tie-broken max-heap (**3.2× faster**: EN 3.4 ms med / 6.9 ms p95, 84.2% top-1, 92.2% top-3, 0.0% empty; PT 4.4 ms med / 8.8 ms p95, 73.6% top-1, 88.2% top-3, 0.0% empty). UIKit caches touch geometry (invalidated on rotation/resize even across `.layerSwitch`), text metrics, rounded-rect paths, callout overlays, and strip diffs.
+- **Replay gains on simulator (iPhone 18 Pro, iOS 27.3):**
+  - `--typed` (120): PT `first letter` `80.5%→93.0%`, `short slip` `11.1%→55.6%`, `slip` `78.1%→86.7%` (0 wrong), `two slips` `10.0%→31.4%`, `correct` `100.0%`; EN `short slip` `23.3%→68.3%` (0 wrong), `two slips` `8.2%→23.0%`, `correct` `100.0%`.
+  - `--taps` (120, σ=0.30): PT `75.3%→79.2%` (0 wrong, 0 classic-only, `0/5` names); EN `79.0%→83.0%` (1 wrong, 0 classic-only, `0/5` names).
+  - `--accents` (18,708): PT `25→2` wrong; EN `38→5` wrong.
+  - `--sentences 400` (`modern` & `old`): `correct` `100.0%` across all 8 rows; PT `letters saved` `46.0%→46.5%`.
+- **Two-round cross-model code review (`codex_berlin` / `gpt-6.3-astra` `high`):** All 10 Round-1 findings and all 3 Round-2 follow-ups (zero-length index offsets + two-language tamper test, multi-word `?`-word filter, `.layerSwitch` geometry invalidation) fixed and covered by tests.
+- **Verification on `0.15.0 (40)`:**
+  - `./init.sh check`: **292 / 292** Swift tests in 46 suites PASSED + all **15** TLA+ models (`everystate 0.4.14`, **5,082** distinct states) PASSED.
+  - `./init.sh check-models`: **4** live Core ML tests PASSED (`installsRealHuggingFaceArchiveViaSwiftInstallerIfProvided` skipped — ZIP absent; `CohereMetalIntegrationTests` skipped — `~/.cache/cohere-metal/nano/weights.bin` absent).
+  - iOS Simulator (`iPhone 18 Pro`, iOS 27.3): **65 / 65** tests in 3 suites PASSED (`XCRESULT_CHECK: passed=65 failed=0`), simulator app audit PASSED, `test_audit_ios_app.py` 6/6 PASSED, `site_targets.test.mjs` 2/2 PASSED.
+  - Web (`measure_web.mjs` at 375/390/768/1440 px × pt-BR/en-US × light/dark): **16 / 16** scenarios PASSED, 0 layout shifts, 0 recent-input shifts, 0 browser errors (`47,238 B` wireResponse).
+  - `cccc --no-cache --min 0` across 11 touched Swift files: 760 functions, 0 parse errors; `mneves-prune-tests` trimmed 2 redundant PT bigram assertions.
+  - Static invariants & security scans: 0 `@unchecked Sendable`, 0 `SUSSURRO_DIAGNOSTICS`, 0 `SwiftUI` in `SussurroCore`, `gitleaks 8.30.1` clean across 196.34 MB, OSV clean on pinned `cohere-metal` (`6a63cfa0`).
+  - Signed Mac `Sussurro.app` (`0.15.0 (40)`): Developer ID + Hardened Runtime + `cohere-metal` bundle + `audio-input`, `codesign --verify --deep --strict` PASSED.
+  - Exported App Store IPA `1.0 (40)` (`433 MB`, Apple `/usr/bin/rsync` PATH): `audit_ios_app.py --app-store` PASSED (and rejected without `--app-store`), all 4 bundles verified for Apple Distribution signature, `group.dev.mneves.sussurro`, `get-task-allow=False`, non-expired App Store profiles without device lists, matching archive dSYM UUIDs, exact lexicon & 4 bundled model hashes, and zero `SUSDIAG` strings.
+- **Not verified:** Physical iPhone finger latency, 120 Hz frame pacing, real Jetsam memory headroom, physical keyboard microphone routing, VoiceOver, iOS 26, and `CohereMetalIntegrationTests` (weights absent on this host).
+
 # Sussurro 0.14.1 (build 39) · 2026-12-30
 
 ## Mobile polish

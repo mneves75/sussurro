@@ -1,5 +1,35 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.15.0 (build 40)
+
+Measured on December 30, 2026 on an M5 Pro Mac and an iPhone 18 Pro simulator (`45E686C2-B01C-4022-8B55-DE344866A9EF`, iOS 27.3, Xcode 27.3). No physical iPhone finger input, physical keyboard Jetsam headroom or physical extension microphone was measured.
+
+### Memory-mapped index, keystroke lookup and swipe throughput
+
+| Metric | Baseline (`v0.14.0`, 143,860 words) | Build 40 (`v0.15.0`, 216,664 words) | Change |
+| --- | ---: | ---: | ---: |
+| Lexicon load latency (Release `-O`, warm mapped) | 134.51 ms | **2.74 ms** (incl. CRC-32 + bounds validation) | **49.1× faster** |
+| Lexicon dirty RAM (`phys_footprint` delta) | +25.50 MB | **+0.47 MB** (clean `mmap` pages) | **54.3× less dirty RAM** |
+| `LearnedWordsStore.suggestionSnapshot()` (1,000×) | 113.84 µs/key | **3.75 µs/key** (`lstat` stamp cache) | **30.3× faster** |
+| Mid-word typing pass (43 traced keys, `-O`) | 122 µs/key (`7.3` `isWordValid`/key, `6` guesses) | **28 µs/key** (`3.4` `isWordValid`/key, `0` guesses) | **4.4× faster** |
+| Recorded swipes (`swipes.py`, 500 unseen EN, `--first en`) | 84.6% top-1 / 92.0% top-3 / 0.0% empty · 4.4 / 8.0 ms p95 | **84.2% top-1 / 92.2% top-3 / 0.0% empty · 3.4 / 6.9 ms p95** | **23% faster** (+51% words) |
+| Recorded swipes (`swipes.py`, 500 unseen EN, `--first pt`) | 74.0% top-1 / 87.2% top-3 / 0.0% empty · 4.7 / 8.9 ms p95 | **73.6% top-1 / 88.2% top-3 / 0.0% empty · 4.4 / 8.8 ms p95** | **Faster** (+1.0 pt top-3) |
+
+### Simulator autocorrection replays (real `UITextChecker`, blind holdout)
+
+- **Real centered taps (`replay.py --typed --sentences 120`):**
+  - PT/PT: `correct` **100.0%**, `first letter` `80.5% → 93.0%` (`0` wrong), `short slip` `11.1% → 55.6%`, `slip` `78.1% → 86.7%` (`0` wrong), `two slips` `10.0% → 31.4%`, `letters saved` `46.0% → 46.5%`.
+  - EN/EN: `correct` **100.0%**, `short slip` `23.3% → 68.3%` (**0 wrong**, fixed `amd → AMD`), `two slips` `8.2% → 23.0%`, `letters saved` `48.5%`.
+- **Gaussian tap noise (`replay.py --taps --sentences 120`, `σ = 0.30` pitch):**
+  - PT: touch right `75.3% → 79.2%` (`61/77`, **0 wrong**, `0` classic-only, `0/5` dead-center name rewrites).
+  - EN: touch right `79.0% → 83.0%` (`83/100`, `1` wrong, `0` classic-only, `0/5` dead-center name rewrites).
+- **Accent class (`replay.py --accents`, 18,708 PT words without accents):**
+  - PT first: `16,694` restored, `1,996` offered, **`2` wrong** (down from `25` of 17,845 in `0.14.0`).
+  - EN first: `16,368` restored, `2,269` offered, **`5` wrong** (down from `38` of 17,845 in `0.14.0`).
+- **400-sentence holdout (`modern` and `--state old`):** `correct` **100.0%** across all 8 rows (`pt/pt`, `pt/en`, `en/en`, `en/pt` × modern/old); PT `letters saved` `46.0% → 46.5%`, EN per-key latency `0.071 ms` median / `0.583 ms` p95 (modern).
+
+**Known limits.** Physical iPhone typing feel, 120 Hz frame pacing, physical extension Jetsam headroom and iOS 26 remain unmeasured on hardware.
+
 ## 0.14.1 (build 39)
 
 A SwiftUI sizing check with a 17 pt font compared the empty and filled practice field messages in Portuguese and English. At widths of 246 and 300 pt, the original label shrank from 40 to 20 pt. Measuring both states kept the row at 40 pt. At 600 pt both states stayed at 20 pt. This measured the SwiftUI layout on Mac. The iOS suite separately checks hit testing on the keyboard at 320, 440 and 852 pt.

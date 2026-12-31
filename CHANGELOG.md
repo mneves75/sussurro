@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-30
+
+Build 40 targets App Store version `1.0` for iPhone and iPad. The Mac and source version is `0.15.0`.
+
+### Keyboard & Dictionary
+
+- **Zero-copy memory-mapped lexicon index (`KeyboardIndexFile`).** The keyboard compiles its bidirectional lookup tables and trie once into an `O_NOFOLLOW` CRC-32-validated, Mach-O-UUID-keyed cache file and maps clean read-only pages on launch. Warm load drops from `134.5 ms` / `+25.5 MB` dirty RAM to `2.74 ms` / `+0.47 MB` dirty RAM (49× faster load, 54× less dirty RAM), and memory-warning recovery coalesces any in-flight build instead of rebuilding twice.
+- **Fluid real-tap autocorrection in Brazilian Portuguese and English.** Accented 4–7 letter Portuguese slips (`rapidp` → **rápido**, `tambwm` → **também**, `coracai` → **coração**, `otimp` → **ótimo**, `vocw` → **você**), short neighbor slips (`you amd` → **and**), and longer two-slip dictionary guesses now auto-correct on real centered taps while keeping unknown names untouched (`0/5` dead-center rewrites). In simulator real-tap replays (`--typed`), Portuguese short slips jumped from `11.1%` to `55.6%`, first-letter slips from `80.5%` to `93.0%`, regular slips from `78.1%` to `86.7%`, and English short slips from `23.3%` to `68.3%` (`0` wrong). Across 18,708 unaccented Portuguese words (`--accents`), wrong rewrites fell from `25` to `2` (PT first) and from `38` to `5` (EN first).
+- **Richer contextual accents and next-word predictions.** Added unambiguous Portuguese contextual rules (`eu só`, `vou até`, `manda um áudio/vídeo`, `abre a câmera`, `na área`, `não dá`, `minha avó` / `meu avô`, `o público`, `vou lá`, `pra cá`, `a pé`, `com fé`, `isso é`, `a série`, `entre nós`) while preserving English phrases (`no audio`, `no video`, `a camera`, `so good`, `I ate`) and Portuguese clitics (`para nos ajudar`, `todos nos ajudaram`). Expanded next-word bigrams to 160+ Portuguese and English triggers.
+- **51% larger bilingual vocabulary (216,664 words, 212,600+ offered).** Expanded English from `28,756` to `95,700+` offered words using pinned upstream frequency lists and Portuguese to `116,890+` offered words with modern tech, everyday, medical, financial and colloquial terms, while filtering `?`-marked unoffered abbreviations across completions, guesses, learned words, contacts and swipes and blocking 29 additional vulgar derivatives.
+- **Faster keystrokes and swipes.** Mid-word typing defers synchronous `UITextChecker` guesses and multi-probe accent scans until Space/pause, `LearnedWordsStore` verifies its backup-excluded epoch file via `lstat` (`3.75 µs/key` vs `113.8 µs/key`, 30× faster), `TypingDistance` fits its substitution table in L1 cache (`5.4 KB`), UIKit caches touch geometry, key text metrics, callout paths and skips redundant strip updates, and octave-pruned `KeyboardGlideDecoder` runs in `3.4 ms` median / `6.9 ms` p95 (EN) and `4.4 ms` / `8.8 ms` p95 (PT) — faster than 0.14 even with 51% more words.
+
 ## [0.14.1] - 2026-12-30
 
 Build 39 targets App Store version 1.0 for iPhone and iPad.
