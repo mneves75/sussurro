@@ -19,7 +19,7 @@ Build 40 makes slow paths faster and lighter. The ratios below were measured on 
 - When the paired Mac refuses the connection, the iPhone no longer waits 12 seconds. It tries the Tailscale address if there is one. If neither address connects, Automatic routing uses the iPhone's own engine and Mac Only reports the failure. If the paired address stays silent, the Tailscale address is tried after half a second. A Mac that never answers took about 8 seconds in our test.
 - Dictionaries with more than 512 replacement rules no longer compile every rule on each dictation (520 rules: 392 to 1.6 ms).
 - The iOS keyboard saves its word index after the first launch of a build and maps it on later launches (38.8 to 2.8 ms of processor time, 26.5 to 3.6 MB of memory). If the file can't be saved, the keyboard rebuilds the index as before.
-- In a warm session, the speech engine loads while you speak instead of after you tap Stop.
+- In a warm keyboard session that transcribes on the iPhone, the speech engine starts loading while you speak instead of after you tap Stop. When the paired Mac can take the request, the iPhone does not load its own engine early.
 - Uncompressed WAV, AIFF and CAF files and most M4A files are decoded once instead of twice on system 27.
 - Long English recordings keep about 16 MB more memory while decoding one hour, down from 842 MB. Stopping also interrupts a running preview.
 - Verifying and unpacking a model no longer holds the whole archive in memory.
