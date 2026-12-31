@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.15.1] - 2026-12-31
 
-Build 41 integrates PR #33 (`0.14.1` build 39), PR #45 (`0.15.0` build 40, twelve performance wins) and PR #46 (`pt-BR` keyboard dictionary and autocorrect). It targets the Mac app and internal TestFlight `1.0 (41)`. The App Store review submission stays on `1.0 (39)`.
+Build 41 integrates PR #33 (`0.14.1` build 39), PR #45 (`0.15.0` build 40, twelve performance wins) and PR #46 (`pt-BR` keyboard dictionary and autocorrect). It targets the Mac app, internal TestFlight and the App Store. `1.0 (41)` replaced `1.0 (39)` in App Review on 2026-12-31.
 
 ### Keyboard (`pt-BR`)
 
