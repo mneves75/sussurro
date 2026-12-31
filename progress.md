@@ -1,6 +1,8 @@
-# Sussurro 0.15.1 (build 41) · 2026-12-30
+# Sussurro 0.15.1 (build 41) · 2026-12-31
 
-The candidate combines #33 (f3a641c), #45 (0cd48a6) and #46 (9ddd425). Integration checks for `ce5523e` finished on 2026-12-31. That revision includes #45 at `b08fdd8`. The two later commits in #45 clarify only its changelog entry.
+Build 41 combines #33 (`f3a641c`), #45 (`0cd48a6`) and #46 (`9ddd425`). Merging the published 0.15.0 (`85d3825`) into the release branch produced `0f64156` with the same tree as `bfa5ce6`. Both PR checks passed on `0f64156`.
+
+The Mac package and the second run of 348 Swift and 69 iOS tests used `bfa5ce6`. The iOS export, model tests and keyboard replays used `ce5523e`. The app sources, tests, word lists and build settings match across these revisions.
 
 - `./init.sh check` passed 348 tests in 54 suites and checked 5,082 states across 15 models.
 - The [integrated replay](docs/ios-benchmarks.md#results-after-integration) preserved 210 correct Portuguese words and 221 English words with either language first. Of 128 simulated Portuguese slips with PT first, Space corrected 108, left 20 unchanged and inserted zero wrong words. All five centered names survived. Without coordinates, the engine would replace `fadil` with `fácil`.

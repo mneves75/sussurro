@@ -6,7 +6,7 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.15.1** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 41). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0151---2026-12-30).
+> **Sussurro v0.15.1** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 41). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0151---2026-12-31).
 
 ## iPhone and iPad
 
@@ -16,7 +16,7 @@ The keyboard uses the letters you typed, the positions of your taps and the word
 
 ## What changed in 0.15.1
 
-Combines the `0.14.1` keyboard/vocabulary fixes (#33), the twelve `0.15.0` performance wins (#45), and stronger `pt-BR` keyboard accent restoration, slip ranking and lexicon curation (#46). See [the changes](CHANGELOG.md#0151---2026-12-30).
+Combines the `0.14.1` keyboard/vocabulary fixes (#33), the twelve `0.15.0` performance wins (#45), and stronger `pt-BR` keyboard accent restoration, slip ranking and lexicon curation (#46). See [the changes](CHANGELOG.md#0151---2026-12-31).
 
 ## What changed in 0.15.0
 

@@ -7,7 +7,16 @@
     "pr45": "0cd48a6c75470381b80b6368fbda6a6bc2799fb7",
     "pr46": "9ddd4251f42e20cbaaac80cebd157d6312ad5606"
   },
-  "status": "Combined local checks passed. Publication pending.",
+  "status": "The Swift and simulator suites passed twice. Both PR checks passed on 0f64156.",
+  "integratedChecks": {
+    "commit": "0f6415660d6e18134edf19e76fcad9c40c147815",
+    "publishedBase": "85d3825b62c0eef2807e3458deae6d859d07bf53",
+    "sameTreeAs": "bfa5ce62b575fb0ef67b03fcd9f5b67ac5d2b1f6",
+    "nativePassed": 348,
+    "iosPassed": 69,
+    "iosFailed": 0,
+    "iosSkipped": 0
+  },
   "unverified": [
     "Physical iPhone typing, microphone routing, VoiceOver, memory pressure, index writes without Full Access and warm dictation latency",
     "Live Mac paste, Apple Intelligence cancellation, a real Tailscale network and the Local Network prompt",
@@ -160,7 +169,7 @@
     },
     "mac": {
       "command": "INSTALL_APPS=0 ./Scripts/package_app.sh release",
-      "commit": "ce5523e10ccb7b0f30356a92b421da9c9402c81a",
+      "commit": "bfa5ce62b575fb0ef67b03fcd9f5b67ac5d2b1f6",
       "version": "0.15.1 (41)",
       "developerID": true,
       "hardenedRuntime": true,

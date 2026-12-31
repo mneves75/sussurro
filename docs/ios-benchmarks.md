@@ -1,6 +1,6 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
-## 0.15.1 (build 41) — integrated candidate (#33 + #45 + #46, 2026-12-30)
+## 0.15.1 (build 41) — integrated results (#33 + #45 + #46, 2026-12-31)
 
 Build 41 combines #33 (`f3a641c`), #45 (`0cd48a6`, including the memory-mapped index from #36) and #46 (`9ddd425`). The integrated replay ran at `ce5523e` on an iPhone 18 Pro simulator with iOS 27.3. After `b08fdd8`, #45 changed only its changelog entry.
 
