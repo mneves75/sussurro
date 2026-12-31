@@ -154,6 +154,8 @@ The host gives a fresh keyboard request priority over recovery. If the host is a
 INSTALL_APPS=1 ./Scripts/package_app.sh release
 ```
 
+Before you give the app to anyone else, run `./Scripts/notarize_app.sh`. It uploads the installed app to Apple, waits for approval and attaches the ticket, so other Macs open it. It needs the `asc` command, signed in with `asc auth login`.
+
 `./init.sh` and CI use SwiftPM's default Swift Build. The deprecated native backend (`swift test --build-system native`, or `SWIFTPM_BUILD_SYSTEM=native` for packaging) cannot find the FoundationModels macro plugin on Xcode 27.2. Use it only on a toolchain where it still builds. The packaging script queries the selected backend for the binary and resource bundle paths.
 
 For iOS, open the generated project, select your development team and a paired device, then run the SussurroIOS scheme. See [iOS architecture](docs/ios-architecture.md) for keyboard, model and App Group requirements.
