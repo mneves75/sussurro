@@ -29,7 +29,8 @@ CORE = REPO / "Sources/SussurroCore"
 KEYBOARD = REPO / "ios/SussurroKeyboard"
 ENGINE = [CORE / "IOS/KeyboardAutocorrectEngine.swift", CORE / "IOS/KeyboardLexicon.swift", CORE / "IOS/TypingDistance.swift",
           CORE / "IOS/TouchAutocorrectDecoder.swift", CORE / "IOS/KeyboardCompletionPairs.swift",
-          CORE / "IOS/KeyboardGlideDecoder.swift", CORE / "Pipeline/ReplacementDictionary.swift", CORE / "Models/TranscriptionTypes.swift"]
+          CORE / "IOS/KeyboardGlideDecoder.swift", CORE / "IOS/KeyboardIndexFile.swift", CORE / "Pipeline/ReplacementDictionary.swift",
+          CORE / "Models/TranscriptionTypes.swift"]
 # The settings file mentions this type, which lives next to the CloudKit code. The swipe decoder needs the import.
 STUB = """import CoreGraphics
 import Foundation

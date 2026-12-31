@@ -289,6 +289,11 @@ struct CohereCoreMLTests {
             bytes: Int64(zipData.count),
             sha256: try CohereCoreMLInstaller.sha256(file: localZip)
         )
+        // A download kept from an earlier attempt is useless once the model is installed.
+        let kept = VerifiedArchiveInstaller.keptDownloadURL(
+            folder: CohereCoreMLModelStore.folderName, sha256: localRelease.sha256, in: root
+        )
+        try Data([1]).write(to: kept)
         let installedDir = try await CohereCoreMLInstaller.installLocalArchive(
             at: localZip,
             release: localRelease,
@@ -299,6 +304,7 @@ struct CohereCoreMLTests {
                 return compiled
             }
         )
+        #expect(!FileManager.default.fileExists(atPath: kept.path))
         #expect(CohereCoreMLModelStore.installed(in: installedDir, requiresMarker: true) != nil)
         #expect(!FileManager.default.fileExists(atPath: legacyDir.path))
 

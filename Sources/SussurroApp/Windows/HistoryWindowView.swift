@@ -188,7 +188,7 @@ struct HistoryWindowView: View {
             coordinator.showingLiveStudio = true
         } label: {
             HStack(spacing: 10) {
-                VoiceSignal(levels: coordinator.phase.isRecording ? coordinator.audioLevels : nil, compact: true)
+                LiveVoiceSignal(coordinator: coordinator)
                     .frame(width: 32, height: 25)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Estúdio ao vivo")

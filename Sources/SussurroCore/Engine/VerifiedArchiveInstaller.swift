@@ -126,7 +126,16 @@ public enum VerifiedArchiveInstaller {
     ) async throws -> T {
         try await operationLock.acquire(rootKey: key, begin: begin)
         do {
-            let result = try await body()
+            let result: T
+            #if os(macOS)
+            do {
+                let processLock = try lockAcrossProcesses(key: key)
+                defer { close(processLock) }
+                result = try await body()
+            }
+            #else
+            result = try await body()
+            #endif
             await operationLock.release(rootKey: key)
             return result
         } catch {
@@ -135,17 +144,88 @@ public enum VerifiedArchiveInstaller {
         }
     }
 
-    private final class BoundedHTTPSDownloadDelegate: NSObject, URLSessionDownloadDelegate, Sendable {
-        struct State: Sendable {
+    #if os(macOS)
+    static func processLockURL(key: String) -> URL {
+        let name = SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return FileManager.default.temporaryDirectory.appendingPathComponent("sussurro-model-\(name).lock")
+    }
+
+    /// Two copies of the Mac app share the kept download. On iOS only the app installs models, and iOS kills
+    /// an app that is suspended while it holds a lock in the App Group.
+    private static func lockAcrossProcesses(key: String) throws -> Int32 {
+        let file = open(processLockURL(key: key).path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard file >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
+            close(file)
+            throw InstallError.operationInProgress
+        }
+        return file
+    }
+    #endif
+
+    /// The kept bytes do not fit the server's answer, so the download must start at byte zero.
+    private struct StalePartial: Error {}
+
+    /// Streams one GET at a time into the kept file, so received bytes survive a dropped connection or a killed app.
+    private final class ArchiveDownloadDelegate: NSObject, URLSessionDataDelegate, Sendable {
+        private struct State: Sendable {
             var rejectedRedirect = false
-            var sizeMismatchGot: Int64?
+            var continuation: CheckedContinuation<Void, any Error>?
+            var file: Int32 = -1
+            var received: Int64 = 0
+            var acceptsRanges = false
+            var failure: (any Error)?
         }
 
-        let expectedBytes: Int64
-        let state = Mutex(State())
+        private let expectedBytes: Int64
+        private let state = Mutex(State())
 
         init(expectedBytes: Int64) {
             self.expectedBytes = expectedBytes
+        }
+
+        var rejectedRedirect: Bool { state.withLock { $0.rejectedRedirect } }
+        var serverAcceptsRanges: Bool { state.withLock { $0.acceptsRanges } }
+
+        /// Downloads from `offset` to the end into `partial`.
+        /// The original URL is asked every time, so a signed storage URL is never stored.
+        func download(_ url: URL, into partial: URL, from offset: Int64, session: URLSession) async throws {
+            var request = URLRequest(url: url)
+            // A compressed body would break byte offsets.
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+            if offset > 0 {
+                request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+            }
+            let task = session.dataTask(with: request)
+            let file = open(partial.path, O_WRONLY | O_CREAT | O_NOFOLLOW, 0o600)
+            guard file >= 0 else { throw Self.writeError() }
+            defer { close(file) }
+            guard lseek(file, off_t(offset), SEEK_SET) >= 0 else { throw Self.writeError() }
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    state.withLock {
+                        $0.continuation = continuation
+                        $0.file = file
+                        $0.received = offset
+                        $0.acceptsRanges = false
+                        $0.failure = nil
+                    }
+                    task.resume()
+                    // A task cancelled before this continuation was stored has already reported, to nobody.
+                    if Task.isCancelled {
+                        takeContinuation()?.resume(throwing: CancellationError())
+                    }
+                }
+            } onCancel: {
+                task.cancel()
+            }
+        }
+
+        private func takeContinuation() -> CheckedContinuation<Void, any Error>? {
+            state.withLock { state in
+                defer { state.continuation = nil }
+                return state.continuation
+            }
         }
 
         func urlSession(
@@ -161,51 +241,176 @@ public enum VerifiedArchiveInstaller {
                 completionHandler(nil)
                 return
             }
-            completionHandler(request)
+            var next = request
+            for field in ["Range", "Accept-Encoding"] {
+                if let value = task.originalRequest?.value(forHTTPHeaderField: field) {
+                    next.setValue(value, forHTTPHeaderField: field)
+                }
+            }
+            completionHandler(next)
         }
 
         func urlSession(
             _ session: URLSession,
-            downloadTask: URLSessionDownloadTask,
-            didWriteData bytesWritten: Int64,
-            totalBytesWritten: Int64,
-            totalBytesExpectedToWrite: Int64
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
         ) {
-            if totalBytesExpectedToWrite > 0 && totalBytesExpectedToWrite != expectedBytes {
-                state.withLock { $0.sizeMismatchGot = totalBytesExpectedToWrite }
-                downloadTask.cancel()
-                return
+            let disposition: URLSession.ResponseDisposition = state.withLock { state in
+                // The HEAD probe has no continuation and must not touch the file.
+                guard state.continuation != nil else { return .allow }
+                do {
+                    guard response.url?.scheme?.lowercased() == "https", let http = response as? HTTPURLResponse else {
+                        throw InstallError.invalidBundle("download resolved to non-HTTPS URL")
+                    }
+                    switch http.statusCode {
+                    case 416 where state.received > 0:
+                        throw StalePartial()
+                    case 206 where state.received > 0:
+                        let wanted = "bytes \(state.received)-\(expectedBytes - 1)/\(expectedBytes)"
+                        guard http.value(forHTTPHeaderField: "Content-Range") == wanted else { throw StalePartial() }
+                        state.acceptsRanges = true
+                    case 200...299:
+                        if http.expectedContentLength > 0, http.expectedContentLength != expectedBytes {
+                            throw InstallError.sizeMismatch(got: http.expectedContentLength, expected: expectedBytes)
+                        }
+                        // A full answer replaces the kept bytes, also when the server ignores Range.
+                        state.received = 0
+                        state.acceptsRanges = http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "bytes"
+                        guard lseek(state.file, 0, SEEK_SET) == 0 else { throw Self.writeError() }
+                    default:
+                        throw InstallError.badStatus(http.statusCode)
+                    }
+                    guard ftruncate(state.file, off_t(state.received)) == 0 else { throw Self.writeError() }
+                    return .allow
+                } catch {
+                    state.failure = error
+                    return .cancel
+                }
             }
-            if totalBytesWritten > expectedBytes {
-                state.withLock { $0.sizeMismatchGot = totalBytesWritten }
-                downloadTask.cancel()
+            completionHandler(disposition)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            state.withLock { state in
+                guard state.continuation != nil, state.failure == nil else { return }
+                do {
+                    let total = state.received + Int64(data.count)
+                    guard total <= expectedBytes else {
+                        throw InstallError.sizeMismatch(got: total, expected: expectedBytes)
+                    }
+                    for region in data.regions {
+                        try region.withUnsafeBytes { bytes in
+                            var written = 0
+                            while written < bytes.count {
+                                let count = write(state.file, bytes.baseAddress! + written, bytes.count - written)
+                                guard count > 0 else { throw Self.writeError() }
+                                written += count
+                            }
+                        }
+                    }
+                    state.received = total
+                } catch {
+                    state.failure = error
+                    dataTask.cancel()
+                }
             }
         }
 
-        func urlSession(
-            _ session: URLSession,
-            downloadTask: URLSessionDownloadTask,
-            didFinishDownloadingTo location: URL
-        ) {}
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+            let done: (CheckedContinuation<Void, any Error>?, (any Error)?) = state.withLock { state in
+                let continuation = state.continuation
+                state.continuation = nil
+                if state.rejectedRedirect {
+                    return (continuation, InstallError.invalidBundle("download redirected to non-HTTPS URL"))
+                }
+                // A connection that drops after the last byte has lost nothing.
+                if let failure = state.failure ?? (state.received == expectedBytes ? nil : error) {
+                    return (continuation, failure)
+                }
+                return (continuation, state.received == expectedBytes
+                    ? nil
+                    : InstallError.sizeMismatch(got: state.received, expected: expectedBytes))
+            }
+            if let failure = done.1 {
+                done.0?.resume(throwing: failure)
+            } else {
+                done.0?.resume()
+            }
+        }
+
+        private static func writeError() -> CocoaError {
+            CocoaError(errno == ENOSPC || errno == EDQUOT ? .fileWriteOutOfSpace : .fileWriteUnknown)
+        }
     }
 
+    /// The one file that keeps a release's download across retries and app launches.
+    static func keptDownloadURL(folder: String, sha256: String, in root: URL) -> URL {
+        root.appendingPathComponent(".\(folder).\(sha256.prefix(16).lowercased()).download", isDirectory: false)
+    }
+
+    static func keptDownloads(folder: String, in root: URL) -> [URL] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        return names.filter { $0.hasPrefix(".\(folder).") && $0.hasSuffix(".download") }
+            .map { root.appendingPathComponent($0) }
+    }
+
+    /// Deletes the kept downloads of one model, except the file of the release being installed.
+    static func removeKeptDownloads(folder: String, in root: URL, except current: URL? = nil) {
+        for file in keptDownloads(folder: folder, in: root) where file.lastPathComponent != current?.lastPathComponent {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    /// Downloads `remoteURL` into `partial`, continuing from the bytes already there. A dropped connection
+    /// keeps them. The caller still has to verify the SHA-256 of the whole file and delete it.
     public static func downloadVerifiedArchive(
         from remoteURL: URL,
         expectedBytes: Int64,
         to partial: URL
     ) async throws {
+        try await downloadVerifiedArchive(
+            from: remoteURL,
+            expectedBytes: expectedBytes,
+            to: partial,
+            configuration: .ephemeral,
+            retryDelay: .seconds(1)
+        )
+    }
+
+    /// `configuration` lets tests answer HTTPS requests with a `URLProtocol`. The HTTPS checks do not depend on it.
+    static func downloadVerifiedArchive(
+        from remoteURL: URL,
+        expectedBytes: Int64,
+        to partial: URL,
+        configuration: URLSessionConfiguration,
+        retryDelay: Duration
+    ) async throws {
         guard remoteURL.scheme?.lowercased() == "https", remoteURL.host?.isEmpty == false else {
             throw InstallError.invalidBundle("download URL must use HTTPS")
         }
-        let delegate = BoundedHTTPSDownloadDelegate(expectedBytes: expectedBytes)
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        // Not `fileSize(of:)`: a URL caches its resource values, and this file grows.
+        func keptBytes() -> Int64 {
+            (try? FileManager.default.attributesOfItem(atPath: partial.path))?[.size] as? Int64 ?? 0
+        }
+        func discard() {
+            try? FileManager.default.removeItem(at: partial)
+        }
+        if keptBytes() == expectedBytes {
+            return
+        }
+        let delegate = ArchiveDownloadDelegate(expectedBytes: expectedBytes)
+        configuration.urlCache = nil
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
         var headRequest = URLRequest(url: remoteURL)
         headRequest.httpMethod = "HEAD"
+        // The size must be that of the file the GET asks for.
+        headRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if let (_, headResponse) = try? await session.data(for: headRequest),
            let headHTTP = headResponse as? HTTPURLResponse {
-            if delegate.state.withLock({ $0.rejectedRedirect }) {
+            if delegate.rejectedRedirect {
                 throw InstallError.invalidBundle("download redirected to non-HTTPS URL")
             }
             if (200...299).contains(headHTTP.statusCode),
@@ -214,48 +419,41 @@ public enum VerifiedArchiveInstaller {
                 throw InstallError.sizeMismatch(got: headHTTP.expectedContentLength, expected: expectedBytes)
             }
         }
-        if delegate.state.withLock({ $0.rejectedRedirect }) {
+        if delegate.rejectedRedirect {
             throw InstallError.invalidBundle("download redirected to non-HTTPS URL")
         }
 
-        let tempURL: URL
-        let response: URLResponse
         do {
-            (tempURL, response) = try await session.download(from: remoteURL, delegate: delegate)
-        } catch {
-            let snapshot = delegate.state.withLock { $0 }
-            if snapshot.rejectedRedirect {
-                throw InstallError.invalidBundle("download redirected to non-HTTPS URL")
+            var retries = 0
+            var startOver = keptBytes() > expectedBytes
+            while true {
+                try Task.checkCancellation()
+                // From zero, the answer truncates the file, so nothing depends on deleting it.
+                let offset = startOver ? 0 : keptBytes()
+                startOver = false
+                do {
+                    try await delegate.download(remoteURL, into: partial, from: offset, session: session)
+                    try Task.checkCancellation()
+                    return
+                } catch is StalePartial {
+                    // Only a request with an offset can end here, so this cannot repeat.
+                    startOver = true
+                } catch let error as URLError where retries < 3
+                    && (error.code == .networkConnectionLost || error.code == .timedOut)
+                    && delegate.serverAcceptsRanges && keptBytes() > offset {
+                    retries += 1
+                    try await Task.sleep(for: retryDelay)
+                }
             }
-            if let got = snapshot.sizeMismatchGot {
-                throw InstallError.sizeMismatch(got: got, expected: expectedBytes)
+        } catch {
+            // Keep the bytes only when a later attempt can use them. A full disk gets its space back.
+            if Task.isCancelled || error is CocoaError {
+                discard()
+            } else if case .sizeMismatch = error as? InstallError {
+                discard()
             }
             throw error
         }
-        defer { try? FileManager.default.removeItem(at: tempURL) }
-        if delegate.state.withLock({ $0.rejectedRedirect }) {
-            throw InstallError.invalidBundle("download redirected to non-HTTPS URL")
-        }
-        if let got = delegate.state.withLock({ $0.sizeMismatchGot }) {
-            throw InstallError.sizeMismatch(got: got, expected: expectedBytes)
-        }
-        if response.url?.scheme?.lowercased() != "https" {
-            throw InstallError.invalidBundle("download resolved to non-HTTPS URL")
-        }
-        if let http = response as? HTTPURLResponse {
-            if !(200...299).contains(http.statusCode) {
-                throw InstallError.badStatus(http.statusCode)
-            }
-            if http.expectedContentLength > 0, http.expectedContentLength != expectedBytes {
-                throw InstallError.sizeMismatch(got: http.expectedContentLength, expected: expectedBytes)
-            }
-        }
-        if let downloadedSize = fileSize(of: tempURL), downloadedSize != expectedBytes {
-            throw InstallError.sizeMismatch(got: downloadedSize, expected: expectedBytes)
-        }
-        let fm = FileManager.default
-        try? fm.removeItem(at: partial)
-        try fm.moveItem(at: tempURL, to: partial)
     }
 
     public static func replaceDirectoryAtomically(
@@ -296,7 +494,7 @@ public enum VerifiedArchiveInstaller {
 
         var hasher = SHA256()
         var totalBytes: Int64 = 0
-        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+        while let chunk = try readChunk(from: input, upTo: 1 << 20), !chunk.isEmpty {
             try Task.checkCancellation()
             let chunkBytes = Int64(chunk.count)
             guard chunkBytes <= maxBytes - totalBytes else {
@@ -328,10 +526,15 @@ public enum VerifiedArchiveInstaller {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+        while let chunk = try readChunk(from: handle, upTo: 1 << 20), !chunk.isEmpty {
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// `FileHandle` autoreleases what it reads. Without a pool here, a read loop keeps the whole file in memory.
+    private static func readChunk(from handle: FileHandle, upTo count: Int) throws -> Data? {
+        try autoreleasepool { try handle.read(upToCount: count) }
     }
 
     public static func isDirectory(_ url: URL, _ fm: FileManager = .default) -> Bool {
@@ -588,7 +791,7 @@ public enum VerifiedArchiveInstaller {
         var crc = UInt32(zlib.crc32(0, nil, 0))
         while remaining > 0 {
             let ask = Int(min(64 * 1024, remaining))
-            guard let chunk = try archive.read(upToCount: ask), !chunk.isEmpty else {
+            guard let chunk = try readChunk(from: archive, upTo: ask), !chunk.isEmpty else {
                 throw InstallError.invalidBundle("unexpected EOF")
             }
             remaining -= UInt64(chunk.count)
@@ -617,7 +820,7 @@ public enum VerifiedArchiveInstaller {
 
         while remaining > 0 && !reachedEnd {
             let ask = Int(min(UInt64(chunkSize), remaining))
-            guard let input = try archive.read(upToCount: ask), !input.isEmpty else {
+            guard let input = try readChunk(from: archive, upTo: ask), !input.isEmpty else {
                 throw InstallError.invalidBundle("unexpected EOF in deflate stream")
             }
             remaining -= UInt64(input.count)

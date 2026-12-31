@@ -57,8 +57,8 @@ struct DictationHUDView: View {
                         onContentSizeChange(newSize)
                     }
                 }
-                .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86), value: coordinator.phase)
-                .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88), value: liveTranscript)
+                .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86), value: coordinator.phase.hudAnimationKey)
+                .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88), value: liveTranscript == nil)
                 .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.88), value: coordinator.pendingDictionarySuggestion)
             }
         }
@@ -280,11 +280,17 @@ struct DictationHUDView: View {
             .applySurfaceGlass(reduceTransparency: reduceTransparency, tint: nil, interactive: false, in: shape)
             .overlay { liveCapsuleRim(in: shape, isRefining: isRefining) }
             .background {
-                if isRefining { liveCapsuleAmbientGlow(in: shape) }
+                if isRefining { liveCapsuleAmbientGlow(in: shape).transition(.opacity.animation(refinementSpring)) }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(transcript.fullText)
             .accessibilityValue(refiningValue)
+    }
+
+    /// Fades the refinement rim, sheen and glow on their own, because refinement can start and end
+    /// with nothing else on the HUD animating. The capsule's size does not follow this.
+    private var refinementSpring: Animation? {
+        reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86)
     }
 
     @ViewBuilder
@@ -294,6 +300,7 @@ struct DictationHUDView: View {
             if isRefining {
                 shape.strokeBorder(HUDIntelligencePalette.periwinkle, lineWidth: 1.5)
                     .allowsHitTesting(false)
+                    .transition(.opacity.animation(refinementSpring))
             }
         } else {
             ZStack {
@@ -310,7 +317,7 @@ struct DictationHUDView: View {
 
                 // Iridescent Apple Intelligence rim (ice-cyan → periwinkle → lavender).
                 shape.strokeBorder(HUDIntelligencePalette.rim, lineWidth: 1)
-                    .opacity(isRefining ? 0.95 : 0)
+                    .animation(refinementSpring) { $0.opacity(isRefining ? 0.95 : 0) }
 
                 // AFM refinement sheen: mounted only while refining, never under Reduce Motion.
                 if isRefining, !reduceMotion {
@@ -327,7 +334,7 @@ struct DictationHUDView: View {
                             lineWidth: 1.5
                         )
                     }
-                    .transition(.opacity)
+                    .transition(.opacity.animation(refinementSpring))
                 }
             }
             .allowsHitTesting(false)

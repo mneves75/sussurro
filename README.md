@@ -6,13 +6,17 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.14.1** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 39). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0141---2026-12-30).
+> **Sussurro v0.15.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 40). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0150---2026-12-30).
 
 ## iPhone and iPad
 
-Source **0.14.1 (39)** targets **1.0 (39)** on the App Store in Brazil and the US. Public availability depends on Apple approval.
+Source **0.15.0 (40)** is for the Mac and for TestFlight. The App Store submission in Brazil and the US is **1.0 (39)**. Public availability depends on Apple approval.
 
 The keyboard uses the letters you typed, the positions of your taps and the words around them. It works offline with Portuguese and English in the same sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. The same keyboard keeps **meus pais**. Backspace undoes the last correction. Repeated rejections teach the keyboard to avoid that change. Open **Keyboard → Learning** or **Dictation → Learning** to see what the keyboard remembers. You can turn learning off, forget a word, restore an individual suggestion or clear everything learned. Personal vocabulary and explicit replacements stay available.
+
+## What changed in 0.15.0
+
+Less waiting and less memory. When the paired Mac refuses the connection, the iPhone tries its Tailscale address, if there is one, without the 12-second wait. If neither address connects, Automatic routing uses the iPhone's own engine. An interrupted model download can continue where it stopped. Large replacement dictionaries, long English recordings and imported files need less processor time or memory. The gains were measured on a Mac. See [the numbers](CHANGELOG.md#0150---2026-12-30).
 
 ## What changed in 0.14.1
 
