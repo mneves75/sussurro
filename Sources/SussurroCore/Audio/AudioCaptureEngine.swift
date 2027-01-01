@@ -16,12 +16,12 @@ public enum AudioCaptureError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .alreadyRecording: "Audio capture is already active."
-        case .notRecording: "Audio capture is not active."
-        case .invalidInputFormat: "Selected microphone has an invalid audio format (0 Hz or 0 channels)."
-        case .converterInitFailed: "Failed to initialize 16 kHz mono audio converter."
-        case .pinnedDeviceUnavailable: "The pinned microphone is disconnected. Choose another microphone in Settings → Audio."
-        case .retirementInProgress: "Previous audio session is still shutting down. Please try again."
+        case .alreadyRecording: String(localized: "Audio capture is already active.")
+        case .notRecording: String(localized: "Audio capture is not active.")
+        case .invalidInputFormat: String(localized: "Selected microphone has an invalid audio format (0 Hz or 0 channels).")
+        case .converterInitFailed: String(localized: "Failed to initialize 16 kHz mono audio converter.")
+        case .pinnedDeviceUnavailable: String(localized: "The pinned microphone is disconnected. Choose another microphone in Settings → Audio.")
+        case .retirementInProgress: String(localized: "Previous audio session is still shutting down. Please try again.")
         }
     }
 }

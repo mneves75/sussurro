@@ -10,14 +10,18 @@ struct HistoryWindowView: View {
     @State private var searchText = ""
     @State private var isDropTargeted = false
     @State private var showClearConfirmation = false
+    @State private var entryToDelete: UUID?
     @State private var invalidDropAlert = false
 
+    private var query: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var filteredEntries: [HistoryEntry] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return coordinator.history }
         return coordinator.history.filter {
-            $0.finalText.localizedCaseInsensitiveContains(query) ||
-            $0.sourceName.localizedCaseInsensitiveContains(query)
+            $0.preferredTranscript.localizedCaseInsensitiveContains(query) ||
+            $0.displaySource.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -54,7 +58,7 @@ struct HistoryWindowView: View {
                     .padding(.bottom, 10)
 
                 HStack {
-                    Text(searchText.isEmpty ? "Histórico" : "Resultados")
+                    Text(query.isEmpty ? String(localized: "History") : String(localized: "Results"))
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     Text(filteredEntries.count, format: .number)
@@ -67,12 +71,12 @@ struct HistoryWindowView: View {
 
                 if filteredEntries.isEmpty {
                     ContentUnavailableView(
-                        searchText.isEmpty ? "Nenhuma Transcrição" : "Sem Resultados",
-                        systemImage: searchText.isEmpty ? "mic.slash" : "magnifyingglass",
+                        query.isEmpty ? String(localized: "No Transcripts") : String(localized: "No Results"),
+                        systemImage: query.isEmpty ? "mic.slash" : "magnifyingglass",
                         description: Text(
-                            searchText.isEmpty
-                            ? "Use o Estúdio ao vivo ou solte um arquivo acima."
-                            : "Nenhuma transcrição corresponde a \"\(searchText)\"."
+                            query.isEmpty
+                            ? String(localized: "Start dictating in Live Studio or drop a file above.")
+                            : String(localized: "No transcripts match “\(query)”.")
                         )
                     )
                     .frame(maxHeight: .infinity)
@@ -80,8 +84,8 @@ struct HistoryWindowView: View {
                     List(filteredEntries, selection: sidebarSelectionBinding) { entry in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Label(entry.sourceName == "Microphone" ? "Microfone" : entry.sourceName,
-                                      systemImage: entry.sourceName == "Microphone" ? "mic" : "doc.audio")
+                                Label(entry.displaySource,
+                                      systemImage: entry.isMicrophoneSource ? "mic" : "doc.audio")
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Spacer()
@@ -107,15 +111,17 @@ struct HistoryWindowView: View {
                         .padding(.vertical, 6)
                         .tag(entry.id)
                         .contextMenu {
-                            Button("Copiar") { coordinator.copyEntry(entry) }
-                            Button("Colar no App Ativo") { coordinator.pasteEntry(entry) }
+                            Button("Copy") { coordinator.copyEntry(entry) }
+                            Button("Paste into Active App") { coordinator.pasteEntry(entry) }
+                                .disabled(coordinator.phase.isBusy)
                             Divider()
-                            Button("Apagar", role: .destructive) { coordinator.deleteHistoryEntry(entry.id) }
+                            Button("Delete…", role: .destructive) { entryToDelete = entry.id }
+                                .disabled(coordinator.phase.isBusy)
                         }
                     }
                 }
             }
-            .searchable(text: $searchText, prompt: "Buscar no histórico")
+            .searchable(text: $searchText, prompt: "Search history")
             .navigationSplitViewColumnWidth(min: 260, ideal: 310, max: 390)
         } detail: {
             if coordinator.phase.isBusy || coordinator.showingLiveStudio || selectedEntry == nil {
@@ -123,6 +129,7 @@ struct HistoryWindowView: View {
                     coordinator: coordinator,
                     openSettingsWindow: openSettingsWindow,
                     onSelectHistoryEntry: { entry in
+                        searchText = ""
                         coordinator.selectedHistoryID = entry.id
                         coordinator.showingLiveStudio = false
                     }
@@ -134,51 +141,67 @@ struct HistoryWindowView: View {
         .navigationTitle("Sussurro")
         .toolbar {
             ToolbarItem(placement: .automatic) {
-                Button("Transcrever Arquivo…", systemImage: "waveform.badge.plus") {
+                Button("Transcribe File…", systemImage: "waveform.badge.plus") {
                     if let url = AudioFilePicker.pickMediaFile() {
                         coordinator.transcribeFile(url: url)
                     }
                 }
                 .disabled(coordinator.phase.isBusy)
-                .help("Transcrever arquivo de áudio ou vídeo (⌘O)")
+                .help("Transcribe audio or video (⌘O)")
             }
 
             ToolbarSpacer(.fixed)
             ToolbarItemGroup(placement: .automatic) {
-                Button("Ajustes", systemImage: "gearshape") {
+                Button("Settings", systemImage: "gearshape") {
                     openSettingsWindow()
                 }
                 .labelStyle(.iconOnly)
-                .help("Ajustes (⌘,)")
+                .help("Settings (⌘,)")
 
-                Menu("Mais opções", systemImage: "ellipsis") {
-                    Button("Sobre o Sussurro", systemImage: "info.circle", action: openAboutWindow)
+                Menu("More Options", systemImage: "ellipsis") {
+                    Button("About Sussurro", systemImage: "info.circle", action: openAboutWindow)
                     if !coordinator.history.isEmpty {
                         Divider()
-                        Button("Limpar histórico…", systemImage: "trash", role: .destructive) {
+                        Button("Clear History…", systemImage: "trash", role: .destructive) {
                             showClearConfirmation = true
                         }
+                        .disabled(coordinator.phase.isBusy)
                     }
                 }
-                .help("Mais opções")
+                .help("More Options")
             }
         }
-        .confirmationDialog(
-            "Apagar todo o histórico de transcrições?",
-            isPresented: $showClearConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Apagar Transcrições e Áudios", role: .destructive) {
+        .alert("Delete this transcript?", isPresented: Binding(
+            get: { entryToDelete != nil },
+            set: { if !$0 { entryToDelete = nil } }
+        ), presenting: entryToDelete) { id in
+            Button("Delete", role: .destructive) { coordinator.deleteHistoryEntry(id) }
+                .disabled(coordinator.phase.isBusy)
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            if coordinator.settings.iCloudSyncEnabled {
+                Text("This permanently deletes the transcript and its audio. The deletion also syncs through iCloud.")
+            } else {
+                Text("This permanently deletes the transcript and its saved audio.")
+            }
+        }
+        .alert("Delete all transcripts?", isPresented: $showClearConfirmation) {
+            Button("Delete Transcripts and Audio", role: .destructive) {
                 coordinator.clearHistory()
             }
-            Button("Cancelar", role: .cancel) {}
+            .disabled(coordinator.phase.isBusy)
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Isso remove permanentemente \(coordinator.history.count) transcrições e clipes salvos em disco.")
+            if coordinator.settings.iCloudSyncEnabled {
+                Text("This permanently deletes all transcripts and audio from this Mac. The deletion also syncs through iCloud.")
+            } else {
+                Text("This permanently deletes all transcripts and saved audio clips from this Mac.")
+            }
         }
-        .alert("Arquivo não suportado", isPresented: $invalidDropAlert) {
+        .alert("Unsupported File", isPresented: $invalidDropAlert) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Solte um arquivo local de áudio ou vídeo (.m4a, .wav, .mp3, .flac, .aiff, .mp4, .mov).")
+            Text("Choose an audio or video file on this Mac, such as M4A, WAV, MP3, MP4 or MOV.")
         }
     }
 
@@ -191,7 +214,7 @@ struct HistoryWindowView: View {
                 LiveVoiceSignal(coordinator: coordinator)
                     .frame(width: 32, height: 25)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Estúdio ao vivo")
+                    Text("Live Studio")
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.primary)
                     Text(studioSidebarSubtitle)
@@ -216,13 +239,13 @@ struct HistoryWindowView: View {
     private var studioSidebarSubtitle: String {
         switch coordinator.phase {
         case let .transcribing(progress):
-            return String(format: "%.0f%% · %@", progress.fractionCompleted * 100.0, progress.stage.displayLabel)
+            return String(format: "%.0f%% · %@", progress.fractionCompleted * 100.0, progress.stage.studioLabel)
         case .recording:
-            return "Gravando agora…"
+            return String(localized: "Recording…")
         case .polishing:
-            return "Polindo com Apple Intelligence…"
+            return String(localized: "Editing with Apple Intelligence…")
         case .loadingModel:
-            return "Aquecendo Metal…"
+            return String(localized: "Loading model…")
         default:
             return coordinator.engineStatus.studioLabel
         }
@@ -237,7 +260,7 @@ struct HistoryWindowView: View {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.doc")
                     .accessibilityHidden(true)
-                Text(isDropTargeted ? "Solte para transcrever" : "Importar áudio ou vídeo…")
+                Text(isDropTargeted ? String(localized: "Drop to transcribe") : String(localized: "Import Audio or Video…"))
                     .font(.caption)
             }
             .frame(maxWidth: .infinity)

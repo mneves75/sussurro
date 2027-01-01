@@ -418,9 +418,9 @@ public struct KeyboardAutocorrectEngine: Sendable {
         }
 
         // A strong local cue can disambiguate two valid spellings. “Do” and “no” are English words too.
-        let cue = contextualLocale(for: lower, token: token, in: context, ranking: ranking)
+        let cue = contextualCorrection(for: lower, token: token, in: context, ranking: ranking)
         if cue != nil || Self.ambiguousForms.contains(lower),
-           let replacement = deterministicCorrection(for: token) {
+           let replacement = cue ?? deterministicCorrection(for: token) {
             return correctionSlots(token, replacement: replacement, automatic: cue != nil,
                                    alternative: completions(besides: replacement).first, rejectedTargets: rejectedTargets)
         }
@@ -534,31 +534,167 @@ public struct KeyboardAutocorrectEngine: Sendable {
         return (needsSpace ? " " : "") + word + " "
     }
 
+    private static let nextWordBigramTable: [String: [String]] = [
+        // Portuguese conversational high-frequency bigrams
+        "bom": ["dia", "trabalho", "fim"],
+        "boa": ["tarde", "noite", "sorte"],
+        "muito": ["obrigado", "obrigada", "bem"],
+        "tudo": ["bem", "certo", "bom"],
+        "até": ["amanhã", "logo", "mais"],
+        "por": ["favor", "isso", "aqui"],
+        "eu": ["vou", "quero", "preciso"],
+        "você": ["pode", "está", "quer"],
+        "vocês": ["podem", "estão", "vão"],
+        "obrigado": ["por", "pela", "pelo"],
+        "obrigada": ["por", "pela", "pelo"],
+        "feliz": ["aniversário", "ano", "natal"],
+        "como": ["você", "está", "foi"],
+        "vamos": ["fazer", "marcar", "conversar"],
+        "não": ["sei", "posso", "tem"],
+        "estou": ["indo", "aqui", "bem"],
+        "tô": ["indo", "aqui", "bem"],
+        "está": ["tudo", "bom", "certo"],
+        "tá": ["tudo", "bom", "certo"],
+        "estava": ["pensando", "vendo", "falando"],
+        "vou": ["ver", "fazer", "mandar"],
+        "vai": ["ser", "dar", "ficar"],
+        "pode": ["ser", "deixar", "mandar"],
+        "posso": ["fazer", "ver", "ajudar"],
+        "quero": ["ver", "fazer", "saber"],
+        "preciso": ["de", "fazer", "ver"],
+        "tenho": ["que", "uma", "um"],
+        "tem": ["como", "que", "um"],
+        "tinha": ["que", "um", "uma"],
+        "foi": ["ótimo", "bom", "muito"],
+        "será": ["que", "bom", "melhor"],
+        "que": ["você", "bom", "hora"],
+        "com": ["certeza", "você", "isso"],
+        "para": ["você", "fazer", "mim"],
+        "pra": ["você", "mim", "fazer"],
+        "de": ["novo", "acordo", "boa"],
+        "em": ["breve", "casa", "seguida"],
+        "a": ["gente", "partir", "hora"],
+        "o": ["que", "pessoal", "link"],
+        "um": ["pouco", "abraço", "minuto"],
+        "uma": ["boa", "hora", "vez"],
+        "meu": ["amigo", "amor", "Deus"],
+        "minha": ["mãe", "casa", "vida"],
+        "seu": ["nome", "número", "email"],
+        "sua": ["casa", "vez", "opinião"],
+        "nosso": ["time", "grupo", "encontro"],
+        "nossa": ["reunião", "conversa", "casa"],
+        "aqui": ["em", "no", "perto"],
+        "hoje": ["à", "de", "não"],
+        "amanhã": ["de", "cedo", "à"],
+        "agora": ["mesmo", "não", "estou"],
+        "depois": ["de", "eu", "te"],
+        "antes": ["de", "do", "da"],
+        "sempre": ["que", "bom", "assim"],
+        "nunca": ["mais", "vi", "foi"],
+        "onde": ["você", "está", "fica"],
+        "quando": ["você", "puder", "chegar"],
+        "qual": ["é", "o", "a"],
+        "quem": ["vai", "está", "é"],
+        "porque": ["eu", "não", "está"],
+        "então": ["vamos", "tá", "pode"],
+        "também": ["quero", "estou", "acho"],
+        "ainda": ["não", "está", "tem"],
+        "já": ["estou", "vou", "foi"],
+        "só": ["um", "que", "para"],
+        "mais": ["tarde", "um", "uma"],
+        "menos": ["mal", "um", "de"],
+        "melhor": ["assim", "ainda", "fazer"],
+        "oi": ["tudo", "como", "bom"],
+        "olá": ["tudo", "como", "bom"],
+        "desculpa": ["a", "pela", "não"],
+        "parabéns": ["pelo", "pela", "muitas"],
+        "claro": ["que", "pode", "sem"],
+        "acho": ["que", "bom", "melhor"],
+        "sei": ["que", "lá", "como"],
+        "fica": ["tranquilo", "bem", "com"],
+        "me": ["avisa", "manda", "fala"],
+        "te": ["aviso", "mando", "ligo"],
+        "se": ["você", "puder", "quiser"],
+        "mas": ["eu", "não", "acho"],
+        "isso": ["mesmo", "aí", "é"],
+        "esse": ["aqui", "mês", "ano"],
+        "essa": ["semana", "hora", "vez"],
+        "tchau": ["até", "um", "beijo"],
+        "valeu": ["demais", "mesmo", "muito"],
+        "beleza": ["então", "combinado", "valeu"],
+        "combinado": ["então", "até", "perfeito"],
+        "perfeito": ["então", "obrigado", "muito"],
+        "ótimo": ["então", "muito", "combinado"],
+        // English conversational high-frequency bigrams
+        "good": ["morning", "afternoon", "evening"],
+        "thank": ["you", "them", "everyone"],
+        "see": ["you", "the", "if"],
+        "please": ["send", "let", "confirm"],
+        "happy": ["birthday", "holidays", "anniversary"],
+        "thanks": ["for", "again", "so"],
+        "have": ["a", "you", "been"],
+        "i": ["am", "will", "think"],
+        "i'm": ["not", "going", "here"],
+        "i'll": ["be", "send", "check"],
+        "i've": ["been", "got", "seen"],
+        "you": ["can", "are", "have"],
+        "you're": ["welcome", "right", "not"],
+        "we": ["can", "are", "should"],
+        "we're": ["going", "not", "all"],
+        "they": ["are", "have", "will"],
+        "it": ["is", "was", "would"],
+        "it's": ["a", "not", "been"],
+        "that's": ["a", "great", "right"],
+        "let": ["me", "us", "them"],
+        "let's": ["go", "do", "meet"],
+        "can": ["you", "we", "I"],
+        "could": ["you", "be", "we"],
+        "would": ["be", "you", "like"],
+        "should": ["be", "we", "have"],
+        "will": ["be", "do", "send"],
+        "don't": ["know", "think", "worry"],
+        "can't": ["wait", "believe", "make"],
+        "won't": ["be", "have", "work"],
+        "didn't": ["know", "see", "get"],
+        "going": ["to", "home", "out"],
+        "want": ["to", "a", "some"],
+        "need": ["to", "a", "some"],
+        "looking": ["forward", "for", "at"],
+        "sounds": ["good", "great", "like"],
+        "no": ["problem", "worries", "way"],
+        "of": ["course", "the", "all"],
+        "on": ["the", "my", "it"],
+        "in": ["the", "a", "touch"],
+        "at": ["the", "work", "home"],
+        "for": ["the", "you", "a"],
+        "with": ["you", "the", "me"],
+        "from": ["the", "home", "here"],
+        "how": ["are", "about", "much"],
+        "what": ["do", "is", "about"],
+        "where": ["are", "is", "did"],
+        "when": ["you", "will", "is"],
+        "just": ["a", "wanted", "got"],
+        "not": ["sure", "yet", "a"],
+        "very": ["good", "much", "nice"],
+        "so": ["much", "good", "far"],
+        "really": ["good", "appreciate", "like"],
+        "sorry": ["for", "about", "I"],
+        "hey": ["there", "how", "man"],
+        "hi": ["there", "everyone", "how"],
+        "hello": ["everyone", "there", "how"],
+        "hope": ["you", "this", "it"],
+        "make": ["sure", "it", "a"],
+        "get": ["it", "back", "the"],
+        "take": ["care", "a", "the"],
+        "right": ["now", "here", "away"],
+        "as": ["soon", "well", "much"],
+    ]
+
     private func nextWordSuggestions(context: String?, primaryLanguage: SupportedLanguage) -> [KeyboardSuggestion] {
         let last = context?.last == " " ? context?.suffix(32).split(whereSeparator: \.isWhitespace).last?.lowercased() : nil
         // A clear phrase takes precedence over the configured fallback language.
-        let pool: [String] = switch last {
-        case "good": ["morning", "afternoon", "evening"]
-        case "thank": ["you", "them", "everyone"]
-        case "bom": ["dia", "trabalho", "fim"]
-        case "boa": ["tarde", "noite", "sorte"]
-        case "muito": ["obrigado", "obrigada", "bem"]
-        case "tudo": ["bem", "certo", "bom"]
-        case "até": ["amanhã", "logo", "mais"]
-        case "por": ["favor", "isso", "aqui"]
-        case "eu": ["vou", "quero", "preciso"]
-        case "você": ["pode", "está", "quer"]
-        case "see": ["you", "the", "if"]
-        case "please": ["send", "let", "confirm"]
-        case "happy": ["birthday", "holidays", "anniversary"]
-        case "thanks": ["for", "again", "so"]
-        case "have": ["a", "you", "been"]
-        case "obrigado", "obrigada": ["por", "pela", "pelo"]
-        case "feliz": ["aniversário", "ano", "natal"]
-        case "como": ["você", "está", "foi"]
-        case "vamos": ["fazer", "marcar", "conversar"]
-        default: primaryLanguage == .en ? Self.commonNextWordsEN : Self.commonNextWordsPT
-        }
+        let pool = last.flatMap { Self.nextWordBigramTable[$0] }
+            ?? (primaryLanguage == .en ? Self.commonNextWordsEN : Self.commonNextWordsPT)
         return pool.prefix(3).map {
             KeyboardSuggestion(displayText: $0, replacement: $0, kind: .nextWord)
         }
@@ -717,10 +853,11 @@ public struct KeyboardAutocorrectEngine: Sendable {
 
     // Only inspect whole preceding words, within the same line. A comma is
     // allowed after an introductory phrase, never between subject and verb.
-    private func contextualLocale(for word: String, token: String, in context: String, ranking: KeyboardLexicon.Ranking?) -> String? {
+    private func contextualCorrection(for word: String, token: String, in context: String, ranking: KeyboardLexicon.Ranking?) -> String? {
         switch word {
         case "faca", "esta", "estao", "sao", "sera", "serao", "cant", "wont", "pais", "cafe",
-             "so", "ate", "audio", "eh", "nos", "avo", "video", "videos", "camera", "sofa", "la": break
+             "so", "ate", "audio", "eh", "nos", "avo", "video", "videos", "camera", "sofa", "la",
+             "da", "pe", "ca", "fe", "area", "areas", "serie", "series", "cameras", "publico": break
         default: return nil
         }
         guard token.dropFirst().allSatisfy(\.isLowercase) else { return nil }
@@ -728,7 +865,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let isClearPT = ranking.map { $0.first == .pt && $0.isClear } ?? false
         let prefersPT = ranking?.first == .pt
         if isClearPT, ["so", "ate", "audio", "eh", "cafe", "sera", "video", "videos", "camera", "sofa"].contains(word) {
-            return Self.ptBRLocale
+            return deterministicCorrection(for: token)
         }
         var prefix = context.dropLast(token.count)
         func consumeSpaces() -> Bool {
@@ -754,82 +891,103 @@ public struct KeyboardAutocorrectEngine: Sendable {
         guard let previous = precedingWord() else { return nil }
         if word == "cant" || word == "wont" {
             return ["i", "you", "he", "she", "it", "we", "they", "this", "that", "there", "who", "which", "what"].contains(previous)
-                ? Self.enUSLocale : nil
+                ? deterministicCorrection(for: token) : nil
         }
         guard !isEnglish else { return nil }
         switch word {
         case "faca":
-            if previous == "favor", consumeSpaces(), precedingWord() == "por" { return Self.ptBRLocale }
-            if ["agora", "depois", "então", "entao"].contains(previous) { return Self.ptBRLocale }
+            if previous == "favor", consumeSpaces(), precedingWord() == "por" { return deterministicCorrection(for: token) }
+            if ["agora", "depois", "então", "entao"].contains(previous) { return deterministicCorrection(for: token) }
             guard !comma else { return nil }
-            if ["não", "nao", "nunca", "talvez", "você"].contains(previous) { return Self.ptBRLocale }
+            if ["não", "nao", "nunca", "talvez", "você"].contains(previous) { return deterministicCorrection(for: token) }
             // “Que faca” alone can introduce a noun. Look one word further for a verb cue.
             if ["eu", "ele", "ela", "voce"].contains(previous), consumeSpaces(),
-               precedingWord() == "que" { return Self.ptBRLocale }
+               precedingWord() == "que" { return deterministicCorrection(for: token) }
             // Keep “Você quer que faca?” literal when there is no subject after “que”.
             if previous == "que", consumeSpaces(), let verb = precedingWord(),
-               ["quero", "espero", "preciso", "peço", "peco"].contains(verb) { return Self.ptBRLocale }
+               ["quero", "espero", "preciso", "peço", "peco"].contains(verb) { return deterministicCorrection(for: token) }
         case "esta", "sera":
             if previous == "como" {
                 // “Como está?” but “quero uma como esta”.
                 _ = consumeSpaces()
                 if let last = prefix.last, !last.isNewline && !".!?".contains(last) { return nil }
-                return Self.ptBRLocale
+                return deterministicCorrection(for: token)
             }
             if ["ele", "ela", "você", "voce", "isso", "quem", "onde", "tudo", "aqui", "já", "ja", "não", "nao",
                 "ainda", "também", "tambem", "hoje", "agora", "sempre", "nunca", "lá", "la", "aí", "ai", "nada",
-                "ninguém", "ninguem", "alguém", "alguem"].contains(previous) { return Self.ptBRLocale }
-            if word == "sera", ["que", "quando", "se", "talvez"].contains(previous) { return Self.ptBRLocale }
+                "ninguém", "ninguem", "alguém", "alguem"].contains(previous) { return deterministicCorrection(for: token) }
+            if word == "sera", ["que", "quando", "se", "talvez"].contains(previous) { return deterministicCorrection(for: token) }
         case "sao", "estao", "serao":
             if ["eles", "elas", "vocês", "voces", "quais", "já", "ja", "não", "nao", "todos", "todas",
                 "esses", "essas", "estes", "estas", "aqui", "lá", "la", "também", "tambem", "ainda",
-                "sempre", "nunca", "quantos", "quantas", "onde"].contains(previous) { return Self.ptBRLocale }
+                "sempre", "nunca", "quantos", "quantas", "onde"].contains(previous) { return deterministicCorrection(for: token) }
         case "pais":
             if ["meu", "nosso", "neste", "nesse", "deste", "desse", "do", "no", "o", "um",
-                "este", "esse", "aquele", "pelo", "todo", "cada", "outro"].contains(previous) { return Self.ptBRLocale }
+                "este", "esse", "aquele", "pelo", "todo", "cada", "outro"].contains(previous) { return deterministicCorrection(for: token) }
         case "cafe":
             if ["um", "meu", "tomar", "quero", "de", "o", "esse", "este",
                 "aquele", "com", "sem", "mais", "bom", "outro", "da", "pelo"].contains(previous)
-                || (prefersPT && ["no", "do"].contains(previous)) { return Self.ptBRLocale }
+                || (prefersPT && ["no", "do"].contains(previous)) { return deterministicCorrection(for: token) }
         case "video", "videos":
             if ["o", "os", "um", "uns", "meu", "meus", "seu", "nosso", "esse", "esses", "este", "estes",
                 "outro", "outros", "manda", "mandar", "mandei", "envia", "enviar", "grava", "gravar", "gravei",
                 "assisti", "assistir", "ver", "vi", "vendo", "de", "da", "sem", "com"].contains(previous)
-                || (prefersPT && ["no", "do"].contains(previous)) { return Self.ptBRLocale }
+                || (prefersPT && ["no", "do"].contains(previous)) { return deterministicCorrection(for: token) }
         case "camera":
             if ["uma", "minha", "sua", "nossa", "essa", "esta", "outra", "nova", "na", "da", "pela",
                 "com", "sem", "de"].contains(previous)
-                || (prefersPT && previous == "a") { return Self.ptBRLocale }
+                || (prefersPT && previous == "a") { return deterministicCorrection(for: token) }
         case "sofa":
             if ["o", "um", "meu", "seu", "nosso", "esse", "este", "nesse", "desse", "outro", "novo",
                 "de", "com", "sem"].contains(previous)
-                || (prefersPT && ["no", "do"].contains(previous)) { return Self.ptBRLocale }
+                || (prefersPT && ["no", "do"].contains(previous)) { return deterministicCorrection(for: token) }
         case "la":
             if ["vou", "vai", "ir", "fui", "foi", "ate", "até", "fica", "ficou", "fiquei", "esta", "está",
                 "ta", "tá", "por", "pra", "para", "de", "da", "chega", "chegou", "mora", "aqui", "ali"].contains(previous) {
-                return Self.ptBRLocale
+                return deterministicCorrection(for: token)
             }
         case "nos":
-            if ["todos", "todas", "entre"].contains(previous) { return Self.ptBRLocale }
+            if previous == "entre" { return deterministicCorrection(for: token) }
         case "eh":
             if ["ele", "ela", "isso", "isto", "você", "voce", "não", "nao", "que", "qual", "quem", "onde",
                 "como", "tudo", "aqui", "hoje", "agora", "também", "tambem", "já", "ja", "só",
-                "esse", "essa", "este", "esta", "aquele", "aquela"].contains(previous) { return Self.ptBRLocale }
+                "esse", "essa", "este", "esta", "aquele", "aquela"].contains(previous) { return deterministicCorrection(for: token) }
         case "so":
             if ["eu", "você", "voce", "ele", "ela", "não", "nao", "mas", "é", "está", "esta",
                 "foi", "vai", "vou", "tem", "tinha", "quero", "preciso", "falta", "faltam", "fica", "ficou",
                 "aqui", "agora", "hoje", "amanhã", "amanha", "depois", "por", "para", "pra"].contains(previous)
-                || (prefersPT && previous == "era") { return Self.ptBRLocale }
+                || (prefersPT && previous == "era") { return deterministicCorrection(for: token) }
         case "ate":
             if ["vou", "vai", "ir", "fui", "foi", "fica", "ficou", "fiquei", "espera", "espero", "esperar",
                 "trabalha", "trabalho", "estuda", "chega", "chego", "volta", "volto", "daqui", "de", "desde",
-                "mesmo", "nem", "tudo", "aqui", "agora", "hoje"].contains(previous) { return Self.ptBRLocale }
+                "mesmo", "nem", "tudo", "aqui", "agora", "hoje"].contains(previous) { return deterministicCorrection(for: token) }
         case "audio":
             if ["um", "o", "esse", "este", "meu", "seu", "nosso", "outro", "manda", "mandar",
                 "mandei", "envia", "enviar", "enviei", "grava", "gravar", "gravei", "ouve", "ouvir", "ouvi",
-                "escuta", "escutar", "sem", "com", "de"].contains(previous) { return Self.ptBRLocale }
+                "escuta", "escutar", "sem", "com", "de"].contains(previous) { return deterministicCorrection(for: token) }
         case "avo":
-            if ["minha", "da", "na"].contains(previous) { return Self.ptBRLocale }
+            if ["minha", "sua", "nossa", "da", "na", "pela", "uma"].contains(previous) { return applyCaseShape("avó", matching: token) }
+            if ["meu", "seu", "nosso", "do", "pelo", "um"].contains(previous) { return applyCaseShape("avô", matching: token) }
+        case "publico":
+            if ["o", "do", "ao", "um", "em", "setor", "transporte", "serviço", "concurso", "espaço", "hospital"].contains(previous) {
+                return deterministicCorrection(for: token)
+            }
+        case "da":
+            if ["não", "nao", "já", "ja", "nunca", "ele", "ela", "você", "voce", "isso"].contains(previous) {
+                return applyCaseShape("dá", matching: token)
+            }
+        case "pe":
+            if prefersPT, ["a", "ao", "em", "de", "do", "meu", "seu", "nosso"].contains(previous) { return applyCaseShape("pé", matching: token) }
+        case "fe":
+            if prefersPT, ["com", "sem", "ter", "tenho", "tem", "muita", "minha", "sua", "pela"].contains(previous) { return applyCaseShape("fé", matching: token) }
+        case "ca":
+            if prefersPT, ["pra", "para", "vem", "por", "até", "ate"].contains(previous) { return applyCaseShape("cá", matching: token) }
+        case "area", "areas", "serie", "series", "cameras":
+            if ["uma", "as", "essa", "esta", "essas", "minha", "sua", "nossa", "outra", "da", "na", "pela", "nessa", "dessa"].contains(previous)
+                || (prefersPT && previous == "a") {
+                let result = word.hasPrefix("area") ? "área" : (word == "cameras" ? "câmera" : "série")
+                return applyCaseShape(result + (word.hasSuffix("s") ? "s" : ""), matching: token)
+            }
         default: break
         }
         return nil
@@ -1121,7 +1279,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
             let isRareName = cost == 0 && candidate.isOffered && candidate.rank >= Self.rareName
             // People skip accents on purpose but hit a wrong key by accident. “Doi” is “dói”, although “foi” is far more common.
             let isDeliberate = cost < TypingDistance.smallestSlip && !isRareName
-            scored.append((candidate, cost, score, isDeliberate ? score - 0.35 : score,
+            scored.append((candidate, cost, score, isDeliberate ? score - 0.70 : score,
                            TypingDistance.missingEnding(of: typed, in: keysBuf), isRareName, isProperSlip))
         }
         // Whatever iOS thinks of “lara”, it is no slip for “para”. At most it lacks a capital or an accent.

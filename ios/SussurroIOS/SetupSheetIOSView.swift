@@ -25,83 +25,28 @@ struct SetupSheetIOSView: View {
                     .padding(.vertical, 8)
                 }
                 Section {
-                    adaptiveRow(
-                        label: Label(
-                            L10n.micAccessTitle(l),
-                            systemImage: model.micGranted ? "checkmark.circle.fill" : "mic.fill"
-                        )
-                        .foregroundStyle(model.micGranted ? .green : .primary)
+                    MicrophoneSetupRow(model: model)
+                    SetupRequirementRow(
+                        title: L10n.keyboardSetupTitle(l), symbol: "keyboard",
+                        ready: model.keyboardAdded, language: l
                     ) {
-                        if !model.micGranted {
-                            Button(L10n.continueCTA(l)) {
-                                Task {
-                                    _ = await AVAudioApplication.requestRecordPermission()
-                                    model.refreshSetupStatus()
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                        }
+                        OpenSettingsButton(language: l)
                     }
-
-                    adaptiveRow(
-                        label: Label(
-                            L10n.keyboardAddedTitle(l),
-                            systemImage: model.keyboardAdded ? "checkmark.circle.fill" : "keyboard"
-                        )
-                        .foregroundStyle(model.keyboardAdded ? .green : .primary)
-                    ) {
-                        if !model.keyboardAdded {
-                            Button(L10n.openSettings(l)) {
-                                if let url = URL(string: UIApplication.openSettingsURLString) {
-                                    UIApplication.shared.open(url)
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        adaptiveRow(
-                            label: Label(
-                                L10n.fullAccessTitle(l),
-                                systemImage: model.fullAccessConfirmed ? "checkmark.circle.fill" : "lock.open"
-                            )
-                            .foregroundStyle(model.fullAccessConfirmed ? .green : .primary)
-                        ) {
-                            if !model.fullAccessConfirmed {
-                                Button(L10n.openSettings(l)) {
-                                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                                        UIApplication.shared.open(url)
-                                    }
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                        if !model.fullAccessConfirmed {
-                            Text(L10n.fullAccessNotConfirmed(l))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    adaptiveRow(
-                        label: Label(
-                            L10n.modelReadyTitle(l),
-                            systemImage: model.bundledModelReady ? "checkmark.circle.fill" : "cpu"
-                        )
-                        .foregroundStyle(model.bundledModelReady ? .green : .primary)
-                    ) {
-                        Text(model.bundledModelReady ? "OK" : "Fallback")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    KeyboardAccessRow(model: model)
+                    LabeledContent {
+                        Text(model.offlineModelReady ? L10n.readyPill(l) : L10n.appleSpeechFallbackSubtitle(l))
+                    } label: {
+                        Label(L10n.modelReadyTitle(l), systemImage: model.offlineModelReady ? "checkmark.circle.fill" : "cpu")
                     }
                 }
 
                 Section {
                     KeyboardPracticeView(model: model)
                 } footer: {
-                    if !model.keyboardAdded || !model.fullAccessConfirmed {
+                    if !model.keyboardAdded || model.fullAccessKnownOff {
                         Text(L10n.fullAccessHint(l))
+                    } else if !model.fullAccessConfirmed {
+                        Text(L10n.fullAccessNotConfirmed(l))
                     }
                 }
             }
@@ -117,23 +62,109 @@ struct SetupSheetIOSView: View {
             .onDisappear { model.stopSetupMonitoring() }
         }
     }
+}
 
-    @ViewBuilder
-    private func adaptiveRow<LabelContent: View, Trailing: View>(
-        label: LabelContent,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                label.fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 8)
-                trailing().fixedSize(horizontal: true, vertical: false)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                label.fixedSize(horizontal: false, vertical: true)
-                trailing()
+/// Keep the action intact when the label and button no longer fit side by side.
+private struct SetupRequirementRow<Action: View>: View {
+    let title: String
+    let symbol: String
+    let ready: Bool
+    let language: AppUILanguage
+    @ViewBuilder var action: Action
+
+    var body: some View {
+        if ready {
+            Label(title, systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.primary, .green)
+                .accessibilityValue(L10n.readyPill(language))
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Label(title, systemImage: symbol)
+                    Spacer()
+                    action
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    Label(title, systemImage: symbol)
+                    action
+                }
             }
         }
-        .frame(minHeight: 44)
+    }
+}
+
+private struct OpenSettingsButton: View {
+    let language: AppUILanguage
+
+    var body: some View {
+        Button(L10n.openSettings(language)) {
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
+        }
+        .buttonStyle(.bordered)
+    }
+}
+
+struct MicrophoneSetupRow: View {
+    let model: AppModel
+
+    var body: some View {
+        let l = model.uiLanguage
+        SetupRequirementRow(title: L10n.micAccessTitle(l), symbol: "mic.fill", ready: model.micGranted, language: l) {
+            MicrophonePermissionButton(model: model)
+        }
+    }
+}
+
+struct KeyboardAccessRow: View {
+    let model: AppModel
+
+    var body: some View {
+        let l = model.uiLanguage
+        SetupRequirementRow(title: L10n.fullAccessTitle(l), symbol: "keyboard", ready: model.fullAccessConfirmed, language: l) {
+            OpenSettingsButton(language: l)
+        }
+    }
+}
+
+struct MicrophonePermissionButton: View {
+    let model: AppModel
+    @State private var requesting = false
+    @State private var showProgress = false
+    private var denied: Bool { model.microphonePermission == .denied }
+
+    var body: some View {
+        let l = model.uiLanguage
+        Button {
+            guard !requesting else { return }
+            if AVAudioApplication.shared.recordPermission == .denied {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+                return
+            }
+            requesting = true
+            Task {
+                let granted = await AVAudioApplication.requestRecordPermission()
+                model.refreshSetupStatus()
+                requesting = false
+                if !granted {
+                    let message = l.resolvedIsPortuguese
+                        ? "Microfone sem acesso. Ative nos Ajustes."
+                        : "Microphone access denied. Enable it in Settings."
+                    AccessibilityNotification.Announcement(message).post()
+                }
+            }
+        } label: {
+            Text(denied ? L10n.openSettings(l) : L10n.continueCTA(l))
+                .opacity(requesting && showProgress ? 0 : 1)
+                .overlay {
+                    if requesting && showProgress { ProgressView() }
+                }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(requesting)
+        .delayedProgress(while: requesting, visible: $showProgress)
     }
 }

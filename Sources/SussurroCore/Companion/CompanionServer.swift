@@ -281,6 +281,13 @@ public actor CompanionServer {
         assert(sessionMachine.holdsAllInvariants)
     }
 
+    // A remote client may use a different language from the Mac hosting the engine.
+    static func apiErrorMessage(_ error: any Error) -> String {
+        guard let failure = error as? any TranscriptionFailure else { return error.localizedDescription }
+        let english = Bundle.main.url(forResource: "en", withExtension: "lproj").flatMap(Bundle.init(url:))
+        return String(localized: failure.message, bundle: english ?? .main)
+    }
+
     private static func jsonError(_ message: String) -> Data {
         struct ErrorBody: Encodable { let error: String }
         return (try? JSONEncoder().encode(ErrorBody(error: message))) ?? Data("{\"error\":\"internal_error\"}".utf8)
@@ -371,7 +378,7 @@ public actor CompanionServer {
                 let data = try JSONEncoder().encode(resp)
                 return (200, "OK", "application/json", data)
             } catch {
-                return (500, "Internal Server Error", "application/json", Self.jsonError(error.localizedDescription))
+                return (500, "Internal Server Error", "application/json", Self.jsonError(Self.apiErrorMessage(error)))
             }
 
         case ("POST", "/transcribe-bin"):
@@ -402,7 +409,7 @@ public actor CompanionServer {
                 let data = try JSONEncoder().encode(resp)
                 return (200, "OK", "application/json", data)
             } catch {
-                return (500, "Internal Server Error", "application/json", Self.jsonError(error.localizedDescription))
+                return (500, "Internal Server Error", "application/json", Self.jsonError(Self.apiErrorMessage(error)))
             }
 
         case ("GET", "/v1/health"):
@@ -595,7 +602,7 @@ public actor CompanionServer {
                 return (200, "OK", "application/json", data)
             }
         } catch {
-            return (400, "Bad Request", "application/json", Self.jsonError(error.localizedDescription))
+            return (400, "Bad Request", "application/json", Self.jsonError(Self.apiErrorMessage(error)))
         }
     }
 

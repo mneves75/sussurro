@@ -32,7 +32,7 @@ struct KeyboardSettingsIOSView: View {
                     title: L10n.keyboardSubtitle(l, mode: model.keyboardPrefs.presentationMode, theme: model.keyboardPrefs.theme),
                     detail: keyboardDescription
                 )
-                Picker(l.resolvedIsPortuguese ? "Modo do Teclado" : "Keyboard Mode", selection: Binding(
+                Picker(l.resolvedIsPortuguese ? "Modo" : "Mode", selection: Binding(
                     get: { model.keyboardPrefs.presentationMode },
                     set: {
                         model.keyboardPrefs.presentationMode = $0
@@ -43,8 +43,6 @@ struct KeyboardSettingsIOSView: View {
                         Text(L10n.presentationName(mode, l)).tag(mode)
                     }
                 }
-                .pickerStyle(.menu)
-
                 if model.keyboardPrefs.presentationMode == .dictationBar {
                     Picker(l.resolvedIsPortuguese ? "Início automático" : "Auto-start", selection: Binding(
                         get: { model.keyboardPrefs.autoStart },
@@ -93,16 +91,16 @@ struct KeyboardSettingsIOSView: View {
 #endif
             }
 
-            Section(l.resolvedIsPortuguese ? "Resposta e Visual" : "Feedback & Appearance") {
+            Section(l.resolvedIsPortuguese ? "Som, vibração e aparência" : "Sound, Haptics & Appearance") {
                 if model.keyboardPrefs.presentationMode == .full {
-                    Toggle(l.resolvedIsPortuguese ? "Pop-up nas teclas" : "Key pop-ups", isOn: Binding(
+                    Toggle(l.resolvedIsPortuguese ? "Ampliar teclas ao tocar" : "Key pop-ups", isOn: Binding(
                         get: { model.keyboardPrefs.keyPopups },
                         set: {
                             model.keyboardPrefs.keyPopups = $0
                             model.persistSettings()
                         }
                     ))
-                    Toggle(l.resolvedIsPortuguese ? "Tecla de Emoji" : "Emoji key", isOn: Binding(
+                    Toggle(l.resolvedIsPortuguese ? "Tecla de emoji" : "Emoji key", isOn: Binding(
                         get: { model.keyboardPrefs.showEmojiKey },
                         set: {
                             model.keyboardPrefs.showEmojiKey = $0
@@ -131,7 +129,7 @@ struct KeyboardSettingsIOSView: View {
                     }
                 }
 
-                Picker(l.resolvedIsPortuguese ? "Cor das Teclas" : "Key Color Theme", selection: Binding(
+                Picker(l.resolvedIsPortuguese ? "Tema" : "Key theme", selection: Binding(
                     get: { model.keyboardPrefs.theme },
                     set: {
                         model.keyboardPrefs.theme = $0
@@ -151,13 +149,14 @@ struct KeyboardSettingsIOSView: View {
                     .practiceReceipt(focused: practicing && model.keyboardPrefs.typing.calibrateTouches) {}
                     .id("practice")
             } header: {
-                Text(l.resolvedIsPortuguese ? "Testar Teclado" : "Try the Keyboard")
+                Text(l.resolvedIsPortuguese ? "Testar o teclado" : "Try the Keyboard")
             } footer: {
                 Text(l.resolvedIsPortuguese
                     ? "Segure 🌐 e escolha Sussurro. Deslize pelas letras de “café” e solte. Toque em outra sugestão para trocar a palavra."
                     : "Hold 🌐 and choose Sussurro. Swipe through “hello” and lift. Tap another suggestion to change the word.")
             }
         }
+        .modifier(SettingsPickerLayout())
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.keyboardTitle(l))
     }
@@ -178,19 +177,19 @@ struct KeyboardSettingsIOSView: View {
         return Section {
             Picker(pt ? "Prioridade" : "Priority", selection: typingBinding(\.language)) {
                 Text(pt ? "Ambos" : "Both").tag(KeyboardTypingPreferences.DictionaryLanguage.automatic)
-                Text("Português (Brasil)").tag(KeyboardTypingPreferences.DictionaryLanguage.ptBR)
-                Text("English (US)").tag(KeyboardTypingPreferences.DictionaryLanguage.enUS)
+                Text(AppUILanguage.ptBR.displayName(in: l)).tag(KeyboardTypingPreferences.DictionaryLanguage.ptBR)
+                Text(AppUILanguage.enUS.displayName(in: l)).tag(KeyboardTypingPreferences.DictionaryLanguage.enUS)
             }
             Toggle(pt ? "Deslizar para digitar" : "Swipe to type", isOn: typingBinding(\.swipeTyping))
             Toggle(pt ? "Correção automática" : "Autocorrect", isOn: typingBinding(\.autocorrection))
-            Toggle(pt ? "Sugerir com Apple Intelligence" : "Suggest with Apple Intelligence",
+            Toggle(pt ? "Sugestões da Apple Intelligence" : "Apple Intelligence suggestions",
                    isOn: typingBinding(\.predictWithAppleIntelligence))
         } header: {
             Text(pt ? "Digitação e sugestões" : "Typing and suggestions")
         } footer: {
             Text(pt
-                ? "O teclado consulta português do Brasil e inglês dos EUA. Em “Ambos”, o idioma do ditado desempata. A correção usa listas locais mesmo com o deslize desativado. Para desfazer, toque em apagar logo depois. A Apple Intelligence pode usar até seis palavras no aparelho para sugerir a próxima. Nenhum texto digitado é enviado a serviços de IA de terceiros."
-                : "The keyboard checks Brazilian Portuguese and US English. With Both, dictation language breaks ties. Autocorrect uses local word lists even with swipe typing off. Tap Backspace immediately to undo. Apple Intelligence can use up to six words on device to suggest the next one. No typed text is sent to third-party AI services.")
+                ? "O teclado usa os dois dicionários mesmo com o deslize desativado. Em “Ambos”, o idioma do ditado desempata. Para desfazer uma correção, toque em apagar logo em seguida. A Apple Intelligence pode usar até seis palavras no aparelho para sugerir a próxima. Nenhum texto digitado é enviado a serviços de IA de terceiros."
+                : "The keyboard uses both dictionaries even when swipe typing is off. With Both selected, the dictation language breaks ties. Tap Backspace immediately to undo a correction. Apple Intelligence can use up to six words on device to suggest the next one. No typed text is sent to third-party AI services.")
         }
     }
 

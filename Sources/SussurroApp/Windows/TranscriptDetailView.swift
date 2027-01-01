@@ -116,11 +116,11 @@ private enum TranscriptViewMode: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var label: String {
+    var label: LocalizedStringKey {
         switch self {
-        case .segments: "Segmentos"
-        case .plain: "Texto"
-        case .words: "Palavras"
+        case .segments: "Segments"
+        case .plain: "Text"
+        case .words: "Words"
         }
     }
 }
@@ -176,7 +176,7 @@ struct TranscriptDetailView: View {
 
                     if !loadedWords.isEmpty {
                         HStack(spacing: 12) {
-                            Picker("Modo de visualização", selection: $viewMode) {
+                            Picker("View mode", selection: $viewMode) {
                                 ForEach(TranscriptViewMode.allCases) { mode in
                                     Text(mode.label).tag(mode)
                                 }
@@ -186,7 +186,7 @@ struct TranscriptDetailView: View {
                             .frame(maxWidth: 280)
 
                             if viewMode == .segments {
-                                TextField("Filtrar trechos…", text: $inlineSearch)
+                                TextField("Filter segments…", text: $inlineSearch)
                                     .textFieldStyle(.roundedBorder)
                                     .frame(maxWidth: 240)
                             }
@@ -197,7 +197,7 @@ struct TranscriptDetailView: View {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .controlSize(.small)
-                            Text("Carregando \(entry.wordCount) palavras sincronizadas…")
+                            Text("Loading timed words…")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -206,7 +206,7 @@ struct TranscriptDetailView: View {
 
                     if viewMode == .segments, !cachedSegments.isEmpty, filteredSegments.isEmpty {
                         ContentUnavailableView.search(text: inlineSearch)
-                        Button("Limpar filtro") { inlineSearch = "" }
+                        Button("Clear Filter") { inlineSearch = "" }
                             .frame(maxWidth: .infinity)
                     } else if viewMode == .segments, !filteredSegments.isEmpty {
                         LazyVStack(alignment: .leading, spacing: 8) {
@@ -259,7 +259,7 @@ struct TranscriptDetailView: View {
                                                 .foregroundStyle(isActive ? Color.accentColor : Color.primary)
                                         }
                                         .buttonStyle(.plain)
-                                        .help(String(format: "%.2fs – %.2fs", word.start, word.end))
+                                        .help(String(format: "%.2f s – %.2f s", locale: .current, word.start, word.end))
                                     }
                                 }
                                 .padding(10)
@@ -277,7 +277,7 @@ struct TranscriptDetailView: View {
                     }
 
                     if !entry.rawText.isEmpty && entry.rawText != entry.preferredTranscript {
-                        DisclosureGroup("Original antes das correções") {
+                        DisclosureGroup("Original transcript") {
                             Text(entry.rawText)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
@@ -333,15 +333,15 @@ struct TranscriptDetailView: View {
                 Button {
                     triggerCopy()
                 } label: {
-                    Label(copiedFeedback ? "Copiado" : "Copiar", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
+                    Label(copiedFeedback ? String(localized: "Copied") : String(localized: "Copy"), systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
                         .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 }
-                Button("Colar", systemImage: "arrow.up.doc") {
+                Button("Paste", systemImage: "arrow.up.doc") {
                     coordinator.pasteEntry(entry)
                 }
-                Menu("Exportar", systemImage: "square.and.arrow.up") {
+                Menu("Export", systemImage: "square.and.arrow.up") {
                     ForEach(SubtitleExportFormat.allCases) { format in
-                        Button(format.displayName) {
+                        Button(format.studioLabel) {
                             exportEntry(format: format)
                         }
                     }
@@ -349,7 +349,7 @@ struct TranscriptDetailView: View {
             }
         }
         .alert(
-            "Falha na Exportação",
+            "Export Failed",
             isPresented: Binding(
                 get: { exportErrorMessage != nil },
                 set: { if !$0 { exportErrorMessage = nil } }
@@ -357,7 +357,7 @@ struct TranscriptDetailView: View {
         ) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(exportErrorMessage ?? "Erro desconhecido")
+            Text(exportErrorMessage ?? String(localized: "Unknown error"))
         }
     }
 
@@ -450,8 +450,8 @@ struct TranscriptDetailView: View {
 
     private var metricsHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(entry.sourceName == "Microphone" ? "Microfone" : entry.sourceName,
-                  systemImage: entry.sourceName == "Microphone" ? "mic.fill" : "doc.audio")
+            Label(entry.displaySource,
+                  systemImage: entry.isMicrophoneSource ? "mic.fill" : "doc.audio")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
@@ -468,18 +468,12 @@ struct TranscriptDetailView: View {
                     Text(entry.createdAt, format: .dateTime.month().day().hour().minute())
                 }
             }
-            DisclosureGroup("Detalhes do processamento") {
-                Text(
-                    String(
-                        format: "mel %.0f ms · enc %.0f ms · dec %.0f ms · align %.0f ms · %d tokens · %d palavras",
-                        entry.timing.melMs,
-                        entry.timing.encoderMs,
-                        entry.timing.decoderMs,
-                        entry.timing.alignMs,
-                        entry.timing.tokenCount,
-                        max(entry.wordCount, loadedWords.count)
-                    )
-                )
+            DisclosureGroup("Processing details") {
+                let timing = entry.timing
+                VStack(alignment: .leading) {
+                    Text("Audio \(milliseconds(timing.melMs)) · Encoder \(milliseconds(timing.encoderMs)) · Decoder \(milliseconds(timing.decoderMs)) · Alignment \(milliseconds(timing.alignMs))")
+                    Text("Tokens · \(timing.tokenCount)   Words · \(max(entry.wordCount, loadedWords.count))")
+                }
                 .font(.caption.monospacedDigit())
                 .textSelection(.enabled)
             }
@@ -489,14 +483,18 @@ struct TranscriptDetailView: View {
         .foregroundStyle(.secondary)
     }
 
+    private func milliseconds(_ time: Double) -> String {
+        time.formatted(.number.precision(.fractionLength(0))) + " ms"
+    }
+
     @ViewBuilder
     private var summaryMetadata: some View {
         HStack(spacing: 8) {
             Text(entry.language.studioLabel)
             Text("·")
-            Text(entry.quantization.shortLabel)
+            Text(entry.quantization.studioShortLabel)
             Text("·")
-            Text(String(format: "%.1fs em %.0f ms (%.0fx RT)", entry.timing.audioSeconds, entry.timing.totalMs, entry.timing.rtfx))
+            Text(entry.timing.studioSummary)
                 .monospacedDigit()
         }
     }
@@ -558,7 +556,7 @@ private struct PlaybackControlsBar: View {
             HStack(spacing: 10) {
                 playPauseControl
                     .keyboardShortcut("p", modifiers: .command)
-                    .help(playback.isPlaying ? "Pausar (⌘P)" : "Reproduzir (⌘P)")
+                    .help(playback.isPlaying ? String(localized: "Pause (⌘P)") : String(localized: "Play (⌘P)"))
 
                 HStack(spacing: 12) {
                     Slider(
@@ -568,8 +566,8 @@ private struct PlaybackControlsBar: View {
                         ),
                         in: 0...max(0.1, playback.duration)
                     )
-                    .accessibilityLabel("Posição da reprodução")
-                    .accessibilityValue("\(formatShort(playback.currentTime)) de \(formatShort(playback.duration))")
+                    .accessibilityLabel("Playback position")
+                    .accessibilityValue("\(formatShort(playback.currentTime)) of \(formatShort(playback.duration))")
 
                     Text("\(formatShort(playback.currentTime)) / \(formatShort(playback.duration))")
                         .font(.caption.monospacedDigit())
@@ -587,7 +585,7 @@ private struct PlaybackControlsBar: View {
     @ViewBuilder
     private var playPauseControl: some View {
         let button = Button(
-            playback.isPlaying ? "Pausar" : "Reproduzir",
+            playback.isPlaying ? String(localized: "Pause") : String(localized: "Play"),
             systemImage: playback.isPlaying ? "pause.fill" : "play.fill"
         ) {
             playback.togglePlayPause()

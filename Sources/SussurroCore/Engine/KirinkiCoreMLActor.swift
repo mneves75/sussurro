@@ -1,18 +1,18 @@
 import CoreML
 import Foundation
 
-public enum KirinkiCoreMLError: Error, LocalizedError, Equatable, Sendable {
+public enum KirinkiCoreMLError: TranscriptionFailure, Equatable, Sendable {
     case missingModel(String)
     case unsupportedLanguage(SupportedLanguage)
     case invalidAudio
     case invalidModelOutput(String)
 
-    public var errorDescription: String? {
+    var message: String.LocalizationValue {
         switch self {
         case let .missingModel(path):
             "Kirinki-110M Core ML bundle not found at \(path)."
-        case let .unsupportedLanguage(lang):
-            "Kirinki-110M is English-only and cannot transcribe \(lang.displayName). Use Cohere for multilingual audio."
+        case .unsupportedLanguage:
+            "Kirinki-110M only supports English. Choose Cohere for other languages."
         case .invalidAudio:
             "Audio contains non-finite samples or is invalid."
         case let .invalidModelOutput(reason):

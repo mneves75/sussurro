@@ -34,9 +34,10 @@ if [[ "$CONF" == "release" && "${ALLOW_UNPINNED_COHERE:-0}" != "1" ]]; then
 fi
 
 # Resolve artifacts using the same backend that compiled them, even if both are cached.
+BUILD_DIR=${SWIFTPM_BUILD_DIR:-"$ROOT/.build"}
 BUILD_SYSTEM=${SWIFTPM_BUILD_SYSTEM:-swiftbuild}
 for ARCH in "${ARCH_LIST[@]}"; do
-  swift build --build-system "$BUILD_SYSTEM" -c "$CONF" --arch "$ARCH"
+  swift build --scratch-path "$BUILD_DIR" --build-system "$BUILD_SYSTEM" -c "$CONF" --arch "$ARCH"
 done
 
 APP="$ROOT/${APP_NAME}.app"
@@ -48,7 +49,7 @@ ICON_SCRIPT="$ROOT/Scripts/generate_icon.swift"
 ICON_TARGET="$ROOT/Icon.icns"
 if [[ -f "$ICON_SCRIPT" ]]; then
   if [[ ! -f "$ICON_TARGET" || "$ICON_SCRIPT" -nt "$ICON_TARGET" ]]; then
-    ICONSET_DIR="$ROOT/.build/Sussurro.iconset"
+    ICONSET_DIR="$BUILD_DIR/Sussurro.iconset"
     rm -rf "$ICONSET_DIR"
     swift "$ICON_SCRIPT" "$ICONSET_DIR"
     iconutil -c icns "$ICONSET_DIR" -o "$ICON_TARGET"
@@ -73,6 +74,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
     <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
     <key>CFBundleExecutable</key><string>${APP_NAME}</string>
+    <key>CFBundleDevelopmentRegion</key><string>pt-BR</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${MARKETING_VERSION}</string>
     <key>CFBundleVersion</key><string>${BUILD_NUMBER}</string>
@@ -81,7 +83,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>CFBundleIconFile</key><string>Icon</string>
     <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Marcus Neves. MIT License.</string>
-    <key>NSMicrophoneUsageDescription</key><string>Sussurro needs microphone access to capture your voice for private on-device transcription.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Sussurro uses the microphone to transcribe your speech on this Mac and to test the input level.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -104,7 +106,7 @@ build_product_path() {
   local name="$1"
   local arch="$2"
   local dir
-  dir=$(swift build --build-system "$BUILD_SYSTEM" -c "$CONF" --arch "$arch" --show-bin-path)
+  dir=$(swift build --scratch-path "$BUILD_DIR" --build-system "$BUILD_SYSTEM" -c "$CONF" --arch "$arch" --show-bin-path)
   echo "$dir/$name"
 }
 
@@ -131,6 +133,14 @@ install_binary() {
 
 install_binary "$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
 
+# SwiftUI, Shortcuts and privacy prompts look up translations in the host bundle.
+for lang in en pt-BR; do
+  for table in Localizable AppShortcuts InfoPlist; do
+    plutil -lint "$ROOT/Resources/$lang.lproj/$table.strings" >/dev/null
+  done
+  cp -R "$ROOT/Resources/$lang.lproj" "$APP/Contents/Resources/"
+done
+
 # Copy SwiftPM resource bundles (including cohere-metal_CohereMetal.bundle) into Contents/Resources/
 PREFERRED_BUILD_DIR="$(dirname "$(build_product_path "$APP_NAME" "${ARCH_LIST[0]}")")"
 shopt -s nullglob
@@ -153,16 +163,16 @@ fi
 
 # Extract AppIntents metadata using Xcode 27 SwiftPM intermediate constvalues
 if PROCESSOR=$(xcrun --find appintentsmetadataprocessor 2>/dev/null); then
-  CONST_LIST="$ROOT/.build/appintents-constvals.txt"
-  SRC_LIST="$ROOT/.build/appintents-sources.txt"
-  find "$ROOT/.build/out/Intermediates.noindex/Sussurro.build" -name '*.swiftconstvalues' 2>/dev/null > "$CONST_LIST" || true
+  CONST_LIST="$BUILD_DIR/appintents-constvals.txt"
+  SRC_LIST="$BUILD_DIR/appintents-sources.txt"
+  find "$BUILD_DIR/out/Intermediates.noindex/Sussurro.build" -name '*.swiftconstvalues' 2>/dev/null > "$CONST_LIST" || true
   find "$ROOT/Sources" -name '*.swift' > "$SRC_LIST"
   XCODE_BUILD=$(xcodebuild -version 2>/dev/null | awk '/Build version/ {print $3}' || echo "27C47")
   if [[ -s "$CONST_LIST" ]]; then
+    # The processor creates Metadata.appintents inside its output directory.
     METADATA_OUT="$APP/Contents/Resources/Metadata.appintents"
-    mkdir -p "$METADATA_OUT"
     if "$PROCESSOR" \
-      --output "$METADATA_OUT" \
+      --output "$APP/Contents/Resources" \
       --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" \
       --module-name SussurroApp \
       --sdk-root "$(xcrun --show-sdk-path)" \
@@ -172,7 +182,7 @@ if PROCESSOR=$(xcrun --find appintentsmetadataprocessor 2>/dev/null); then
       --target-triple "${ARCH_LIST[0]}-apple-macosx${MACOS_MIN_VERSION}" \
       --source-file-list "$SRC_LIST" \
       --swift-const-vals-list "$CONST_LIST" \
-      --force >/dev/null 2>&1; then
+      --force >/dev/null 2>&1 && [[ -s "$METADATA_OUT/extract.actionsdata" ]]; then
       echo "Extracted AppIntents metadata into Metadata.appintents"
     else
       rm -rf "$METADATA_OUT"

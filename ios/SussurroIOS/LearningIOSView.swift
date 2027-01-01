@@ -110,7 +110,7 @@ private struct LearningIOSView: View {
 
         Section {
             NavigationLink(pt ? "Vocabulário pessoal" : "Personal vocabulary") {
-                Form { VocabularySections(model: model, showLearning: false) }
+                VocabularyForm(model: model, showLearning: false) { EmptyView() }
                     .scrollDismissesKeyboard(.interactively)
                     .navigationTitle(L10n.personalVocabularyTitle(l))
             }

@@ -9,6 +9,10 @@ cmd="${1:-check}"
 # FoundationModels macro plugin on Xcode 27.2.
 swift_test=(swift test --force-resolved-versions --disable-index-store -debug-info-format none)
 
+if [[ -n "${SWIFTPM_BUILD_DIR:-}" ]]; then
+  swift_test+=(--scratch-path "$SWIFTPM_BUILD_DIR")
+fi
+
 case "$cmd" in
   check)
     echo "==> Checking @unchecked Sendable and SUSSURRO_DIAGNOSTICS..."

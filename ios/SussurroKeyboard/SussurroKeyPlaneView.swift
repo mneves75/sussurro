@@ -982,7 +982,9 @@ final class SussurroKeyPlaneView: UIView {
         let pt = language.resolvedIsPortuguese
         switch key.kind {
         case let .character(value): return value
-        case .shift: return shiftState == .capsLock ? "Caps Lock" : (pt ? "Maiúsculas" : "Shift")
+        case .shift:
+            if shiftState == .capsLock { return pt ? "Maiúsculas fixas" : "Caps Lock" }
+            return pt ? "Maiúsculas" : "Shift"
         case .backspace: return pt ? "Apagar" : "Delete"
         case .globe: return pt ? "Próximo teclado" : "Next keyboard"
         case .emoji: return "Emoji"

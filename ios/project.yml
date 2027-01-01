@@ -12,8 +12,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     # Keep equal to version.env (ReleaseBlockerRegressionTests.iOSProjectVersionMatchesVersionEnv).
-    MARKETING_VERSION: "0.16.0"
-    CURRENT_PROJECT_VERSION: "42"
+    MARKETING_VERSION: "0.17.0"
+    CURRENT_PROJECT_VERSION: "43"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: Q96FUTC5G8
@@ -56,9 +56,9 @@ targets:
         CFBundleLocalizations:
           - en
           - pt-BR
-        NSMicrophoneUsageDescription: Sussurro records your voice when you dictate or during an optional warm keyboard session (up to 500 ms idle in-memory pre-roll) for on-device transcription or your paired Mac.
+        NSMicrophoneUsageDescription: Sussurro records your voice for transcription on this device or your paired Mac. If you keep the mic active for the keyboard, up to 500 ms of audio stays in memory between dictations.
         NSSpeechRecognitionUsageDescription: Sussurro uses on-device Apple Speech recognition when selected or when memory is constrained.
-        NSLocalNetworkUsageDescription: Sussurro discovers your paired Mac on the local network for optional private transcription.
+        NSLocalNetworkUsageDescription: Sussurro uses your local network to find your Mac for optional transcription.
         NSBonjourServices:
           - _sussurro._tcp
         NSSupportsLiveActivities: true
@@ -109,7 +109,7 @@ targets:
         CFBundleLocalizations:
           - en
           - pt-BR
-        NSMicrophoneUsageDescription: Sussurro Keyboard captures audio when you tap Dictate (or automatically when Auto Start or Warm Session is enabled) for on-device transcription or your paired Mac.
+        NSMicrophoneUsageDescription: The Sussurro keyboard records your voice when you tap Dictate or use Auto-start. Audio is transcribed on this device or your paired Mac.
         NSSpeechRecognitionUsageDescription: Sussurro Keyboard uses on-device speech recognition when needed.
         NSExtension:
           NSExtensionAttributes:

@@ -30,9 +30,9 @@ public enum AppUILanguage: String, CaseIterable, Codable, Sendable, Identifiable
         case .system:
             current.resolvedIsPortuguese ? "Sistema" : "System"
         case .ptBR:
-            "Português (Brasil)"
+            current.resolvedIsPortuguese ? "Português (Brasil)" : "Portuguese (Brazil)"
         case .enUS:
-            "English (US)"
+            current.resolvedIsPortuguese ? "Inglês (EUA)" : "English (US)"
         }
     }
 }
@@ -44,12 +44,12 @@ public enum L10n {
     // MARK: - General / Navigation
     public static func appName() -> String { "Sussurro" }
     public static func privacyPolicyTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Política de Privacidade" : "Privacy Policy"
+        l.resolvedIsPortuguese ? "Política de privacidade" : "Privacy Policy"
     }
     public static func onDeviceNoThirdPartyAISummary(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "O reconhecimento de fala roda localmente por padrão. Se você parear um Mac opcional, o áudio pode ser processado no seu Mac pareado. O Sussurro não envia dados a serviços de IA de terceiros."
-            : "Speech recognition runs locally by default. If you pair an optional Mac, audio can be processed on your paired Mac. Sussurro does not use third-party cloud AI services."
+            ? "Por padrão, o Sussurro transcreve o áudio neste aparelho. Se você parear um Mac, o áudio pode ser enviado a ele para transcrição. Nenhum dado é enviado a serviços de IA de terceiros."
+            : "By default, Sussurro transcribes audio on this device. If you pair a Mac, audio can be sent to it for transcription. No data is sent to third-party AI services."
     }
     public static func done(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Pronto" : "Done" }
     public static func close(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Fechar" : "Close" }
@@ -78,7 +78,7 @@ public enum L10n {
         let mins = remainingSeconds / 60
         let secs = remainingSeconds % 60
         let formatted = String(format: "%d:%02d", mins, secs)
-        return l.resolvedIsPortuguese ? "Mic ativo · \(formatted)" : "Warm · \(formatted)"
+        return l.resolvedIsPortuguese ? "Microfone ativo · \(formatted)" : "Mic active · \(formatted)"
     }
 
     // MARK: - Hero Dictate Card & Controls
@@ -97,9 +97,9 @@ public enum L10n {
             ? "Deslize na barra inferior para voltar ao app anterior"
             : "Swipe the home bar to return to your previous app"
     }
-    public static func importAudio(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Importar Áudio" : "Import Audio" }
+    public static func importAudio(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Importar áudio" : "Import Audio" }
     public static func latestTranscript(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Última Transcrição" : "Latest Transcript"
+        l.resolvedIsPortuguese ? "Última transcrição" : "Latest Transcript"
     }
     public static func noSpeechCaptured(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Nenhuma fala capturada" : "No speech captured"
@@ -130,13 +130,13 @@ public enum L10n {
     }
     public static func companionSubtitle(_ l: AppUILanguage, macName: String) -> String {
         l.resolvedIsPortuguese
-            ? "Mac Companion pareado (\(macName))"
-            : "Mac Companion paired (\(macName))"
+            ? "Mac pareado (\(macName))"
+            : "Paired Mac (\(macName))"
     }
     public static func appleSpeechFallbackSubtitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Apple Speech iOS 26 (fallback do sistema)"
-            : "Apple Speech iOS 26 (system fallback)"
+            ? "Reconhecimento de fala do iOS"
+            : "iOS speech recognition"
     }
 
     public static func historyTitle(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Histórico" : "History" }
@@ -149,7 +149,7 @@ public enum L10n {
     }
     public static func dictationTitle(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Ditado" : "Dictation" }
     public static func dictationSubtitle(_ l: AppUILanguage, style: DictationStyle, lang: SupportedLanguage) -> String {
-        "\(styleName(style, l)) · \(lang == .pt ? "PT-BR" : lang.shortBadge)"
+        "\(styleName(style, l)) · \(languageName(lang, l))"
     }
     public static func keyboardTitle(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "Teclado" : "Keyboard" }
     public static func keyboardSubtitle(_ l: AppUILanguage, mode: KeyboardPresentationMode, theme: KeyboardColorTheme) -> String {
@@ -167,13 +167,16 @@ public enum L10n {
         switch pref {
         case .auto:
             l.resolvedIsPortuguese
-                ? "Automático (Mac → Kirinki EN / GPU / ANE → Apple Speech)"
-                : "Auto (Mac -> Kirinki EN / GPU / ANE -> Apple Speech)"
+                ? "Automático"
+                : "Automatic"
         case .companionOnly:
-            l.resolvedIsPortuguese ? "Somente Mac Companion" : "Mac Companion Only"
+            l.resolvedIsPortuguese ? "Somente no Mac" : "Mac only"
         case .localOnly:
-            l.resolvedIsPortuguese ? "Somente local no aparelho" : "Local On-Device Only"
+            l.resolvedIsPortuguese ? "Só neste aparelho" : "Local On-Device Only"
         }
+    }
+    public static func invalidPairingCode(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Código inválido. Cole o JSON completo do Mac." : "Invalid code. Paste the full JSON from your Mac."
     }
     public static func companionPairConfirmTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Permitir envio para o seu Mac?" : "Allow sending audio to your Mac?"
@@ -196,6 +199,60 @@ public enum L10n {
         }
         return "Once confirmed, Sussurro shares this device name when pairing and can send dictation audio, live dictation previews, recovered keyboard recordings, and imported or shared audio files (with language and mode) to your Mac at \(endpoint). The connection is encrypted and accepts only that Mac's certificate. No data is sent to third-party AI services."
     }
+    public static func message(for error: Error, _ l: AppUILanguage) -> String {
+        let pt = l.resolvedIsPortuguese
+        switch error {
+        case let error as VerifiedArchiveInstaller.InstallError:
+            switch error {
+            case .invalidBundle:
+                return pt ? "O arquivo não contém um modelo Core ML válido." : "The file doesn’t contain a valid Core ML model."
+            case .compileFailed:
+                return pt ? "Não foi possível compilar o modelo neste aparelho." : "Couldn’t compile the model on this device."
+            default:
+                return error.localizedDescription(portuguese: pt)
+            }
+        case let error as CompanionClientError:
+            if case let .httpError(code, _) = error {
+                return pt ? "O Mac retornou o erro HTTP \(code)." : "The Mac returned HTTP error \(code)."
+            }
+            return error.localizedDescription(portuguese: pt)
+        case AudioDecodeError.fileTooLarge, AudioDecodeError.audioTooLong:
+            return "\(fileOverLimit(l)). \(fileLimits(l))"
+        case AudioDecodeError.emptyAudio, CohereActorError.emptyAudio, AppleSpeechError.emptyAudio:
+            return noSpeechCaptured(l)
+        case is AudioDecodeError, AppleSpeechError.converterFailed:
+            return pt ? "Não foi possível ler o áudio. Tente outro arquivo." : "Couldn’t read the audio. Try another file."
+        case AppleSpeechError.localeUnsupported:
+            return pt ? "O reconhecimento de fala do iOS não aceita este idioma." : "iOS speech recognition doesn’t support this language."
+        case AppleSpeechError.modelNotInstalled:
+            return pt
+                ? "O reconhecimento de fala local não está disponível neste idioma. Abra o Sussurro para recuperar a gravação."
+                : "On-device speech recognition is unavailable for this language. Open Sussurro to recover the recording."
+        case AudioCaptureError.alreadyRecording:
+            return pt ? "Já há uma gravação em andamento." : "A recording is already in progress."
+        case AudioCaptureError.notRecording:
+            return pt ? "Não há gravação em andamento." : "No recording is in progress."
+        case AudioCaptureError.retirementInProgress:
+            return pt ? "Aguarde o fim da gravação anterior e tente novamente." : "Wait for the previous recording to finish and try again."
+        case AudioCaptureError.pinnedDeviceUnavailable:
+            return pt ? "O microfone foi desconectado. Reconecte-o e tente novamente." : "The microphone disconnected. Reconnect it and try again."
+        case AudioCaptureError.invalidInputFormat, AudioCaptureError.converterInitFailed:
+            return pt ? "Não foi possível preparar o áudio do microfone. Tente gravar de novo." : "Couldn’t prepare microphone audio. Try recording again."
+        case KirinkiCoreMLError.unsupportedLanguage:
+            return pt ? "O Kirinki só transcreve em inglês. Use o Cohere para outros idiomas." : "Kirinki only transcribes English. Use Cohere for other languages."
+        case CohereCoreMLRuntimeError.insufficientMemory:
+            return kbdLowMemory(l)
+        case CohereActorError.missingModel, CohereCoreMLRuntimeError.modelNotInstalled, KirinkiCoreMLError.missingModel:
+            return pt ? "Modelo não encontrado. Confira os modelos de fala." : "Model not found. Check your speech models."
+        case is CohereActorError, is CohereCoreMLRuntimeError, is KirinkiCoreMLError, is UnsupportedAlignmentError:
+            return pt ? "Não foi possível transcrever este áudio." : "Couldn’t transcribe this audio."
+        case let error as URLError:
+            return pt ? "Falha de conexão (\(error.errorCode)). Tente novamente." : "Connection failed (\(error.errorCode)). Try again."
+        default:
+            return error.localizedDescription
+        }
+    }
+
     public static func fileOverLimit(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Arquivo grande ou longo demais" : "File too large or too long"
     }
@@ -209,8 +266,8 @@ public enum L10n {
     }
     public static func labsDiagnosticsSubtitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Assinatura, isolamento de voz e teste local de GPU/ANE"
-            : "Signature, voice isolation & local GPU/ANE test"
+            ? "Assinatura, isolamento de voz e desempenho"
+            : "Signature, voice isolation, and performance"
     }
     public static func interfaceLanguageLabel(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Idioma do app" : "App Language"
@@ -219,7 +276,93 @@ public enum L10n {
         l.resolvedIsPortuguese ? "Refazer configuração inicial" : "Run setup again"
     }
     public static func acknowledgements(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Reconhecimentos" : "Acknowledgements"
+        l.resolvedIsPortuguese ? "Créditos" : "Acknowledgements"
+    }
+
+    // MARK: - Dictation choices
+    // Engine names are also used in model instructions. Only translate them at the UI boundary.
+    public static func languageName(_ language: SupportedLanguage, _ l: AppUILanguage) -> String {
+        let pt = l.resolvedIsPortuguese
+        switch language {
+        case .pt: return pt ? "Português (Brasil)" : "Portuguese (Brazil)"
+        case .en: return pt ? "Inglês" : "English"
+        case .auto: return pt ? "Detectar idioma" : "Auto-detect"
+        case .es: return pt ? "Espanhol" : "Spanish"
+        case .fr: return pt ? "Francês" : "French"
+        case .de: return pt ? "Alemão" : "German"
+        case .it: return pt ? "Italiano" : "Italian"
+        case .nl: return pt ? "Holandês" : "Dutch"
+        case .pl: return pt ? "Polonês" : "Polish"
+        case .el: return pt ? "Grego" : "Greek"
+        case .ar: return pt ? "Árabe" : "Arabic"
+        case .ja: return pt ? "Japonês" : "Japanese"
+        case .ko: return pt ? "Coreano" : "Korean"
+        case .vi: return pt ? "Vietnamita" : "Vietnamese"
+        case .zh: return pt ? "Chinês (mandarim)" : "Chinese (Mandarin)"
+        }
+    }
+
+    public static func transcriptModeName(_ mode: TranscriptMode, _ l: AppUILanguage) -> String {
+        switch mode {
+        case .clean: l.resolvedIsPortuguese ? "Limpa" : "Clean"
+        case .verbatim: l.resolvedIsPortuguese ? "Literal" : "Verbatim"
+        }
+    }
+
+    public static func polishModeName(_ mode: PolishMode, _ l: AppUILanguage) -> String {
+        switch mode {
+        case .off: l.resolvedIsPortuguese ? "Desativada" : "Off"
+        case .fixPunctuationAndTerms: l.resolvedIsPortuguese ? "Pontuação e termos" : "Punctuation and terms"
+        case .concise: l.resolvedIsPortuguese ? "Texto conciso" : "Concise text"
+        case .email: l.resolvedIsPortuguese ? "E-mail ou mensagem" : "Email or message"
+        case .codeComment: l.resolvedIsPortuguese ? "Nota técnica" : "Technical note"
+        }
+    }
+
+    public static func modelName(_ kind: ModelBundleKind, _ l: AppUILanguage) -> String {
+        switch kind {
+        case .compact3Bit: l.resolvedIsPortuguese ? "Compacto de 3 bits" : "Compact 3-bit"
+        case .full215B: l.resolvedIsPortuguese ? "Completo de 2,15 bilhões" : "2.15B Full"
+        default: kind.displayLabel
+        }
+    }
+
+    public static func loadProtection(failures: Int, _ l: AppUILanguage) -> String {
+        switch failures {
+        case 0: l.resolvedIsPortuguese ? "Sem interrupções" : "No interruptions"
+        case 1: l.resolvedIsPortuguese ? "1 interrupção" : "1 interruption"
+        default: l.resolvedIsPortuguese ? "Modelo pausado após \(failures) interrupções" : "Model paused after \(failures) interruptions"
+        }
+    }
+
+    public static func intelligenceStatus(_ status: FoundationModelsAvailability, _ l: AppUILanguage) -> String {
+        let pt = l.resolvedIsPortuguese
+        switch status {
+        case .available: return pt ? "Disponível" : "Available"
+        case .deviceNotEligible: return pt ? "Aparelho incompatível" : "Unsupported device"
+        case .appleIntelligenceNotEnabled: return pt ? "Ative a Apple Intelligence nos Ajustes." : "Turn on Apple Intelligence in Settings."
+        case .modelNotReady: return pt ? "Modelo ainda não está pronto" : "Model not ready yet"
+        case .unavailable: return pt ? "Indisponível" : "Unavailable"
+        }
+    }
+
+    public static func exportFormatName(_ format: SubtitleExportFormat, _ l: AppUILanguage) -> String {
+        switch format {
+        case .txt: l.resolvedIsPortuguese ? "Texto simples" : "Plain text"
+        case .srt: l.resolvedIsPortuguese ? "Legendas SubRip" : "SubRip subtitles"
+        case .vtt: l.resolvedIsPortuguese ? "Legendas WebVTT" : "WebVTT subtitles"
+        case .json: l.resolvedIsPortuguese ? "Tempos por palavra em JSON" : "Word timestamps in JSON"
+        }
+    }
+
+    public static func historySource(_ source: String, _ l: AppUILanguage) -> String {
+        // Older recordings store the source label in the language used at capture time.
+        switch source {
+        case "iOS Mic": l.resolvedIsPortuguese ? "Microfone" : "Microphone"
+        case "WAL Recovery": l.resolvedIsPortuguese ? "Áudio recuperado" : "Recovered audio"
+        case "Teclado", "Keyboard": keyboardTitle(l)
+        default: source
+        }
     }
 
     // MARK: - Style, Presentation, Theme, Haptics Names
@@ -235,27 +378,27 @@ public enum L10n {
     public static func styleDescription(_ style: DictationStyle, _ l: AppUILanguage) -> String {
         switch style {
         case .polished:
-            l.resolvedIsPortuguese ? "Frases completas, pontuação e limpeza de hesitações." : "Full sentences, punctuation, and filler cleanup."
+            l.resolvedIsPortuguese ? "O estilo revisado remove hesitações e pontua as frases." : "Polished removes filler words and adds punctuation."
         case .casual:
-            l.resolvedIsPortuguese ? "Tom de mensagem, sem ponto final em frases curtas." : "Texting tone, drops trailing period on short lines."
+            l.resolvedIsPortuguese ? "O estilo casual dispensa o ponto final nas mensagens de uma linha." : "Casual drops the final period in single-line messages."
         case .notes:
-            l.resolvedIsPortuguese ? "Transforma falas e itens em tópicos com marcadores." : "Formats spoken items into concise bullet points."
+            l.resolvedIsPortuguese ? "O estilo notas organiza o texto em tópicos." : "Notes organizes spoken items into bullet points."
         case .verbatim:
-            l.resolvedIsPortuguese ? "Exatamente como o modelo de fala reconheceu." : "Exactly as output by the speech model."
+            l.resolvedIsPortuguese ? "O estilo literal não formata listas nem converte pontuação falada." : "Verbatim skips list formatting and spoken punctuation."
         }
     }
 
     public static func presentationName(_ mode: KeyboardPresentationMode, _ l: AppUILanguage) -> String {
         switch mode {
         case .full: l.resolvedIsPortuguese ? "Teclado completo" : "Full Keyboard"
-        case .dictationBar: l.resolvedIsPortuguese ? "Barra de Ditado" : "Dictation Bar"
+        case .dictationBar: l.resolvedIsPortuguese ? "Barra de ditado" : "Dictation Bar"
         }
     }
 
     public static func autoStartName(_ auto: KeyboardAutoStart, _ l: AppUILanguage) -> String {
         switch auto {
         case .never: l.resolvedIsPortuguese ? "Nunca" : "Never"
-        case .onSwitch: l.resolvedIsPortuguese ? "Ao alternar teclado" : "On keyboard switch"
+        case .onSwitch: l.resolvedIsPortuguese ? "Ao mudar de teclado" : "On keyboard switch"
         case .always: l.resolvedIsPortuguese ? "Sempre" : "Always"
         }
     }
@@ -274,8 +417,8 @@ public enum L10n {
         case .automatic: l.resolvedIsPortuguese ? "Automático" : "Automatic"
         case .black: l.resolvedIsPortuguese ? "Preto" : "Black"
         case .white: l.resolvedIsPortuguese ? "Branco" : "White"
-        case .navy: l.resolvedIsPortuguese ? "Azul Marinho" : "Navy"
-        case .forest: l.resolvedIsPortuguese ? "Verde Floresta" : "Forest"
+        case .navy: l.resolvedIsPortuguese ? "Azul-marinho" : "Navy"
+        case .forest: l.resolvedIsPortuguese ? "Verde-floresta" : "Forest"
         case .ember: l.resolvedIsPortuguese ? "Âmbar" : "Ember"
         case .burgundy: l.resolvedIsPortuguese ? "Bordô" : "Burgundy"
         }
@@ -284,9 +427,9 @@ public enum L10n {
     public static func warmLabel(_ dur: WarmSessionDuration, _ l: AppUILanguage) -> String {
         switch dur {
         case .off: l.resolvedIsPortuguese ? "Desativado" : "Off"
-        case .fiveMinutes: "5m"
-        case .fifteenMinutes: "15m"
-        case .oneHour: "1h"
+        case .fiveMinutes: "5 min"
+        case .fifteenMinutes: "15 min"
+        case .oneHour: "1 h"
         }
     }
 
@@ -300,24 +443,24 @@ public enum L10n {
             : "Dictate a note or message on iPhone or iPad. With the on-device model, you can transcribe even when you’re offline."
     }
     public static func stepPermissionsTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Permissões Essenciais" : "Essential Permissions"
+        l.resolvedIsPortuguese ? "Permissões" : "Permissions"
     }
     public static func micAccessTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Microfone (para ditar)" : "Microphone Access (for dictation)"
+        l.resolvedIsPortuguese ? "Microfone para ditado" : "Microphone for dictation"
     }
-    public static func keyboardAddedTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Teclado Sussurro adicionado" : "Sussurro Keyboard added"
+    public static func keyboardSetupTitle(_ l: AppUILanguage) -> String {
+        l.resolvedIsPortuguese ? "Teclado Sussurro" : "Sussurro Keyboard"
     }
     public static func fullAccessTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Acesso Total do Teclado" : "Keyboard Full Access"
+        l.resolvedIsPortuguese ? "Permitir Acesso Total" : "Allow Full Access"
     }
     public static func fullAccessHint(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Ative em Ajustes > Geral > Teclado > Teclados > Sussurro > Permitir Acesso Total para ditar direto em qualquer app."
-            : "Enable in Settings > General > Keyboard > Keyboards > Sussurro > Allow Full Access for inline dictation in any app."
+            ? "Para ditar pelo teclado, abra Ajustes > Geral > Teclado > Teclados > Sussurro e ative “\(fullAccessTitle(l))”."
+            : "To dictate from the keyboard, go to Settings > General > Keyboard > Keyboards > Sussurro and turn on “\(fullAccessTitle(l))”."
     }
     public static func modelReadyTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Modelo de fala Offline" : "Offline Speech Model"
+        l.resolvedIsPortuguese ? "Modelo de fala offline" : "Offline Speech Model"
     }
     public static func testKeyboardFieldPrompt(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
@@ -326,24 +469,24 @@ public enum L10n {
     }
     public static func testKeyboardReadyPrompt(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Toque aqui para testar o teclado 🌐 Sussurro"
-            : "Tap here to test the 🌐 Sussurro keyboard"
+            ? "Teste o teclado Sussurro aqui"
+            : "Try the Sussurro keyboard here"
     }
     public static func yourTurnTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Sua vez de testar" : "Your Turn"
     }
     public static func yourTurnSubtitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Dite uma frase com o teclado Sussurro ou digite 3 palavras abaixo."
-            : "Dictate a sentence using Sussurro Keyboard or type 3 words below."
+            ? "Use o teclado Sussurro para ditar uma frase ou digitar três palavras."
+            : "Use the Sussurro keyboard to dictate a sentence or type three words."
     }
     public static func setupCompleteTitle(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Sussurro está pronto" : "Sussurro is ready"
     }
     public static func fullAccessNotConfirmed(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Ainda não confirmado — abra o teclado Sussurro no campo abaixo"
-            : "Not confirmed yet — switch to Sussurro in the field below"
+            ? "Para confirmar o acesso, abra o teclado Sussurro no campo de teste."
+            : "Switch to Sussurro in the practice field to confirm access."
     }
 
     // MARK: - Live Dictation Pill
@@ -356,7 +499,7 @@ public enum L10n {
 
     // MARK: - Personal Vocabulary & Learned Words
     public static func personalVocabularyTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Dicionário Pessoal" : "Personal Vocabulary"
+        l.resolvedIsPortuguese ? "Dicionário pessoal" : "Personal Vocabulary"
     }
     public static func personalVocabularyPlaceholder(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Nome, sigla ou termo técnico" : "Name, acronym or technical term"
@@ -411,26 +554,30 @@ public enum L10n {
             : "The keyboard will erase these local records.\n\n\(list)\n\nPersonal vocabulary and replacements will be kept. This can’t be undone."
     }
     public static func textReplacementsTitle(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Substituições de Texto" : "Text Replacements"
+        l.resolvedIsPortuguese ? "Substituições de texto" : "Text Replacements"
     }
 
     // MARK: - Keyboard Extension Strings
     public static func kbdSpace(_ l: AppUILanguage) -> String { l.resolvedIsPortuguese ? "espaço" : "space" }
     public static func kbdReturn(_ l: AppUILanguage, typeCode: Int) -> String {
-        // Matches UIReturnKeyType rawValue: 1=go, 4=next, 6=search, 7=send, 9=done
+        // UIReturnKeyType raw values, including action keys used in web forms.
         switch typeCode {
         case 1: l.resolvedIsPortuguese ? "ir" : "go"
+        case 2, 6, 8: l.resolvedIsPortuguese ? "buscar" : "search"
+        case 3: l.resolvedIsPortuguese ? "entrar" : "join"
         case 4: l.resolvedIsPortuguese ? "próximo" : "next"
-        case 6: l.resolvedIsPortuguese ? "buscar" : "search"
+        case 5: l.resolvedIsPortuguese ? "rota" : "route"
         case 7: l.resolvedIsPortuguese ? "enviar" : "send"
         case 9: l.resolvedIsPortuguese ? "ok" : "done"
+        case 10: l.resolvedIsPortuguese ? "emergência" : "emergency"
+        case 11: l.resolvedIsPortuguese ? "continuar" : "continue"
         default: l.resolvedIsPortuguese ? "retorno" : "return"
         }
     }
     public static func kbdFullAccessBanner(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese
-            ? "Ative Acesso Total em Ajustes > Sussurro > Teclados"
-            : "Allow Full Access in Settings > Sussurro > Keyboards"
+            ? "Ative o Acesso Total em Ajustes > Apps > Sussurro > Teclados"
+            : "Allow Full Access in Settings > Apps > Sussurro > Keyboards"
     }
     public static func kbdOpenApp(_ l: AppUILanguage) -> String {
         l.resolvedIsPortuguese ? "Abrir Sussurro" : "Open Sussurro"
@@ -445,6 +592,6 @@ public enum L10n {
         l.resolvedIsPortuguese ? "Colar" : "Paste"
     }
     public static func kbdLowMemory(_ l: AppUILanguage) -> String {
-        l.resolvedIsPortuguese ? "Pouca RAM — Abrir Sussurro" : "Low RAM — Open Sussurro"
+        l.resolvedIsPortuguese ? "Pouca memória. Abra o Sussurro." : "Low memory. Open Sussurro."
     }
 }

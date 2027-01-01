@@ -1,7 +1,7 @@
 import Accelerate
 import Foundation
 
-public enum CohereCoreMLRuntimeError: Error, LocalizedError, Equatable, Sendable {
+public enum CohereCoreMLRuntimeError: TranscriptionFailure, Equatable, Sendable {
     case modelNotInstalled(String)
     case invalidResourceSize(String)
     case invalidConfig(String)
@@ -13,7 +13,7 @@ public enum CohereCoreMLRuntimeError: Error, LocalizedError, Equatable, Sendable
     case alignmentFailed(String)
     case insufficientMemory
 
-    public var errorDescription: String? {
+    var message: String.LocalizationValue {
         switch self {
         case let .modelNotInstalled(path):
             "Cohere Core ML model not installed at \(path)."

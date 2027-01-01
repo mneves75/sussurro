@@ -13,7 +13,7 @@ private func resolvedWidgetLanguage() -> AppUILanguage {
 }
 
 struct StartSussurroDictationIntent: AppIntent {
-    static let title: LocalizedStringResource = "Start Sussurro Dictation"
+    static let title: LocalizedStringResource = "Open Sussurro for Dictation"
     static let openAppWhenRun = true
 
     func perform() async throws -> some IntentResult {
@@ -80,11 +80,11 @@ struct SussurroControlToggle: ControlWidget {
                 Label(L10n.dictateCTA(l), systemImage: "mic.fill")
             }
         }
-        .displayName(l.resolvedIsPortuguese ? "Ditado Sussurro" : "Sussurro Dictation")
+        .displayName(l.resolvedIsPortuguese ? "Ditado do Sussurro" : "Sussurro Dictation")
         .description(
             l.resolvedIsPortuguese
-                ? "Abre o Sussurro e inicia o ditado privado no aparelho."
-                : "Launch Sussurro and start private on-device dictation."
+                ? "Abra o Sussurro para ditar."
+                : "Open Sussurro to dictate."
         )
     }
 }

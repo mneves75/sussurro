@@ -1,11 +1,13 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.16.0 (build 42) · host, keyboard (split emoji + dictation controllers, smart punctuation & chorded Shift), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
+**Status:** v0.17.0 (build 43) · host, keyboard (split emoji + dictation controllers, smart punctuation & chorded Shift), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
 
 ---
+
+Both dictionary entry points use the same vocabulary form. Removed entries stay in a view-local undo stack until dismissal. Restoration checks for newer rules, updates deletion markers and reads the saved settings back before reporting success. Copy feedback is scoped to the displayed text. A stop confirms saving only after the history commit.
 
 ## 1. Target Topology
 

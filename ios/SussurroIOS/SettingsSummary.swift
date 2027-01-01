@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// Menu pickers truncate the selected value at accessibility sizes. A list lets it wrap.
+struct SettingsPickerLayout: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    func body(content: Content) -> some View {
+        if textSize.isAccessibilitySize {
+            content.pickerStyle(.navigationLink)
+        } else {
+            content
+        }
+    }
+}
+
 /// A live summary above the grouped controls, sized to the user's preferred text.
 struct SettingsSummary: View {
     let symbol: String

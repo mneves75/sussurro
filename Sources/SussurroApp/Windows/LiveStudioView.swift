@@ -16,13 +16,13 @@ struct LiveStudioView: View {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Estúdio ao vivo")
+                        Text("Live Studio")
                             .font(.title.bold())
                             .accessibilityAddTraits(.isHeader)
                         engineStatusPill
                     }
                     Spacer()
-                    Button("Ajustes", systemImage: "slider.horizontal.3", action: openSettingsWindow)
+                    Button("Settings", systemImage: "slider.horizontal.3", action: openSettingsWindow)
                         .buttonStyle(.bordered)
                 }
                 studioControlBar
@@ -34,14 +34,14 @@ struct LiveStudioView: View {
                     recordingStudioPanel(handsFree: handsFree, startedAt: startedAt, livePreview: livePreview)
                 case .loadingModel:
                     activePipelineCard(
-                        progress: TranscriptionProgress(sourceName: "Cohere Metal", stage: .loadingModel),
+                        progress: TranscriptionProgress(sourceName: coordinator.settings.modelVariant.studioLabel, stage: .loadingModel),
                         allowCancel: false
                     )
                 case let .transcribing(progress):
                     activePipelineCard(progress: progress, allowCancel: true)
                 case .polishing:
                     activePipelineCard(
-                        progress: TranscriptionProgress(sourceName: "Transcrição", stage: .polishing, decodeFraction: 1.0),
+                        progress: TranscriptionProgress(sourceName: String(localized: "Transcript"), stage: .polishing, decodeFraction: 1.0),
                         allowCancel: true
                     )
                 }
@@ -50,10 +50,10 @@ struct LiveStudioView: View {
             .padding(24)
             .frame(maxWidth: .infinity)
         }
-        .alert("Arquivo não suportado", isPresented: $invalidDropAlert) {
+        .alert("Unsupported File", isPresented: $invalidDropAlert) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Arraste um arquivo local de áudio ou vídeo (.m4a, .wav, .mp3, .flac, .aiff, .mp4, .mov).")
+            Text("Choose an audio or video file on this Mac, such as M4A, WAV, MP3, MP4 or MOV.")
         }
     }
 
@@ -78,35 +78,51 @@ struct LiveStudioView: View {
     }
 
     private var quickEngineControls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                languagePicker
+                precisionAndTiming
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                languagePicker
+                precisionAndTiming
+            }
+        }
+        .disabled(coordinator.phase.isBusy)
+    }
+
+    private var languagePicker: some View {
+        Picker("Dictation language", selection: $coordinator.settings.language) {
+            ForEach(SupportedLanguage.allCases) { language in
+                Text(language.studioLabel).tag(language)
+            }
+        }
+        .labelsHidden()
+        .frame(minWidth: 144, maxWidth: 198)
+    }
+
+    private var precisionAndTiming: some View {
         HStack(spacing: 10) {
-            Picker("Idioma", selection: $coordinator.settings.language) {
-                Text("PT-BR").tag(SupportedLanguage.pt)
-                Text("EN").tag(SupportedLanguage.en)
-                Text("Auto").tag(SupportedLanguage.auto)
-                ForEach(SupportedLanguage.allCases.filter { ![.pt, .en, .auto].contains($0) }) { lang in
-                    Text(lang.studioLabel).tag(lang)
+            if coordinator.modelFolderStatus.supportsDecoderPrecisionSelection {
+                Picker("Precision", selection: $coordinator.settings.quantization) {
+                    Text("INT4").tag(QuantizationMode.int4)
+                    Text("Balanced").tag(QuantizationMode.balanced)
+                    Text("INT8").tag(QuantizationMode.int8)
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .help("INT4 is faster. Balanced uses 8-bit output and 4-bit decoding. INT8 favors accuracy.")
             }
-            .labelsHidden()
-            .frame(minWidth: 94, maxWidth: 178)
-            .disabled(coordinator.phase.isBusy)
 
-            Picker("Precisão", selection: $coordinator.settings.quantization) {
-                Text("INT4").tag(QuantizationMode.int4)
-                Text("Bal.").tag(QuantizationMode.balanced)
-                Text("INT8").tag(QuantizationMode.int8)
+            if coordinator.modelFolderStatus.hasWordTimestamps {
+                Toggle("Words", isOn: coordinator.supportsWordTiming ? $coordinator.settings.wordTimestampsEnabled : .constant(false))
+                    .toggleStyle(.checkbox)
+                    .accessibilityLabel("Word timing")
+                    .disabled(!coordinator.supportsWordTiming)
+                    .help(coordinator.supportsWordTiming
+                        ? String(localized: "Time each word for playback and SRT or VTT subtitles.")
+                        : String(localized: "Word timing is unavailable for this language."))
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(minWidth: 156, maxWidth: 250)
-            .disabled(coordinator.phase.isBusy || !coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
-            .help("INT4 acelera arquivos longos; Balanced usa 8-bit na saída/MLP e 4-bit no restante; INT8 prioriza precisão máxima.")
-
-            Toggle("Palavras", isOn: $coordinator.settings.wordTimestampsEnabled)
-                .toggleStyle(.checkbox)
-                .font(.caption)
-                .disabled(coordinator.phase.isBusy || !coordinator.modelFolderStatus.hasWordTimestamps)
-                .help("Gerar alinhamento por palavra para karaoke e legendas SRT/VTT.")
         }
     }
 
@@ -114,25 +130,25 @@ struct LiveStudioView: View {
     private var idleStudioContent: some View {
         if case let .result(entry, outcome) = coordinator.phase {
             HStack(spacing: 12) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                Image(systemName: outcome.statusIcon)
+                    .foregroundStyle(outcome.statusTint)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(outcome.badgeText) · \(entry.sourceName)")
+                    Text("\(outcome.studioLabel) · \(entry.displaySource)")
                         .font(.callout.weight(.semibold))
-                    Text(String(format: "%.1fs transcritos em %.0f ms (%.0fx RT)", entry.timing.audioSeconds, entry.timing.totalMs, entry.timing.rtfx))
+                    Text(entry.timing.studioSummary)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Abrir Transcrição") {
+                Button("Open Transcript") {
                     onSelectHistoryEntry(entry)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             }
             .padding(14)
-            .background(Color.green.opacity(0.08), in: .rect(cornerRadius: 12))
+            .background(outcome.statusTint.opacity(0.08), in: .rect(cornerRadius: 12))
         } else if case let .error(message) = coordinator.phase {
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -141,7 +157,7 @@ struct LiveStudioView: View {
                 Text(message)
                     .font(.callout)
                 Spacer()
-                Button("Dispensar") {
+                Button("Dismiss") {
                     coordinator.dismissHUD()
                 }
                 .buttonStyle(.bordered)
@@ -168,7 +184,7 @@ struct LiveStudioView: View {
 
         if !coordinator.history.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Recentes", systemImage: "clock")
+                Label("Recent", systemImage: "clock")
                     .font(.title3.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
 
@@ -187,10 +203,10 @@ struct LiveStudioView: View {
                                     HStack(spacing: 8) {
                                         Text(entry.language.shortBadge)
                                         Text("·")
-                                        Text(entry.sourceName)
+                                        Text(entry.displaySource)
                                             .lineLimit(1)
                                         Text("·")
-                                        Text("\(formatDuration(entry.timing.audioSeconds)) em \(formatTimingMs(entry.timing.totalMs)) (\(String(format: "%.0fx RT", entry.timing.rtfx)))")
+                                        Text(entry.timing.studioSummary)
                                     }
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
@@ -200,13 +216,13 @@ struct LiveStudioView: View {
                             }
                             .buttonStyle(.plain)
 
-                            Button("Copiar", systemImage: "doc.on.doc") {
+                            Button("Copy", systemImage: "doc.on.doc") {
                                 coordinator.copyEntry(entry)
                             }
                             .labelStyle(.iconOnly)
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .help("Copiar texto completo")
+                            .help("Copy full text")
                         }
                         .padding(.vertical, 6)
                         if entry.id != coordinator.history.prefix(4).last?.id {
@@ -220,7 +236,7 @@ struct LiveStudioView: View {
 
     private var dictationActionCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Microfone", systemImage: "mic.fill")
+            Label("Microphone", systemImage: "mic.fill")
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.tint)
 
@@ -232,11 +248,11 @@ struct LiveStudioView: View {
             Spacer(minLength: 8)
 
             if !coordinator.engineStatus.isReady && !coordinator.modelFolderStatus.hasRequiredWeights {
-                Button("Configurar modelo", systemImage: "cpu", action: openSettingsWindow)
+                Button("Choose Model", systemImage: "cpu", action: openSettingsWindow)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
             } else {
-                Button("Ditar", systemImage: "mic.fill") {
+                Button("Dictate", systemImage: "mic.fill") {
                     coordinator.startRecording(handsFree: true)
                 }
                 .buttonStyle(.borderedProminent)
@@ -255,11 +271,11 @@ struct LiveStudioView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 12) {
-                Label("Áudio ou vídeo", systemImage: "doc.audio")
+                Label("Audio or Video", systemImage: "doc.audio")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.primary)
 
-                Text("Solte um arquivo aqui ou use ⌘O para escolher no Finder.")
+                Text("Drop a file here or press ⌘O to choose one.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
@@ -267,7 +283,7 @@ struct LiveStudioView: View {
                 Spacer(minLength: 8)
 
                 HStack {
-                    Label("Escolher arquivo…", systemImage: "folder")
+                    Label("Choose File…", systemImage: "folder")
                         .font(.callout.weight(.medium))
                         .frame(minHeight: 32)
                         .foregroundStyle(Color.accentColor)
@@ -313,7 +329,7 @@ struct LiveStudioView: View {
                         .fill(.red)
                         .frame(width: 10, height: 10)
                         .accessibilityHidden(true)
-                    Text(handsFree ? "Gravando (Mãos Livres)" : "Gravando (Push-to-Talk)")
+                    Text(handsFree ? String(localized: "Recording hands-free") : String(localized: "Recording while key is held"))
                         .font(.headline)
                 }
 
@@ -342,13 +358,13 @@ struct LiveStudioView: View {
             }
 
             HStack(spacing: 12) {
-                Button("Parar e Transcrever", systemImage: "stop.fill") {
+                Button("Stop and Transcribe", systemImage: "stop.fill") {
                     coordinator.stopRecording()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
 
-                Button("Cancelar", systemImage: "xmark") {
+                Button("Cancel", systemImage: "xmark") {
                     coordinator.cancelRecording()
                 }
                 .buttonStyle(.bordered)
@@ -365,7 +381,9 @@ struct LiveStudioView: View {
                     .controlSize(.small)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(progress.sourceName)
+                    Text(progress.displaySource)
+                        .truncationMode(.middle)
+                        .help(progress.displaySource)
                         .font(.headline)
                         .lineLimit(1)
                     Text(stageDetailLabel(progress))
@@ -376,7 +394,7 @@ struct LiveStudioView: View {
                 Spacer()
 
                 if allowCancel {
-                    Button("Cancelar", systemImage: "xmark.circle") {
+                    Button("Cancel", systemImage: "xmark.circle") {
                         coordinator.cancelTranscription()
                     }
                     .buttonStyle(.bordered)
@@ -389,42 +407,42 @@ struct LiveStudioView: View {
 
             stagePipelinePills(current: progress.stage)
 
-            HStack(spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 146), spacing: 12)], spacing: 12) {
                 metricBox(
-                    title: "Progresso",
+                    title: "Progress",
                     value: String(format: "%.0f%%", progress.fractionCompleted * 100.0),
                     subtitle: progress.totalChunks > 1
-                        ? "bloco \(progress.completedChunks)/\(progress.totalChunks)"
-                        : progress.stage.displayLabel
+                        ? String(localized: "Chunk \(progress.completedChunks) of \(progress.totalChunks)")
+                        : progress.stage.studioLabel
                 )
                 metricBox(
-                    title: "Áudio Processado",
+                    title: "Processed audio",
                     value: progress.totalAudioSeconds > 0
                         ? "\(formatDuration(progress.processedAudioSeconds)) / \(formatDuration(progress.totalAudioSeconds))"
-                        : "Preparando",
-                    subtitle: "\(coordinator.settings.quantization.shortLabel) · \(coordinator.settings.language.shortBadge)"
+                        : String(localized: "Preparing"),
+                    subtitle: "\(coordinator.settings.quantization.studioShortLabel) · \(coordinator.settings.language.shortBadge)"
                 )
                 metricBox(
-                    title: "Velocidade",
+                    title: "Speed",
                     value: progress.speedRTFX > 0 ? String(format: "%.0f× RT", progress.speedRTFX) : "—",
                     subtitle: progress.elapsedInferenceSeconds > 0
-                        ? String(format: "%.1fs GPU", progress.elapsedInferenceSeconds)
-                        : "Aguardando"
+                        ? progress.elapsedInferenceSeconds.formatted(.number.precision(.fractionLength(1))) + " s"
+                        : String(localized: "Waiting")
                 )
                 metricBox(
-                    title: "Tempo Restante",
-                    value: progress.estimatedRemainingSeconds.map { formatDuration($0) } ?? "Calculando…",
-                    subtitle: "\(progress.wordCount) palavras"
+                    title: "Time left",
+                    value: progress.estimatedRemainingSeconds.map { formatDuration($0) } ?? String(localized: "Calculating…"),
+                    subtitle: String(localized: "Words · \(progress.wordCount)")
                 )
             }
 
             if !progress.partialText.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("Transcrição em Tempo Real")
+                        Text("Live Transcript")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        Toggle("Acompanhar fim", isOn: $autoScrollStream)
+                        Toggle("Follow new text", isOn: $autoScrollStream)
                             .toggleStyle(.checkbox)
                             .font(.caption)
                     }
@@ -458,11 +476,11 @@ struct LiveStudioView: View {
     }
 
     private func stagePipelinePills(current: TranscriptionStage) -> some View {
-        let stages: [(TranscriptionStage, String)] = [
-            (.decoding, "Decodificando"),
-            (.transcribing, "Transcrevendo"),
-            (.polishing, "Polindo"),
-            (.saving, "Salvando"),
+        let stages: [(TranscriptionStage, LocalizedStringKey)] = [
+            (.decoding, "Decoding"),
+            (.transcribing, "Transcribing"),
+            (.polishing, "Editing"),
+            (.saving, "Saving"),
         ]
         return HStack(spacing: 8) {
             ForEach(stages, id: \.0.rawValue) { stage, title in
@@ -479,10 +497,10 @@ struct LiveStudioView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Etapa atual: \(current.displayLabel)")
+        .accessibilityLabel("Current stage · \(current.studioLabel)")
     }
 
-    private func metricBox(title: String, value: String, subtitle: String) -> some View {
+    private func metricBox(title: LocalizedStringKey, value: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.caption)
@@ -491,9 +509,9 @@ struct LiveStudioView: View {
                 .font(.callout.monospacedDigit().weight(.semibold))
                 .lineLimit(1)
             Text(subtitle)
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
@@ -504,18 +522,18 @@ struct LiveStudioView: View {
     private func stageDetailLabel(_ progress: TranscriptionProgress) -> String {
         switch progress.stage {
         case .loadingModel:
-            return "Carregando pesos e compilando kernels Metal…"
+            return String(localized: "Preparing the speech model…")
         case .decoding:
-            return String(format: "Convertendo faixa de áudio para 16 kHz (%.0f%%)…", progress.decodeFraction * 100.0)
+            return String(localized: "Converting audio to 16 kHz (\(progress.decodeFraction.formatted(.percent.precision(.fractionLength(0)))))…")
         case .transcribing:
             if progress.totalChunks > 1 {
-                return "Bloco \(progress.completedChunks) de \(progress.totalChunks) concluído"
+                return String(localized: "Processed \(progress.completedChunks) of \(progress.totalChunks) chunks")
             }
-            return "Executando inferência Cohere Metal…"
+            return String(localized: "Turning speech into text…")
         case .polishing:
-            return "Refinando pontuação e formatação com Apple Intelligence…"
+            return String(localized: "Checking punctuation and formatting with Apple Intelligence…")
         case .saving:
-            return "Persistindo histórico e timestamps…"
+            return String(localized: "Saving the transcript and timing…")
         }
     }
 
@@ -538,25 +556,19 @@ struct LiveStudioView: View {
         return String(format: "%d:%02d", m, s)
     }
 
-    private func formatTimingMs(_ ms: Double) -> String {
-        if ms >= 1000 {
-            return String(format: "%.1fs", ms / 1000.0)
-        }
-        return String(format: "%.0f ms", ms)
-    }
 }
 
 extension DictationCoordinator {
     var dictationHint: String {
         if !engineStatus.isReady && !modelFolderStatus.hasRequiredWeights {
-            return "Escolha um modelo instalado para começar a ditar."
+            return String(localized: "Choose an installed model to start dictating.")
         }
         if pttMonitorActive && settings.modifierPTTKey != .disabled {
-            return "Segure \(settings.modifierPTTKey.displayName) e solte para transcrever."
+            return String(localized: "Hold \(settings.modifierPTTKey.studioLabel) to dictate. Release to transcribe.")
         }
         if carbonHotKeyActive && settings.carbonKeyCode == 49 && settings.carbonModifiers == 2048 {
-            return "Pressione ⌥Espaço para iniciar e parar o ditado."
+            return String(localized: "Press ⌥Space to start or stop dictation.")
         }
-        return "Inicie o ditado e fale. Pare a gravação para transcrever."
+        return String(localized: "Click Dictate and speak. Click Stop to transcribe.")
     }
 }

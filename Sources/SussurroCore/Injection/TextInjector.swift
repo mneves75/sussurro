@@ -189,7 +189,7 @@ public enum TextInjector {
             snapshot = activeSnapshot
         } else {
             guard let captured = ClipboardManager.captureSnapshotIfWithinBudget(from: pasteboard) else {
-                return .failed("Clipboard > 25 MB preserved; saved in History")
+                return .failed(String(localized: "The clipboard exceeds 25 MB. Find your transcript in History."))
             }
             snapshot = captured
         }
@@ -207,7 +207,7 @@ public enum TextInjector {
         let unchanged = stillFocused()
         guard pasteboard.changeCount == writtenChangeCount else {
             clearPendingTasksAndSnapshot(slotKey)
-            return .failed("Clipboard changed before paste; saved in History")
+            return .failed(String(localized: "The clipboard changed before pasting. Find your transcript in History."))
         }
         guard unchanged else {
             return finishCopyFallback(.copyFocusChanged, outcome: .copiedFocusChanged)
@@ -221,7 +221,7 @@ public enum TextInjector {
             assert(machine.holdsAllInvariants)
             clearPendingTasksAndSnapshot(slotKey)
             ClipboardManager.writeText(payload, transient: false, to: pasteboard)
-            return .failed("CGEvent synthesis failed")
+            return .failed(String(localized: "Couldn’t send the paste shortcut."))
         }
         machine.apply(.postClipboardPaste)
         assert(machine.holdsAllInvariants)

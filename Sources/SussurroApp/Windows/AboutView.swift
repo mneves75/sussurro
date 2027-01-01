@@ -8,8 +8,8 @@ struct AboutView: View {
     private var version: String {
         let info = Bundle.main.infoDictionary
         guard let version = info?["CFBundleShortVersionString"] as? String,
-              let build = info?["CFBundleVersion"] as? String else { return "Desenvolvimento" }
-        return "Versão \(version) (\(build))"
+              let build = info?["CFBundleVersion"] as? String else { return String(localized: "Development build") }
+        return String(localized: "Version \(version) (\(build))")
     }
 
     var body: some View {
@@ -29,19 +29,19 @@ struct AboutView: View {
             }
 
             VStack(spacing: 10) {
-                Label("Ditado e transcrição no Mac", systemImage: "waveform")
+                Label("Dictation and transcription on Mac", systemImage: "waveform")
                     .font(.headline)
                     .foregroundStyle(.tint)
-                LabeledContent("Motor", value: coordinator.engineStatus.label)
-                LabeledContent("Modelo", value: coordinator.settings.modelVariant.displayName)
+                LabeledContent("Speech recognition", value: coordinator.engineStatus.studioLabel)
+                LabeledContent("Model", value: coordinator.settings.modelVariant.studioLabel)
             }
             .padding(16)
             .background(.background.secondary, in: .rect(cornerRadius: 16))
 
             HStack(spacing: 18) {
-                resource("Site", "safari", "https://mneves75.github.io/sussurro/")
+                resource(String(localized: "Website"), "safari", "https://mneves75.github.io/sussurro/")
                 resource("GitHub", "chevron.left.forwardslash.chevron.right", "https://github.com/mneves75/sussurro")
-                resource("Novidades", "sparkles", "https://github.com/mneves75/sussurro/blob/main/CHANGELOG.md")
+                resource(String(localized: "What’s New"), "sparkles", "https://github.com/mneves75/sussurro/blob/main/CHANGELOG.md")
             }
 
             Divider()
@@ -51,14 +51,15 @@ struct AboutView: View {
                 resource("Cohere Transcribe 2.0 Nano", "waveform", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano")
                 resource("WhisperNotes Core ML (Apache 2.0)", "cpu", "https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml")
                 resource("Kirinki-110M (CC BY 4.0 / Apache 2.0)", "waveform.badge.magnifyingglass", "https://huggingface.co/FeanorLabs/Kirinki-110M")
-                Text("© 2026 Marcus Neves · Licença MIT")
+                Text("© 2026 Marcus Neves · MIT License")
                     .foregroundStyle(.secondary)
             }
             .font(.callout)
         }
         .padding(.horizontal, 28)
         .padding(.bottom, 26)
-        .frame(width: 396)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 416)
     }
 
     @ViewBuilder

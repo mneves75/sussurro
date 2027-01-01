@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.17.0] - 2027-01-01
+
+Build 43 brings the bilingual interface and dictionary changes onto the 0.16.0 keyboard.
+
+- The Mac menu, Studio, History, settings, Shortcuts and microphone prompts follow the interface language. Remote transcription failures keep their English API messages.
+- On iPhone and iPad, dictation controls stay in place when recording starts. Copy and save feedback distinguish an action from a successful history write. Large text gets more room in setup and settings.
+- Undo a removed replacement or a batch of vocabulary entries from either dictionary screen. A newer conflicting replacement blocks restoration.
+- The keyboard recognizes more everyday and technical terms, offers next words for 151 prompts and uses context for accents such as `meu avô`, `minha avó` and `a pé`. It leaves `todos nos` intact for sentences such as `todos nos ajudaram`. The swipe decoder is unchanged.
+- The simulator replay resolves relative input directories before launching the keyboard process. SwiftPM tests and Mac packaging accept an external `SWIFTPM_BUILD_DIR`.
+
 ## [0.16.0] - 2026-12-31
 
 Build 42 applies the latest learnings from auditing `anomalyco/hex` (`dc0f6c0`) alongside a five-pass mobile and web UI polish (`/break-ui`, `/fix-layout-shift`, `/mobile-native`, `/improve-animations review`, `/emil-design-eng`).

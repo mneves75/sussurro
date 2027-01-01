@@ -163,6 +163,8 @@ def main():
     parser.add_argument("--strip", nargs="+", metavar="TEXT", help="only show the suggestions for these texts; * marks what Space inserts")
     parser.add_argument("--unknown", action="store_true", help="list the words that iOS does not know")
     options = parser.parse_args()
+    # simctl starts the process inside the simulator, with a different working directory.
+    options.folder = options.folder.resolve()
     if options.state == "none" and not options.completions:
         parser.error("--state none is available only with --completions")
     with tempfile.TemporaryDirectory() as folder:

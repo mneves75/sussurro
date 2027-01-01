@@ -53,7 +53,7 @@ public enum VerifiedArchiveInstaller {
         }
 
         public var errorDescription: String? {
-            let isPT = Locale.preferredLanguages.first?.lowercased().hasPrefix("pt") == true
+            let isPT = Bundle.main.preferredLocalizations.first?.hasPrefix("pt") == true
             return localizedDescription(portuguese: isPT)
         }
     }

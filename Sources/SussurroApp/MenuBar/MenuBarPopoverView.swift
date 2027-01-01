@@ -24,8 +24,8 @@ struct MenuBarPopoverView: View {
             Divider()
             footerActions
         }
-        .padding(18)
-        .frame(width: 392)
+        .padding(16)
+        .frame(width: 404)
         .onDisappear {
             copyResetTask?.cancel()
             copiedEntryID = nil
@@ -52,7 +52,7 @@ struct MenuBarPopoverView: View {
                         .fill(coordinator.phase.isRecording ? Color.red : statusColor)
                         .frame(width: 7, height: 7)
                         .accessibilityHidden(true)
-                    Text(coordinator.phase.isRecording ? "Gravando" : coordinator.engineStatus.studioLabel)
+                    Text(coordinator.phase.isRecording ? String(localized: "Recording") : coordinator.engineStatus.studioLabel)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -62,20 +62,20 @@ struct MenuBarPopoverView: View {
             Spacer()
 
             if case .missingModel = coordinator.engineStatus {
-                Button("Ajustes") {
+                Button("Settings") {
                     openSettingsWindow()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
             } else if coordinator.phase.isRecording {
-                Button("Parar", systemImage: "stop.fill") {
+                Button("Stop", systemImage: "stop.fill") {
                     coordinator.stopRecording()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .controlSize(.large)
             } else {
-                Button("Ditar", systemImage: "mic.fill") {
+                Button("Dictate", systemImage: "mic.fill") {
                     coordinator.startRecording(handsFree: true)
                 }
                 .buttonStyle(.borderedProminent)
@@ -88,22 +88,23 @@ struct MenuBarPopoverView: View {
     private var quickControlsSection: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Picker("Idioma", selection: languageBinding) {
+                Picker("Language", selection: languageBinding) {
                     ForEach(SupportedLanguage.allCases) { language in
                         Text(language.studioLabel).tag(language)
                     }
                 }
                 .labelsHidden()
-                .accessibilityLabel("Idioma do ditado")
+                .accessibilityLabel("Dictation language")
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Picker("Modo", selection: modeBinding) {
-                    Text("Revisado").tag(TranscriptMode.clean)
-                    Text("Literal").tag(TranscriptMode.verbatim)
+                Picker("Transcript style", selection: modeBinding) {
+                    ForEach(TranscriptMode.allCases) { mode in
+                        Text(mode.studioLabel).tag(mode)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 146)
+                .frame(minWidth: 146)
             }
 
             HStack(spacing: 8) {
@@ -115,7 +116,7 @@ struct MenuBarPopoverView: View {
                     }
                 } label: {
                     Label(
-                        "Revisão · \(coordinator.settings.polishMode.studioLabel)",
+                        "Editing · \(coordinator.settings.polishMode.studioLabel)",
                         systemImage: "sparkles"
                     )
                     .font(.caption)
@@ -134,14 +135,16 @@ struct MenuBarPopoverView: View {
                     case .int8: .int4
                     }
                 } label: {
-                    Text(coordinator.settings.quantization.shortLabel)
+                    Text(coordinator.settings.quantization.studioShortLabel)
                         .font(.caption.monospaced().weight(.semibold))
                         .frame(minWidth: 38)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(!coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
-                .help("Alternar precisão do decodificador entre INT4 / Balanced / INT8")
+                .accessibilityLabel("Decoder precision")
+                .accessibilityValue(coordinator.settings.quantization.studioLabel)
+                .help("Change decoder precision")
             }
         }
     }
@@ -149,7 +152,7 @@ struct MenuBarPopoverView: View {
     private var recentTranscriptsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Button("Histórico", systemImage: "clock.arrow.circlepath") {
+                Button("History", systemImage: "clock.arrow.circlepath") {
                     coordinator.showingLiveStudio = false
                     openHistoryWindow()
                 }
@@ -157,7 +160,7 @@ struct MenuBarPopoverView: View {
                 .font(.headline)
                 Spacer()
                 if let latest = coordinator.history.first {
-                    Button("Colar última") {
+                    Button("Paste Last") {
                         coordinator.pasteEntry(latest)
                     }
                     .buttonStyle(.link)
@@ -217,14 +220,14 @@ struct MenuBarPopoverView: View {
                     .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(copiedEntryID == entry.id ? "Copiado" : "Copiar transcrição")
-            .help("Copiar transcrição")
+            .accessibilityLabel(copiedEntryID == entry.id ? String(localized: "Copied") : String(localized: "Copy transcript"))
+            .help("Copy transcript")
         }
     }
 
     private var footerActions: some View {
         HStack {
-            Button("Transcrever arquivo…", systemImage: "waveform.badge.plus") {
+            Button("Transcribe File…", systemImage: "waveform.badge.plus") {
                 if let url = AudioFilePicker.pickMediaFile() {
                     coordinator.transcribeFile(url: url)
                 }
@@ -235,43 +238,46 @@ struct MenuBarPopoverView: View {
 
             Spacer()
 
-            Button("Estúdio", systemImage: "waveform") {
+            Button("Studio", systemImage: "waveform") {
                 coordinator.showingLiveStudio = true
                 openHistoryWindow()
             }
             .buttonStyle(.borderless)
             .font(.caption)
 
-            Button("Ajustes", systemImage: "gearshape") {
+            Button("Settings", systemImage: "gearshape") {
                 openSettingsWindow()
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .font(.caption)
-            .help("Ajustes (⌘,)")
+            .accessibilityLabel("Settings")
+            .help("Settings (⌘,)")
 
-            Button("Sobre", systemImage: "info.circle") {
+            Button("About", systemImage: "info.circle") {
                 openAboutWindow()
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .font(.caption)
-            .help("Sobre o Sussurro")
+            .accessibilityLabel("About Sussurro")
+            .help("About Sussurro")
 
-            Button("Sair", systemImage: "power") {
+            Button("Quit", systemImage: "power") {
                 NSApp.terminate(nil)
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .font(.caption)
-            .help("Sair do Sussurro")
+            .accessibilityLabel("Quit Sussurro")
+            .help("Quit Sussurro")
         }
     }
 
     private func liveProgressBanner(_ progress: TranscriptionProgress) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(progress.sourceName)
+                Text(progress.displaySource)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 Spacer()
@@ -283,17 +289,17 @@ struct MenuBarPopoverView: View {
                 .progressViewStyle(.linear)
 
             HStack {
-                Text(progress.stage.displayLabel)
+                Text(progress.stage.studioLabel)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Abrir Estúdio") {
+                Button("Open Studio") {
                     coordinator.showLiveStudio()
                 }
                 .buttonStyle(.link)
                 .font(.caption2)
 
-                Button("Cancelar") {
+                Button("Cancel") {
                     coordinator.cancelTranscription()
                 }
                 .buttonStyle(.link)

@@ -1,3 +1,4 @@
 "CFBundleDisplayName" = "Sussurro";
-"NSMicrophoneUsageDescription" = "Sussurro records your voice when you dictate or during an optional warm keyboard session (up to 500 ms idle in-memory pre-roll) for on-device transcription or your paired Mac.";
+"NSMicrophoneUsageDescription" = "Sussurro records your voice for transcription on this device or your paired Mac. If you keep the mic active for the keyboard, up to 500 ms of audio stays in memory between dictations.";
 "NSSpeechRecognitionUsageDescription" = "Sussurro uses on-device Apple Speech recognition when selected or when memory is constrained.";
+"NSLocalNetworkUsageDescription" = "Sussurro uses your local network to find your Mac for optional transcription.";

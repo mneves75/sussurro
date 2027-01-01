@@ -1,7 +1,5 @@
-import AVFoundation
 import SussurroCore
 import SwiftUI
-import UIKit
 
 /// 4-step Hex-inspired onboarding in pt-BR and en-US.
 /// Strictly complies with App Review 5.1.1(iv): pre-permission CTAs use "Continue" / "Continuar".
@@ -37,6 +35,7 @@ struct OnboardingIOSView: View {
                 .padding(24)
                 .frame(maxWidth: .infinity)
             }
+            .id(step)
             .background(Color(uiColor: .systemGroupedBackground))
             .scrollDismissesKeyboard(.interactively)
             .safeAreaBar(edge: .bottom) {
@@ -85,7 +84,7 @@ struct OnboardingIOSView: View {
             Text(L10n.welcomeBody(l))
                 .font(.body)
                 .foregroundStyle(.secondary)
-            if model.bundledModelReady {
+            if model.offlineModelReady {
                 Label(l.resolvedIsPortuguese ? "Modelo instalado para uso offline" : "Model installed for offline use", systemImage: "checkmark.seal.fill")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -110,39 +109,9 @@ struct OnboardingIOSView: View {
                 .font(.title.bold())
 
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label(L10n.micAccessTitle(l), systemImage: model.micGranted ? "checkmark.circle.fill" : "mic.fill")
-                        .foregroundStyle(model.micGranted ? .green : .primary)
-                    Spacer()
-                    if !model.micGranted {
-                        Button(L10n.continueCTA(l)) {
-                            Task {
-                                _ = await AVAudioApplication.requestRecordPermission()
-                                model.refreshSetupStatus()
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-
+                MicrophoneSetupRow(model: model)
                 Divider()
-
-                HStack {
-                    Label(
-                        L10n.fullAccessTitle(l),
-                        systemImage: model.fullAccessConfirmed ? "checkmark.circle.fill" : "keyboard"
-                    )
-                    .foregroundStyle(model.fullAccessConfirmed ? .green : .primary)
-                    Spacer()
-                    if !model.fullAccessConfirmed {
-                        Button(L10n.openSettings(l)) {
-                            if let url = URL(string: UIApplication.openSettingsURLString) {
-                                UIApplication.shared.open(url)
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
+                KeyboardAccessRow(model: model)
 
                 if !model.fullAccessConfirmed {
                     Text(L10n.fullAccessHint(l))
@@ -164,18 +133,31 @@ struct OnboardingIOSView: View {
     }
 
     private var readyPage: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: model.missingSetupCount == 0 ? "checkmark.circle.fill" : "waveform.circle.fill")
+        let remaining = model.missingSetupCount
+        return VStack(alignment: .leading, spacing: 14) {
+            Image(systemName: remaining == 0 ? "checkmark.circle.fill" : "checklist")
                 .font(.system(size: 76))
                 .foregroundStyle(Color.accentColor)
                 .accessibilityHidden(true)
-            Text(model.missingSetupCount == 0 ? L10n.setupCompleteTitle(l) : L10n.appName())
-                .font(.largeTitle.bold())
-            Text(model.missingSetupCount == 0
-                 ? L10n.readyPill(l)
-                 : L10n.finishSetupPill(l, remaining: model.missingSetupCount))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            if remaining == 0 {
+                Text(L10n.setupCompleteTitle(l)).font(.largeTitle.bold())
+                Text(l.resolvedIsPortuguese
+                     ? "Na tela inicial, toque em Ditar para gravar. Você também pode ditar pelo teclado Sussurro."
+                     : "Tap Dictate on the Home screen to record. You can also dictate from the Sussurro keyboard.")
+            } else {
+                Text(l.resolvedIsPortuguese ? "Ajustes pendentes" : "Remaining setup")
+                    .font(.largeTitle.bold())
+                if !model.micGranted { Label(L10n.micAccessTitle(l), systemImage: "mic") }
+                if !model.keyboardAdded { Label(L10n.keyboardSetupTitle(l), systemImage: "keyboard") }
+                if !model.fullAccessConfirmed { Label(L10n.fullAccessTitle(l), systemImage: "keyboard.badge.ellipsis") }
+                if !model.offlineModelReady { Label(L10n.modelReadyTitle(l), systemImage: "cpu") }
+
+                let action = L10n.finishSetupPill(l, remaining: remaining)
+                Text(l.resolvedIsPortuguese
+                     ? "Você já pode importar áudio. Para retomar a configuração, toque em “\(action)” na tela inicial."
+                     : "You can import audio now. To continue setup, tap “\(action)” on the Home screen.")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
