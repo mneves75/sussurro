@@ -1,5 +1,13 @@
 import Foundation
 
+protocol TranscriptionFailure: LocalizedError {
+    var message: String.LocalizationValue { get }
+}
+
+extension TranscriptionFailure {
+    public var errorDescription: String? { String(localized: message) }
+}
+
 public enum EngineStatus: Equatable, Sendable {
     case unloaded
     case loading

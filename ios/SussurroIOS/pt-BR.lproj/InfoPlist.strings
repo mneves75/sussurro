@@ -1,3 +1,4 @@
 "CFBundleDisplayName" = "Sussurro";
-"NSMicrophoneUsageDescription" = "O Sussurro grava sua voz ao ditar ou durante uma sessão contínua opcional do teclado (pré-rolo em RAM de até 500 ms) para transcrição no aparelho ou no seu Mac pareado.";
+"NSMicrophoneUsageDescription" = "O Sussurro grava sua voz para transcrever neste aparelho ou no Mac pareado. Se mantiver o microfone ativo para o teclado, até 500 ms de áudio ficam na memória entre ditados.";
 "NSSpeechRecognitionUsageDescription" = "O Sussurro usa o reconhecimento de fala da Apple no aparelho quando selecionado ou com pouca memória.";
+"NSLocalNetworkUsageDescription" = "O Sussurro usa a rede local para encontrar seu Mac se você quiser transcrever nele.";

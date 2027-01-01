@@ -1,19 +1,19 @@
 import CohereMetal
 import Foundation
 
-public enum CohereActorError: LocalizedError {
+public enum CohereActorError: TranscriptionFailure {
     case missingModel(String)
     case emptyAudio
     case unsupportedAlignment(String)
 
-    public var errorDescription: String? {
+    var message: String.LocalizationValue {
         switch self {
         case let .missingModel(path):
-            "Cohere Transcribe weights not found at \(path). Run tools/export.py in ~/dev/cohere-metal first."
+            "Cohere Transcribe weights not found at \(path). Choose an installed model in Settings."
         case .emptyAudio:
             "No audible speech samples to transcribe."
         case let .unsupportedAlignment(reason):
-            reason
+            "\(reason)"
         }
     }
 }
@@ -259,16 +259,16 @@ public actor CohereMetalActor: TranscriptionEngine {
             throw CohereActorError.emptyAudio
         }
         guard language.supportsWordTimestamps else {
-            throw CohereActorError.unsupportedAlignment("Word timestamps are not supported for \(language.displayName).")
+            throw CohereActorError.unsupportedAlignment(String(localized: "Word timing is unavailable for this language."))
         }
         let check = Self.inspectModelFolder(folderURL)
         guard check.hasWordTimestamps else {
-            throw CohereActorError.unsupportedAlignment("Forced alignment requires a Nano bundle exported with alignment heads.")
+            throw CohereActorError.unsupportedAlignment(String(localized: "Choose a Nano model that supports word timing."))
         }
 
         let loaded = try ensureBackend(quantization: activeQuantization ?? .int4, encoder: .gpu)
         guard case let .standard(engine) = loaded else {
-            throw CohereActorError.unsupportedAlignment("Forced alignment is not supported on the 3-bit compact model.")
+            throw CohereActorError.unsupportedAlignment(String(localized: "The 3-bit compact model doesn’t support word timing."))
         }
 
         isInferencing = true

@@ -1774,7 +1774,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         }
         let availability = FoundationModelsPolisher.availability()
         guard availability.isAvailable else {
-            aiPromptStatus = availability.label
+            aiPromptStatus = L10n.intelligenceStatus(availability, uiLanguage)
             refreshAIPromptBar()
             return
         }
@@ -2399,7 +2399,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                 self.dictationDocumentSnapshot = nil
                 self.interactionMachine.apply(.transcriptionFailed)
                 self.refreshVoiceStatus()
-                self.showStatusMessage(error.localizedDescription)
+                self.showStatusMessage(L10n.message(for: error, self.uiLanguage))
             }
         }
     }

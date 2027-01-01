@@ -1,100 +1,114 @@
 {
-  "version": "0.16.0",
-  "build": 42,
+  "version": "0.17.0",
+  "build": 43,
   "appStoreVersion": "1.0",
-  "originBaseline": "b465626",
-  "hexAuditRevision": "dc0f6c0",
-  "status": "All native, TLA+, swipe replay, iOS simulator, live Core ML, web CLS, and audit fixture checks passed after fixing independent review findings V1-V10.",
-  "unverified": [
-    "Physical iPhone typing, microphone routing, Lockdown Mode, VoiceOver, memory pressure and warm dictation latency",
-    "CohereMetalIntegrationTests (weights absent at ~/.cache/cohere-metal/nano/weights.bin) and optional HF archive installer ZIP",
-    "Live Mac paste in external applications and macOS/iOS 26"
-  ],
+  "originBaseline": "38257b4090bff4560edc32319143f967c29d5e35",
+  "status": "Bilingual UI, feedback, undo and dictionary integration. See progress.md for scope and verification limits.",
   "checks": {
-    "native": {
-      "command": "./init.sh check",
-      "expected": "All 15 TLA+ models (5,090 distinct states), trace conformance, zero @unchecked Sendable / SUSSURRO_DIAGNOSTICS, and full Swift suite pass.",
-      "passed": 349,
-      "suites": 54,
-      "seconds": 45.233,
-      "models": 15,
-      "distinctStates": 5090,
-      "keyboardPlaneStates": 15
-    },
-    "swipes": {
-      "command": "python3 Scripts/keyboard-replay/swipes.py",
-      "trials": 500,
-      "top1Pct": 84.6,
-      "top3Pct": 92.0,
-      "emptyPct": 0.0,
-      "medianMS": 5.1,
-      "p95MS": 9.5
-    },
-    "ios": {
-      "command": "xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -skip-testing:SussurroIOSTests/SussurroIOSTests/phase0DeviceTelemetryAndBenchmarks && xcrun xcresulttool get test-results summary && python3 Scripts/audit_ios_app.py",
-      "simulator": "iPhone 18 Pro, iOS 27.3",
-      "passed": 71,
-      "parameterizedRuns": 85,
-      "failed": 0,
-      "skipped": 0,
-      "runtimeWarnings": 0,
-      "simulatorPayload": "passed",
-      "excluded": "phase0DeviceTelemetryAndBenchmarks (device only)"
-    },
-    "models": {
-      "command": "./init.sh check-models",
-      "coreMLPassed": 9,
-      "coreMLSuites": 3,
-      "seconds": 125.692,
-      "skipped": [
-        "CohereMetalIntegrationTests (weights absent at ~/.cache/cohere-metal/nano/weights.bin)",
-        "installsRealHuggingFaceArchiveViaSwiftInstallerIfProvided (optional archive absent)"
-      ]
-    },
-    "preflight": {
-      "auditFixtures": {
-        "command": "python3 Scripts/test_audit_ios_app.py",
-        "passed": 6,
-        "failed": 0
+    "native": "./init.sh check",
+    "models": "./init.sh check-models",
+    "ios": "Run both SussurroIOSTests suites on iPhone 18 Pro. Require nonzero passes and zero failures in xcresult.",
+    "dictionary": "Replay Scripts/keyboard-replay/sentences with both system dictionaries. Keep all correctly typed words. Also check --accents and both recorded swipe priorities.",
+    "website": "PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working"
+  },
+  "build42": {
+    "version": "0.16.0",
+    "build": 42,
+    "appStoreVersion": "1.0",
+    "originBaseline": "b465626",
+    "hexAuditRevision": "dc0f6c0",
+    "status": "All native, TLA+, swipe replay, iOS simulator, live Core ML, web CLS, and audit fixture checks passed after fixing independent review findings V1-V10.",
+    "unverified": [
+      "Physical iPhone typing, microphone routing, Lockdown Mode, VoiceOver, memory pressure and warm dictation latency",
+      "CohereMetalIntegrationTests (weights absent at ~/.cache/cohere-metal/nano/weights.bin) and optional HF archive installer ZIP",
+      "Live Mac paste in external applications and macOS/iOS 26"
+    ],
+    "checks": {
+      "native": {
+        "command": "./init.sh check",
+        "expected": "All 15 TLA+ models (5,090 distinct states), trace conformance, zero @unchecked Sendable / SUSSURRO_DIAGNOSTICS, and full Swift suite pass.",
+        "passed": 349,
+        "suites": 54,
+        "seconds": 45.233,
+        "models": 15,
+        "distinctStates": 5090,
+        "keyboardPlaneStates": 15
       },
-      "siteTargets": {
-        "command": "node --test Scripts/site_targets.test.mjs",
-        "passed": 2,
-        "failed": 0
-      }
-    },
-    "website": {
-      "command": "PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working",
-      "widths": [
-        375,
-        390,
-        768,
-        1440
-      ],
-      "languages": [
-        "pt-BR",
-        "en-US"
-      ],
-      "themes": [
-        "light",
-        "dark"
-      ],
-      "scenarios": 16,
-      "errors": 0,
-      "layoutShifts": 0,
-      "recentInputShifts": 0
-    },
-    "complexity": {
-      "tool": "cccc --no-cache --min 0",
-      "newAndModifiedFilesParseErrors": 0,
-      "keyRoutines": {
-        "KeyboardAudioStream.apply": 38,
-        "KeyboardMetrics.resolve": 24,
-        "WebKitKeyboardCapture.userContentController": 16,
-        "WebKitKeyboardCapture.localizedError": 11,
-        "KeyboardLayoutEngine.shouldAutoCapitalize": 9,
-        "KeyboardPlaneMachine.shift": 6,
-        "KeyboardSmartPunctuation.curledQuote": 6
+      "swipes": {
+        "command": "python3 Scripts/keyboard-replay/swipes.py",
+        "trials": 500,
+        "top1Pct": 84.6,
+        "top3Pct": 92.0,
+        "emptyPct": 0.0,
+        "medianMS": 5.1,
+        "p95MS": 9.5
+      },
+      "ios": {
+        "command": "xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -skip-testing:SussurroIOSTests/SussurroIOSTests/phase0DeviceTelemetryAndBenchmarks && xcrun xcresulttool get test-results summary && python3 Scripts/audit_ios_app.py",
+        "simulator": "iPhone 18 Pro, iOS 27.3",
+        "passed": 71,
+        "parameterizedRuns": 85,
+        "failed": 0,
+        "skipped": 0,
+        "runtimeWarnings": 0,
+        "simulatorPayload": "passed",
+        "excluded": "phase0DeviceTelemetryAndBenchmarks (device only)"
+      },
+      "models": {
+        "command": "./init.sh check-models",
+        "coreMLPassed": 9,
+        "coreMLSuites": 3,
+        "seconds": 125.692,
+        "skipped": [
+          "CohereMetalIntegrationTests (weights absent at ~/.cache/cohere-metal/nano/weights.bin)",
+          "installsRealHuggingFaceArchiveViaSwiftInstallerIfProvided (optional archive absent)"
+        ]
+      },
+      "preflight": {
+        "auditFixtures": {
+          "command": "python3 Scripts/test_audit_ios_app.py",
+          "passed": 6,
+          "failed": 0
+        },
+        "siteTargets": {
+          "command": "node --test Scripts/site_targets.test.mjs",
+          "passed": 2,
+          "failed": 0
+        }
+      },
+      "website": {
+        "command": "PROBE=1 WIDTHS=375,390,768,1440 node Scripts/measure_web.mjs working",
+        "widths": [
+          375,
+          390,
+          768,
+          1440
+        ],
+        "languages": [
+          "pt-BR",
+          "en-US"
+        ],
+        "themes": [
+          "light",
+          "dark"
+        ],
+        "scenarios": 16,
+        "errors": 0,
+        "layoutShifts": 0,
+        "recentInputShifts": 0
+      },
+      "complexity": {
+        "tool": "cccc --no-cache --min 0",
+        "newAndModifiedFilesParseErrors": 0,
+        "keyRoutines": {
+          "KeyboardAudioStream.apply": 38,
+          "KeyboardMetrics.resolve": 24,
+          "WebKitKeyboardCapture.userContentController": 16,
+          "WebKitKeyboardCapture.localizedError": 11,
+          "KeyboardLayoutEngine.shouldAutoCapitalize": 9,
+          "KeyboardPlaneMachine.shift": 6,
+          "KeyboardSmartPunctuation.curledQuote": 6
+        }
       }
     }
   },

@@ -1,3 +1,9 @@
+# Sussurro 0.17.0 (build 43) · 2027-01-01
+
+Integrated the Mac and iOS localization changes from `90f942c`, the feedback and dictionary restore flows from `2e72aac` and selected bilingual dictionary improvements from `e1026aa` on top of `38257b4`. Kept the shipped swipe decoder, memory-mapped index, privacy controls and held-space behavior. The older decoder from the closed PR #28 stays out.
+
+The initial regression check caught six contextual errors. The focused run passed 46 tests, and the first iPhone 18 Pro simulator run passed 75 tests with zero skipped. Regenerating both dictionaries twice produced identical checksums. The release checks must also cover both system spell-checker versions, unaccented words, the recorded swipes and the signed bundles. Device microphone and VoiceOver checks remain manual.
+
 # Sussurro 0.16.0 (build 42) · 2026-12-31
 
 Full [`anomalyco/hex`](https://github.com/anomalyco/hex) audit (`dc0f6c0`, 4,063 tracked files since Sussurro’s Dec 29 snapshot `584c4c7`), keyboard ergonomics and capture hardening ([plan 012](plans/012-hex-keyboard-audit-and-polish.md)), five-pass mobile/web UI polish (`/break-ui`, `/fix-layout-shift`, `/mobile-native`, `/improve-animations`, `/emil-design-eng`), and independent cross-model defect fixes (`V1`–`V10`).

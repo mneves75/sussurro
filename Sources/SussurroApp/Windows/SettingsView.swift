@@ -1,4 +1,4 @@
-import Carbon
+import AVFoundation
 import ServiceManagement
 import SussurroCore
 import SwiftUI
@@ -9,14 +9,20 @@ struct SettingsView: View {
     @State private var selection: Pane? = .general
     @Environment(\.openWindow) private var openWindow
 
-    private enum Pane: String, CaseIterable {
-        case general = "General"
-        case hotkeys = "Hotkeys"
-        case audio = "Audio"
-        case engine = "Engine & AI"
-        case dictionary = "Dictionary"
-        case companion = "Companion & Sync"
-        case permissions = "Permissions"
+    private enum Pane: CaseIterable {
+        case general, hotkeys, audio, engine, dictionary, companion, permissions
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .general: "General"
+            case .hotkeys: "Keyboard Shortcuts"
+            case .audio: "Audio"
+            case .engine: "Models & AI"
+            case .dictionary: "Dictionary"
+            case .companion: "Devices & Sync"
+            case .permissions: "Permissions"
+            }
+        }
 
         var symbol: String {
             switch self {
@@ -34,18 +40,18 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(Pane.allCases, id: \.self, selection: $selection) { pane in
-                Label(pane.rawValue, systemImage: pane.symbol)
+                Label(pane.title, systemImage: pane.symbol)
                     .padding(.vertical, 3)
             }
             .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom) {
-                Button("Sobre o Sussurro", systemImage: "info.circle") {
+                Button("About Sussurro", systemImage: "info.circle") {
                     openWindow(id: "about")
                 }
                 .buttonStyle(.borderless)
                 .padding()
             }
-            .navigationSplitViewColumnWidth(min: 186, ideal: 202, max: 260)
+            .navigationSplitViewColumnWidth(min: 194, ideal: 218, max: 260)
         } detail: {
             let pane = selection ?? .general
             Group {
@@ -59,10 +65,13 @@ struct SettingsView: View {
                 case .permissions: PermissionsSettingsTab(coordinator: coordinator)
                 }
             }
-            .navigationTitle(pane.rawValue)
+            .navigationTitle(pane.title)
             .frame(minWidth: 564)
         }
         .frame(minWidth: 770, idealWidth: 868, minHeight: 510, idealHeight: 620)
+        .onAppear {
+            if !coordinator.modelFolderStatus.hasRequiredWeights { selection = .engine }
+        }
         .onDisappear {
             coordinator.flushPendingSettingsSave()
         }
@@ -73,62 +82,73 @@ private struct GeneralSettingsTab: View {
     @Bindable var coordinator: DictationCoordinator
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
+    @State private var loginSettingFailed = false
+
     private var formattedClipsSize: String {
         ByteCountFormatter.string(fromByteCount: coordinator.totalClipsBytes, countStyle: .file)
     }
 
     var body: some View {
         Form {
-            Section("Startup & HUD") {
-                Toggle("Launch Sussurro at Login", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, enabled in
+            Section("Startup and recording") {
+                Toggle("Open Sussurro at login", isOn: Binding(
+                    get: { launchAtLogin },
+                    set: { enabled in
                         do {
                             if enabled {
                                 try SMAppService.mainApp.register()
                             } else {
                                 try SMAppService.mainApp.unregister()
                             }
+                            loginSettingFailed = false
                         } catch {
-                            launchAtLogin = SMAppService.mainApp.status == .enabled
+                            loginSettingFailed = true
                         }
+                        launchAtLogin = SMAppService.mainApp.status == .enabled
                     }
+                ))
+                if loginSettingFailed {
+                    Text("Couldn’t change the login setting. Check Login Items in System Settings.")
+                        .foregroundStyle(.secondary)
+                }
 
-                Picker("Floating HUD Position", selection: $coordinator.settings.hudPosition) {
+                Picker("Recording indicator", selection: $coordinator.settings.hudPosition) {
                     ForEach(HUDPosition.allCases) { pos in
-                        Text(pos.displayName).tag(pos)
+                        Text(pos.studioLabel).tag(pos)
                     }
                 }
 
-                Toggle("Show Live Streaming Preview While Speaking (~0.45s)", isOn: $coordinator.settings.livePreviewEnabled)
+                Toggle("Show a live preview as I speak", isOn: $coordinator.settings.livePreviewEnabled)
 
-                Toggle("Play Subtle Audio Cues on Start/Stop", isOn: $coordinator.settings.audioCuesEnabled)
+                Toggle("Play a sound when recording starts or stops", isOn: $coordinator.settings.audioCuesEnabled)
             }
 
-            Section("Insertion & History") {
-                Toggle("Auto-Paste into Active App (Safe Clipboard Restore)", isOn: $coordinator.settings.autoPasteEnabled)
+            Section("Pasting and history") {
+                Toggle("Paste automatically into the active app", isOn: $coordinator.settings.autoPasteEnabled)
 
-                Toggle("Zero-Clipboard Direct Insertion (Native Apps via Accessibility)", isOn: $coordinator.settings.directAXInsertionEnabled)
+                Toggle("Use Accessibility to insert text directly when possible", isOn: $coordinator.settings.directAXInsertionEnabled)
                     .disabled(!coordinator.settings.autoPasteEnabled)
 
                 Stepper(
-                    "Clipboard Restore Delay: \(coordinator.settings.restoreClipboardDelayMs) ms",
+                    "Restore clipboard after \(coordinator.settings.restoreClipboardDelayMs) ms",
                     value: $coordinator.settings.restoreClipboardDelayMs,
                     in: 100...1000,
                     step: 50
                 )
+                .disabled(!coordinator.settings.autoPasteEnabled)
 
-                Toggle("Save Audio Clips in History (Enables Word-Synced Replay)", isOn: $coordinator.settings.saveAudioInHistory)
+                Toggle("Save recordings in history for playback", isOn: $coordinator.settings.saveAudioInHistory)
 
-                Toggle("Terminal Single-Line Paste (Ghostty / cmux / TUI safety)", isOn: $coordinator.settings.terminalSingleLinePaste)
+                Toggle("Paste as a single line in terminals", isOn: $coordinator.settings.terminalSingleLinePaste)
 
-                Picker("Auto-Submit After Verified Insert", selection: $coordinator.settings.autoSubmitKey) {
+                Picker("Send after verified insertion", selection: $coordinator.settings.autoSubmitKey) {
                     ForEach(AutoSubmitKey.allCases) { key in
-                        Text(key.displayName).tag(key)
+                        Text(key.studioLabel).tag(key)
                     }
                 }
                 .disabled(!coordinator.settings.autoPasteEnabled)
 
-                Toggle("Run Post-Transcription Hook Script (Opt-In)", isOn: $coordinator.settings.transcriptionHookEnabled)
+                Toggle("Run a script after transcription", isOn: $coordinator.settings.transcriptionHookEnabled)
                 if coordinator.settings.transcriptionHookEnabled {
                     Text(TranscriptionHookRunner.defaultHookURL.path)
                         .font(.caption2.monospaced())
@@ -136,17 +156,22 @@ private struct GeneralSettingsTab: View {
                         .textSelection(.enabled)
                 }
 
-                LabeledContent("Saved Transcripts", value: "\(coordinator.history.count) (\(formattedClipsSize) audio)")
+                LabeledContent("Saved transcripts", value: coordinator.history.count, format: .number)
+                LabeledContent("Saved audio", value: formattedClipsSize)
             }
 
-            Section("Model Cache") {
-                LabeledContent("Variant", value: coordinator.modelFolderStatus.bundleKind.displayLabel)
-                LabeledContent("Location", value: coordinator.modelFolderStatus.folderURL.path)
+            Section("Local model") {
+                LabeledContent("Model", value: coordinator.modelFolderStatus.bundleKind.studioLabel)
+                LabeledContent("Location") {
+                    Text(verbatim: coordinator.modelFolderStatus.folderURL.path)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 LabeledContent(
-                    "Weights",
+                    "Model files",
                     value: coordinator.modelFolderStatus.hasRequiredWeights
-                        ? "Installed"
-                        : "Missing (\(coordinator.modelFolderStatus.missingFiles.joined(separator: ", ")))"
+                        ? String(localized: "Installed")
+                        : String(localized: "Missing files · \(coordinator.modelFolderStatus.missingFiles.joined(separator: ", "))")
                 )
             }
         }
@@ -160,44 +185,51 @@ private struct GeneralSettingsTab: View {
 private struct HotkeysSettingsTab: View {
     @Bindable var coordinator: DictationCoordinator
 
+    private var shortcutStatus: String {
+        if coordinator.settings.modifierPTTKey == .disabled { return String(localized: "Shortcut disabled") }
+        if coordinator.pttMonitorActive { return String(localized: "Active") }
+        if !coordinator.accessibilityTrusted { return String(localized: "Allow Accessibility in System Settings") }
+        return String(localized: "Shortcut unavailable. Check for a conflict with another app.")
+    }
+
     var body: some View {
         Form {
-            Section("Modifier Push-to-Talk (Requires Accessibility)") {
-                Picker("Trigger Key", selection: $coordinator.settings.modifierPTTKey) {
+            Section("Hold to dictate") {
+                Picker("Dictation key", selection: $coordinator.settings.modifierPTTKey) {
                     ForEach(ModifierPTTKey.allCases) { key in
-                        Text(key.displayName).tag(key)
+                        Text(key.studioLabel).tag(key)
                     }
                 }
 
-                Toggle("Double-Tap Same Key for Hands-Free Recording", isOn: $coordinator.settings.doubleTapHandsFree)
+                Toggle("Press twice to record hands-free", isOn: $coordinator.settings.doubleTapHandsFree)
+                    .disabled(coordinator.settings.modifierPTTKey == .disabled)
 
-                Toggle("Escape Key Cancels Active Recording", isOn: $coordinator.settings.escapeCancelsRecording)
+                Toggle("Press Esc to cancel recording", isOn: $coordinator.settings.escapeCancelsRecording)
 
                 LabeledContent(
-                    "Event Tap Status",
-                    value: coordinator.pttMonitorActive ? "Active" : "Inactive (Grant Accessibility or enable key)"
+                    "Shortcut status",
+                    value: shortcutStatus
                 )
             }
 
-            Section("Global Shortcuts") {
-                Toggle("Paste Last Transcript (⌃⌘V)", isOn: $coordinator.settings.pasteLastShortcutEnabled)
+            Section("System-wide shortcuts") {
+                Toggle("Paste last transcript (⌃⌘V)", isOn: $coordinator.settings.pasteLastShortcutEnabled)
                 if coordinator.settings.pasteLastShortcutEnabled && !coordinator.pasteShortcutActive {
                     Text("Shortcut unavailable. Check for a conflict with another app.").foregroundStyle(.secondary)
                 }
-                Toggle("Enable Global Toggle Shortcut (⌥ Space)", isOn: $coordinator.settings.carbonHotKeyEnabled)
+                Toggle("Start or stop dictation (⌥Space)", isOn: $coordinator.settings.carbonHotKeyEnabled)
             }
 
-            Section("URL Scheme Automation (AeroSpace / Raycast / Scripts)") {
-                Toggle("Enable URL Commands (sussurro://toggle|toggle-polish|start|stop)", isOn: $coordinator.settings.urlAutomationEnabled)
-                Toggle("Allow sussurro://paste-last (Opt-In)", isOn: $coordinator.settings.allowURLPasteLast)
+            Section("Automation") {
+                Toggle("Enable URL commands", isOn: $coordinator.settings.urlAutomationEnabled)
+                Toggle("Allow sussurro://paste-last to paste text", isOn: $coordinator.settings.allowURLPasteLast)
                     .disabled(!coordinator.settings.urlAutomationEnabled)
 
-                Text("open -g sussurro://toggle   |   open -g sussurro://toggle-polish")
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-                Text("open -g sussurro://start   |   sussurro://stop   |   sussurro://history")
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
+                if coordinator.settings.urlAutomationEnabled {
+                    Text(verbatim: "open -g sussurro://toggle\nopen -g sussurro://toggle-polish\nopen -g sussurro://start\nopen -g sussurro://stop\nopen -g sussurro://history")
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                }
             }
         }
         .formStyle(.grouped)
@@ -209,37 +241,37 @@ private struct AudioSettingsTab: View {
 
     var body: some View {
         Form {
-            Section("Microphone Input") {
+            Section("Audio input") {
                 inputDevicePicker(
-                    "Input Device",
-                    defaultLabel: "System Default Microphone",
+                    "Microphone",
+                    defaultLabel: "System default",
                     selection: $coordinator.settings.pinnedInputDeviceUID
                 )
 
                 if let uid = coordinator.settings.pinnedInputDeviceUID,
                    let selected = coordinator.inputDevices.first(where: { $0.uid == uid }),
                    selected.isBluetooth {
-                    Text("Tip: Pinning your MacBook Pro Microphone keeps AirPods in high-quality A2DP stereo playback.")
+                    Text("Choose the built-in microphone to keep stereo playback on your AirPods.")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
 
                 inputDevicePicker(
-                    "Clamshell Microphone (Lid Closed)",
-                    defaultLabel: "Same as Input Device",
+                    "When the lid is closed",
+                    defaultLabel: "Same microphone",
                     selection: $coordinator.settings.clamshellInputDeviceUID
                 )
 
-                Toggle("Mute System Output Audio While Recording", isOn: $coordinator.settings.muteOutputWhileRecording)
+                Toggle("Mute the Mac while recording", isOn: $coordinator.settings.muteOutputWhileRecording)
 
                 Stepper(
-                    "PTT Release Tail Drain: \(coordinator.settings.pttTailDrainMs) ms",
+                    "Keep recording for \(coordinator.settings.pttTailDrainMs) ms after key release",
                     value: $coordinator.settings.pttTailDrainMs,
                     in: 0...240,
                     step: 30
                 )
 
-                Text("Captures trailing syllables after releasing Push-to-Talk without clipping.")
+                Text("A short delay helps capture the end of the last word.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -248,29 +280,42 @@ private struct AudioSettingsTab: View {
                         coordinator.refreshDevices()
                     }
                     Spacer()
-                    Button(coordinator.isTestingMic ? "Stop Mic Test" : "Test Microphone") {
+                    Button(coordinator.isTestingMic ? String(localized: "Stop Test") : String(localized: "Test Microphone")) {
                         if coordinator.isTestingMic {
                             coordinator.stopMicTest()
                         } else {
                             coordinator.startMicTest()
                         }
                     }
+                    .disabled((coordinator.phase.isBusy || !coordinator.micAuthorized) && !coordinator.isTestingMic)
                     LiveWaveformStrip(coordinator: coordinator)
                         .frame(width: 82, height: 22)
+                }
+                if !coordinator.micAuthorized {
+                    Text("Allow microphone access in Permissions before testing.")
+                        .foregroundStyle(.secondary)
+                } else if let error = coordinator.micTestError {
+                    Text(error).foregroundStyle(.secondary)
                 }
             }
         }
         .formStyle(.grouped)
-        .onAppear { coordinator.refreshDevices() }
+        .onAppear {
+            coordinator.refreshDevices()
+            coordinator.refreshPermissions()
+        }
         .onDisappear { coordinator.stopMicTest() }
     }
 
-    private func inputDevicePicker(_ title: String, defaultLabel: String, selection: Binding<String?>) -> some View {
+    private func inputDevicePicker(_ title: LocalizedStringKey, defaultLabel: LocalizedStringKey, selection: Binding<String?>) -> some View {
         Picker(title, selection: Binding(
             get: { selection.wrappedValue ?? "" },
             set: { selection.wrappedValue = $0.isEmpty ? nil : $0 }
         )) {
             Text(defaultLabel).tag("")
+            if let uid = selection.wrappedValue, !coordinator.inputDevices.contains(where: { $0.uid == uid }) {
+                Text("Disconnected microphone").tag(uid)
+            }
             ForEach(coordinator.inputDevices) { dev in
                 Text(dev.isBluetooth ? "\(dev.name) (Bluetooth HFP)" : dev.name)
                     .tag(dev.uid)
@@ -281,15 +326,16 @@ private struct AudioSettingsTab: View {
 
 private struct EngineSettingsTab: View {
     @Bindable var coordinator: DictationCoordinator
+    @State private var modelToRemove: ModelVariant?
 
     var body: some View {
         Form {
-            Section("Cohere Transcribe 2.0") {
-                Picker("Model Variant", selection: $coordinator.settings.modelVariant) {
+            Section("Speech recognition") {
+                Picker("Model", selection: $coordinator.settings.modelVariant) {
                     ForEach(ModelVariant.allCases) { variant in
                         let installed = SussurroEngineRouter.inspectModelFolder(for: variant).hasRequiredWeights
-                        let missingLabel = (variant == .nanoCoreML || variant == .kirinki110M) ? "Not Installed" : "Not Exported"
-                        Text(installed ? variant.displayName : "\(variant.displayName) · \(missingLabel)")
+                        let missingLabel = (variant == .nanoCoreML || variant == .kirinki110M) ? String(localized: "Not installed") : String(localized: "Not exported")
+                        Text(installed ? variant.studioLabel : "\(variant.studioLabel) · \(missingLabel)")
                             .tag(variant)
                     }
                 }
@@ -300,7 +346,7 @@ private struct EngineSettingsTab: View {
                     if coordinator.isInstallingCoreML {
                         ProgressView(coordinator.coreMLInstallStatus)
                     } else if !coreMLInstalled {
-                        Button("Download & Compile Core ML (~519 MB)") {
+                        Button("Download and Prepare Core ML (519 MB)") {
                             Task { await coordinator.downloadCoreMLModel() }
                         }
                         .disabled(usingOverride)
@@ -311,13 +357,13 @@ private struct EngineSettingsTab: View {
                             .disabled(usingOverride)
                         }
                     } else {
-                        Button("Remove Core ML Bundle", role: .destructive) {
-                            Task { await coordinator.removeCoreMLModel() }
+                        Button("Remove Core ML Model…", role: .destructive) {
+                            modelToRemove = .nanoCoreML
                         }
-                        .disabled(usingOverride || coordinator.isDictationActive)
+                        .disabled(usingOverride || coordinator.isDictationActive || coordinator.isRemovingCoreML)
                     }
                     if usingOverride {
-                        Text("Custom directory override (SUSSURRO_COHERE_COREML_DIR) is managed externally and read-only.")
+                        Text("The custom folder set by SUSSURRO_COHERE_COREML_DIR is read-only.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -326,7 +372,7 @@ private struct EngineSettingsTab: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Text("Apple Neural Engine INT8 encoder (5/15/35 s) & decoder with 10 ms word timestamps (Whisper Notes Apache 2.0 conversion).")
+                    Text("Uses the Neural Engine and supports word timing in 10 ms steps. Converted by Whisper Notes under Apache 2.0.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -337,7 +383,7 @@ private struct EngineSettingsTab: View {
                     if coordinator.isInstallingKirinki {
                         ProgressView(coordinator.kirinkiInstallStatus)
                     } else if !kirinkiInstalled {
-                        Button("Download Kirinki-110M (EN · ~74 MB)") {
+                        Button("Download Kirinki-110M (74 MB)") {
                             Task { await coordinator.downloadKirinkiModel() }
                         }
                         .disabled(usingKirinkiOverride)
@@ -348,14 +394,14 @@ private struct EngineSettingsTab: View {
                             .disabled(usingKirinkiOverride)
                         }
                     } else {
-                        Toggle("Use Kirinki-110M for English (Edit-14M + ITN)", isOn: $coordinator.settings.preferKirinkiForEnglish)
-                        Button("Remove Kirinki-110M Bundle", role: .destructive) {
-                            Task { await coordinator.removeKirinkiModel() }
+                        Toggle("Prefer Kirinki-110M for English", isOn: $coordinator.settings.preferKirinkiForEnglish)
+                        Button("Remove Kirinki-110M…", role: .destructive) {
+                            modelToRemove = .kirinki110M
                         }
-                        .disabled(usingKirinkiOverride || coordinator.isDictationActive)
+                        .disabled(usingKirinkiOverride || coordinator.isDictationActive || coordinator.isRemovingKirinki)
                     }
                     if usingKirinkiOverride {
-                        Text("Custom directory override (SUSSURRO_KIRINKI_COREML_DIR) is managed externally and read-only.")
+                        Text("The custom folder set by SUSSURRO_KIRINKI_COREML_DIR is read-only.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -364,41 +410,45 @@ private struct EngineSettingsTab: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Text("English-only 74 MB Core ML bundle with 1.1 ms Kirinki-Edit-14M cleanup and deterministic ITN (Feanor Labs, CC BY 4.0 / Apache 2.0). Other languages always route to Cohere.")
+                    Text("Kirinki transcribes English and formats spoken numbers. Other languages use Cohere. Feanor Labs, CC BY 4.0 / Apache 2.0.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
-                Picker("Default Language", selection: $coordinator.settings.language) {
+                Picker("Dictation language", selection: $coordinator.settings.language) {
                     ForEach(SupportedLanguage.allCases) { lang in
-                        Text(lang.displayName).tag(lang)
+                        Text(lang.studioLabel).tag(lang)
                     }
                 }
 
-                Picker("Transcript Mode", selection: $coordinator.settings.transcriptMode) {
+                Picker("Transcript style", selection: $coordinator.settings.transcriptMode) {
                     ForEach(TranscriptMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
+                        Text(mode.studioLabel).tag(mode)
                     }
                 }
 
-                Picker("Decoder Precision", selection: $coordinator.settings.quantization) {
+                Picker("Decoder precision", selection: $coordinator.settings.quantization) {
                     ForEach(QuantizationMode.allCases) { q in
-                        Text(q.displayName).tag(q)
+                        Text(q.studioLabel).tag(q)
                     }
                 }
                 .disabled(!coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
 
                 if !coordinator.modelFolderStatus.supportsDecoderPrecisionSelection {
-                    Text("Pre-quantized and 3-bit compact bundles use their stored decoder weights.")
+                    Text("This model uses a fixed decoder precision.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
-                Toggle("Word-Level Timestamps (Karaoke & Subtitles)", isOn: $coordinator.settings.wordTimestampsEnabled)
-                    .disabled(!coordinator.modelFolderStatus.hasWordTimestamps)
+                Toggle("Word timing", isOn: coordinator.supportsWordTiming ? $coordinator.settings.wordTimestampsEnabled : .constant(false))
+                    .disabled(!coordinator.supportsWordTiming)
 
-                if !coordinator.modelFolderStatus.hasWordTimestamps {
-                    Text("Word timestamps require Nano weights exported with alignment heads.")
+                if !coordinator.settings.language.supportsWordTimestamps {
+                    Text("Word timing is unavailable for this language.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if !coordinator.modelFolderStatus.hasWordTimestamps {
+                    Text("Choose a model with word timing to synchronize playback and subtitles.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -407,125 +457,123 @@ private struct EngineSettingsTab: View {
                     ? $coordinator.settings.beamSearchEnabled
                     : .constant(false)
 
-                Toggle("Micro-Beam Search (Higher Accuracy, ~2x Slower)", isOn: beamSearchBinding)
+                Toggle("Use beam search for higher accuracy (about twice as slow)", isOn: beamSearchBinding)
                     .disabled(
                         !coordinator.modelFolderStatus.supportsBeamSearch
-                            || (coordinator.settings.wordTimestampsEnabled && coordinator.modelFolderStatus.hasWordTimestamps)
+                            || (coordinator.settings.wordTimestampsEnabled && coordinator.supportsWordTiming)
                             || (coordinator.settings.quantization != .int4 && coordinator.modelFolderStatus.supportsDecoderPrecisionSelection)
                     )
 
                 if !coordinator.modelFolderStatus.supportsBeamSearch && coordinator.modelFolderStatus.bundleKind == .compact3Bit {
-                    Text("Micro-beam search needs a compact model with a Q4 or trellis-coded decoder.")
+                    Text("Beam search requires a Q4 or trellis-coded decoder.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if !coordinator.modelFolderStatus.supportsBeamSearch {
-                    Text("Micro-beam search is not available with the Core ML runtime.")
+                    Text("Beam search is unavailable with Core ML.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                } else if coordinator.settings.wordTimestampsEnabled && coordinator.modelFolderStatus.hasWordTimestamps {
-                    Text("Beam search runs when word timestamps are turned off.")
+                } else if coordinator.settings.wordTimestampsEnabled && coordinator.supportsWordTiming {
+                    Text("Turn off word timing to use beam search.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if coordinator.settings.quantization != .int4 && coordinator.modelFolderStatus.supportsDecoderPrecisionSelection {
-                    Text("Beam search requires 4-bit precision (4-bit output head).")
+                    Text("Select 4-bit precision to use beam search.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 if coordinator.modelFolderStatus.bundleKind == .coreMLNano || coordinator.modelFolderStatus.bundleKind == .kirinki110M {
                     let backendLabel = coordinator.modelFolderStatus.bundleKind == .kirinki110M
-                        ? "Apple Neural Engine (Kirinki-110M · EN + Edit-14M)"
-                        : "Apple Neural Engine (Core ML · 10 ms Word Timestamps)"
-                    LabeledContent("Encoder Backend", value: backendLabel)
+                        ? String(localized: "Neural Engine · English")
+                        : String(localized: "Neural Engine · 10 ms word timing")
+                    LabeledContent("Audio encoder", value: backendLabel)
                 } else {
-                    Picker("Encoder Backend", selection: $coordinator.settings.encoderPreference) {
-                        Text("Metal GPU (Default · Word Timestamps)").tag(EncoderPreference.gpu)
+                    Picker("Audio encoder", selection: $coordinator.settings.encoderPreference) {
+                        Text("Metal GPU · Word timing").tag(EncoderPreference.gpu)
                         Text(
                             coordinator.modelFolderStatus.supportsNeuralEngine
-                            ? "Neural Engine (ANE · Fast, No Word Timestamps)"
-                            : "Neural Engine (Nano + encoder.mlmodelc only)"
+                            ? String(localized: "Neural Engine · No word timing")
+                            : String(localized: "Neural Engine · Requires encoder.mlmodelc")
                         )
                         .tag(EncoderPreference.neuralEngine)
                     }
                     .disabled(!coordinator.modelFolderStatus.supportsNeuralEngine)
                 }
 
-                Picker("Unload Idle Model", selection: $coordinator.settings.idleUnloadMinutes) {
-                    Text("Keep Loaded (~30 ms Latency)").tag(0)
-                    Text("After 5 Minutes").tag(5)
-                    Text("After 15 Minutes").tag(15)
+                Picker("When idle", selection: $coordinator.settings.idleUnloadMinutes) {
+                    Text("Keep model loaded").tag(0)
+                    Text("Unload after 5 minutes").tag(5)
+                    Text("Unload after 15 minutes").tag(15)
                 }
 
-                LabeledContent("Engine Status", value: coordinator.engineStatus.label)
+                LabeledContent("Status", value: coordinator.engineStatus.studioLabel)
 
                 if let info = coordinator.loadedEngineInfo {
                     LabeledContent(
-                        "Runtime Profile",
-                        value: "\(info.gpuProfile) · enc: \(info.encoderWeights) · dec: \(info.decoderPrecisionLabel)"
+                        "Active configuration",
+                        value: "\(info.gpuProfile) · \(info.encoderWeights) · \(info.decoderPrecisionLabel)"
                     )
                 }
             }
 
-            Section("Apple Intelligence on This Mac") {
-                Picker("Polish Mode", selection: $coordinator.settings.polishMode) {
+            Section("Apple Intelligence") {
+                Picker("Editing", selection: $coordinator.settings.polishMode) {
                     ForEach(PolishMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
+                        Text(mode.studioLabel).tag(mode)
                     }
                 }
 
-                Picker("On-Demand Polish (sussurro://toggle-polish)", selection: $coordinator.settings.onDemandPolishMode) {
+                Picker("On-demand editing", selection: $coordinator.settings.onDemandPolishMode) {
                     ForEach(PolishMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
+                        Text(mode.studioLabel).tag(mode)
                     }
                 }
 
-                LabeledContent("Availability", value: coordinator.foundationModelsAvailability.label)
+                LabeledContent("Availability", value: coordinator.foundationModelsAvailability.studioLabel)
             }
 
-            Section("Per-App Polish & Terminal Routing") {
+            Section("App-specific settings") {
                 if coordinator.settings.appOverrides.isEmpty {
-                    Text("No per-app overrides configured. Default Polish Mode applies everywhere.")
+                    Text("All apps use the default editing settings.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach($coordinator.settings.appOverrides) { $override in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(override.appName)
-                                    .font(.callout.weight(.medium))
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(override.appName).fontWeight(.medium)
                                 Text(override.bundleIdentifier)
-                                    .font(.caption2.monospaced())
+                                    .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                Button("Remove", systemImage: "trash", role: .destructive) {
+                                    coordinator.settings.appOverrides.removeAll { $0.id == override.id }
+                                }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Remove settings for \(override.appName)")
                             }
-                            Spacer()
-                            Picker("", selection: $override.polishMode) {
+                            Picker("Editing", selection: $override.polishMode) {
                                 ForEach(PolishMode.allCases) { mode in
-                                    Text(mode.displayName).tag(mode)
+                                    Text(mode.studioLabel).tag(mode)
                                 }
                             }
-                            .labelsHidden()
-                            .frame(width: 150)
-                            Picker("", selection: $override.autoSubmitKey) {
+                            Picker("Send after verified insertion", selection: $override.autoSubmitKey) {
                                 ForEach(AutoSubmitKey.allCases) { key in
-                                    Text(key.displayName).tag(key)
+                                    Text(key.studioLabel).tag(key)
                                 }
                             }
-                            .labelsHidden()
-                            .frame(width: 110)
-                            Toggle("1-Line", isOn: $override.terminalSingleLinePaste)
+                            Toggle("Single line", isOn: $override.terminalSingleLinePaste)
                                 .toggleStyle(.checkbox)
-                            Button("Remove", systemImage: "trash", role: .destructive) {
-                                coordinator.settings.appOverrides.removeAll { $0.id == override.id }
-                            }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
                         }
                     }
                 }
 
                 HStack(spacing: 8) {
-                    Menu("Add Preset App Override") {
-                        Button("Ghostty (Technical / 1-Line)") {
+                    Menu("Add App Settings") {
+                        Button("Ghostty (Technical, single line)") {
                             upsertOverride(bundleID: "com.mitchellh.ghostty", name: "Ghostty", mode: .codeComment, singleLine: true)
                         }
                         Button("VS Code (Technical)") {
@@ -534,7 +582,7 @@ private struct EngineSettingsTab: View {
                         Button("Xcode (Technical)") {
                             upsertOverride(bundleID: "com.apple.dt.Xcode", name: "Xcode", mode: .codeComment, singleLine: false)
                         }
-                        Button("Mail (Email / Message)") {
+                        Button("Mail (Email or message)") {
                             upsertOverride(bundleID: "com.apple.mail", name: "Mail", mode: .email, singleLine: false)
                         }
                         Button("Slack (Concise)") {
@@ -545,6 +593,23 @@ private struct EngineSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .alert("Remove \(modelToRemove?.studioLabel ?? "") from this Mac?", isPresented: Binding(
+            get: { modelToRemove != nil },
+            set: { if !$0 { modelToRemove = nil } }
+        ), presenting: modelToRemove) { model in
+            Button("Remove", role: .destructive) {
+                Task {
+                    if model == .nanoCoreML {
+                        await coordinator.removeCoreMLModel()
+                    } else if model == .kirinki110M {
+                        await coordinator.removeKirinkiModel()
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("You can download the model again. Saved transcripts and recordings will stay in history.")
+        }
     }
 
     private func upsertOverride(bundleID: String, name: String, mode: PolishMode, singleLine: Bool) {
@@ -564,14 +629,14 @@ private struct DictionarySettingsTab: View {
     @State private var newFind = ""
     @State private var newReplace = ""
     @State private var newVocabWord = ""
-    @State private var sampleInput = "Testando o coerimetal no macbook."
+    @State private var sampleInput = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                TextField("Heard as (e.g. coerimetal)", text: $newFind)
+                TextField("Spoken phrase", text: $newFind)
                     .onSubmit(addRule)
-                TextField("Replace with (e.g. cohere-metal)", text: $newReplace)
+                TextField("Replacement", text: $newReplace)
                     .onSubmit(addRule)
                 Button("Add Rule", action: addRule)
                     .buttonStyle(.borderedProminent)
@@ -586,14 +651,16 @@ private struct DictionarySettingsTab: View {
                         TextField("Find", text: $rule.find)
                         Image(systemName: "arrow.right")
                             .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                         TextField("Replace", text: $rule.replace)
-                        Toggle("Word", isOn: $rule.wholeWord)
+                        Toggle("Whole word", isOn: $rule.wholeWord)
                             .toggleStyle(.checkbox)
                         Button("Delete", systemImage: "trash", role: .destructive) {
                             coordinator.settings.replacementRules.removeAll { $0.id == rule.id }
                         }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Delete rule for \(rule.find)")
                     }
                 }
             }
@@ -606,13 +673,13 @@ private struct DictionarySettingsTab: View {
             .frame(minHeight: 150)
 
             VStack(alignment: .leading, spacing: 6) {
-                Label("Personal Vocabulary", systemImage: "text.book.closed")
+                Label("Personal vocabulary", systemImage: "text.book.closed")
                     .font(.headline)
-                Text("Add names and terms for phonetic correction. Sync with iOS in Companion & Sync.")
+                Text("Add names and technical terms to improve spelling.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    TextField("Add term (e.g. Sussurro, ChargeBee, GraphQL)", text: $newVocabWord)
+                    TextField("Name or term", text: $newVocabWord)
                         .onSubmit(addVocabularyWord)
                     Button("Add Term", action: addVocabularyWord)
                         .disabled(newVocabWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -642,14 +709,17 @@ private struct DictionarySettingsTab: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Toggle("Learn corrections made within 15 seconds of pasting", isOn: $coordinator.settings.autoLearnDictionaryEnabled)
-                Text("URLs, emails, and backtick code spans (`...`) are protected from replacement automatically.")
+                Text("Links, email addresses and code between backticks are preserved.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextField("Live tester input", text: $sampleInput)
+                TextField("Try a phrase", text: $sampleInput)
                     .textFieldStyle(.roundedBorder)
-                Text("Result: \(ReplacementDictionary.apply(sampleInput, rules: coordinator.settings.replacementRules, vocabulary: coordinator.settings.personalVocabulary))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if !sampleInput.isEmpty {
+                    let result = ReplacementDictionary.apply(sampleInput, rules: coordinator.settings.replacementRules, vocabulary: coordinator.settings.personalVocabulary)
+                    Text("Result · \(result)")
+                        .font(.callout)
+                        .textSelection(.enabled)
+                }
             }
         }
         .padding(16)
@@ -677,27 +747,38 @@ private struct DictionarySettingsTab: View {
 
 private struct PermissionsSettingsTab: View {
     let coordinator: DictationCoordinator
+    @Environment(\.scenePhase) private var scenePhase
+
+    private func openPrivacySettings(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 
     var body: some View {
         Form {
-            Section("macOS Privacy & Security") {
+            Section("Privacy & Security") {
                 HStack {
                     VStack(alignment: .leading) {
                         Text("Microphone")
                             .font(.headline)
-                        Text("Required to capture speech on demand.")
+                        Text("Allows Sussurro to record when you dictate or test the microphone.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Label(
-                        coordinator.micAuthorized ? "Granted" : "Not Granted",
+                        coordinator.micAuthorized ? String(localized: "Allowed") : String(localized: "Not allowed"),
                         systemImage: coordinator.micAuthorized ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                     )
                     .foregroundStyle(coordinator.micAuthorized ? .green : .orange)
                     if !coordinator.micAuthorized {
-                        Button("Grant") {
-                            Task { _ = await coordinator.requestMicrophoneAccess() }
+                        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                            Button("Allow") {
+                                Task { _ = await coordinator.requestMicrophoneAccess() }
+                            }
+                        } else {
+                            Button("Open System Settings") { openPrivacySettings("Microphone") }
                         }
                     }
                 }
@@ -706,33 +787,34 @@ private struct PermissionsSettingsTab: View {
                     VStack(alignment: .leading) {
                         Text("Accessibility")
                             .font(.headline)
-                        Text("Needed for auto-pasting (⌘V) and Right Option Push-to-Talk.")
+                        Text("Allows automatic pasting and dictation while holding a key.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Label(
-                        coordinator.accessibilityTrusted ? "Granted" : "Not Granted",
+                        coordinator.accessibilityTrusted ? String(localized: "Allowed") : String(localized: "Not allowed"),
                         systemImage: coordinator.accessibilityTrusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                     )
                     .foregroundStyle(coordinator.accessibilityTrusted ? .green : .orange)
                     if !coordinator.accessibilityTrusted {
-                        Button("Prompt / Open Settings") {
+                        Button("Open System Settings") {
                             coordinator.requestAccessibilityAccess()
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                                NSWorkspace.shared.open(url)
-                            }
+                            openPrivacySettings("Accessibility")
                         }
                     }
                 }
 
-                Button("Re-check Permissions") {
-                    coordinator.refreshPermissions()
+                Button("Check Again") {
+                    coordinator.refreshPermissions(forceTriggerRefresh: true)
                 }
             }
         }
         .formStyle(.grouped)
         .onAppear { coordinator.refreshPermissions() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { coordinator.refreshPermissions() }
+        }
     }
 }
 
@@ -741,66 +823,68 @@ private struct CompanionSyncSettingsTab: View {
 
     var body: some View {
         Form {
-            Section("iOS Companion Server (Opt-In, Authenticated)") {
-                Toggle("Enable LAN / Tailscale Companion Offload", isOn: $coordinator.settings.companionServerEnabled)
+            Section("iPhone and iPad") {
+                Toggle("Transcribe audio from paired devices on this Mac", isOn: $coordinator.settings.companionServerEnabled)
+                Text("Use the same local network or Tailscale. Only share the pairing code with your own device.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                 TextField(
-                    "Tailscale Host / IP (optional)",
+                    "Tailscale host or IP (optional)",
                     text: Binding(
                         get: { coordinator.settings.companionTailscaleHost ?? "" },
                         set: { coordinator.settings.companionTailscaleHost = $0.isEmpty ? nil : $0 }
                     )
                 )
                 LabeledContent(
-                    "Server Status",
+                    "Server",
                     value: coordinator.companionServerRunning
-                        ? "Listening on port \(coordinator.companionListeningPort)"
-                        : "Stopped"
+                        ? String(localized: "Listening on port \(String(coordinator.companionListeningPort))")
+                        : String(localized: "Stopped")
                 )
                 if coordinator.companionServerRunning {
-                    Button("Issue New One-Time Pairing Payload") {
+                    Button("Generate New Pairing Code") {
                         Task { await coordinator.regenerateCompanionPairingPayload() }
                     }
                     if !coordinator.companionPairingJSON.isEmpty {
-                        HStack {
-                            Text(coordinator.companionPairingJSON)
-                                .font(.system(.caption, design: .monospaced))
-                                .lineLimit(2)
+                        Button("Copy Pairing Code") {
+                            ClipboardManager.writeText(coordinator.companionPairingJSON, transient: false)
+                        }
+                        DisclosureGroup("Show pairing code") {
+                            Text(verbatim: coordinator.companionPairingJSON)
+                                .font(.caption.monospaced())
                                 .textSelection(.enabled)
-                            Spacer()
-                            Button("Copy") {
-                                ClipboardManager.writeText(coordinator.companionPairingJSON, transient: false)
-                            }
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
             }
 
-            Section("Local OpenAI-Compatible API · 127.0.0.1") {
-                Toggle("Enable Local /v1/audio/transcriptions Endpoint", isOn: $coordinator.settings.localOpenAIAPIEnabled)
+            Section("Local API · 127.0.0.1") {
+                Toggle("Enable the OpenAI-compatible transcription API on this Mac", isOn: $coordinator.settings.localOpenAIAPIEnabled)
                 LabeledContent(
-                    "Loopback API Status",
+                    "Address",
                     value: coordinator.localOpenAIAPIRunning
                         ? "http://127.0.0.1:\(coordinator.localOpenAIAPIListeningPort)/v1/audio/transcriptions"
-                        : "Stopped"
+                        : String(localized: "Stopped")
                 )
                 if coordinator.localOpenAIAPIRunning {
                     let curlSample = "curl -F file=@clip.m4a -F response_format=verbose_json http://127.0.0.1:\(coordinator.localOpenAIAPIListeningPort)/v1/audio/transcriptions"
                     HStack {
-                        Text(curlSample)
+                        Text(verbatim: curlSample)
                             .font(.system(.caption, design: .monospaced))
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                         Spacer()
-                        Button("Copy") {
+                        Button("Copy Command") {
                             ClipboardManager.writeText(curlSample, transient: false)
                         }
                     }
                 }
             }
 
-            Section("iCloud Sync (History & Dictionary)") {
-                Toggle("Sync Transcripts & Dictionary via iCloud", isOn: $coordinator.settings.iCloudSyncEnabled)
-                LabeledContent("Status", value: coordinator.cloudSyncStatus.label)
+            Section("iCloud") {
+                Toggle("Sync transcripts and dictionary with iCloud", isOn: $coordinator.settings.iCloudSyncEnabled)
+                LabeledContent("Status", value: coordinator.cloudSyncStatus.studioLabel)
                 Button("Sync Now") {
                     Task { await coordinator.syncWithICloudNow() }
                 }

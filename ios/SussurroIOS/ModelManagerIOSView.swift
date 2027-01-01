@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ModelManagerIOSView: View {
     @Bindable var model: AppModel
+    @State private var showProgress = false
     @State private var customZipURLString = ""
     @State private var showZipImporter = false
     @State private var showKirinkiZipImporter = false
@@ -27,7 +28,7 @@ struct ModelManagerIOSView: View {
                         : (l.resolvedIsPortuguese ? "Modelo ausente no app." : "No model bundled with this app.")
                 )
                 LabeledContent(
-                    l.resolvedIsPortuguese ? "Embarcado no App" : "Bundled in App",
+                    l.resolvedIsPortuguese ? "Incluído no app" : "Included in app",
                     value: model.bundledModelSizeMB != nil
                         ? (l.resolvedIsPortuguese ? "Sim" : "Yes")
                         : (l.resolvedIsPortuguese ? "Não" : "No")
@@ -41,10 +42,10 @@ struct ModelManagerIOSView: View {
                 }
                 LabeledContent(
                     l.resolvedIsPortuguese ? "Precisão" : "Precision",
-                    value: model.metalStatus.bundleKind.displayLabel
+                    value: L10n.modelName(model.metalStatus.bundleKind, l)
                 )
                 LabeledContent(
-                    l.resolvedIsPortuguese ? "Carimbo por palavra" : "Word Timestamps",
+                    l.resolvedIsPortuguese ? "Tempo de cada palavra" : "Word Timestamps",
                     value: model.metalStatus.hasWordTimestamps
                         ? (l.resolvedIsPortuguese ? "Sim" : "Yes")
                         : (l.resolvedIsPortuguese ? "Não" : "No")
@@ -52,72 +53,80 @@ struct ModelManagerIOSView: View {
             } footer: {
                 Text(
                     l.resolvedIsPortuguese
-                        ? "Modelo de pesos abertos (Apache 2.0) executado 100% offline na GPU do aparelho. Nenhum áudio ou texto é enviado à Cohere ou a qualquer serviço de IA na nuvem."
-                        : "Open-weight model (Apache 2.0) running 100% offline on-device GPU. No audio or text is ever sent to Cohere or any cloud AI service."
+                        ? "Este modelo de pesos abertos (Apache 2.0) funciona offline. Nenhum áudio ou texto é enviado à Cohere ou a serviços de IA na nuvem."
+                        : "This open-weight model (Apache 2.0) works offline. No audio or text is sent to Cohere or cloud AI services."
                 )
             }
 
             Section {
                 SettingsSummary(
                     symbol: "brain.head.profile",
-                    title: "Cohere Transcribe 2 Nano · Core ML",
+                    title: "Cohere Transcribe 2.0 Nano · Core ML",
                     detail: l.resolvedIsPortuguese
-                        ? "519 MB · janelas 5/15/35 s no Neural Engine + carimbo por palavra de 10 ms (Whisper Notes, Apache 2.0)."
-                        : "519 MB · 5/15/35 s Neural Engine windows + 10 ms word timestamps (Whisper Notes, Apache 2.0)."
+                        ? "519 MB · trechos de 5, 15 ou 35 s no Neural Engine e marcação de tempo por palavra a cada 10 ms (WhisperNotes, Apache 2.0)."
+                        : "519 MB · 5, 15, or 35 s segments on the Neural Engine and 10 ms word timestamps (WhisperNotes, Apache 2.0)."
                 )
                 LabeledContent(
                     "Status",
                     value: model.coreMLInstalled
-                        ? (l.resolvedIsPortuguese ? "Instalado e compilado (.mlmodelc)" : "Installed & Compiled (.mlmodelc)")
+                        ? (l.resolvedIsPortuguese ? "Instalado e compilado" : "Installed and compiled")
                         : (l.resolvedIsPortuguese ? "Não instalado" : "Not Installed")
                 )
                 LabeledContent(
-                    l.resolvedIsPortuguese ? "Elegível no teclado (8 GB+)" : "Keyboard Eligible (8 GB+)",
+                    l.resolvedIsPortuguese ? "Compatível com o teclado (8 GB+)" : "Keyboard support (8 GB+)",
                     value: CohereCoreMLModelStore.isKeyboardEligible()
                         ? (l.resolvedIsPortuguese ? "Sim" : "Yes")
-                        : (l.resolvedIsPortuguese ? "Não (App / Companion)" : "No (App / Companion)")
+                        : (l.resolvedIsPortuguese ? "Não" : "No")
                 )
                 LabeledContent(
-                    "Jetsam Kill Guard",
-                    value: killCount >= 2 ? "Tripped (\(killCount))" : "OK (\(killCount)/2)"
+                    l.resolvedIsPortuguese ? "Proteção do teclado" : "Keyboard protection",
+                    value: L10n.loadProtection(failures: killCount, l)
                 )
                 .monospacedDigit()
 
                 if killCount > 0 {
-                    Button(l.resolvedIsPortuguese ? "Reiniciar Kill Guard" : "Reset Keyboard Kill Guard") {
+                    Button(l.resolvedIsPortuguese ? "Redefinir proteção" : "Reset protection") {
                         LoadGuard(modelKey: "cohereCoreML").reset()
                         killCount = 0
                     }
                 }
 
                 if !model.coreMLInstalled {
-                    Button(l.resolvedIsPortuguese ? "Baixar e compilar modelo Core ML (~519 MB)" : "Download & Compile Core ML Model (~519 MB)") {
+                    Button(l.resolvedIsPortuguese ? "Baixar e compilar o modelo (519 MB)" : "Download and compile model (519 MB)") {
                         Task { await model.installCoreML(.official) }
                     }
                     .disabled(model.isInstallingCoreML || CohereCoreMLModelStore.isUsingOverrideDirectory)
                 }
 
-                Button(l.resolvedIsPortuguese ? "Instalar de arquivo .zip local…" : "Install from Local .zip Archive…") {
+                Button(l.resolvedIsPortuguese ? "Instalar de um arquivo ZIP…" : "Install from a ZIP file…") {
                     showZipImporter = true
                 }
                 .disabled(model.isInstallingCoreML || CohereCoreMLModelStore.isUsingOverrideDirectory)
 
-                HStack(spacing: 12) {
-                    TextField(l.resolvedIsPortuguese ? "URL HTTPS opcional (.zip)" : "Optional HTTPS .zip URL", text: $customZipURLString)
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField(l.resolvedIsPortuguese ? "Endereço HTTPS do arquivo ZIP" : "HTTPS address of the ZIP file", text: $customZipURLString)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    if !customZipURLString.isEmpty && AppModel.ModelSource.mirrorURL(customZipURLString) == nil {
+                        Text(l.resolvedIsPortuguese ? "Insira um endereço HTTPS válido." : "Enter a valid HTTPS address.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     Button(l.resolvedIsPortuguese ? "Baixar" : "Download") {
                         Task { await model.installCoreML(.mirror(customZipURLString)) }
                     }
                     .buttonStyle(.borderless)
-                    .fixedSize(horizontal: true, vertical: false)
                     .frame(minHeight: 44)
                     .disabled(model.isInstallingCoreML || AppModel.ModelSource.mirrorURL(customZipURLString) == nil || CohereCoreMLModelStore.isUsingOverrideDirectory)
                 }
 
-                if model.isInstallingCoreML {
+                if showProgress && model.modelOperation == .cohere {
                     ProgressView(model.coreMLInstallMessage)
+                } else if !model.isInstallingCoreML && !model.coreMLInstallMessage.isEmpty {
+                    Text(model.coreMLInstallMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 if !model.coreMLInstalled, !model.isInstallingCoreML, CohereCoreMLInstaller.hasKeptDownload() {
                     Button(discardLabel, role: .destructive) {
@@ -141,42 +150,42 @@ struct ModelManagerIOSView: View {
                     .foregroundStyle(.secondary)
                 }
             } header: {
-                Text(l.resolvedIsPortuguese ? "Cohere Core ML (Teclado no Neural Engine)" : "Cohere Core ML (Keyboard on ANE)")
+                Text(l.resolvedIsPortuguese ? "Cohere Core ML no teclado" : "Cohere Core ML for keyboard")
             } footer: {
                 Text(
                     l.resolvedIsPortuguese
-                        ? "Baixar busca apenas pesos estáticos somente leitura (verificados via SHA-256) do Hugging Face ou da URL HTTPS informada; nenhum áudio, transcrição ou dado pessoal é enviado."
-                        : "Downloading fetches only read-only static model weights (SHA-256 verified) from Hugging Face or your HTTPS URL; no audio, transcripts, or personal data are uploaded."
+                        ? "O app baixa o modelo do Hugging Face ou do endereço informado e verifica o arquivo com SHA-256. Nenhum áudio, texto ou dado pessoal é enviado."
+                        : "The app downloads the model from Hugging Face or the address you enter and verifies it with SHA-256. No audio, text, or personal data is uploaded."
                 )
             }
 
             Section {
                 SettingsSummary(
                     symbol: "waveform.badge.magnifyingglass",
-                    title: "Kirinki-110M · English Core ML",
+                    title: l.resolvedIsPortuguese ? "Kirinki-110M · Inglês" : "Kirinki-110M · English",
                     detail: l.resolvedIsPortuguese
-                        ? "74 MB · ~27 MB RAM no teclado + remoção de vícios em 1,2 ms (Edit-14M) e ITN. Apenas inglês."
-                        : "74 MB · ~27 MB keyboard RAM + 1.2 ms Edit-14M cleanup and ITN. English only."
+                        ? "74 MB · Usa cerca de 27 MB de memória no teclado. Remove hesitações e formata números em inglês."
+                        : "74 MB · Uses about 27 MB of memory in the keyboard. Removes hesitations and formats numbers in English."
                 )
                 LabeledContent(
                     "Status",
                     value: model.kirinkiInstalled
-                        ? (l.resolvedIsPortuguese ? "Instalado (.mlmodelc)" : "Installed (.mlmodelc)")
+                        ? (l.resolvedIsPortuguese ? "Instalado" : "Installed")
                         : (l.resolvedIsPortuguese ? "Não instalado" : "Not Installed")
                 )
                 LabeledContent(
-                    l.resolvedIsPortuguese ? "Elegível no teclado (4 GB+)" : "Keyboard Eligible (4 GB+)",
+                    l.resolvedIsPortuguese ? "Compatível com o teclado (4 GB+)" : "Keyboard support (4 GB+)",
                     value: KirinkiCoreMLModelStore.isKeyboardEligible()
                         ? (l.resolvedIsPortuguese ? "Sim" : "Yes")
                         : (l.resolvedIsPortuguese ? "Não" : "No")
                 )
                 LabeledContent(
-                    "Kirinki Kill Guard",
-                    value: kirinkiKillCount >= 2 ? "Tripped (\(kirinkiKillCount))" : "OK (\(kirinkiKillCount)/2)"
+                    l.resolvedIsPortuguese ? "Proteção do teclado" : "Keyboard protection",
+                    value: L10n.loadProtection(failures: kirinkiKillCount, l)
                 )
                 .monospacedDigit()
                 if kirinkiKillCount > 0 {
-                    Button(l.resolvedIsPortuguese ? "Reiniciar Kirinki Kill Guard" : "Reset Kirinki Kill Guard") {
+                    Button(l.resolvedIsPortuguese ? "Redefinir proteção" : "Reset protection") {
                         LoadGuard(modelKey: "kirinkiCoreML").reset()
                         kirinkiKillCount = 0
                     }
@@ -187,11 +196,11 @@ struct ModelManagerIOSView: View {
                     }
                     .disabled(model.isInstallingCoreML || KirinkiCoreMLModelStore.isUsingOverrideDirectory)
                 }
-                Button(l.resolvedIsPortuguese ? "Instalar Kirinki de .zip local…" : "Install Kirinki from Local .zip…") {
+                Button(l.resolvedIsPortuguese ? "Instalar de um arquivo ZIP…" : "Install from a ZIP file…") {
                     showKirinkiZipImporter = true
                 }
                 .disabled(model.isInstallingCoreML || KirinkiCoreMLModelStore.isUsingOverrideDirectory)
-                if model.isInstallingCoreML && !model.kirinkiInstallMessage.isEmpty {
+                if showProgress && model.modelOperation == .kirinki {
                     ProgressView(model.kirinkiInstallMessage)
                 }
                 if !model.kirinkiInstalled, !model.isInstallingCoreML, KirinkiCoreMLInstaller.hasKeptDownload() {
@@ -212,35 +221,33 @@ struct ModelManagerIOSView: View {
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text(l.resolvedIsPortuguese ? "Kirinki-110M (Inglês rápido no teclado)" : "Kirinki-110M (Fast English Keyboard)")
+                Text(l.resolvedIsPortuguese ? "Kirinki no teclado" : "Kirinki for keyboard")
             } footer: {
                 Text(
                     l.resolvedIsPortuguese
-                        ? "Baixar busca apenas o pacote Core ML estático em inglês (~74 MB, verificado via SHA-256) do Hugging Face ou .zip local; roda localmente no Neural Engine sem enviar áudio ou texto."
-                        : "Downloading fetches only the static English Core ML bundle (~74 MB, SHA-256 verified) from Hugging Face or a local .zip; runs locally on the Neural Engine with no audio or text uploaded."
+                        ? "O modelo é verificado com SHA-256 e roda no Neural Engine. Nenhum áudio ou texto é enviado."
+                        : "The model is verified with SHA-256 and runs on the Neural Engine. No audio or text is uploaded."
                 )
             }
 
             Section("Apple SpeechAnalyzer (iOS 26+)") {
                 LabeledContent(
-                    "Fallback",
+                    l.resolvedIsPortuguese ? "Alternativa do sistema" : "System fallback",
                     value: l.resolvedIsPortuguese
-                        ? "Integrado ao iOS (pode baixar pacote de idioma da Apple)"
-                        : "System fallback (may download Apple language assets)"
+                        ? "O iOS pode baixar um pacote de idioma da Apple."
+                        : "iOS may download an Apple language pack."
                 )
-            }
-
-            if !model.isInstallingCoreML && !model.coreMLInstallMessage.isEmpty {
-                Section(l.resolvedIsPortuguese ? "Registro" : "Installer Log") {
-                    Text(model.coreMLInstallMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
             }
         }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.speechModelTitle(l))
         .onAppear(perform: refreshStatuses)
+        .delayedProgress(while: model.isInstallingCoreML, visible: $showProgress)
+        .onChange(of: model.modelOperation) { previous, current in
+            guard current == nil else { return }
+            let message = previous == .kirinki ? model.kirinkiInstallMessage : model.coreMLInstallMessage
+            if !message.isEmpty { AccessibilityNotification.Announcement(message).post() }
+        }
         .fileImporter(isPresented: $showZipImporter, allowedContentTypes: [.zip]) { result in
             if case let .success(url) = result {
                 Task { await model.installCoreML(.archive(url)) }

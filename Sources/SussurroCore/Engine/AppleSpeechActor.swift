@@ -11,13 +11,13 @@ public enum AppleSpeechError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case let .localeUnsupported(id):
-            "Apple Speech does not support locale '\(id)' on this device."
+            String(localized: "Apple Speech does not support locale '\(id)' on this device.")
         case .modelNotInstalled:
-            "On-device speech recognition is unavailable for this language. Open Sussurro to recover the recording."
+            String(localized: "On-device speech recognition is unavailable for this language. Open Sussurro to recover the recording.")
         case .emptyAudio:
-            "No audible samples to transcribe with Apple Speech."
+            String(localized: "No audible samples to transcribe with Apple Speech.")
         case .converterFailed:
-            "Could not prepare audio buffer for SpeechAnalyzer."
+            String(localized: "Could not prepare audio buffer for SpeechAnalyzer.")
         }
     }
 }

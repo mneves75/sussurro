@@ -12,9 +12,27 @@ struct ToggleDictationIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let coordinator = AppRuntime.shared.coordinator
-        let wasRecording = coordinator.phase.isRecording
-        coordinator.toggleRecording()
-        return .result(dialog: IntentDialog(wasRecording ? "Stopped Sussurro dictation." : "Started Sussurro dictation."))
+        if coordinator.phase.isRecording {
+            coordinator.stopRecording()
+            return .result(dialog: "Stopping dictation…")
+        }
+        guard !coordinator.isDictationActive, !coordinator.isRemovingCoreML, !coordinator.isRemovingKirinki else {
+            return .result(dialog: "Sussurro is busy. Try again in a moment.")
+        }
+        coordinator.startRecording(handsFree: true)
+        if coordinator.isAwaitingMicrophonePermission {
+            return .result(dialog: "Allow microphone access on this Mac to start dictation.")
+        }
+        if coordinator.isPreparingCapture {
+            return .result(dialog: "Starting dictation…")
+        }
+        if coordinator.phase.isRecording {
+            return .result(dialog: "Dictation started.")
+        }
+        if case let .error(message) = coordinator.phase {
+            return .result(dialog: "\(message)")
+        }
+        return .result(dialog: "Couldn’t start dictation. Check Sussurro on this Mac.")
     }
 }
 
@@ -27,19 +45,20 @@ struct PasteLastTranscriptIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let coordinator = AppRuntime.shared.coordinator
-        _ = await coordinator.pasteLastAsync()
-        let status = if case let .result(_, outcome) = coordinator.phase {
-            outcome.badgeText
-        } else {
-            "No transcript available."
+        guard !coordinator.phase.isBusy else {
+            return .result(dialog: "Sussurro is busy. Try again in a moment.")
         }
-        return .result(dialog: IntentDialog(stringLiteral: status))
+        _ = await coordinator.pasteLastAsync()
+        if case let .result(_, outcome) = coordinator.phase {
+            return .result(dialog: "\(outcome.studioLabel)")
+        }
+        return .result(dialog: "No transcript available.")
     }
 }
 
 struct TranscribeAudioFileIntent: AppIntent {
     static let title: LocalizedStringResource = "Transcribe Audio File"
-    static let description = IntentDescription("Transcribe an audio or video file locally using Cohere Transcribe 2.0 Nano.")
+    static let description = IntentDescription("Transcribe an audio or video file on this Mac.")
     static let supportedModes: IntentModes = [.background]
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 

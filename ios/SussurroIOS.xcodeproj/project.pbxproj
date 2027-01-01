@@ -12,8 +12,10 @@
 		059E7E2CD21F913301D83A1C /* SussurroKeyOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7148D77A6F8A893286EA100A /* SussurroKeyOverlays.swift */; };
 		05B79AA8D92A6357161C6C01 /* VocabularyReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15CF8B08B2A63A11A62AD2E9 /* VocabularyReview.swift */; };
 		0DC49263BD07FCCF8EBA7B57 /* SussurroCore in Frameworks */ = {isa = PBXBuildFile; productRef = 8655DF2763622031C45D78EE /* SussurroCore */; };
+		13C73494983E35C6309CE185 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 0A884EB8D8B80DDF9A86E12A /* Localizable.strings */; };
 		16DC431C710476BDDA8D3A3B /* HostText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 879818F069E814DA0A9C2E2B /* HostText.swift */; };
 		194905937EE7C7B9020340EE /* SussurroCore in Frameworks */ = {isa = PBXBuildFile; productRef = A6C303B3B85ABC44C8786F37 /* SussurroCore */; };
+		1978BC4E3F491ADDC6F4C8B6 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 977AB24170493F366E4E01DF /* InfoPlist.strings */; };
 		1A678482BB33B5D0BB031259 /* KeyboardLayoutEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */; };
 		20CDE0E77F606DEC318E2E5F /* SussurroL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA42F07CD85EC450CF2405A /* SussurroL10n.swift */; };
 		22A143D747D78C39D9916D31 /* SussurroActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E31154938CD479250D20AD0 /* SussurroActivityAttributes.swift */; };
@@ -45,6 +47,7 @@
 		6B5BC472BA09C17CEF4D016F /* TranscriptDetailIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393C4EAF5BCF9B2C8AF17D87 /* TranscriptDetailIOSView.swift */; };
 		712674DAE3D8EC60268FE3CD /* SussurroKeyPlaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDEAD8D91EC95F9E620E924F /* SussurroKeyPlaneView.swift */; };
 		73B2CC08492E5A71888B09F9 /* SussurroKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9D62158F9B5278245AF9739B /* SussurroKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		75670D2D3C1D09645EBD8A7A /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 4229B19548B259EC8F9FC004 /* InfoPlist.strings */; };
 		767ECA89CC556D6FEBCF2217 /* SussurroL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA42F07CD85EC450CF2405A /* SussurroL10n.swift */; };
 		7B4BFE6BFF4C2424D3A9151B /* SetupSheetIOSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3E4780D86D6E45112337807 /* SetupSheetIOSView.swift */; };
 		7F29838F259A97F61958CAA0 /* BundledModel in Resources */ = {isa = PBXBuildFile; fileRef = 838F24F44ABEEEBE94CFB3E4 /* BundledModel */; };
@@ -157,7 +160,9 @@
 		1DDCEA911BFE12FFA982CE1B /* Lexicon-en.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Lexicon-en.txt"; sourceTree = "<group>"; };
 		1F9DD064E8B22B21CD3D4F60 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		24BE91F754095DC43E9CA97E /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		26776E53DBA9F8CC20AB18E6 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		2A09F264613636001EFA2396 /* SussurroShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SussurroShare.entitlements; sourceTree = "<group>"; };
+		2A15110A1B083C515502F89C /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		2C8E066EAA8C5B603D8999B4 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		2F5063FC3535ED8374D6447D /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		374B5FCF0D7118A6111480E5 /* pt_br_sample.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = pt_br_sample.wav; sourceTree = "<group>"; };
@@ -166,10 +171,12 @@
 		3A9F0BD79F638F5715B4DB83 /* SettingsSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSummary.swift; sourceTree = "<group>"; };
 		3B6D29337B93C47E2AE38F28 /* HexHomeIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HexHomeIOSView.swift; sourceTree = "<group>"; };
 		3C30C6B1580A4F69B0658073 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
+		420D7F768509D92970AC8E5D /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		42A2478EB8ECB8C03ACC8E48 /* KeyboardLayoutEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardLayoutEngine.swift; sourceTree = "<group>"; };
 		4733BF71D1743F473E21A5CF /* RetranscriptionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetranscriptionView.swift; sourceTree = "<group>"; };
 		4DD7A0B5BE2FB1C6E922369E /* SussurroKeyboardLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyboardLayout.swift; sourceTree = "<group>"; };
 		4E31154938CD479250D20AD0 /* SussurroActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroActivityAttributes.swift; sourceTree = "<group>"; };
+		4FF243738CBA63E29AEA5A00 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		527A88145B4FF35AE10AA705 /* VoiceSignal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceSignal.swift; path = ../../Sources/SussurroApp/Shared/VoiceSignal.swift; sourceTree = "<group>"; };
 		554BBF6972FE1B9FC87DBC82 /* SussurroKeyboardPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyboardPalette.swift; sourceTree = "<group>"; };
 		55BDCB8B20738DAA2152152E /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -180,6 +187,7 @@
 		5DAF3C8DDFBA1B891516D50C /* KeyboardEmojiController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardEmojiController.swift; sourceTree = "<group>"; };
 		5E8433C37B179A74F60BE461 /* en_us_sample.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = en_us_sample.wav; sourceTree = "<group>"; };
 		5EA42F07CD85EC450CF2405A /* SussurroL10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroL10n.swift; sourceTree = "<group>"; };
+		6A0B6CA5E3FFC429024E24CB /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		6ECE1B627DCF0D3B4AB5892B /* KeyboardDictationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardDictationEngine.swift; sourceTree = "<group>"; };
 		7148D77A6F8A893286EA100A /* SussurroKeyOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyOverlays.swift; sourceTree = "<group>"; };
 		75EDA62979B228860CBB9028 /* ModelManagerIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelManagerIOSView.swift; sourceTree = "<group>"; };
@@ -210,6 +218,7 @@
 		C7BB780219CE628D45C70D54 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		C89487A0F396A1D13C6B2AA4 /* SussurroWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroWidgets.swift; sourceTree = "<group>"; };
 		CDEAD8D91EC95F9E620E924F /* SussurroKeyPlaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroKeyPlaneView.swift; sourceTree = "<group>"; };
+		D288A1D9224ADFC6E3E97428 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		DC3D3800F19496019E5BEE5F /* KeyboardInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardInputView.swift; sourceTree = "<group>"; };
 		E3E4780D86D6E45112337807 /* SetupSheetIOSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupSheetIOSView.swift; sourceTree = "<group>"; };
 		E81026D80E7950DB2AAFA36B /* KeyboardSpeechPreviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardSpeechPreviewTests.swift; sourceTree = "<group>"; };
@@ -350,6 +359,7 @@
 				7782FF3FF58EE855D78F4645 /* Info.plist */,
 				2C8E066EAA8C5B603D8999B4 /* ShareViewController.swift */,
 				2A09F264613636001EFA2396 /* SussurroShare.entitlements */,
+				977AB24170493F366E4E01DF /* InfoPlist.strings */,
 			);
 			path = SussurroShare;
 			sourceTree = "<group>";
@@ -380,6 +390,8 @@
 				7CA78561504F835C1EEE22B6 /* Info.plist */,
 				002FBAD4877285702FF6BC9D /* SussurroWidgets.entitlements */,
 				C89487A0F396A1D13C6B2AA4 /* SussurroWidgets.swift */,
+				4229B19548B259EC8F9FC004 /* InfoPlist.strings */,
+				0A884EB8D8B80DDF9A86E12A /* Localizable.strings */,
 			);
 			path = SussurroWidgets;
 			sourceTree = "<group>";
@@ -592,6 +604,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				75670D2D3C1D09645EBD8A7A /* InfoPlist.strings in Resources */,
+				13C73494983E35C6309CE185 /* Localizable.strings in Resources */,
 				A297439EE025B2215F00AEC7 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -625,6 +639,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1978BC4E3F491ADDC6F4C8B6 /* InfoPlist.strings in Resources */,
 				84A597760722E7D3ADD04D53 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -758,6 +773,33 @@
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
+		0A884EB8D8B80DDF9A86E12A /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				4FF243738CBA63E29AEA5A00 /* en */,
+				26776E53DBA9F8CC20AB18E6 /* pt-BR */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		4229B19548B259EC8F9FC004 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				6A0B6CA5E3FFC429024E24CB /* en */,
+				2A15110A1B083C515502F89C /* pt-BR */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		977AB24170493F366E4E01DF /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				420D7F768509D92970AC8E5D /* en */,
+				D288A1D9224ADFC6E3E97428 /* pt-BR */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
 		BA599A7B6CBE43B4E3023282 /* InfoPlist.strings */ = {
 			isa = PBXVariantGroup;
 			children = (
@@ -832,7 +874,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -852,7 +894,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.16.0;
+				MARKETING_VERSION = 0.17.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1043,7 +1085,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -1057,7 +1099,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.16.0;
+				MARKETING_VERSION = 0.17.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

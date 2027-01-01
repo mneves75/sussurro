@@ -28,6 +28,7 @@ struct CompanionSettingsIOSView: View {
     @State private var companionStatusText = ""
     @State private var pairingMutationID = 0
     @State private var pingRequestID = 0
+    @State private var showProgress = false
     @State private var isPairing = false
     @State private var isScanning = false
     @State private var pendingConsent: PendingCompanionConsent?
@@ -40,7 +41,7 @@ struct CompanionSettingsIOSView: View {
             return l.resolvedIsPortuguese ? "Confirmação necessária" : "Confirmation required"
         }
         if model.pairedCompanion == nil || model.companionPreference == .localOnly {
-            return l.resolvedIsPortuguese ? "Local no aparelho por padrão" : "On-device by default"
+            return l.resolvedIsPortuguese ? "Neste aparelho por padrão" : "On-device by default"
         }
         return L10n.companionPreferenceName(model.companionPreference, l)
     }
@@ -48,8 +49,8 @@ struct CompanionSettingsIOSView: View {
     private var summaryDetail: String {
         if model.needsCompanionConsentConfirmation {
             return l.resolvedIsPortuguese
-                ? "O envio ao Mac pareado está pausado até que você revise e confirme a divulgação abaixo."
-                : "Sending audio to your paired Mac is paused until you review and confirm the disclosure below."
+                ? "O envio de áudio ao Mac está pausado. Confira os detalhes abaixo para confirmar o pareamento."
+                : "Audio sharing is paused. Review the details below to confirm pairing."
         }
         if model.canUsePairedCompanion, let paired = model.pairedCompanion {
             return l.resolvedIsPortuguese
@@ -72,8 +73,8 @@ struct CompanionSettingsIOSView: View {
             Section {
                 Text(
                     l.resolvedIsPortuguese
-                        ? "Por padrão, o reconhecimento de fala roda localmente no aparelho (modelo de pesos abertos Cohere Transcribe 2.0 Nano e fallback Apple SpeechAnalyzer, que pode baixar pacote de idioma da Apple se necessário) e o polimento ou sugestões opcionais usam a Apple Intelligence no aparelho (FoundationModels), sem serviços de IA de terceiros."
-                        : "By default, speech recognition runs locally on-device (open-weight Cohere Transcribe 2.0 Nano and Apple SpeechAnalyzer fallback, which may download Apple language assets if needed) and optional cleanup or suggestions use on-device Apple Intelligence (FoundationModels), with zero third-party AI services."
+                        ? "Por padrão, o Cohere Transcribe 2.0 Nano transcreve o áudio neste aparelho. Se necessário, o iOS pode baixar um pacote de idioma da Apple para reconhecer a fala. A revisão e as sugestões opcionais usam a Apple Intelligence no aparelho."
+                        : "By default, Cohere Transcribe 2.0 Nano transcribes audio on this device. If needed, iOS can download an Apple language pack for speech recognition. Optional editing and suggestions use on-device Apple Intelligence."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -82,11 +83,11 @@ struct CompanionSettingsIOSView: View {
                     Label(L10n.privacyPolicyTitle(l), systemImage: "hand.raised.fill")
                 }
             } header: {
-                Text(l.resolvedIsPortuguese ? "Privacidade e Tratamento de Dados" : "Privacy & Data Handling")
+                Text(l.resolvedIsPortuguese ? "Como seus dados são usados" : "How your data is used")
             }
 
-            Section(l.resolvedIsPortuguese ? "Roteamento de Inferência" : "Inference Routing") {
-                Picker(l.resolvedIsPortuguese ? "Preferência" : "Engine Preference", selection: Binding(
+            Section(l.resolvedIsPortuguese ? "Onde transcrever" : "Where to transcribe") {
+                Picker(l.resolvedIsPortuguese ? "Preferência" : "Preference", selection: Binding(
                     get: { model.companionPreference },
                     set: {
                         if $0 == .localOnly {
@@ -117,10 +118,12 @@ struct CompanionSettingsIOSView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
 
-                        Button(l.resolvedIsPortuguese ? "Revisar e Confirmar Pareamento" : "Review & Confirm Pairing") {
+                        Button(l.resolvedIsPortuguese ? "Revisar e confirmar pareamento" : "Review & Confirm Pairing") {
+                            guard !isPairing else { return }
                             pendingConsent = .existingPairing(paired)
                             showPairConfirmation = true
                         }
+                        .disabled(isPairing)
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 12) {
@@ -150,18 +153,25 @@ struct CompanionSettingsIOSView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
 
+                let payload = CompanionPairingPayload.decode(from: pairingJSONInput)
+                if !pairingJSONInput.isEmpty && payload == nil {
+                    Text(L10n.invalidPairingCode(l))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Button(l.resolvedIsPortuguese ? "Parear com Mac" : "Pair with Mac") {
-                    if let payload = CompanionPairingPayload.decode(from: pairingJSONInput) {
+                    if let payload {
                         pendingConsent = .newPairing(json: pairingJSONInput, payload: payload)
                         showPairConfirmation = true
                     }
                 }
-                .disabled(CompanionPairingPayload.decode(from: pairingJSONInput) == nil)
+                .disabled(payload == nil || isPairing)
 
                 Button(
                     isScanning
-                        ? (l.resolvedIsPortuguese ? "Buscando na rede Bonjour…" : "Scanning Bonjour…")
-                        : (l.resolvedIsPortuguese ? "Buscar na rede local (_sussurro._tcp)" : "Scan Local Network (_sussurro._tcp)")
+                        ? (l.resolvedIsPortuguese ? "Buscando Macs…" : "Searching for Macs…")
+                        : (l.resolvedIsPortuguese ? "Buscar Macs na rede local" : "Find Macs on the local network")
                 ) {
                     Task {
                         isScanning = true
@@ -176,25 +186,32 @@ struct CompanionSettingsIOSView: View {
                         .font(.caption)
                 }
 
-                if !companionStatusText.isEmpty {
+                if isPairing && showProgress {
+                    ProgressView(l.resolvedIsPortuguese ? "Pareando…" : "Pairing…")
+                } else if !companionStatusText.isEmpty {
                     LabeledContent("Status", value: companionStatusText)
                 }
             } header: {
-                Text("Mac Companion (LAN / Tailscale)")
+                Text(l.resolvedIsPortuguese ? "Mac na rede local ou no Tailscale" : "Mac on your local network or Tailscale")
             } footer: {
                 Text(
                     l.resolvedIsPortuguese
-                        ? "Vem despareado por padrão. Quando pareado e confirmado, ditados, gravações recuperadas e arquivos importados ou compartilhados podem ir apenas ao seu próprio Mac; escolha Somente local no aparelho ou toque em Desparear a qualquer momento."
-                        : "Unpaired by default. Once paired and confirmed, dictations, recovered recordings, and imported or shared files can go only to your own Mac; switch to Local On-Device Only or tap Unpair at any time."
+                        ? "Só após sua confirmação, o Sussurro pode enviar ditados, gravações recuperadas e arquivos importados ou compartilhados ao Mac pareado. Para interromper o envio, escolha “Só neste aparelho” ou toque em Desparear."
+                        : "Only after you confirm pairing can Sussurro send dictations, recovered recordings, and imported or shared files to your Mac. To stop sharing, select Local On-Device Only or tap Unpair."
                 )
             }
+        }
+        .delayedProgress(while: isPairing, visible: $showProgress)
+        .onChange(of: companionStatusText) {
+            if !companionStatusText.isEmpty { AccessibilityNotification.Announcement(companionStatusText).post() }
         }
         .alert(
             L10n.companionPairConfirmTitle(l),
             isPresented: $showPairConfirmation
         ) {
             Button(L10n.companionPairConfirmAction(l)) {
-                let action = pendingConsent
+                guard !isPairing, let action = pendingConsent else { return }
+                companionStatusText = ""
                 pendingConsent = nil
                 pairingMutationID &+= 1
                 let reqMutationID = pairingMutationID
@@ -213,13 +230,16 @@ struct CompanionSettingsIOSView: View {
                             companionStatusText = status
                         }
                     case .existingPairing:
-                        if await model.confirmExistingCompanionPairing(),
-                           reqMutationID == pairingMutationID {
-                            pingRequestID &+= 1
-                            companionStatusText = model.pairedCompanion?.serverName ?? ""
+                        let confirmed = await model.confirmExistingCompanionPairing()
+                        guard reqMutationID == pairingMutationID else { return }
+                        pingRequestID &+= 1
+                        if confirmed, let paired = model.pairedCompanion {
+                            companionStatusText = paired.serverName
+                        } else {
+                            companionStatusText = l.resolvedIsPortuguese
+                                ? "Não foi possível confirmar o pareamento."
+                                : "Couldn’t confirm pairing."
                         }
-                    case nil:
-                        break
                     }
                 }
             }
@@ -235,6 +255,7 @@ struct CompanionSettingsIOSView: View {
                 )
             )
         }
+        .modifier(SettingsPickerLayout())
         .scrollDismissesKeyboard(.interactively)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(L10n.privacySyncTitle(l))
@@ -242,7 +263,7 @@ struct CompanionSettingsIOSView: View {
 
     @ViewBuilder
     private var companionActionButtons: some View {
-        Button(l.resolvedIsPortuguese ? "Testar Mac" : "Ping Mac") {
+        Button(l.resolvedIsPortuguese ? "Testar Mac" : "Test Mac") {
             pingRequestID &+= 1
             let reqPingID = pingRequestID
             let reqMutationID = pairingMutationID
@@ -263,8 +284,8 @@ struct CompanionSettingsIOSView: View {
                 companionStatusText = l.resolvedIsPortuguese ? "Despareado" : "Unpaired"
             } else {
                 companionStatusText = l.resolvedIsPortuguese
-                    ? "Erro ao remover do Keychain; envio remoto desativado."
-                    : "Could not remove Keychain credential; remote sending disabled."
+                    ? "Não foi possível apagar a credencial. O envio ao Mac está desativado."
+                    : "Could not remove the credential. Sending to the Mac is disabled."
             }
         }
         .frame(minHeight: 44)

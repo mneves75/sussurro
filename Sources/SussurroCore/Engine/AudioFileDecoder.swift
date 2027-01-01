@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import Synchronization
 
-public enum AudioDecodeError: LocalizedError {
+public enum AudioDecodeError: TranscriptionFailure {
     case invalidURL(String)
     case fileTooLarge(String, Int64)
     case audioTooLong(String)
@@ -10,7 +10,7 @@ public enum AudioDecodeError: LocalizedError {
     case emptyAudio(String)
     case unreadableTrack(String)
 
-    public var errorDescription: String? {
+    var message: String.LocalizationValue {
         switch self {
         case let .invalidURL(path): "Only readable local audio/video files are supported: \(path)"
         case let .fileTooLarge(path, limit): "File \(path) exceeds the \(limit / (1024 * 1024)) MB safety limit."

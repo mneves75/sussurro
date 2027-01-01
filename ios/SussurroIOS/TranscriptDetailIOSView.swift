@@ -80,8 +80,8 @@ struct TranscriptDetailIOSView: View {
 
                 if !entry.rawText.isEmpty && !entry.finalText.isEmpty && entry.rawText != entry.finalText {
                     Picker(l.resolvedIsPortuguese ? "Versão" : "Version", selection: $showRaw) {
-                        Text(l.resolvedIsPortuguese ? "Final" : "Formatted").tag(false)
-                        Text(l.resolvedIsPortuguese ? "Original" : "Raw").tag(true)
+                        Text(l.resolvedIsPortuguese ? "Formatada" : "Formatted").tag(false)
+                        Text("Original").tag(true)
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: showRaw) { _, _ in rebuildExportFile() }
@@ -112,7 +112,7 @@ struct TranscriptDetailIOSView: View {
                 Picker(l.resolvedIsPortuguese ? "Formato" : "Export Format", selection: $exportFormat) {
                     ForEach(SubtitleExportFormat.allCases) { fmt in
                         Text(fmt.fileExtension.uppercased()).tag(fmt)
-                            .accessibilityLabel(fmt.displayName)
+                            .accessibilityLabel(L10n.exportFormatName(fmt, l))
                     }
                 }
                 .onChange(of: exportFormat) { _, _ in rebuildExportFile() }
@@ -140,7 +140,7 @@ struct TranscriptDetailIOSView: View {
             }
         }
         .sheet(item: $share) { $0 }
-        .navigationTitle(entry.sourceName.isEmpty ? L10n.historyTitle(l) : entry.sourceName)
+        .navigationTitle(entry.sourceName.isEmpty ? L10n.historyTitle(l) : L10n.historySource(entry.sourceName, l))
         .task {
             playback.load(await model.loadWords(for: entry.id))
             await prepareAudioPlayer()
@@ -156,11 +156,9 @@ struct TranscriptDetailIOSView: View {
 
     @ViewBuilder
     private var exportActions: some View {
-        Button(L10n.copy(l), systemImage: "doc.on.doc") {
-            ClipboardManager.writeText(displayedText)
-        }
-        .buttonStyle(.bordered)
-        .frame(minHeight: 44)
+        TranscriptCopyButton(text: displayedText, language: l, iconOnly: false)
+            .buttonStyle(.bordered)
+            .frame(minHeight: 44)
 
         if let exportURL {
             Button { share = .history(exportURL) } label: {
@@ -285,6 +283,41 @@ struct TranscriptDetailIOSView: View {
     }
 }
 
+struct TranscriptCopyButton: View {
+    let text: String
+    let language: AppUILanguage
+    let iconOnly: Bool
+    @State private var copyID: UUID?
+
+    var body: some View {
+        let title = copyID == nil ? L10n.copy(language) : L10n.copied(language)
+        let symbol = copyID == nil ? "doc.on.doc" : "checkmark"
+        Button {
+            ClipboardManager.writeText(text)
+            copyID = UUID()
+            AccessibilityNotification.Announcement(L10n.copied(language)).post()
+        } label: {
+            if iconOnly {
+                Label(title, systemImage: symbol)
+                    .labelStyle(.iconOnly)
+                    .frame(width: 44, height: 44)
+            } else {
+                ZStack {
+                    Label(L10n.copied(language), systemImage: "doc.on.doc").hidden()
+                    Label(title, systemImage: symbol)
+                }
+            }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: copyID) { _, id in id != nil }
+        .task(id: copyID) {
+            guard let id = copyID else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled && id == copyID { copyID = nil }
+        }
+        .onChange(of: text) { copyID = nil }
+    }
+}
+
 /// The only view that reads the playback clock, so a tick does not re-evaluate the transcript.
 private struct PlaybackControls: View {
     let playback: TranscriptPlayback
@@ -309,7 +342,7 @@ private struct PlaybackControls: View {
             .buttonStyle(.borderedProminent)
             .disabled(!canPlay)
             .frame(minHeight: 44)
-            Text(String(format: "%.1fs / %.1fs", playback.time, duration))
+            Text(String(format: "%.1f s / %.1f s", locale: l.effectiveLocale, playback.time, duration))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }

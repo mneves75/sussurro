@@ -66,8 +66,8 @@ struct AboutIOSView: View {
                 } footer: {
                     Text(
                         pt
-                            ? "Cohere Transcribe 2.0 Nano e WhisperNotes Core ML são modelos de pesos abertos executados localmente no aparelho, sem chamadas a APIs na nuvem."
-                            : "Cohere Transcribe 2.0 Nano and WhisperNotes Core ML are open-weight models executed locally on-device with no cloud API calls."
+                            ? "Os modelos de fala funcionam no aparelho. O áudio não é enviado aos desenvolvedores dos modelos."
+                            : "Speech models run on this device. Audio isn’t sent to the model developers."
                     )
                 }
             }

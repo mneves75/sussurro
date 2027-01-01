@@ -8,6 +8,9 @@
 
 ## Interface and release checks
 
+- For interface changes, run `MacLocalizationTests`, inspect the packaged en and pt-BR tables and verify `Metadata.appintents/extract.actionsdata`. Check that a failed save never confirms success. Remove multiple words and undo, then confirm a newer conflicting rule survives an undo attempt.
+- The Mac packager and `./init.sh check` can share a task-specific absolute `SWIFTPM_BUILD_DIR`. Run the simulator replay with a relative sentence folder to catch working-directory regressions.
+
 - Use Xcode 27 and Swift 6.4 to build for system version 26 or later. CI runs on `xcode-27`.
 - Keep About version and build derived from the host bundle. Check Mac Settings → Sobre o Sussurro and the iOS Home info button. Verify pt-BR and en-US labels, large text, reduced motion and reduced transparency. Follow [Apple’s Liquid Glass guidance](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass).
 - Open the Mac pairing alert in both languages with a sample code. Check that **Cancel** and **Allow & Confirm** are both visible and that Cancel stays reachable at the largest text size. Use an alert for consent, because iOS 26 hides the cancel button of a `confirmationDialog`.

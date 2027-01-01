@@ -4,7 +4,7 @@ For keyboard prompts, hit testing and saved spellings, follow [the keyboard chec
 
 For version checks and signed keyboard audits see [build and release verification](AGENTS.md#build-and-release-verification). For App Store submissions, follow the build audience and review notes checks in [AGENTS.md](AGENTS.md#interface-and-release-checks).
 
-Use the shared interface and release checks above for both apps. See [inline keyboard dictation](docs/ios-architecture.md#inline-keyboard-dictation) for the controls and capture indicators, and [target topology](docs/ios-architecture.md#1-target-topology) for the app and extensions.
+Use the [shared localization, save feedback and undo checks](AGENTS.md#interface-and-release-checks) for both apps. See [inline keyboard dictation](docs/ios-architecture.md#inline-keyboard-dictation) for the controls and capture indicators, and [target topology](docs/ios-architecture.md#1-target-topology) for the app and extensions.
 
 Follow the [bilingual typing and swipe checks](docs/ios-architecture.md#bilingual-typing) when changing the key plane, suggestion strip or dictionary data. For suggestions and corrections, follow the [dictionary replay](AGENTS.md#keyboard-dictionary) in a simulator with each language first, including the loading and recovery checks. For swipes, decode the [recorded strokes](docs/ios-benchmarks.md#swipes-and-typing-in-build-31).
 

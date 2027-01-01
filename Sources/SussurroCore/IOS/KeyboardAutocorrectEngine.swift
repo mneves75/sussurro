@@ -480,7 +480,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         if Self.ambiguousForms.contains(lower), let replacement = deterministicCorrection(for: plainToken) {
             let shaped = applyCaseShape(replacement, matching: token)
             return correctionSlots(token, replacement: shaped, automatic: false,
-                                   alternative: completions(besides: replacement).first, rejectedTargets: rejectedTargets)
+                                   alternative: completions(besides: shaped).first, rejectedTargets: rejectedTargets)
         }
 
         // 2. Deterministic PT diacritics & EN contractions (works even with Caps Lock like NAO -> NÃO).
@@ -719,7 +719,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         "that's": ["a", "great", "right"],
         "let": ["me", "us", "them"],
         "let's": ["go", "do", "meet"],
-        "can": ["you", "we", "i"],
+        "can": ["you", "we", "I"],
         "could": ["you", "be", "we"],
         "would": ["be", "you", "like"],
         "should": ["be", "we", "have"],
@@ -750,7 +750,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         "very": ["good", "much", "nice"],
         "so": ["much", "good", "far"],
         "really": ["good", "appreciate", "like"],
-        "sorry": ["for", "about", "i"],
+        "sorry": ["for", "about", "I"],
         "hey": ["there", "how", "man"],
         "hi": ["there", "everyone", "how"],
         "hello": ["everyone", "there", "how"],
@@ -765,12 +765,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
     private func nextWordSuggestions(context: String?, primaryLanguage: SupportedLanguage) -> [KeyboardSuggestion] {
         let last = context?.last == " " ? context?.suffix(32).split(whereSeparator: \.isWhitespace).last?.lowercased() : nil
         // A clear phrase takes precedence over the configured fallback language.
-        let pool: [String]
-        if let last, let mapped = Self.nextWordBigramTable[last] {
-            pool = mapped
-        } else {
-            pool = primaryLanguage == .en ? Self.commonNextWordsEN : Self.commonNextWordsPT
-        }
+        let pool = last.flatMap { Self.nextWordBigramTable[$0] }
+            ?? (primaryLanguage == .en ? Self.commonNextWordsEN : Self.commonNextWordsPT)
         return pool.prefix(3).map {
             KeyboardSuggestion(displayText: $0, replacement: $0, kind: .nextWord)
         }
@@ -990,9 +986,9 @@ public struct KeyboardAutocorrectEngine: Sendable {
                 "ele", "ela", "você", "voce", "isso", "quem", "onde", "tudo", "nada",
                 "ninguém", "ninguem", "alguém", "alguem", "não", "nao", "já", "ja",
                 "ainda", "aqui", "agora", "hoje", "amanhã", "amanha", "sempre", "nunca",
-                "também", "tambem", "lá", "la", "só", "so", "quase",
+                "também", "tambem", "lá", "la", "aí", "ai", "só", "so", "quase",
             ]
-            if common.contains(previous) || (word == "sera" && ["qual", "quando", "quanto", "talvez"].contains(previous)) {
+            if common.contains(previous) || (word == "sera" && ["que", "se", "qual", "quando", "quanto", "talvez"].contains(previous)) {
                 return (Self.ptBRLocale, word == "esta" ? "está" : "será")
             }
         case "sao", "estao", "serao":

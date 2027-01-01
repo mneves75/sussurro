@@ -75,6 +75,7 @@ public final class DictationCoordinator {
     public var pttMonitorActive: Bool = false
     public var carbonHotKeyActive: Bool = false
     public var isTestingMic: Bool = false
+    public private(set) var micTestError: String?
     public var selectedHistoryID: UUID?
     public var showingLiveStudio: Bool = true
     public var lastClipCommittedEntryID: UUID?
@@ -92,6 +93,9 @@ public final class DictationCoordinator {
     public var isInstallingKirinki: Bool = false
     public private(set) var isRemovingKirinki: Bool = false
     public var kirinkiInstallStatus: String = ""
+    public var isAwaitingMicrophonePermission: Bool { pendingMicRequest != nil }
+    public var isPreparingCapture: Bool { pendingCaptureWaitTask != nil }
+
     public var isDictationActive: Bool {
         phase.isBusy || lifecycle.state.phase.isBusy || isDrainingStop || isDirectTranscribing
     }
@@ -175,8 +179,7 @@ public final class DictationCoordinator {
 
         AccessibilityTimeoutGuard.configureSystemWideTimeout()
         refreshDevices()
-        refreshPermissions()
-        configureTriggers()
+        refreshPermissions(forceTriggerRefresh: true)
 
         if settings.companionServerEnabled {
             Task { [weak self] in await self?.applyCompanionServerSettings() }
@@ -251,11 +254,13 @@ public final class DictationCoordinator {
         inputDevices = AudioDeviceManager.listInputDevices()
     }
 
-    public func refreshPermissions() {
+    public func refreshPermissions(forceTriggerRefresh: Bool = false) {
         micAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        accessibilityTrusted = TextInjector.isAccessibilityTrusted()
+        let trusted = TextInjector.isAccessibilityTrusted()
+        let permissionsChanged = accessibilityTrusted != trusted
+        accessibilityTrusted = trusted
         foundationModelsAvailability = FoundationModelsPolisher.availability()
-        configureTriggers()
+        if permissionsChanged || forceTriggerRefresh { configureTriggers() }
     }
 
     public func requestMicrophoneAccess() async -> Bool {
@@ -363,13 +368,13 @@ public final class DictationCoordinator {
                 if granted {
                     self.startRecording(handsFree: handsFree, forcePolish: forcePolish)
                 } else {
-                    self.showTransientError("Microphone permission is required.")
+                    self.showTransientError(String(localized: "Microphone access is required to dictate."))
                 }
             }
             return
         }
         guard auth == .authorized else {
-            showTransientError("Enable Microphone access for Sussurro in System Settings.")
+            showTransientError(String(localized: "Allow Sussurro to use the microphone in System Settings."))
             return
         }
 
@@ -542,7 +547,7 @@ public final class DictationCoordinator {
         case .sustainedDigitalSilence:
             let effects = lifecycle.send(.stopRecordingSilent)
             activeCaretAnchor = nil
-            showTransientError("Microphone silent — check input device or mute switch.")
+            showTransientError(String(localized: "No sound detected. Check the microphone and mute switch."))
             applyPostIdleEffects(effects)
             return
         case .speech:
@@ -660,6 +665,7 @@ public final class DictationCoordinator {
     }
 
     public func startMicTest() {
+        micTestError = nil
         pendingCaptureWaitTask?.cancel()
         pendingCaptureWaitTask = nil
         guard !phase.isBusy, !isTestingMic else { return }
@@ -685,10 +691,12 @@ public final class DictationCoordinator {
         } catch {
             _ = lifecycle.send(.stopMicTest)
             isTestingMic = false
+            micTestError = String(localized: "The microphone couldn’t start. Check the selected input and try again.")
         }
     }
 
     public func stopMicTest() {
+        micTestError = nil
         pendingCaptureWaitTask?.cancel()
         pendingCaptureWaitTask = nil
         guard isTestingMic else { return }
@@ -727,7 +735,7 @@ public final class DictationCoordinator {
     private func pasteLastLoaded() {
         guard !phase.isBusy else { return }
         guard let latest = history.first else {
-            showTransientError("No transcripts in history yet.")
+            showTransientError(String(localized: "No transcripts in history yet."))
             return
         }
         let outcome = TextInjector.inject(
@@ -864,7 +872,7 @@ public final class DictationCoordinator {
             } catch {
                 self.settings.entryTombstones.removeAll { $0.id == id }
                 self.history = await self.historyStore.loadEntries()
-                self.showTransientError("Failed to delete history entry: \(error.localizedDescription)")
+                self.showTransientError(String(localized: "Couldn’t delete the transcript. \(error.localizedDescription)"))
             }
         }
     }
@@ -892,7 +900,7 @@ public final class DictationCoordinator {
             } catch {
                 self.history = await self.historyStore.loadEntries()
                 self.totalClipsBytes = await self.historyStore.totalClipsBytes()
-                self.showTransientError("Failed to clear history: \(error.localizedDescription)")
+                self.showTransientError(String(localized: "Couldn’t clear history. \(error.localizedDescription)"))
             }
         }
     }
@@ -1132,7 +1140,7 @@ public final class DictationCoordinator {
                     showTransientError("\(message) \(error.localizedDescription)")
                 } else {
                     ClipboardManager.writeText(finalText, transient: false)
-                    showTransientError("Failed to save history (\(error.localizedDescription)); copied transcript to clipboard.")
+                    showTransientError(String(localized: "Couldn’t save to history. The transcript was copied to the clipboard. \(error.localizedDescription)"))
                 }
                 applyPostIdleEffects(errEffects)
                 return
@@ -1551,20 +1559,18 @@ public final class DictationCoordinator {
     }
 
     private var preferPortugueseUI: Bool {
-        Locale.preferredLanguages.first?.lowercased().hasPrefix("pt") == true
+        Bundle.main.preferredLocalizations.first?.hasPrefix("pt") == true
     }
 
     public func downloadCoreMLModel() async {
         guard !isInstallingCoreML else { return }
         let isPT = preferPortugueseUI
         guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
-            coreMLInstallStatus = isPT
-                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
-                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            coreMLInstallStatus = String(localized: "The custom folder set by SUSSURRO_COHERE_COREML_DIR is read-only.")
             return
         }
         isInstallingCoreML = true
-        coreMLInstallStatus = isPT ? "Preparando download Core ML…" : "Preparing Core ML download…"
+        coreMLInstallStatus = String(localized: "Preparing Core ML download…")
         defer { isInstallingCoreML = false }
         do {
             _ = try await CohereCoreMLInstaller.downloadAndInstall(onStage: { [weak self] stage in
@@ -1574,9 +1580,7 @@ public final class DictationCoordinator {
                     self.coreMLInstallStatus = message
                 }
             })
-            coreMLInstallStatus = isPT
-                ? "Modelo Core ML instalado e compilado."
-                : "Core ML model installed and compiled."
+            coreMLInstallStatus = String(localized: "Core ML model installed and compiled.")
             modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: settings.modelVariant)
             reloadEngine()
         } catch {
@@ -1606,15 +1610,11 @@ public final class DictationCoordinator {
         guard !isInstallingCoreML else { return }
         let isPT = preferPortugueseUI
         guard !isDictationActive else {
-            coreMLInstallStatus = isPT
-                ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
-                : "Finish the active recording or transcription before removing the Core ML model."
+            coreMLInstallStatus = String(localized: "Finish the active recording or transcription before removing the Core ML model.")
             return
         }
         guard !CohereCoreMLModelStore.isUsingOverrideDirectory else {
-            coreMLInstallStatus = isPT
-                ? "Diretório personalizado (SUSSURRO_COHERE_COREML_DIR) é somente leitura."
-                : "Custom directory override (SUSSURRO_COHERE_COREML_DIR) is read-only."
+            coreMLInstallStatus = String(localized: "The custom folder set by SUSSURRO_COHERE_COREML_DIR is read-only.")
             return
         }
         isInstallingCoreML = true
@@ -1624,17 +1624,13 @@ public final class DictationCoordinator {
             isInstallingCoreML = false
         }
         guard await engine.beginModelRemoval(.nanoCoreML) else {
-            coreMLInstallStatus = isPT
-                ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
-                : "Finish the active recording or transcription before removing the Core ML model."
+            coreMLInstallStatus = String(localized: "Finish the active recording or transcription before removing the Core ML model.")
             return
         }
         if settings.modelVariant == .nanoCoreML {
             guard !isDictationActive else {
                 await engine.endModelRemoval()
-                coreMLInstallStatus = isPT
-                    ? "Finalize a gravação ou transcrição antes de remover o modelo Core ML."
-                    : "Finish the active recording or transcription before removing the Core ML model."
+                coreMLInstallStatus = String(localized: "Finish the active recording or transcription before removing the Core ML model.")
                 reloadEngine()
                 return
             }
@@ -1661,13 +1657,11 @@ public final class DictationCoordinator {
         guard !isInstallingKirinki else { return }
         let isPT = preferPortugueseUI
         guard !KirinkiCoreMLModelStore.isUsingOverrideDirectory else {
-            kirinkiInstallStatus = isPT
-                ? "Diretório personalizado (SUSSURRO_KIRINKI_COREML_DIR) é somente leitura."
-                : "Custom directory override (SUSSURRO_KIRINKI_COREML_DIR) is read-only."
+            kirinkiInstallStatus = String(localized: "The custom folder set by SUSSURRO_KIRINKI_COREML_DIR is read-only.")
             return
         }
         isInstallingKirinki = true
-        kirinkiInstallStatus = isPT ? "Preparando download Kirinki-110M…" : "Preparing Kirinki-110M download…"
+        kirinkiInstallStatus = String(localized: "Preparing Kirinki-110M download…")
         defer { isInstallingKirinki = false }
         do {
             _ = try await KirinkiCoreMLInstaller.downloadAndInstall(onStage: { [weak self] stage in
@@ -1677,9 +1671,7 @@ public final class DictationCoordinator {
                     self.kirinkiInstallStatus = message
                 }
             })
-            kirinkiInstallStatus = isPT
-                ? "Kirinki-110M instalado e pronto."
-                : "Kirinki-110M installed and ready."
+            kirinkiInstallStatus = String(localized: "Kirinki-110M installed and ready.")
             modelFolderStatus = SussurroEngineRouter.inspectModelFolder(for: settings.modelVariant)
             reloadEngine()
         } catch {
@@ -1709,15 +1701,11 @@ public final class DictationCoordinator {
         guard !isInstallingKirinki else { return }
         let isPT = preferPortugueseUI
         guard !isDictationActive else {
-            kirinkiInstallStatus = isPT
-                ? "Finalize a gravação ou transcrição antes de remover o Kirinki-110M."
-                : "Finish the active recording or transcription before removing Kirinki-110M."
+            kirinkiInstallStatus = String(localized: "Finish the active recording or transcription before removing Kirinki-110M.")
             return
         }
         guard !KirinkiCoreMLModelStore.isUsingOverrideDirectory else {
-            kirinkiInstallStatus = isPT
-                ? "Diretório personalizado (SUSSURRO_KIRINKI_COREML_DIR) é somente leitura."
-                : "Custom directory override (SUSSURRO_KIRINKI_COREML_DIR) is read-only."
+            kirinkiInstallStatus = String(localized: "The custom folder set by SUSSURRO_KIRINKI_COREML_DIR is read-only.")
             return
         }
         isInstallingKirinki = true
@@ -1727,16 +1715,12 @@ public final class DictationCoordinator {
             isInstallingKirinki = false
         }
         guard await engine.beginModelRemoval(.kirinki110M) else {
-            kirinkiInstallStatus = isPT
-                ? "Finalize a gravação ou transcrição antes de remover o Kirinki-110M."
-                : "Finish the active recording or transcription before removing Kirinki-110M."
+            kirinkiInstallStatus = String(localized: "Finish the active recording or transcription before removing Kirinki-110M.")
             return
         }
         guard !isDictationActive else {
             await engine.endModelRemoval()
-            kirinkiInstallStatus = isPT
-                ? "Finalize a gravação ou transcrição antes de remover o Kirinki-110M."
-                : "Finish the active recording or transcription before removing Kirinki-110M."
+            kirinkiInstallStatus = String(localized: "Finish the active recording or transcription before removing Kirinki-110M.")
             reloadEngine()
             return
         }

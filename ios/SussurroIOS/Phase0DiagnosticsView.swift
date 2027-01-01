@@ -27,14 +27,15 @@ struct Phase0DiagnosticsView: View {
     @Bindable var model: AppModel
     @State private var memory = MachMemoryTelemetry.sample()
     @State private var reportText = ""
+    @State private var lastReport: Phase0BenchmarkReport?
     @State private var isRunning = false
 
     private var l: AppUILanguage { model.uiLanguage }
 
     var body: some View {
         List {
-            Section(l.resolvedIsPortuguese ? "Recursos Experimentais (Labs)" : "Labs") {
-                Toggle(l.resolvedIsPortuguese ? "Isolamento de voz (Hardware)" : "Voice isolation", isOn: Binding(
+            Section(l.resolvedIsPortuguese ? "Recursos experimentais" : "Labs") {
+                Toggle(l.resolvedIsPortuguese ? "Isolamento de voz" : "Voice isolation", isOn: Binding(
                     get: { model.keyboardPrefs.voiceIsolation },
                     set: {
                         model.keyboardPrefs.voiceIsolation = $0
@@ -43,7 +44,7 @@ struct Phase0DiagnosticsView: View {
                 ))
 
                 TextField(
-                    l.resolvedIsPortuguese ? "Assinatura opcional ao final do ditado" : "Optional signature appended to dictations",
+                    l.resolvedIsPortuguese ? "Assinatura opcional" : "Optional signature",
                     text: Binding(
                         get: { model.formatting.signature ?? "" },
                         set: {
@@ -55,31 +56,33 @@ struct Phase0DiagnosticsView: View {
                 )
             }
 
-            Section(l.resolvedIsPortuguese ? "Leituras de memória e hardware (só neste aparelho)" : "Memory & Hardware Readings (This Device Only)") {
+            Section(l.resolvedIsPortuguese ? "Memória e hardware" : "Memory & Hardware") {
                 SettingsSummary(
                     symbol: "memorychip",
                     title: MTLCreateSystemDefaultDevice()?.name ?? "GPU",
-                    detail: String(format: l.resolvedIsPortuguese ? "%.1f MB disponíveis" : "%.1f MB available", memory.availableMB)
+                    detail: String(format: l.resolvedIsPortuguese ? "%.1f MB disponíveis" : "%.1f MB available", locale: l.effectiveLocale, memory.availableMB)
                 )
-                LabeledContent("RAM", value: String(format: "%.2f GB", Double(memory.physicalMemoryBytes) / 1_073_741_824))
+                LabeledContent("RAM", value: String(format: "%.2f GB", locale: l.effectiveLocale, Double(memory.physicalMemoryBytes) / 1_073_741_824))
                     .monospacedDigit()
-                LabeledContent(l.resolvedIsPortuguese ? "Uso do app" : "App footprint", value: String(format: "%.1f MB", memory.footprintMB))
+                LabeledContent(l.resolvedIsPortuguese ? "Uso do app" : "App footprint", value: String(format: "%.1f MB", locale: l.effectiveLocale, memory.footprintMB))
                     .monospacedDigit()
-                LabeledContent(l.resolvedIsPortuguese ? "Limite estimado" : "Estimated Limit", value: String(format: "%.1f MB", memory.limitMB))
+                LabeledContent(l.resolvedIsPortuguese ? "Limite estimado" : "Estimated Limit", value: String(format: "%.1f MB", locale: l.effectiveLocale, memory.limitMB))
                     .monospacedDigit()
-                LabeledContent("Neural Engine", value: CohereCoreMLActor.hasNeuralEngine ? "Available" : "Unavailable")
-                LabeledContent("Apple Intelligence", value: FoundationModelsPolisher.availability().label)
+                LabeledContent("Neural Engine", value: CohereCoreMLActor.hasNeuralEngine
+                    ? (l.resolvedIsPortuguese ? "Disponível" : "Available")
+                    : (l.resolvedIsPortuguese ? "Indisponível" : "Unavailable"))
+                LabeledContent("Apple Intelligence", value: L10n.intelligenceStatus(FoundationModelsPolisher.availability(), l))
                 Button(l.resolvedIsPortuguese ? "Atualizar leituras" : "Refresh Readings") {
                     memory = MachMemoryTelemetry.sample()
                 }
                 .frame(minHeight: 44)
             }
 
-            Section(l.resolvedIsPortuguese ? "Benchmark Real no Aparelho" : "On-device benchmark") {
+            Section(l.resolvedIsPortuguese ? "Desempenho no aparelho" : "On-device performance") {
                 Button(
                     isRunning
-                        ? (l.resolvedIsPortuguese ? "Executando benchmark…" : "Running Bench…")
-                        : (l.resolvedIsPortuguese ? "Executar Benchmark (Cohere + ANE + Apple Speech)" : "Run Bench (Cohere + ANE + Apple Speech)")
+                        ? (l.resolvedIsPortuguese ? "Testando…" : "Testing…")
+                        : (l.resolvedIsPortuguese ? "Testar desempenho" : "Test performance")
                 ) {
                     Task { await runBench() }
                 }
@@ -87,10 +90,16 @@ struct Phase0DiagnosticsView: View {
 
                 if isRunning {
                     ProgressView()
-                } else if !reportText.isEmpty {
-                    Text(reportText)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
+                } else if let lastReport {
+                    LabeledContent("Cohere Metal", value: result(lastReport.metal4TotalMs, installed: model.bundledModelReady))
+                    LabeledContent("Cohere Core ML", value: result(lastReport.coreMLTotalMs, installed: model.coreMLInstalled))
+                    LabeledContent("Apple Speech", value: result(lastReport.appleSpeechTotalMs))
+                    LabeledContent("Apple Intelligence", value: result(lastReport.foundationModelsMs, installed: lastReport.foundationModelsMs != nil))
+                    Text(l.resolvedIsPortuguese
+                         ? "Copie o relatório em JSON para ver os dados técnicos."
+                         : "Copy the JSON report for technical details.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -107,6 +116,12 @@ struct Phase0DiagnosticsView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func result(_ time: Double?, installed: Bool = true) -> String {
+        if let time { return String(format: "%.1f ms", locale: l.effectiveLocale, time) }
+        if !installed { return l.resolvedIsPortuguese ? "Indisponível" : "Unavailable" }
+        return l.resolvedIsPortuguese ? "Falha no teste" : "Test failed"
     }
 
     private func runBench() async {
@@ -193,6 +208,8 @@ struct Phase0DiagnosticsView: View {
             thermalState: "\(ProcessInfo.processInfo.thermalState.rawValue)",
             generatedAt: Date()
         )
+        lastReport = report
+        reportText = ""
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601

@@ -72,7 +72,8 @@ final class AppModel {
     }
 
     var onboardingCompleted: Bool = false
-    var micGranted: Bool = false
+    private(set) var microphonePermission = AVAudioApplication.shared.recordPermission
+    var micGranted: Bool { microphonePermission == .granted }
     var keyboardAdded: Bool = false
     var fullAccessConfirmed: Bool = false
     var fullAccessKnownOff: Bool = false
@@ -87,14 +88,55 @@ final class AppModel {
     var livePreviewTranscript: LivePreviewTranscript?
     var audioLevels: [Float] = Array(repeating: 0.05, count: 14)
     var lastTranscript = ""
-    var statusText = ""
+    // Resolve at display time so messages already on Home follow a language change.
+    enum Notice {
+        case oldPairing, listening, keyboard, transcribing, noSpeech, done(Double), clipFailed
+        case busy, timedOut, file(String), tooLarge, failed(Error, file: String? = nil)
+
+        func text(_ l: AppUILanguage) -> String {
+            switch self {
+            case .oldPairing:
+                l.resolvedIsPortuguese
+                    ? "Não foi possível remover o pareamento antigo. O envio ao Mac está desativado."
+                    : "Could not remove the old pairing. Sending to the Mac is disabled."
+            case .listening: L10n.listeningStatus(l)
+            case .keyboard: L10n.recordingForKeyboardStatus(l)
+            case .transcribing: L10n.transcribingPill(l)
+            case .noSpeech: L10n.noSpeechCaptured(l)
+            case .done(let ms): L10n.doneLatency(l, ms: ms)
+            case .clipFailed:
+                l.resolvedIsPortuguese
+                    ? "Transcrição salva. Não foi possível salvar o áudio."
+                    : "Transcript saved. Could not save the audio."
+            case .busy: L10n.hostBusy(l)
+            case .timedOut:
+                l.resolvedIsPortuguese
+                    ? "A troca de app demorou mais de 10 segundos. Tente novamente."
+                    : "Switching apps took more than 10 seconds. Try again."
+            case .file(let name): name
+            case .tooLarge: "\(L10n.fileOverLimit(l)). \(L10n.fileLimits(l))"
+            case let .failed(error, file):
+                (file.map { $0 + ": " } ?? "") + L10n.message(for: error, l)
+            }
+        }
+    }
+
+    var status: Notice?
+    var statusText: String { status?.text(uiLanguage) ?? "" }
     var history: [HistoryEntry] = []
     private var entryTombstones: [SyncTombstone] = []
     private var ruleTombstones: [SyncTombstone] = []
-    var handoffBanner: String?
+    private var handoff: [Notice] = []
+    var handoffBanner: String? {
+        guard !handoff.isEmpty else { return nil }
+        return handoff.map { $0.text(uiLanguage) }.joined(separator: "\n")
+    }
+    func dismissHandoffBanner() { handoff.removeAll() }
     var showSwipeBackCue = false
     var showSetupSheet = false
     var showAcknowledgementsSheet = false
+    enum ModelOperation { case cohere, kirinki }
+    private(set) var modelOperation: ModelOperation?
     private var activeInstallID: UUID?
     var isInstallingCoreML: Bool { activeInstallID != nil || isRemovingCoreML }
     private var isRemovingCoreML: Bool { work.phase == .removing }
@@ -108,7 +150,7 @@ final class AppModel {
 
     private let captureEngine = AudioCaptureEngine()
     let historyStore: HistoryStore
-    private let bridge = KeyboardBridgeStore()
+    private let bridge: KeyboardBridgeStore
     private let wal = AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory())
     private var failedRecoveryJobs = Set<String>()
     /// A shared file that failed, with everything that could change the result of another try.
@@ -149,16 +191,19 @@ final class AppModel {
     private var setupPollTask: Task<Void, Never>?
     private var companionSyncRevision = 0
 
+    var offlineModelReady: Bool { bundledModelReady || coreMLInstalled }
+
     var missingSetupCount: Int {
         var count = 0
         if !micGranted { count += 1 }
         if !keyboardAdded { count += 1 }
         if !fullAccessConfirmed { count += 1 }
-        if !bundledModelReady && CohereCoreMLModelStore.installed() == nil { count += 1 }
+        if !offlineModelReady { count += 1 }
         return count
     }
 
-    init() {
+    init(bridge: KeyboardBridgeStore = KeyboardBridgeStore()) {
+        self.bridge = bridge
         // Only the optional Core ML model is installable at runtime.
         let metal = CohereMetalActor.bestAvailableModelFolder()
         metalStatus = metal
@@ -190,9 +235,7 @@ final class AppModel {
             loadedCompanion = try keychainStore.loadForHost()
         } catch {
             loadedCompanion = nil
-            self.statusText = (AppUILanguage(rawValue: prefs.uiLanguageCode) ?? .system).resolvedIsPortuguese
-                ? "Não foi possível remover o pareamento antigo. O envio ao Mac está desativado."
-                : "Could not remove the old pairing. Sending to the Mac is disabled."
+            self.status = .oldPairing
         }
         self.pairedCompanion = loadedCompanion
         let initialClientRecord = (prefs.hasConfirmedCompanionConsent && initialCompanionPref != .localOnly)
@@ -305,7 +348,7 @@ final class AppModel {
     }
 
     func refreshSetupStatus() {
-        micGranted = AVAudioApplication.shared.recordPermission == .granted
+        microphonePermission = AVAudioApplication.shared.recordPermission
         if !micGranted, warmMachine.state != .off { stopWarmSession() }
         warmMachine.apply(.updateMicAuthorization(micGranted))
 
@@ -387,7 +430,7 @@ final class AppModel {
                 }
             }
         } catch {
-            statusText = error.localizedDescription
+            status = .failed(error)
             return
         }
         warmMachine.apply(.enableWarm)
@@ -482,7 +525,7 @@ final class AppModel {
             captureEngine.setIdleRetentionLimit(min(Self.warmIdlePreRollSamples, lagSamples))
             captureEngine.setIdleRetentionLimit(nil)
             warmRecordingStartedAt = Date()
-            statusText = L10n.recordingForKeyboardStatus(uiLanguage)
+            status = .keyboard
             bridge.writeSnapshot(KeyboardSnapshot(
                 state: .recording,
                 jobID: command.jobID,
@@ -493,7 +536,7 @@ final class AppModel {
             warmUpEngine(for: command.language)
         case .stop:
             // Expiring the poller must not cancel an accepted final transcription.
-            await Task { await stopAndTranscribe(warmJobID: command.jobID) }.value
+            _ = await Task { await stopAndTranscribe(warmJobID: command.jobID) }.value
         case .cancel:
             guard command.jobID == work.warmJobID else { return }
             warmMachine.apply(.keyboardCancel)
@@ -510,12 +553,11 @@ final class AppModel {
         }
     }
 
-    func toggleRecording() async {
-        if isRecording {
-            await stopAndTranscribe()
-        } else if work.prepare() {
-            await startPreparedRecording(keyboardJobID: nil)
-        }
+    /// Only a stop that committed a new transcript should confirm a save.
+    func toggleRecording() async -> Bool {
+        if isRecording { return await stopAndTranscribe() }
+        if work.prepare() { await startPreparedRecording(keyboardJobID: nil) }
+        return false
     }
 
     private func startPreparedRecording(keyboardJobID: String?) async {
@@ -532,19 +574,18 @@ final class AppModel {
             }
             work.startMicrophone(jobID: keyboardJobID)
             showSwipeBackCue = (keyboardJobID != nil)
-            statusText = keyboardJobID == nil
-                ? L10n.listeningStatus(uiLanguage)
-                : L10n.recordingForKeyboardStatus(uiLanguage)
+            status = keyboardJobID == nil ? .listening : .keyboard
             startLiveActivity(jobID: keyboardJobID ?? UUID().uuidString)
             startIOSLivePreviewAndAFM(language: selectedLanguage, mode: selectedMode)
         } catch {
             finishWork()
-            statusText = error.localizedDescription
+            status = .failed(error)
         }
     }
 
-    func stopAndTranscribe(warmJobID: String? = nil) async {
-        guard let owner = work.stop(warmJobID: warmJobID) else { return }
+    @discardableResult
+    func stopAndTranscribe(warmJobID: String? = nil) async -> Bool {
+        guard let owner = work.stop(warmJobID: warmJobID) else { return false }
         let warm: KeyboardCommand?
         switch owner {
         case .warm(let command):
@@ -559,7 +600,7 @@ final class AppModel {
         audioLevels = Array(repeating: 0.05, count: 14)
         let saved: Bool
         if captured.samples.isEmpty {
-            statusText = L10n.noSpeechCaptured(uiLanguage)
+            status = .noSpeech
             saved = false
         } else {
             saved = await transcribeAndSave(
@@ -586,6 +627,7 @@ final class AppModel {
                 warmUntil: warmSessionEndDate?.timeIntervalSince1970
             ))
         }
+        return saved
     }
 
     func finishWork() {
@@ -604,14 +646,14 @@ final class AppModel {
         lastTranscript = ""
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        statusText = L10n.transcribingPill(uiLanguage)
+        status = .transcribing
         do {
             let samples = try await AudioFileDecoder.decode16kMonoFloat(url: url)
             await transcribeAndSave(samples: samples, sourceName: url.lastPathComponent, keyboardJobID: nil)
         } catch AudioDecodeError.fileTooLarge, AudioDecodeError.audioTooLong {
-            statusText = fileLimitMessage
+            status = .tooLarge
         } catch {
-            statusText = localizedMessage(error)
+            status = .failed(error)
         }
     }
 
@@ -628,13 +670,13 @@ final class AppModel {
         let lang = overrideLanguage ?? selectedLanguage
         let mode = overrideMode ?? selectedMode
         lastTranscript = ""
-        statusText = L10n.transcribingPill(uiLanguage)
+        status = .transcribing
         await updateLiveActivity(label: L10n.transcribingPill(uiLanguage), isRecording: false)
 
         do {
             let result = try await transcribeBestAvailable(samples: samples, language: lang, mode: mode, timestamps: true)
             guard let finalText = await formattedTranscript(result.text, language: lang) else {
-                statusText = L10n.noSpeechCaptured(uiLanguage)
+                status = .noSpeech
                 return false
             }
 
@@ -669,14 +711,14 @@ final class AppModel {
                 ))
                 bridge.postDarwinNotification(KeyboardBridgeStore.snapshotUpdatedNotification)
             }
-            statusText = L10n.doneLatency(uiLanguage, ms: result.timing.totalMs)
+            status = .done(result.timing.totalMs)
 
             // Recovery callers remove their only audio copy on success. Live dictation can publish immediately.
             if recoveryID != nil { return await saveClip(samples, for: entry) }
             Task { await saveClip(samples, for: entry) }
             return true
         } catch {
-            statusText = localizedMessage(error)
+            status = .failed(error)
             return false
         }
     }
@@ -693,9 +735,7 @@ final class AppModel {
         } catch {
             try? FileManager.default.removeItem(at: temp)
         }
-        statusText = uiLanguage.resolvedIsPortuguese
-            ? "Transcrição salva. Não foi possível salvar o áudio."
-            : "Transcript saved. Could not save the audio."
+        status = .clipFailed
         return false
     }
 
@@ -851,10 +891,6 @@ final class AppModel {
         await processSharedFiles(in: container.appendingPathComponent("Inbox", isDirectory: true))
     }
 
-    private var fileLimitMessage: String {
-        "\(L10n.fileOverLimit(uiLanguage)). \(L10n.fileLimits(uiLanguage))"
-    }
-
     private func recover(_ samples: [Float], id: UUID, sourceName: String) async -> Bool {
         // The keyboard can commit a transcript after the host loaded its launch snapshot.
         history = await historyStore.loadEntries()
@@ -893,8 +929,8 @@ final class AppModel {
 
         var refused = false
         // Reported after the loop, so that a later success cannot hide them. They are not repeated.
-        var failedStatus: String?
-        var failedBanners: [String] = []
+        var failedStatus: Notice?
+        var failedBanners: [Notice] = []
         for fileURL in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             var attempt: (key: InboxAttempt, values: URLResourceValues)?
             let startedInBackground = isInBackground
@@ -928,23 +964,23 @@ final class AppModel {
                     await recover(samples, id: id, sourceName: name)
                 }
                 guard recognized else {
-                    failedStatus = statusText
+                    failedStatus = status
                     continue
                 }
                 attempt = nil
                 try FileManager.default.removeItem(at: fileURL)
-                handoffBanner = fileURL.lastPathComponent
+                handoff = [.file(fileURL.lastPathComponent)]
             } catch AudioDecodeError.fileTooLarge, AudioDecodeError.audioTooLong {
                 // Trying again can't help. The original is still in the app it was shared from.
                 try? FileManager.default.removeItem(at: fileURL)
                 refused = true
             } catch {
-                failedBanners.append("\(fileURL.lastPathComponent): \(localizedMessage(error))")
+                failedBanners.append(.failed(error, file: fileURL.lastPathComponent))
             }
         }
-        if let failedStatus { statusText = failedStatus }
-        let notices = (refused ? [fileLimitMessage] : []) + failedBanners
-        if !notices.isEmpty { handoffBanner = notices.joined(separator: "\n") }
+        if let failedStatus { status = failedStatus }
+        let notices = (refused ? [Notice.tooLarge] : []) + failedBanners
+        if !notices.isEmpty { handoff = notices }
     }
 
     func loadWords(for entryID: UUID) async -> [TimedWord] {
@@ -955,15 +991,17 @@ final class AppModel {
         await historyStore.clipURL(for: fileName)
     }
 
-    func deleteHistoryEntries(_ entries: [HistoryEntry]) async {
+    func deleteHistoryEntries(_ entries: [HistoryEntry]) async -> String? {
         let ids = Set(entries.map(\.id))
         entryTombstones += ids.map { SyncTombstone(id: $0) }
         do {
             history = try await historyStore.deleteEntries(ids: ids, maxEntries: 200)
             persistSettings()
+            return nil
         } catch {
             entryTombstones.removeAll { ids.contains($0.id) }
-            statusText = error.localizedDescription
+            status = .failed(error)
+            return statusText
         }
     }
 
@@ -981,7 +1019,7 @@ final class AppModel {
 
     func pairCompanion(jsonPayload: String) async -> String? {
         guard let payload = CompanionPairingPayload.decode(from: jsonPayload) else {
-            return "JSON inválido / Invalid JSON"
+            return L10n.invalidPairingCode(uiLanguage)
         }
         let result = await companionSession.pair(
             payload: payload,
@@ -998,7 +1036,7 @@ final class AppModel {
         case let .success(record):
             return record.serverName
         case let .failure(error):
-            return localizedMessage(error)
+            return L10n.message(for: error, uiLanguage)
         case nil:
             return nil
         }
@@ -1028,13 +1066,13 @@ final class AppModel {
     func pingCompanion() async -> String {
         await companionSession.waitForSync()
         guard companionSession.syncedRecord != nil, companionSession.hasConfirmedConsent else {
-            return localizedMessage(CompanionClientError.notConfigured)
+            return L10n.message(for: CompanionClientError.notConfigured, uiLanguage)
         }
         do {
             let health = try await companionClient.healthCheck()
             return "\(health.serverName): \(health.status)"
         } catch {
-            return localizedMessage(error)
+            return L10n.message(for: error, uiLanguage)
         }
     }
 
@@ -1071,9 +1109,55 @@ final class AppModel {
         persistSettings()
     }
 
-    func removeReplacementRule(id: UUID) {
-        replacementRules.removeAll { $0.id == id }
-        persistSettings()
+    enum DictionaryRemoval {
+        case rule(Int, ReplacementRule)
+        case words([(Int, String)])
+    }
+
+    func removeDictionaryItems(_ removal: DictionaryRemoval) {
+        switch removal {
+        case let .rule(_, rule):
+            replacementRules.removeAll { $0.id == rule.id }
+            persistSettings()
+        case let .words(items):
+            let keys = Set(items.map { $0.1.lowercased() })
+            var tombstones = loadVocabularyTombstones()
+            var addedAt = loadDateMap(forKey: Self.vocabAddedAtKey)
+            let now = Date()
+            for key in keys {
+                tombstones[key] = now
+                addedAt.removeValue(forKey: key)
+            }
+            saveVocabularyTombstones(tombstones)
+            saveDateMap(addedAt, forKey: Self.vocabAddedAtKey)
+            personalVocabulary.removeAll { keys.contains($0.lowercased()) }
+            persistSettings()
+        }
+    }
+
+    func restoreDictionaryItems(_ removal: DictionaryRemoval) -> Bool {
+        let defaults = bridge.sharedDefaults ?? .standard
+        switch removal {
+        case let .rule(index, rule):
+            guard !replacementRules.contains(where: {
+                $0.id != rule.id && $0.find.caseInsensitiveCompare(rule.find) == .orderedSame
+            }) else { return false }
+            ruleTombstones.removeAll { $0.id == rule.id }
+            if !replacementRules.contains(where: { $0.id == rule.id }) {
+                replacementRules.insert(rule, at: min(index, replacementRules.count))
+            }
+            persistSettings()
+            let saved = AppSettings.load(from: defaults)
+            return saved.replacementRules.contains(rule) && !saved.ruleTombstones.contains { $0.id == rule.id }
+        case let .words(items):
+            insertVocabulary(items)
+            let saved = AppSettings.load(from: defaults)
+            let tombstones = loadVocabularyTombstones()
+            let keys = Set(saved.personalVocabulary.map { $0.lowercased() })
+            return items.allSatisfy { _, word in
+                keys.contains(word.lowercased()) && tombstones[word.lowercased()] == nil
+            }
+        }
     }
 
     func addVocabularyWord(_ word: String) {
@@ -1081,33 +1165,26 @@ final class AppModel {
     }
 
     func addVocabularyWords(_ words: [String]) {
+        let start = personalVocabulary.count
+        insertVocabulary(words.enumerated().map { (start + $0.offset, $0.element) })
+    }
+
+    private func insertVocabulary(_ items: [(Int, String)]) {
         var keys = Set(personalVocabulary.map { $0.lowercased() })
-        let additions = words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && keys.insert($0.lowercased()).inserted }
+        let additions = items.map { ($0.0, $0.1.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            .filter { !$0.1.isEmpty && keys.insert($0.1.lowercased()).inserted }
         guard !additions.isEmpty else { return }
         var tombstones = loadVocabularyTombstones()
         var addedAt = loadDateMap(forKey: Self.vocabAddedAtKey)
         let now = Date()
-        for word in additions {
+        for (index, word) in additions {
+            personalVocabulary.insert(word, at: min(index, personalVocabulary.count))
             let key = word.lowercased()
             tombstones.removeValue(forKey: key)
             addedAt[key] = now
         }
         saveVocabularyTombstones(tombstones)
         saveDateMap(addedAt, forKey: Self.vocabAddedAtKey)
-        personalVocabulary.append(contentsOf: additions)
-        persistSettings()
-    }
-
-    func removeVocabularyWord(_ word: String) {
-        let key = word.lowercased()
-        var tombstones = loadVocabularyTombstones()
-        tombstones[key] = Date()
-        saveVocabularyTombstones(tombstones)
-        var addedAt = loadDateMap(forKey: Self.vocabAddedAtKey)
-        addedAt.removeValue(forKey: key)
-        saveDateMap(addedAt, forKey: Self.vocabAddedAtKey)
-        personalVocabulary.removeAll { $0.lowercased() == key }
         persistSettings()
     }
 
@@ -1247,14 +1324,12 @@ final class AppModel {
             // Only a fresh, single-use handoff written by our keyboard may start the mic; a bare URL from another app
             // (or a replayed one) is refused before applying any state mutation such as language selection.
             guard work.prepare() else {
-                handoffBanner = L10n.hostBusy(uiLanguage)
+                handoff = [.busy]
                 return
             }
             guard bridge.consumeRecordingHandoff(jobID: jobID) else {
                 finishWork()
-                handoffBanner = uiLanguage.resolvedIsPortuguese
-                    ? "Tempo de transição expirado (>10s)."
-                    : "Handoff timed out (>10s)."
+                handoff = [.timedOut]
                 return
             }
             if let language { selectedLanguage = language }
@@ -1349,17 +1424,6 @@ final class AppModel {
         }
     }
 
-    private func localizedMessage(_ error: Error) -> String {
-        let portuguese = uiLanguage.resolvedIsPortuguese
-        if let error = error as? CohereCoreMLInstaller.InstallError {
-            return error.localizedDescription(portuguese: portuguese)
-        }
-        if let error = error as? CompanionClientError {
-            return error.localizedDescription(portuguese: portuguese)
-        }
-        return error.localizedDescription
-    }
-
     func installCoreML(_ source: ModelSource) async {
         guard !isInstallingCoreML else { return }
         let isPT = uiLanguage.resolvedIsPortuguese
@@ -1371,7 +1435,13 @@ final class AppModel {
         }
         let id = UUID()
         activeInstallID = id
-        defer { activeInstallID = nil }
+        modelOperation = .cohere
+        defer {
+            activeInstallID = nil
+            modelOperation = nil
+        }
+        kirinkiInstallMessage = ""
+        coreMLInstallMessage = ""
         let onStage: @Sendable (CohereCoreMLInstaller.InstallStage) -> Void = { [weak self] stage in
             Task { @MainActor in
                 guard let self, self.activeInstallID == id else { return }
@@ -1406,7 +1476,7 @@ final class AppModel {
                 : "Installed and compiled successfully."
             refreshSetupStatus()
         } catch {
-            coreMLInstallMessage = localizedMessage(error)
+            coreMLInstallMessage = L10n.message(for: error, uiLanguage)
         }
     }
 
@@ -1414,11 +1484,15 @@ final class AppModel {
         guard !isInstallingCoreML else { return }
         activeInstallID = UUID()
         coreMLInstallMessage = ""
-        defer { activeInstallID = nil }
+        modelOperation = .cohere
+        defer {
+            activeInstallID = nil
+            modelOperation = nil
+        }
         do {
             try await CohereCoreMLInstaller.discardKeptDownload()
         } catch {
-            coreMLInstallMessage = localizedMessage(error)
+            coreMLInstallMessage = L10n.message(for: error, uiLanguage)
         }
     }
 
@@ -1438,15 +1512,20 @@ final class AppModel {
             return
         }
         guard work.beginRemoval() else { return }
-        defer { finishWork() }
+        modelOperation = .cohere
+        coreMLInstallMessage = isPT ? "Removendo…" : "Removing…"
+        defer {
+            modelOperation = nil
+            finishWork()
+        }
         await warmUps[.coreML]?.value
         await coreMLActor.unload()
         do {
             try await CohereCoreMLInstaller.removeInstalled()
-            coreMLInstallMessage = ""
+            coreMLInstallMessage = isPT ? "Core ML removido." : "Core ML removed."
             refreshSetupStatus()
         } catch {
-            coreMLInstallMessage = localizedMessage(error)
+            coreMLInstallMessage = L10n.message(for: error, uiLanguage)
         }
     }
 
@@ -1461,7 +1540,13 @@ final class AppModel {
         }
         let id = UUID()
         activeInstallID = id
-        defer { activeInstallID = nil }
+        modelOperation = .kirinki
+        defer {
+            activeInstallID = nil
+            modelOperation = nil
+        }
+        coreMLInstallMessage = ""
+        kirinkiInstallMessage = ""
         let onStage: @Sendable (KirinkiCoreMLInstaller.InstallStage) -> Void = { [weak self] stage in
             Task { @MainActor in
                 guard let self, self.activeInstallID == id else { return }
@@ -1496,7 +1581,7 @@ final class AppModel {
                 : "Kirinki-110M installed and ready."
             refreshSetupStatus()
         } catch {
-            kirinkiInstallMessage = localizedMessage(error)
+            kirinkiInstallMessage = L10n.message(for: error, uiLanguage)
         }
     }
 
@@ -1504,11 +1589,15 @@ final class AppModel {
         guard !isInstallingCoreML else { return }
         activeInstallID = UUID()
         kirinkiInstallMessage = ""
-        defer { activeInstallID = nil }
+        modelOperation = .kirinki
+        defer {
+            activeInstallID = nil
+            modelOperation = nil
+        }
         do {
             try await KirinkiCoreMLInstaller.discardKeptDownload()
         } catch {
-            kirinkiInstallMessage = localizedMessage(error)
+            kirinkiInstallMessage = L10n.message(for: error, uiLanguage)
         }
     }
 
@@ -1528,15 +1617,20 @@ final class AppModel {
             return
         }
         guard work.beginRemoval() else { return }
-        defer { finishWork() }
+        modelOperation = .kirinki
+        kirinkiInstallMessage = isPT ? "Removendo…" : "Removing…"
+        defer {
+            modelOperation = nil
+            finishWork()
+        }
         await warmUps[.kirinki]?.value
         await kirinkiActor.unload()
         do {
             try await KirinkiCoreMLInstaller.removeInstalled()
-            kirinkiInstallMessage = ""
+            kirinkiInstallMessage = isPT ? "Kirinki-110M removido." : "Kirinki-110M removed."
             refreshSetupStatus()
         } catch {
-            kirinkiInstallMessage = localizedMessage(error)
+            kirinkiInstallMessage = L10n.message(for: error, uiLanguage)
         }
     }
 }

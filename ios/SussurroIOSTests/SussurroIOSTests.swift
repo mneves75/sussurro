@@ -78,6 +78,64 @@ private struct SyntheticInbox {
 }
 
 struct SussurroIOSTests {
+    #if targetEnvironment(simulator)
+    @MainActor @Test func delayedProgressCancelsFastActionsAndClearsAfterCompletion() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        var changes: [Bool] = []
+        let visible = Binding<Bool>(get: { changes.last ?? false }, set: { changes.append($0) })
+        func content(_ busy: Bool) -> some View {
+            Text("Synthetic").delayedProgress(while: busy, visible: visible)
+        }
+        let host = UIHostingController(rootView: content(true))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(50))
+        host.rootView = content(false)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(!changes.contains(true))
+        host.rootView = content(true)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(changes.last == true)
+        host.rootView = content(false)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(changes.last == false)
+    }
+
+    @MainActor @Test func dictionaryUndoRestoresSavedOrderAndRespectsNewerEdits() throws {
+        let suite = "test.dictionary." + UUID().uuidString
+        let bridge = KeyboardBridgeStore(appGroupID: suite)
+        let defaults = try #require(bridge.sharedDefaults)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(bridge: bridge)
+        let words = ["TestAlpha", "TestBeta", "TestGamma"]
+        model.personalVocabulary = words
+        let rule = ReplacementRule(find: "Synthetic", replace: "Example")
+        model.replacementRules = [rule]
+        model.persistSettings()
+        let batch = AppModel.DictionaryRemoval.words([(0, words[0]), (2, words[2])])
+        model.removeDictionaryItems(batch)
+        #expect(AppSettings.load(from: defaults).personalVocabulary == [words[1]])
+        model.addVocabularyWord("TestDelta")
+        #expect(model.restoreDictionaryItems(batch))
+        #expect(model.restoreDictionaryItems(batch))
+        #expect(AppSettings.load(from: defaults).personalVocabulary == words + ["TestDelta"])
+
+        let deletion = AppModel.DictionaryRemoval.rule(0, rule)
+        model.removeDictionaryItems(deletion)
+        #expect(AppSettings.load(from: defaults).ruleTombstones.contains { $0.id == rule.id })
+        #expect(model.restoreDictionaryItems(deletion))
+        let reloaded = AppModel(bridge: bridge)
+        #expect(reloaded.replacementRules == [rule])
+        #expect(reloaded.personalVocabulary == words + ["TestDelta"])
+        model.removeDictionaryItems(deletion)
+        model.addReplacementRule(find: rule.find.lowercased(), replace: "Newer")
+        #expect(!model.restoreDictionaryItems(deletion))
+        #expect(AppSettings.load(from: defaults).replacementRules.map(\.replace) == ["Newer"])
+    }
+    #endif
+
     @MainActor @Test func sharingRecordsOnlyTheSurfaceAndSystemOutcome() throws {
         let marker = "SyntheticTranscript-" + UUID().uuidString
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(marker + ".txt")
@@ -160,7 +218,9 @@ struct SussurroIOSTests {
         try #require(started)
         await model.stopAndTranscribe(warmJobID: "stale")
         #expect(model.isRecording)
-        await model.toggleRecording()
+        model.lastTranscript = "Synthetic previous result"
+        let saved = await model.toggleRecording()
+        #expect(!saved)
         #expect(!model.isRecording && !model.isTranscribing)
         let snapshot = try #require(bridge.readSnapshot())
         #expect(snapshot.jobID == job.jobID)
@@ -638,6 +698,8 @@ struct SussurroIOSTests {
         await model.processSharedFiles(in: inbox)
         #expect(model.statusText != L10n.transcribingPill(.ptBR))
         #expect(model.handoffBanner?.contains("Arquivo grande ou longo demais") == true)
+        model.uiLanguage = .enUS
+        #expect(model.handoffBanner?.contains("File too large or too long") == true)
         #expect(FileManager.default.fileExists(atPath: empty.path))
         #expect(!FileManager.default.fileExists(atPath: tooLarge.path))
         #expect(FileManager.default.fileExists(atPath: unreadable.path))
@@ -656,7 +718,7 @@ struct SussurroIOSTests {
             for _ in 0..<times {
                 await model.processSharedFiles(in: inbox.url) { _, _, name in
                     decodes[name, default: 0] += 1
-                    model.statusText = name
+                    model.status = .file(name)
                     return name == "b-works.wav"
                 }
             }
@@ -767,7 +829,7 @@ struct SussurroIOSTests {
         #expect(model.handoffBanner?.contains("\na2-unreadable.m4a: ") == true, "every failure is reported")
 
         // A dismissed banner stays dismissed, so the file was not read again.
-        model.handoffBanner = nil
+        model.dismissHandoffBanner()
         await model.processSharedFiles(in: inbox.url) { _, _, _ in true }
         #expect(model.handoffBanner == nil)
         #expect(inbox.files() == ["a-unreadable.m4a", "a2-unreadable.m4a"])
@@ -935,15 +997,101 @@ struct SussurroIOSTests {
         }
     }
 
+    @Test func dictationChoicesFollowTheInterfaceLanguage() {
+        #expect(L10n.dictationSubtitle(.ptBR, style: .polished, lang: .pt) == "Revisado · Português (Brasil)")
+        #expect(L10n.dictationSubtitle(.enUS, style: .polished, lang: .pt) == "Polished · Portuguese (Brazil)")
+        #expect(L10n.dictationSubtitle(.ptBR, style: .notes, lang: .auto) == "Notas · Detectar idioma")
+        #expect(L10n.languageName(.en, .ptBR) == "Inglês")
+        #expect(L10n.languageName(.zh, .enUS) == "Chinese (Mandarin)")
+        #expect(L10n.transcriptModeName(.clean, .ptBR) == "Limpa")
+        #expect(L10n.transcriptModeName(.clean, .enUS) == "Clean")
+        #expect(L10n.polishModeName(.fixPunctuationAndTerms, .ptBR) == "Pontuação e termos")
+        #expect(L10n.polishModeName(.fixPunctuationAndTerms, .enUS) == "Punctuation and terms")
+
+        // An untranslated choice or two indistinguishable choices both make the picker ambiguous.
+        func checkOptions<T>(_ options: [T], _ title: (T, AppUILanguage) -> String) {
+            let portuguese = options.map { title($0, .ptBR) }
+            let english = options.map { title($0, .enUS) }
+            #expect(Set(portuguese).count == options.count)
+            #expect(Set(english).count == options.count)
+            #expect(!portuguese.contains("") && !english.contains(""))
+            #expect(Set(portuguese).isDisjoint(with: english))
+        }
+        checkOptions(SupportedLanguage.allCases, L10n.languageName)
+        checkOptions(TranscriptMode.allCases, L10n.transcriptModeName)
+        checkOptions(PolishMode.allCases, L10n.polishModeName)
+        checkOptions(SubtitleExportFormat.allCases, L10n.exportFormatName)
+    }
+
+    @MainActor @Test func localizedStatusAndHistoryPreserveUserContent() {
+        #expect(L10n.historySource("iOS Mic", .ptBR) == "Microfone")
+        #expect(L10n.historySource("Teclado", .enUS) == "Keyboard")
+        #expect(L10n.historySource("Keyboard", .ptBR) == "Teclado")
+        #expect(L10n.historySource("WAL Recovery", .enUS) == "Recovered audio")
+        for language in AppUILanguage.allCases {
+            #expect(L10n.historySource("Teclado.m4a", language) == "Teclado.m4a")
+        }
+        #expect(L10n.loadProtection(failures: 1, .ptBR) == "1 interrupção")
+        #expect(L10n.loadProtection(failures: 2, .ptBR) == "Modelo pausado após 2 interrupções")
+        #expect(L10n.intelligenceStatus(.unavailable("raw diagnostic"), .ptBR) == "Indisponível")
+        #expect(L10n.intelligenceStatus(.appleIntelligenceNotEnabled, .enUS).contains("Settings"))
+        #expect(L10n.message(for: AppleSpeechError.emptyAudio, .ptBR) == L10n.noSpeechCaptured(.ptBR))
+        #expect(L10n.message(for: CompanionClientError.timeout, .enUS).contains("time"))
+        #expect(!L10n.message(for: AudioDecodeError.invalidURL("private-file-path"), .ptBR).contains("private-file-path"))
+    }
+
+    @MainActor @Test func dictationSettingsInBothLanguages() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let model = AppModel()
+        model.selectedLanguage = .pt
+        model.selectedMode = .clean
+        model.formatting = DictationFormattingOptions(style: .polished)
+        model.polishMode = .fixPunctuationAndTerms
+        model.personalVocabulary = []
+        model.replacementRules = []
+
+        for language in [SussurroIOS.AppUILanguage.ptBR, .enUS] {
+            model.uiLanguage = language
+            for large in [false, true] {
+                let view = NavigationStack { DictationSettingsIOSView(model: model) }
+                    .environment(\.locale, language.effectiveLocale)
+                    .environment(\.dynamicTypeSize, large ? .accessibility5 : .large)
+                let host = UIHostingController(rootView: view)
+                window.overrideUserInterfaceStyle = language == .ptBR ? .dark : .light
+                window.rootViewController = host
+                window.isHidden = false
+                try await Task.sleep(for: .milliseconds(200))
+                let root = try #require(host.view)
+                root.layoutIfNeeded()
+                let renderer = UIGraphicsImageRenderer(bounds: root.bounds)
+                let image = renderer.image { _ in root.drawHierarchy(in: root.bounds, afterScreenUpdates: true) }
+                let name = "dictation-\(language.rawValue)-\(large ? "large" : "standard").png"
+                Attachment.record(try #require(image.pngData()), named: name)
+                #expect(model.selectedLanguage == .pt)
+                #expect(model.selectedMode == .clean)
+                #expect(model.polishMode == .fixPunctuationAndTerms)
+            }
+        }
+    }
+
     @Test func localizationAndThemesCoverPtBRAndEnUS() {
         #expect(L10n.continueCTA(.ptBR) == "Continuar")
         #expect(L10n.continueCTA(.enUS) == "Continue")
+        #expect(L10n.fullAccessTitle(.ptBR) == "Permitir Acesso Total")
+        #expect(L10n.fullAccessTitle(.enUS) == "Allow Full Access")
+        #expect(L10n.onDeviceNoThirdPartyAISummary(.ptBR).contains("o áudio pode ser enviado"))
+        #expect(L10n.onDeviceNoThirdPartyAISummary(.enUS).contains("audio can be sent"))
+        #expect(!L10n.message(for: AudioCaptureError.invalidInputFormat, .ptBR).contains("Ajustes"))
         #expect(!L10n.continueCTA(.ptBR).localizedCaseInsensitiveContains("Permitir"))
         #expect(!L10n.continueCTA(.enUS).localizedCaseInsensitiveContains("Allow"))
         #expect(L10n.kbdSpace(.ptBR) == "espaço")
         #expect(L10n.kbdSpace(.enUS) == "space")
         #expect(L10n.kbdReturn(.ptBR, typeCode: 7) == "enviar")
         #expect(L10n.kbdReturn(.enUS, typeCode: 7) == "send")
+        #expect(L10n.kbdReturn(.ptBR, typeCode: UIReturnKeyType.continue.rawValue) == "continuar")
+        #expect(L10n.kbdReturn(.enUS, typeCode: UIReturnKeyType.join.rawValue) == "join")
         #expect(KeyboardColorTheme.allCases.count == 7)
     }
 

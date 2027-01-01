@@ -42,12 +42,12 @@ struct SussurroApp: App {
         .defaultSize(width: 1060, height: 680)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("Sobre o Sussurro") {
+                Button("About Sussurro") {
                     openAboutView()
                 }
             }
             CommandGroup(after: .newItem) {
-                Button("Transcrever Arquivo…") {
+                Button("Transcribe File…") {
                     if let url = AudioFilePicker.pickMediaFile() {
                         coordinator.transcribeFile(url: url)
                     }
@@ -55,14 +55,14 @@ struct SussurroApp: App {
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(coordinator.phase.isBusy)
 
-                Button("Estúdio Ao Vivo") {
+                Button("Live Studio") {
                     coordinator.showLiveStudio()
                 }
                 .keyboardShortcut("1", modifiers: .command)
             }
         }
 
-        Window("Sobre o Sussurro", id: "about") {
+        Window("About Sussurro", id: "about") {
             AboutView(coordinator: coordinator)
         }
         .windowStyle(.hiddenTitleBar)
