@@ -983,10 +983,12 @@ public struct KeyboardAutocorrectEngine: Sendable {
         case "ca":
             if prefersPT, ["pra", "para", "vem", "por", "até", "ate"].contains(previous) { return applyCaseShape("cá", matching: token) }
         case "area", "areas", "serie", "series", "cameras":
-            if ["uma", "as", "essa", "esta", "essas", "minha", "sua", "nossa", "outra", "da", "na", "pela", "nessa", "dessa"].contains(previous)
-                || (prefersPT && previous == "a" && !word.hasSuffix("s")) {
+            // Both “a” and “as” are English words as well as Portuguese articles.
+            let plural = word.hasSuffix("s")
+            if (prefersPT && previous == (plural ? "as" : "a"))
+                || ["uma", "essa", "esta", "essas", "minha", "sua", "nossa", "outra", "da", "na", "pela", "nessa", "dessa"].contains(previous) {
                 let result = word.hasPrefix("area") ? "área" : (word == "cameras" ? "câmera" : "série")
-                return applyCaseShape(result + (word.hasSuffix("s") ? "s" : ""), matching: token)
+                return applyCaseShape(result + (plural ? "s" : ""), matching: token)
             }
         default: break
         }

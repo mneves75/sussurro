@@ -619,6 +619,8 @@ struct KeyboardAutocorrectAndDictionaryTests {
             ("com fe", "fé"),
             ("a serie", "série"),
             ("as series", "séries"),
+            ("as areas", "áreas"),
+            ("as cameras", "câmeras"),
             ("o publico", "público"),
             ("não da", "dá"),
             ("na area", "área"),
@@ -661,7 +663,8 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
 
         for text in ["no audio", "do audio", "no cafe", "a camera", "no sofa", "Watch the video", "I ate", "I am so",
-                     "Check the audio", "a cafe", "my cafe", "where do cafe", "I say eh"] {
+                     "Check the audio", "a cafe", "my cafe", "where do cafe", "I say eh",
+                     "as series", "as areas", "as cameras", "such as series", "such as areas", "such as cameras"] {
             #expect(auto(text, .en) == nil, "EN negative control '\(text)' must not auto-replace, got \(auto(text, .en) ?? "")")
         }
 
