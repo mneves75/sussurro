@@ -6,13 +6,17 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.17.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 43). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0170---2027-01-01).
+> **Sussurro v0.17.1** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 44). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0171---2027-01-01).
 
 ## iPhone and iPad
 
-Source **0.17.0 (43)** targets the Mac and internal TestFlight. The App Store submission in Brazil and the US is **1.0 (42)**. Public availability depends on Apple approval.
+Source **0.17.1 (44)** targets the Mac and iOS. The App Store build uses **1.0 (44)**. Public availability depends on Apple approval.
 
 The keyboard uses the letters you typed, the positions of your taps and the words around them. It works offline with Portuguese and English in the same sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. The same keyboard keeps **meus pais**. Backspace undoes the last correction. Repeated rejections teach the keyboard to avoid that change. Open **Keyboard → Learning** or **Dictation → Learning** to see what the keyboard remembers. You can turn learning off, forget a word, restore an individual suggestion or clear everything learned. Personal vocabulary and explicit replacements stay available.
+
+## What changed in 0.17.1
+
+The keyboard now has 216,679 offline dictionary entries. It reuses the dictionary index and postpones slower spelling checks while you type. With Portuguese first, try `famila` and press Space for **família**. With English first, **as series** stays in English.
 
 ## What changed in 0.17.0
 

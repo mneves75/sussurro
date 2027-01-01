@@ -1,3 +1,7 @@
+# Sussurro 0.17.1 (build 44) · 2027-01-01
+
+Integrate the keyboard changes with the bilingual article rules from `9b42d0c`. Verify that Space corrects accented slips and preserves English phrases, then check the final Swift, iOS, web and distribution artifacts. The earlier simulator build lost its external disk before tests ran. Only the rerun counts.
+
 # Sussurro 0.17.0 (build 43) · 2027-01-01
 
 Integrated the Mac and iOS localization changes from `90f942c`, the feedback and dictionary restore flows from `2e72aac` and selected bilingual dictionary improvements from `e1026aa` on top of `38257b4`. Kept the shipped swipe decoder, memory-mapped index, privacy controls and held-space behavior. The older decoder from the closed PR #28 stays out.

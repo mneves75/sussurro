@@ -1,5 +1,11 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.17.1 (build 44) — keyboard replay
+
+The two lists have 216,679 entries. Counting the entries eligible for suggestions by line marker, excluding the blocklist and unknown words, gives 116,917 in Portuguese and 95,709 in English. Build 43 had 112,131 and 29,199 respectively. This adds 71,296 eligible entries across the two languages.
+
+The simulator measures the engine at word boundaries. Recorded swipes measure the decoder. Neither test measures physical finger latency, memory pressure on a phone or microphone routing.
+
 ## 0.15.1 (build 41) — integrated results (#33 + #45 + #46, 2026-12-31)
 
 Build 41 combines #33 (`f3a641c`), #45 (`0cd48a6`, including the memory-mapped index from #36) and #46 (`9ddd425`). The integrated replay ran at `ce5523e` on an iPhone 18 Pro simulator with iOS 27.3. After `b08fdd8`, #45 changed only its changelog entry.

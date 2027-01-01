@@ -1,9 +1,9 @@
 {
-  "version": "0.17.0",
-  "build": 43,
+  "version": "0.17.1",
+  "build": 44,
   "appStoreVersion": "1.0",
-  "originBaseline": "38257b4090bff4560edc32319143f967c29d5e35",
-  "status": "Bilingual UI, feedback, undo and dictionary integration. See progress.md for scope and verification limits.",
+  "originBaseline": "9b42d0c523eb5bb404314f661ded2752b7ac9d40",
+  "status": "Keyboard dictionary expansion and autocorrection. Check both language priorities, immediate Space and Backspace. See progress.md for scope and verification limits.",
   "checks": {
     "native": "./init.sh check",
     "models": "./init.sh check-models",
