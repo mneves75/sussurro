@@ -184,18 +184,27 @@ struct VocabularySections: View {
             }
 
             ForEach(model.replacementRules) { rule in
-                HStack {
-                    Text(rule.find)
-                    Image(systemName: "arrow.right")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    if rule.replace.isEmpty {
-                        Text(l.resolvedIsPortuguese ? "Remover trecho" : "Remove phrase")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text(rule.replace)
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(rule.find)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Image(systemName: "arrow.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                            if rule.replace.isEmpty {
+                                Text(l.resolvedIsPortuguese ? "Remover trecho" : "Remove phrase")
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text(rule.replace)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     Button(role: .destructive) {
                         model.removeReplacementRule(id: rule.id)
                     } label: {

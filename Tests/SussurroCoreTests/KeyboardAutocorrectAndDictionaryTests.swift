@@ -132,6 +132,22 @@ struct KeyboardAutocorrectAndDictionaryTests {
             let slots = choices(typed)
             #expect(slots.first?.replacement == typed && slots.allSatisfy { !$0.willAutoReplace })
         }
+        // Smart curly apostrophe still reaches contraction correction, replacement rules, and protection.
+        let contractionFix = choices("would’t").first { $0.willAutoReplace }
+        #expect(contractionFix?.replacement == "wouldn’t")
+        let ruleSlots = engine.suggestions(
+            contextBefore: "omw’s", primaryLanguage: primary, checker: BilingualStubSpellChecker(),
+            learnedWords: [], personalVocabulary: [],
+            replacementRules: [ReplacementRule(find: "omw's", replace: "on my way")],
+            lexiconTerms: [], lexicon: Self.lexicon
+        )
+        #expect(ruleSlots.contains { $0.replacement == "on my way" && $0.willAutoReplace })
+        let protectedSlots = engine.suggestions(
+            contextBefore: "would’t", primaryLanguage: primary, checker: BilingualStubSpellChecker(),
+            learnedWords: [], personalVocabulary: ["would't"],
+            replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon
+        )
+        #expect(protectedSlots.allSatisfy { !$0.willAutoReplace })
     }
 
     @Test(arguments: [SupportedLanguage.pt, .en])

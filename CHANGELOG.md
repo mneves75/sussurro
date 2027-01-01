@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-31
+
+Build 42 applies the latest learnings from auditing `anomalyco/hex` (`dc0f6c0`) alongside a five-pass mobile and web UI polish (`/break-ui`, `/fix-layout-shift`, `/mobile-native`, `/improve-animations review`, `/emil-design-eng`).
+
+### Keyboard & Dictation
+
+- **Smart suggestion joiners & held mid-sentence space:** Typing `,`, `.`, `!`, `?`, `;`, or `:` right after tapping a suggestion drops the suggestion's trailing space (`“o que,”` instead of `“o que ,”`). Pressing Space or tapping a suggestion mid-sentence before an existing space or closing mark holds the space instead of doubling it, flushing it only when you start the next word.
+- **Smart quotes, em dashes & quick punctuation holds:** Prose fields curl `"` and `'` (`“ ” ‘ ’`) and turn `--` into `—` while honoring `smartQuotesType == .no` and `smartDashesType == .no`. Holding `.`, `-`, `?`, `!`, `$`, `"`, or `'` opens quick punctuation and currency variants (`! ? , … : ;`, `— – •`, `R$ € £ ¥`), with automatic font scaling on narrow keys.
+- **Chorded Shift & sharper auto-capitalization:** Holding Shift while tapping multiple letters keeps uppercase until you lift Shift — including at sentence start when auto-capitalization is active (`KeyboardPlane.tla` formally verified across 15 distinct states; 5,090 total across all 15 models). Auto-capitalization now recognizes closing quotes/brackets and `…`, and avoids capitalizing when a web field reports `nil` before-text while `hasText` is true.
+- **Smart dictation spacing:** Persisted dictations add a leading space after an adjacent word and omit the trailing space before an existing space or closing mark, while keeping one-tap Undo exact.
+- **Capture reliability & layout:** Stopping dictation before `0.30 s` ends quietly without an error toast. Lockdown Mode explains itself inline with an explicit **Open** action instead of silently hopping out of the active app. WebKit audio capture pauses its silence watchdog during transient iOS audio interruptions (bounded to 12 s) and localizes every error message in pt-BR and en-US. Added iPhone SE (`42 pt`) and iOS 27.3+ folded Duo cover (`18.5 pt`) keyboard metrics.
+
+### Mobile & Web Polish
+
+- Adapted iOS setup checklist rows, replacement rule rows, Home language picker, Companion actions, Model Manager download row, and Learning counters for narrow (`320 pt`) and AX5 Dynamic Type without clipping or digit jitter; stabilized Play/Pause button width in transcript playback.
+- Updated `docs/` with `viewport-fit=cover` + safe-area insets, pointer-gated `:hover`, `-webkit-tap-highlight-color: transparent`, `overscroll-behavior: contain` on inner scrollable panels, `--ease-out` (`cubic-bezier(0.23, 1, 0.32, 1)`), and 140 ms tactile press feedback (reduced-motion safe).
+- Guarded `DictationCoordinator.bootstrap()` history load against task cancellation.
+
 ## [0.15.1] - 2026-12-31
 
 Build 41 integrates PR #33 (`0.14.1` build 39), PR #45 (`0.15.0` build 40, twelve performance wins) and PR #46 (`pt-BR` keyboard dictionary and autocorrect). It targets the Mac app, internal TestFlight and the App Store. `1.0 (41)` replaced `1.0 (39)` in App Review on 2026-12-31.

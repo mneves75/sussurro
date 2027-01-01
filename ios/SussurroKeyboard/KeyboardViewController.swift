@@ -144,6 +144,10 @@ class KeyboardViewController: UIInputViewController {
     private var correctionGeneration: String?
     private var suggestionGeneration: String?
     private var expectedAfterSpace: KeyboardDocumentSnapshot?
+    /// Snapshot right after a suggestion inserted a trailing space, so a following `, . ! ? ; :` drops that space.
+    private var suggestionSpaceTarget: KeyboardDocumentSnapshot?
+    /// Snapshot right after a word when a trailing space was held because text after the cursor already separates it.
+    private var pendingHeldSpaceTarget: KeyboardDocumentSnapshot?
     /// Tap points of consecutive real-finger ASCII letters, in pitch units of `tapTraceGeometry`.
     /// Consumed only through `TouchTrace`'s self-validation against the current token.
     private var tapTraceLetters: [Character] = []
@@ -267,6 +271,8 @@ class KeyboardViewController: UIInputViewController {
         isShown = false
         lastAutocorrection = nil
         expectedAfterSpace = nil
+        suggestionSpaceTarget = nil
+        pendingHeldSpaceTarget = nil
         suppressedAutocorrectWord = nil
         lastGlide = nil
         stripTarget = nil
@@ -406,6 +412,8 @@ class KeyboardViewController: UIInputViewController {
         if context.target.documentID != lastDocumentID {
             lastDocumentID = context.target.documentID
             expectedAfterSpace = nil
+            suggestionSpaceTarget = nil
+            pendingHeldSpaceTarget = nil
             layoutEngine = KeyboardLayoutEngine()
             keyPlane.resetTouches(reason: "documentIDChanged")
             logFieldTraits("documentIDChanged")
@@ -421,6 +429,8 @@ class KeyboardViewController: UIInputViewController {
         // UIKit can report a single edit through both text and selection callbacks.
         guard context.target != (pendingSuggestionTarget ?? stripTarget) else { return }
         if context.target != expectedAfterSpace { layoutEngine.resetTapSequence() }
+        if context.target != suggestionSpaceTarget { suggestionSpaceTarget = nil }
+        if context.target != pendingHeldSpaceTarget { pendingHeldSpaceTarget = nil }
         refreshSuggestions(context: context)
     }
 
@@ -690,7 +700,11 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             if self.isAIPromptMode {
                 _ = self.handleAIPromptAction(.character(emoji))
             } else {
-                self.hostText.insertText(emoji)
+                let context = self.hostText.read()
+                let hadHeldSpace = self.pendingHeldSpaceTarget == context.target
+                self.suggestionSpaceTarget = nil
+                self.pendingHeldSpaceTarget = nil
+                self.hostText.insertText((hadHeldSpace ? " " : "") + emoji)
                 self.lastAutocorrection = nil
             }
             self.prefs.recentEmojis.removeAll { $0 == emoji }
@@ -902,6 +916,30 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         textDocumentProxy.autocorrectionType != .no && isProseKeyboard
     }
 
+    private var allowsSmartPunctuationForField: Bool {
+        guard isProseKeyboard else { return false }
+        let proxy = textDocumentProxy
+        if proxy.keyboardType == .asciiCapable { return false }
+        if let contentType = (proxy.textContentType as UITextContentType??) ?? nil {
+            switch contentType {
+            case .password, .newPassword, .oneTimeCode, .username, .emailAddress, .URL,
+                 .creditCardNumber, .creditCardSecurityCode, .telephoneNumber:
+                return false
+            default:
+                break
+            }
+        }
+        return true
+    }
+
+    private var smartQuotesEnabledForField: Bool {
+        allowsSmartPunctuationForField && textDocumentProxy.smartQuotesType != .no
+    }
+
+    private var smartDashesEnabledForField: Bool {
+        allowsSmartPunctuationForField && textDocumentProxy.smartDashesType != .no
+    }
+
     private var isProseKeyboard: Bool {
         let proxy = textDocumentProxy
         if proxy.isSecureTextEntry == true { return false }
@@ -961,7 +999,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             return
         }
         switch action {
-        case .space, .shift:
+        case .space, .shift, .shiftDown, .shiftUp:
             break   // Space consumes and clears the trace in commitWordBoundary; Shift leaves token letters unchanged.
         case .layerSwitch:
             tapTraceGeometry = nil   // Keep letters for boundary punctuation; recompute geometry on next letter tap.
@@ -1146,7 +1184,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     private func syncCapitalization(before: String?) {
         guard !isAIPromptMode else { return }
         let mode = prefs.autoCapitalization ? (textDocumentProxy.autocapitalizationType ?? .sentences) : .none
-        layoutEngine.applyAutoCapitalization(contextBefore: before, mode: mode)
+        layoutEngine.applyAutoCapitalization(contextBefore: before, hasText: textDocumentProxy.hasText, mode: mode)
     }
 
     /// Every edit ends the choice between readings of the last swipe, except that swipe itself.
@@ -1319,11 +1357,48 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
 
     private func insertCharacter(_ character: String) {
         dismissTransientChips()
-        if [".", ",", "!", "?", ":", ";"].contains(character) {
-            commitWordBoundary(character)
+        let isJoiner = KeyboardSmartPunctuation.isSuggestionJoiner(character)
+        let isSmartTrigger = (character == "\"" || character == "'" || character == "-")
+            && (smartQuotesEnabledForField || smartDashesEnabledForField)
+        let hasPendingState = suggestionSpaceTarget != nil || pendingHeldSpaceTarget != nil || lastGlide != nil
+        guard isJoiner || isSmartTrigger || hasPendingState else {
+            hostText.insertText(character)
+            lastAutocorrection = nil
+            layoutEngine.didTypeCharacter()
+            refreshAfterEdit(deferSpelling: character.first?.isLetter == true)
+            return
+        }
+        let context = hostText.read()
+        let hadSuggestionSpace = suggestionSpaceTarget == context.target
+        let hadHeldSpace = pendingHeldSpaceTarget == context.target
+        suggestionSpaceTarget = nil
+        pendingHeldSpaceTarget = nil
+
+        if isJoiner {
+            if hadHeldSpace {
+                hostText.insertText(character)
+                lastAutocorrection = nil
+            } else if hadSuggestionSpace, context.isConfirmed, context.before?.hasSuffix(" ") == true {
+                hostText.deleteBackward()
+                hostText.insertText(character)
+                lastAutocorrection = nil
+            } else {
+                commitWordBoundary(character, context: context)
+            }
         } else {
-            let separate = character.first?.isLetter == true && lastGlide.map { $0.expected == currentDocumentSnapshot() } == true
-            hostText.insertText(separate ? " " + character : character)
+            let needsHeldSpace = hadHeldSpace && (character.first.map { !$0.isWhitespace && !KeyboardSmartPunctuation.closingMarks.contains($0) } ?? false)
+            if !needsHeldSpace, context.isConfirmed, context.target.selectedText.isEmpty,
+               KeyboardSmartPunctuation.shouldConvertDoubleHyphen(character, before: context.before, smartDashes: smartDashesEnabledForField) {
+                hostText.deleteBackward()
+                hostText.insertText(KeyboardSmartPunctuation.emDash)
+            } else {
+                let prevChar: Character? = needsHeldSpace ? " " : context.before?.last
+                let rendered = smartQuotesEnabledForField
+                    ? KeyboardSmartPunctuation.curledQuote(character, after: prevChar)
+                    : character
+                let separate = needsHeldSpace || (character.first?.isLetter == true && lastGlide.map { $0.expected == currentDocumentSnapshot() } == true)
+                hostText.insertText(separate ? " " + rendered : rendered)
+            }
             lastAutocorrection = nil
         }
         layoutEngine.didTypeCharacter()
@@ -1337,6 +1412,9 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         default: true
         }
         let context = hostText.read()
+        let hadHeldSpace = pendingHeldSpaceTarget == context.target
+        suggestionSpaceTarget = nil
+        pendingHeldSpaceTarget = nil
         if !context.isConfirmed || context.target != expectedAfterSpace { layoutEngine.resetTapSequence() }
         expectedAfterSpace = nil
         let allowPeriod: Bool
@@ -1351,6 +1429,12 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             lastAutocorrection = nil
             suppressedAutocorrectWord = nil
             clearTapTrace()
+        } else if !hadHeldSpace, context.isConfirmed,
+                  let last = context.before?.last, !last.isWhitespace,
+                  KeyboardSmartPunctuation.textAfterSeparates(context.target.afterInputHead) {
+            // Avoid inserting a second space mid-sentence before an existing space or closing mark.
+            commitWordBoundary("", context: context)
+            pendingHeldSpaceTarget = hostText.read().target
         } else {
             commitWordBoundary(" ", context: context)
             expectedAfterSpace = hostText.written?.target
@@ -1376,6 +1460,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
 
     private func handleBackspace(isRepeat: Bool) {
         dismissTransientChips()
+        suggestionSpaceTarget = nil
+        pendingHeldSpaceTarget = nil
         if !isRepeat, canUndoGlide, let glide = lastGlide {
             KeyboardDiagnostics.event("glide.undo")
             for _ in glide.inserted { hostText.deleteBackward() }
@@ -1402,6 +1488,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     }
 
     private func deleteWordBackward() {
+        suggestionSpaceTarget = nil
+        pendingHeldSpaceTarget = nil
         let context = hostText.read()
         // The app may have refused the last word, so only one letter is sure to be there.
         if !context.isConfirmed || !context.target.selectedText.isEmpty {
@@ -1418,7 +1506,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             count += 1
             index -= 1
         }
-        while index >= 0, chars[index].isLetter || chars[index].isNumber || chars[index] == "'" || chars[index] == "-" {
+        while index >= 0, chars[index].isLetter || chars[index].isNumber || chars[index] == "'" || chars[index] == "’" || chars[index] == "-" {
             count += 1
             index -= 1
         }
@@ -1445,6 +1533,10 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         clearTapTrace()
         layoutEngine.resetTapSequence()
         dismissTransientChips()
+        let hadHeldSpace = pendingHeldSpaceTarget == context.target
+        suggestionSpaceTarget = nil
+        pendingHeldSpaceTarget = nil
+        let separatesAfter = KeyboardSmartPunctuation.textAfterSeparates(context.target.afterInputHead)
         switch suggestion.kind {
         case .revert:
             guard let correction = lastAutocorrection,
@@ -1466,13 +1558,32 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
                 }
                 learnedWordsStore.learnExplicitly(suggestion.replacement, generation: suggestionGeneration)
             }
-            hostText.insertText(" ")
+            if separatesAfter {
+                pendingHeldSpaceTarget = hostText.read().target
+            } else {
+                hostText.insertText(" ")
+                suggestionSpaceTarget = hostText.read().target
+            }
             lastAutocorrection = nil
         case .primary, .secondary:
-            hostText.replace(autocorrectEngine.currentWordPrefix(in: context.before), with: suggestion.replacement + " ")
+            if separatesAfter {
+                hostText.replace(autocorrectEngine.currentWordPrefix(in: context.before), with: suggestion.replacement)
+                pendingHeldSpaceTarget = hostText.read().target
+            } else {
+                hostText.replace(autocorrectEngine.currentWordPrefix(in: context.before), with: suggestion.replacement + " ")
+                suggestionSpaceTarget = hostText.read().target
+            }
             lastAutocorrection = nil
         case .nextWord:
-            hostText.insertText(autocorrectEngine.nextWordInsertion(suggestion.replacement, contextBefore: context.before))
+            let needsLeadingSpace = hadHeldSpace || (context.before?.last.map { ".,;:!?…".contains($0) } ?? false)
+            let prefix = needsLeadingSpace ? " " : ""
+            if separatesAfter {
+                hostText.insertText(prefix + suggestion.replacement)
+                pendingHeldSpaceTarget = hostText.read().target
+            } else {
+                hostText.insertText(prefix + suggestion.replacement + " ")
+                suggestionSpaceTarget = hostText.read().target
+            }
             lastAutocorrection = nil
         }
         suppressedAutocorrectWord = nil
@@ -1521,9 +1632,13 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
 
     private func handlePasteTap() {
         stripView.hideChip(.paste)
-        guard canOfferPaste(at: currentDocumentSnapshot()),
+        let context = hostText.read()
+        let hadHeldSpace = pendingHeldSpaceTarget == context.target
+        suggestionSpaceTarget = nil
+        pendingHeldSpaceTarget = nil
+        guard canOfferPaste(at: context.target),
               let text = UIPasteboard.general.string, !text.isEmpty else { return }
-        hostText.insertText(text)
+        hostText.insertText((hadHeldSpace ? " " : "") + text)
         refreshAfterEdit()
     }
 
@@ -1655,7 +1770,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             return true
         case .moveCursor, .trackpadBegan, .trackpadEnded:
             return true
-        case .shift, .layerSwitch, .globe, .emoji:
+        case .shift, .shiftDown, .shiftUp, .layerSwitch, .globe, .emoji:
             return false
         }
         // Editing replaces the submitted draft. A late reply must not erase the new text.
@@ -1841,7 +1956,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         dictationDocumentSnapshot = nil
         timings.mark(.persisted, since: .stop)
         endPreview()
-        deliverOrOffer(text + " ", startedAt: startedAt, isDictation: true)
+        deliverOrOffer(text, startedAt: startedAt, isDictation: true)
         if isShown && UIAccessibility.isVoiceOverRunning {
             UIAccessibility.post(notification: .announcement,
                                  argument: uiLanguage.resolvedIsPortuguese ? "Ditado salvo" : "Dictation saved")
@@ -1891,13 +2006,19 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
 
     private func insertResult(_ text: String, at context: TypingContext, isDictation: Bool) {
         standingWord = nil
-        undoInsertion = (context.target, text)
+        suggestionSpaceTarget = nil
+        pendingHeldSpaceTarget = nil
+        let payload = isDictation
+            ? KeyboardSmartPunctuation.dictationInsertionText(text, before: context.before, after: context.target.afterInputHead)
+            : text
+        guard !payload.isEmpty else { return }
+        undoInsertion = (context.target, payload)
         if isDictation {
-            let expected = TypingContext(context, replacing: 0, with: text)
+            let expected = TypingContext(context, replacing: 0, with: payload)
             pendingReceipt = (expected.target, PracticeDictationReceipt.activeID)
             timings.mark(.requested, since: .stop)
         }
-        hostText.insertText(text)
+        hostText.insertText(payload)
         lastAutocorrection = nil
         refreshAfterEdit()
         showUndoChip()
@@ -2006,7 +2127,11 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             dictationDocumentSnapshot = nil
             interactionMachine.apply(.cancel)
             KeyboardWebCapturePool.shared.endCapture(ownerID: keyboardID)
-            handleAppHopTap()
+            if KeyboardCaptureAvailability().isUnavailable {
+                stripView.showLockdownHint(in: uiLanguage)
+            } else {
+                handleAppHopTap()
+            }
             return
         }
         Self.allowHapticsWhileRecordingAsync()
@@ -2019,6 +2144,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         refreshVoiceStatus()
 
         transport.startCapture(
+            uiLanguage: uiLanguage,
             onSamples: { [weak self] chunk, level in
                 guard let self, (self.isDictating || self.isStoppingLocalCapture),
                       !self.isWarmRemoteActive, self.activeJobID == jobID else { return }
@@ -2043,7 +2169,7 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
             },
             onFailure: { [weak self] reason in
                 guard let self, self.activeJobID == jobID else { return }
-                if !self.capturedSamples.isEmpty {
+                if self.capturedSamples.count >= KeyboardAudioStream.minimumSpeechSamples {
                     self.stopInKeyboardDictation()
                     return
                 }
@@ -2162,8 +2288,8 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
     private func stopInKeyboardDictation() {
         guard isDictating else { return }
         if isStartingDictation {
+            // Stopping before first audio is a quick accidental tap: end quietly without an error toast.
             cancelDictation()
-            showStatusMessage(L10n.noSpeechCaptured(uiLanguage))
             return
         }
         timings.begin(.stop)
@@ -2208,12 +2334,11 @@ var learningDefaultsNamespace: String { CohereCoreMLModelStore.appGroupIdentifie
         let samples = capturedSamples
         capturedSamples.removeAll(keepingCapacity: false)
         activeJobID = nil
-        guard !samples.isEmpty else {
+        guard samples.count >= KeyboardAudioStream.minimumSpeechSamples else {
             finishWALWriter(discardJobID: jobID)
             dictationDocumentSnapshot = nil
             interactionMachine.apply(.transcriptionFailed)
             refreshVoiceStatus()
-            showStatusMessage(L10n.noSpeechCaptured(uiLanguage))
             return
         }
 
@@ -2480,12 +2605,14 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
 
     func keyPlane(_ plane: SussurroKeyPlaneView, didPerform action: SussurroKeyPlaneView.Action) {
         if action != .space { expectedAfterSpace = nil }
-        if action != .shift && action != .space { layoutEngine.resetTapSequence() }
+        if action != .shift && action != .shiftDown && action != .shiftUp && action != .space {
+            layoutEngine.resetTapSequence()
+        }
         if isAIPromptMode, handleAIPromptAction(action) {
             return
         }
         switch action {
-        case .character, .space, .shift: break
+        case .character, .space, .shift, .shiftDown, .shiftUp: break
         default: standingWord = nil
         }
         timings.sample(.typing)
@@ -2497,6 +2624,12 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
             insertCharacter(value)
         case .shift:
             layoutEngine.toggleShift()
+            rebuildKeys()
+        case .shiftDown:
+            layoutEngine.toggleShift(held: true)
+            rebuildKeys()
+        case .shiftUp:
+            layoutEngine.releaseShift()
             rebuildKeys()
         case let .layerSwitch(layer):
             switch layer {
@@ -2569,6 +2702,9 @@ extension KeyboardViewController: SussurroStripViewDelegate {
             strip.hideChip(.fullAccessHint)
             interactionMachine.apply(.clearUndoOrDismissHint)
             openContainingApp(request: .setup)
+        case .lockdownHint:
+            strip.hideChip(.lockdownHint)
+            handleAppHopTap()
         case .copyReply:
             guard strip.activeChip == .copyReply, let pending = offer, !pending.isDictation else { return }
             invalidateOffer()
@@ -2607,7 +2743,7 @@ extension KeyboardViewController: SussurroStripViewDelegate {
             invalidateOffer()
         case .aiPrompt:
             closeAIPromptBar()
-        case .paste, .message:
+        case .paste, .message, .lockdownHint:
             break
         }
     }

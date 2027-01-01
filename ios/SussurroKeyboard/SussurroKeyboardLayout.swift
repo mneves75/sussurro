@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// Apple-calibrated iOS 26/27 keyboard measurements (adapted from Hex `KeyboardMetrics`, MIT).
 struct KeyboardMetrics: Equatable, Sendable {
@@ -23,6 +24,8 @@ struct KeyboardMetrics: Equatable, Sendable {
         var isLandscape: Bool
         var containerWidth: CGFloat
         var screenMaxDimension: CGFloat
+        var systemMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        var systemMinorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.minorVersion
     }
 
     static func resolve(_ env: Environment) -> KeyboardMetrics {
@@ -59,9 +62,16 @@ struct KeyboardMetrics: Equatable, Sendable {
                 topClearance: 0, isPhoneLandscape: true, isPad: false
             )
         }
+        let isHomeButtonPhone = env.screenMaxDimension > 0 && env.screenMaxDimension < 700
         let isLarge = env.screenMaxDimension >= 900
+        // Folded iPhone Duo cover screen (466 pt): iOS 27.3+ narrows outer keys to 18.5 pt inset (Hex #4871).
+        let isDuoCover = env.containerWidth >= 450 && env.containerWidth <= 475
+        let usesNarrowDuoInset = isDuoCover && (env.systemMajorVersion > 27 || (env.systemMajorVersion == 27 && env.systemMinorVersion >= 3))
+        let side: CGFloat = usesNarrowDuoInset ? 18.5 : 6.5
+        let keyHeight: CGFloat = isHomeButtonPhone ? 42 : (isLarge ? 45 : 43)
+        let rowGap: CGFloat = isHomeButtonPhone ? 10 : 11
         return KeyboardMetrics(
-            side: 6.5, gap: 6, rowGap: 11, keyHeight: isLarge ? 45 : 43,
+            side: side, gap: 6, rowGap: rowGap, keyHeight: keyHeight,
             stripHeight: 44, stripTop: 0, stripBottom: 8, keysBottom: isLarge ? 2 : 0,
             topClearance: 0, isPhoneLandscape: false, isPad: false
         )

@@ -6,13 +6,17 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.15.1** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 41). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0151---2026-12-31).
+> **Sussurro v0.16.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 42). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0160---2026-12-31).
 
 ## iPhone and iPad
 
-Source **0.15.1 (41)** is for the Mac, internal TestFlight and the App Store. The App Store submission in Brazil and the US is **1.0 (41)**. Public availability depends on Apple approval.
+Source **0.16.0 (42)** is for the Mac, internal TestFlight and the App Store. The App Store submission in Brazil and the US is **1.0 (42)**. Public availability depends on Apple approval.
 
 The keyboard uses the letters you typed, the positions of your taps and the words around them. It works offline with Portuguese and English in the same sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. The same keyboard keeps **meus pais**. Backspace undoes the last correction. Repeated rejections teach the keyboard to avoid that change. Open **Keyboard → Learning** or **Dictation → Learning** to see what the keyboard remembers. You can turn learning off, forget a word, restore an individual suggestion or clear everything learned. Personal vocabulary and explicit replacements stay available.
+
+## What changed in 0.16.0
+
+Applies learnings from auditing `anomalyco/hex` (`dc0f6c0`) plus a five-pass mobile and web UI polish: suggestion punctuation joiners, mid-sentence held space, smart quotes and em dashes (`--` → `—`), chorded Shift, quick punctuation/currency hold variants, smart dictation boundary spacing, quiet `<0.30 s` short-tap stop, inline Lockdown Mode hint, WebKit audio interruption resilience with localized errors, Duo/SE keyboard metrics, and Dynamic Type / AX5 + mobile-native web polish. See [the changes](CHANGELOG.md#0160---2026-12-31).
 
 ## What changed in 0.15.1
 
@@ -116,7 +120,7 @@ The host gives a fresh keyboard request priority over recovery. If the host is a
 ## Highlights
 
 - **In-Process Metal Inference (`~20–35 ms`):** Links `CohereMetal` directly inside `actor CohereMetalActor`, keeping 871 MB weights mmap'd once. Calls `engine.keepWarm()` strictly while recording so M5 Pro GPU clocks stay hot without idle battery drain.
-- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff and host ownership, keyboard interaction, keyboard planes, keyboard audio, keyboard capture ownership, warm-session, paste delivery, audio capture lifecycle, companion session, companion routing, engine routing, and model install lifecycle state machines are modeled in `Specs/` (15 TLA+ models, `5,082` distinct states), model-checked, and trace-verified (`everystate conform`) in CI.
+- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff and host ownership, keyboard interaction, keyboard planes, keyboard audio, keyboard capture ownership, warm-session, paste delivery, audio capture lifecycle, companion session, companion routing, engine routing, and model install lifecycle state machines are modeled in `Specs/` (15 TLA+ models, `5,090` distinct states), model-checked, and trace-verified (`everystate conform`) in CI.
 - **Keyboard audio.** The local meter waits for a real microphone signal. If the stream stalls, the keyboard ends capture and processes any audio it received. Warm sessions send the keyboard a level every 150 ms while recording.
 - **Recover dictation on iOS.** With Full Access enabled, tap the history icon beside the voice key to choose from five recent transcripts. The menu loads saved text on demand. If the destination changes, an eligible field offers **Insert here** for 12 seconds. Otherwise the saved transcript remains in History. It does not collect clipboard history.
 - **Keyboard and Mac Companion.** The keyboard supports slide-to-select accents, a spacebar trackpad and three suggestion slots. Its voice bar shows the dictation language and recent levels during local and app-assisted dictation. On a 10-second synthetic signal the existing `SRB2` codec sent 44,165 B versus 98,967 B with `SRB1`. The [benchmarks](docs/ios-benchmarks.md) distinguish request bodies, response bodies and total traffic.

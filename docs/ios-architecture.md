@@ -1,6 +1,6 @@
 # Sussurro iOS & iPadOS Architecture
 
-**Status:** v0.15.1 (build 41) · host, keyboard (split emoji + dictation controllers), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
+**Status:** v0.16.0 (build 42) · host, keyboard (split emoji + dictation controllers, smart punctuation & chorded Shift), Kirinki-110M English stack, Companion consent & isolation, Live Activities and sharing
 **Minimum Platform:** iOS 26.0 / iPadOS 26.0 (`TARGETED_DEVICE_FAMILY: "1,2"`, 8 GB+ Apple Silicon iPhones & M-series iPads)
 **App Group:** `group.dev.mneves.sussurro`
 **URL Scheme:** `sussurro-dictation://`
@@ -33,7 +33,7 @@ On a word boundary the controller checks the field policy and the original docum
 
 ### Keyboard planes and feedback
 
-`KeyboardPlaneMachine` owns the five layers. Lowercase and uppercase can each have a one-character Shift override, for seven reachable states. Context changes can change automatic casing. A manual selection survives another notification. Typing consumes a one-shot Shift. Caps Lock and symbol layers persist. Switching documents starts a fresh machine. The [TLA+ model](../Specs/KeyboardPlane.tla) covers layer changes, context, Shift, lock and typing. The UIKit adapter handles timing and field traits.
+`KeyboardPlaneMachine` owns the five layers. Lowercase and uppercase support one-character Shift overrides and chorded Shift holds (including holding Shift at sentence start without cancelling uppercase), for fifteen reachable states. Context changes can change automatic casing. A manual selection survives another notification. Typing consumes a one-shot Shift, while holding Shift keeps uppercase until release. Caps Lock and symbol layers persist. Switching documents starts a fresh machine. The [TLA+ model](../Specs/KeyboardPlane.tla) covers layer changes, context, Shift, lock, chorded release and typing. The UIKit adapter handles timing and field traits.
 
 The input view observes UIKit style, accessibility contrast, legibility, text size and reduced transparency. Automatic follows the input view’s effective appearance. The document proxy can still report the previous style after a change in the host. The controller repaints visible surfaces without rebuilding the key rows. Fixed themes only customize the keycaps and their callouts. See the [Hex palette reference](https://github.com/anomalyco/hex/blob/3c6589b3d9acc3aa86aa38c4d270c67f60186f84/ios/HEXShared/FullKeyboard/FullKeyboardPalette.swift).
 

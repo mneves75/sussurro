@@ -27,7 +27,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 CORE = REPO / "Sources/SussurroCore"
 KEYBOARD = REPO / "ios/SussurroKeyboard"
-ENGINE = [CORE / "IOS/KeyboardAutocorrectEngine.swift", CORE / "IOS/KeyboardLexicon.swift", CORE / "IOS/TypingDistance.swift",
+ENGINE = [CORE / "IOS/KeyboardAutocorrectEngine.swift", CORE / "IOS/KeyboardSmartPunctuation.swift",
+          CORE / "IOS/KeyboardLexicon.swift", CORE / "IOS/TypingDistance.swift",
           CORE / "IOS/TouchAutocorrectDecoder.swift", CORE / "IOS/KeyboardCompletionPairs.swift",
           CORE / "IOS/KeyboardGlideDecoder.swift", CORE / "IOS/KeyboardIndexFile.swift", CORE / "Pipeline/ReplacementDictionary.swift",
           CORE / "Models/TranscriptionTypes.swift"]

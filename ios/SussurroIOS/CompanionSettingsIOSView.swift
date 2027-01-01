@@ -122,30 +122,12 @@ struct CompanionSettingsIOSView: View {
                             showPairConfirmation = true
                         }
                     }
-                    HStack {
-                        Button(l.resolvedIsPortuguese ? "Testar Mac" : "Ping Mac") {
-                            pingRequestID &+= 1
-                            let reqPingID = pingRequestID
-                            let reqMutationID = pairingMutationID
-                            Task {
-                                let status = await model.pingCompanion()
-                                guard reqPingID == pingRequestID, reqMutationID == pairingMutationID, !isPairing else { return }
-                                companionStatusText = status
-                            }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            companionActionButtons
                         }
-                        .disabled(isPairing)
-                        Spacer()
-                        Button(l.resolvedIsPortuguese ? "Desparear" : "Unpair", role: .destructive) {
-                            pairingMutationID &+= 1
-                            pingRequestID &+= 1
-                            isPairing = false
-                            if model.unpairCompanion() {
-                                companionStatusText = l.resolvedIsPortuguese ? "Despareado" : "Unpaired"
-                            } else {
-                                companionStatusText = l.resolvedIsPortuguese
-                                    ? "Erro ao remover do Keychain; envio remoto desativado."
-                                    : "Could not remove Keychain credential; remote sending disabled."
-                            }
+                        VStack(alignment: .leading, spacing: 8) {
+                            companionActionButtons
                         }
                     }
                     .buttonStyle(.borderless)
@@ -256,5 +238,35 @@ struct CompanionSettingsIOSView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(L10n.privacySyncTitle(l))
+    }
+
+    @ViewBuilder
+    private var companionActionButtons: some View {
+        Button(l.resolvedIsPortuguese ? "Testar Mac" : "Ping Mac") {
+            pingRequestID &+= 1
+            let reqPingID = pingRequestID
+            let reqMutationID = pairingMutationID
+            Task {
+                let status = await model.pingCompanion()
+                guard reqPingID == pingRequestID, reqMutationID == pairingMutationID, !isPairing else { return }
+                companionStatusText = status
+            }
+        }
+        .frame(minHeight: 44)
+        .disabled(isPairing)
+        Spacer(minLength: 8)
+        Button(l.resolvedIsPortuguese ? "Desparear" : "Unpair", role: .destructive) {
+            pairingMutationID &+= 1
+            pingRequestID &+= 1
+            isPairing = false
+            if model.unpairCompanion() {
+                companionStatusText = l.resolvedIsPortuguese ? "Despareado" : "Unpaired"
+            } else {
+                companionStatusText = l.resolvedIsPortuguese
+                    ? "Erro ao remover do Keychain; envio remoto desativado."
+                    : "Could not remove Keychain credential; remote sending disabled."
+            }
+        }
+        .frame(minHeight: 44)
     }
 }

@@ -20,17 +20,18 @@ struct SetupSheetIOSView: View {
                         Label(l.resolvedIsPortuguese ? "\(count) de 4 itens prontos" : "\(count) of 4 items ready",
                               systemImage: "checklist")
                             .font(.headline)
+                            .monospacedDigit()
                     }
                     .padding(.vertical, 8)
                 }
                 Section {
-                    HStack {
-                        Label(
+                    adaptiveRow(
+                        label: Label(
                             L10n.micAccessTitle(l),
                             systemImage: model.micGranted ? "checkmark.circle.fill" : "mic.fill"
                         )
                         .foregroundStyle(model.micGranted ? .green : .primary)
-                        Spacer()
+                    ) {
                         if !model.micGranted {
                             Button(L10n.continueCTA(l)) {
                                 Task {
@@ -42,13 +43,13 @@ struct SetupSheetIOSView: View {
                         }
                     }
 
-                    HStack {
-                        Label(
+                    adaptiveRow(
+                        label: Label(
                             L10n.keyboardAddedTitle(l),
                             systemImage: model.keyboardAdded ? "checkmark.circle.fill" : "keyboard"
                         )
                         .foregroundStyle(model.keyboardAdded ? .green : .primary)
-                        Spacer()
+                    ) {
                         if !model.keyboardAdded {
                             Button(L10n.openSettings(l)) {
                                 if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -60,13 +61,13 @@ struct SetupSheetIOSView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Label(
+                        adaptiveRow(
+                            label: Label(
                                 L10n.fullAccessTitle(l),
                                 systemImage: model.fullAccessConfirmed ? "checkmark.circle.fill" : "lock.open"
                             )
                             .foregroundStyle(model.fullAccessConfirmed ? .green : .primary)
-                            Spacer()
+                        ) {
                             if !model.fullAccessConfirmed {
                                 Button(L10n.openSettings(l)) {
                                     if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -83,13 +84,13 @@ struct SetupSheetIOSView: View {
                         }
                     }
 
-                    HStack {
-                        Label(
+                    adaptiveRow(
+                        label: Label(
                             L10n.modelReadyTitle(l),
                             systemImage: model.bundledModelReady ? "checkmark.circle.fill" : "cpu"
                         )
                         .foregroundStyle(model.bundledModelReady ? .green : .primary)
-                        Spacer()
+                    ) {
                         Text(model.bundledModelReady ? "OK" : "Fallback")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -115,5 +116,24 @@ struct SetupSheetIOSView: View {
             .onAppear { model.startSetupMonitoring() }
             .onDisappear { model.stopSetupMonitoring() }
         }
+    }
+
+    @ViewBuilder
+    private func adaptiveRow<LabelContent: View, Trailing: View>(
+        label: LabelContent,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                label.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                trailing().fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                label.fixedSize(horizontal: false, vertical: true)
+                trailing()
+            }
+        }
+        .frame(minHeight: 44)
     }
 }

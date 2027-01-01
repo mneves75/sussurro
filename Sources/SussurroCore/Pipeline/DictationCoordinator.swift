@@ -189,6 +189,7 @@ public final class DictationCoordinator {
             guard let self else { return }
             let loaded = await self.historyStore.loadEntries()
             let bytes = await self.historyStore.totalClipsBytes()
+            guard !Task.isCancelled else { return }
             if self.history.isEmpty {
                 self.history = loaded
             } else {
@@ -869,6 +870,7 @@ public final class DictationCoordinator {
     }
 
     public func clearHistory() {
+        historyLoadTask?.cancel()
         let deleted = history.map { SyncTombstone(id: $0.id) }
         settings.entryTombstones += deleted
         history.removeAll()

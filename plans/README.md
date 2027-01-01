@@ -39,3 +39,7 @@ The three changes can be verified independently. Keep the local API port configu
 ## After build 36
 
 [Keyboard, dictation and learning plan](011-hex-keyboard-dictation.md) compares Sussurro with Hex. The [implementation record](011-implementation.md) covers the new behavior, test results and remaining device checks. See the [pinned source review](011-hex-source-review.md) and [original bilingual replay](011-hex-replay.md) for the baseline.
+
+## After build 41
+
+[Hex keyboard audit, capture hardening, and mobile/web polish](012-hex-keyboard-audit-and-polish.md) reviews `anomalyco/hex` at `dc0f6c0` alongside Sussurro `b465626`, applying smart punctuation, suggestion joiners, held mid-sentence space, chorded Shift, quick punctuation variants, quiet short-tap stop, Lockdown Mode inline explanation, WebKit interruption handling, localized capture errors, and the five-pass UI/UX polish.

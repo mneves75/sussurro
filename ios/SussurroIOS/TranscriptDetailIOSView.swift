@@ -297,13 +297,15 @@ private struct PlaybackControls: View {
         VStack(alignment: .leading, spacing: 12) {
             ProgressView(value: min(playback.time, duration), total: max(duration, 0.001))
                 .accessibilityLabel(l.resolvedIsPortuguese ? "Reprodução" : "Playback")
-            Button(
-                playback.isPlaying
-                    ? (l.resolvedIsPortuguese ? "Pausar" : "Pause")
-                    : (l.resolvedIsPortuguese ? "Reproduzir" : "Play Clip"),
-                systemImage: playback.isPlaying ? "pause.fill" : "play.fill",
-                action: toggle
-            )
+            Button(action: toggle) {
+                Label(
+                    playback.isPlaying
+                        ? (l.resolvedIsPortuguese ? "Pausar" : "Pause")
+                        : (l.resolvedIsPortuguese ? "Reproduzir" : "Play Clip"),
+                    systemImage: playback.isPlaying ? "pause.fill" : "play.fill"
+                )
+                .frame(minWidth: 120, minHeight: 32)
+            }
             .buttonStyle(.borderedProminent)
             .disabled(!canPlay)
             .frame(minHeight: 44)

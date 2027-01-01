@@ -186,6 +186,14 @@ public struct KeyboardLayoutEngine {
         for digit in 1...9 {
             variants[String(digit)] = ["\(digit)º", "\(digit)ª"]
         }
+        // Quick punctuation & currency variants on hold (Hex period/punctuation ergonomics).
+        variants["."] = ["!", "?", ",", "…", ":", ";"]
+        variants["-"] = ["—", "–", "•"]
+        variants["?"] = ["¿"]
+        variants["!"] = ["¡"]
+        variants["$"] = ["R$", "€", "£", "¥"]
+        variants["\""] = ["“", "”", "«", "»"]
+        variants["'"] = ["’", "‘"]
         return variants
     }()
 
@@ -229,29 +237,43 @@ public struct KeyboardLayoutEngine {
         return rows
     }
 
-    public mutating func toggleShift(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    public mutating func toggleShift(held: Bool = false, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         lastSpaceTapAt = nil
         let doubleTap = lastShiftTapAt.map { (0...0.35).contains(now - $0) } ?? false
         let unlocking = plane == .capsLock
-        machine.shift(doubleTap: doubleTap)
+        machine.shift(doubleTap: doubleTap, held: held)
         lastShiftTapAt = unlocking || plane == .capsLock ? nil : now
     }
 
-    public mutating func applyAutoCapitalization(contextBefore: String?, mode: UITextAutocapitalizationType = .sentences) {
+    public mutating func releaseShift() {
+        if machine.chorded { lastShiftTapAt = nil }
+        machine.releaseShift()
+    }
+
+    public mutating func applyAutoCapitalization(
+        contextBefore: String?,
+        hasText: Bool = false,
+        mode: UITextAutocapitalizationType = .sentences
+    ) {
         let upper: Bool = switch mode {
         case .none: false
         case .allCharacters: true
-        case .words: contextBefore?.last?.isWhitespace ?? true
-        default: Self.shouldAutoCapitalize(contextBefore: contextBefore)
+        case .words: contextBefore.map { $0.last?.isWhitespace ?? true } ?? !hasText
+        default: Self.shouldAutoCapitalize(contextBefore: contextBefore, hasText: hasText)
         }
         machine.applyContext(uppercase: upper)
     }
 
-    public static func shouldAutoCapitalize(contextBefore: String?) -> Bool {
-        guard let before = contextBefore else { return true }
-        let trimmedRight = before.reversed().drop(while: { $0 == " " })
+    public static func shouldAutoCapitalize(contextBefore: String?, hasText: Bool = false) -> Bool {
+        guard let before = contextBefore else { return !hasText }
+        let trimmedRight = before.reversed().drop(while: { $0 == " " || $0 == "\u{00A0}" })
         guard let last = trimmedRight.first else { return true }
-        return last == "." || last == "?" || last == "!" || last == "\n"
+        if last == "\n" { return true }
+        let hadSpace = trimmedRight.count < before.count
+        let closers: Set<Character> = ["\"", "'", ")", "]", "\u{201D}", "\u{2019}"]
+        let sentenceEnd = hadSpace ? trimmedRight.drop(while: { closers.contains($0) }).first : last
+        guard let end = sentenceEnd else { return false }
+        return end == "." || end == "?" || end == "!" || end == "…" || end == "\n"
     }
 
     public mutating func handleSpaceTap(

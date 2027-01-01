@@ -23,6 +23,7 @@
     --radius-lg: 20px;
     --header-h: 72px;
     --gutter: clamp(20px, 5vw, 40px);
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 
     &:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
     &:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
@@ -51,8 +52,8 @@
   h1, h2, h3, p { margin: 0; }
   img, svg { display: block; }
   a { color: inherit; }
-  a, button, [role="button"] { touch-action: manipulation; }
-  button, [role="button"] { -webkit-user-select: none; user-select: none; }
+  a, button, [role="button"] { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  button, [role="button"] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 }
 
 @layer base {
@@ -104,7 +105,12 @@
     &:focus { translate: 0 0; }
   }
 
-  .container { width: 100%; max-width: 1280px; margin-inline: auto; padding-inline: var(--gutter); }
+  .container {
+    width: 100%;
+    max-width: 1280px;
+    margin-inline: auto;
+    padding-inline: max(var(--gutter), env(safe-area-inset-left, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px));
+  }
   section { padding-block: clamp(56px, 7vw, 92px); }
   .release, .architecture, .triggers, .install, .site-footer {
     content-visibility: auto;
@@ -135,6 +141,7 @@
 @layer components {
   .site-header {
     position: sticky; top: 0; z-index: 50;
+    padding-top: env(safe-area-inset-top, 0px);
     border-bottom: 1px solid color-mix(in oklch, var(--line) 70%, transparent);
     background: color-mix(in oklch, var(--bg) 78%, transparent);
     backdrop-filter: blur(18px) saturate(1.6);
@@ -226,7 +233,7 @@
     gap: 8px; align-items: center; margin-bottom: 18px;
     color: var(--text-2); font-size: 14px; text-decoration: none; text-align: start;
     & strong { color: var(--accent); font: 650 14px var(--font-mono); }
-    &:hover { text-decoration: underline; }
+    @media (hover: hover) and (pointer: fine) { &:hover { text-decoration: underline; } }
   }
   .film-picker {
     /* Reserve both choices while the deferred script wires up playback. */
@@ -238,7 +245,7 @@
       text-align: start; font: 600 15px/1.35 var(--font-sans); color: var(--text-2); cursor: pointer;
     }
     & button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); }
-    & button:hover { color: var(--text); }
+    @media (hover: hover) and (pointer: fine) { & button:hover { color: var(--text); } }
     & .num { font-size: 13px; font-weight: 450; }
     @media (max-width: 480px) {
       & button { flex-direction: column; align-items: flex-start; gap: 3px; font-size: 14px; }
@@ -282,7 +289,8 @@
     backdrop-filter: blur(14px) saturate(1.5); -webkit-backdrop-filter: blur(14px) saturate(1.5);
     & [role="tab"] {
       position: relative; padding: 6px 12px 8px; border: 0; border-radius: 8px;
-      background: transparent; color: var(--text-2); font: 600 13px/1.25 var(--font-sans); white-space: nowrap; cursor: pointer;
+      background: transparent; color: var(--text-2); font: 600 13px/1.25 var(--font-sans); white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis; cursor: pointer;
       @media (hover: hover) and (pointer: fine) { &:hover { color: var(--text); } }
       &[aria-selected="true"] {
         background: var(--bg); color: var(--text); box-shadow: 0 1px 3px var(--shadow), 0 0 0 0.5px var(--line);
@@ -497,7 +505,7 @@
     @media (hover: hover) and (pointer: fine) { &:hover { background: oklch(100% 0 0 / 0.16); } }
   }
 
-  .site-footer { padding-block: 32px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 14px; }
+  .site-footer { padding-block: 32px calc(32px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); color: var(--text-2); font-size: 14px; }
   .footer-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
   .footer-brand { display: flex; align-items: center; gap: 8px; & svg { border-radius: 5px; flex: none; } }
   .footer-links {
@@ -510,7 +518,7 @@
   @media (max-width: 1020px) {
     @media (scripting: enabled) {
       /* Keep the demo anchored to Dictation while longer panels scroll inside it. */
-      .panel:not(#panel-live) { contain: size; overflow: auto; display: block; }
+      .panel:not(#panel-live) { contain: size; overflow: auto; overscroll-behavior: contain; display: block; }
     }
     .frame-titlebar { grid-template-columns: auto 1fr; }
     .frame-tabs { grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -604,11 +612,16 @@
   @media (prefers-reduced-motion: no-preference) {
     html { scroll-behavior: smooth; }
     @media (scripting: enabled) {
-      .panel { transition: opacity 0.22s ease, visibility 0s linear 0s; }
-      .panel.is-inactive { transition: opacity 0.14s ease-out, visibility 0s linear 0.14s; }
+      .panel { transition: opacity 200ms var(--ease-out), visibility 0s linear 0s; }
+      .panel.is-inactive { transition: opacity 140ms var(--ease-out), visibility 0s linear 140ms; }
     }
+    .btn, .icon-btn, .hold-btn, .btn-small, .copy-btn, .play-btn {
+      transition: transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease;
+      &:enabled:active, &.btn:active { transform: scale(0.97); }
+    }
+    .watch svg { transition: transform 180ms var(--ease-out); }
     .hud[data-state="listening"] .wave i, .hud[data-state="recording"] .wave i { animation: wave 0.9s ease-in-out var(--d) infinite alternate; }
-    .wave i { transition: transform 0.25s ease; }
+    .wave i { transition: transform 200ms var(--ease-out); }
     .hud[data-state="recording"] .hud-rec { animation: pulse 1.2s ease-in-out infinite; }
     .dictated { animation: blink 1.1s steps(1) infinite; }
     .progress-fill { transition: transform 0.2s linear; }
