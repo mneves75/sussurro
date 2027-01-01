@@ -1088,9 +1088,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
             // “Tira isso da mesa” and “e não da loja” need the preposition.
             guard previous == "não" || previous == "nao" else { return nil }
             _ = consumeSpaces()
-            if prefix.last.map({ $0.isNewline || ".!?".contains($0) }) ?? true {
-                return (Self.ptBRLocale, "dá")
-            }
+            if let last = prefix.last, !last.isNewline && !".!?".contains(last) { return nil }
+            return (Self.ptBRLocale, "dá")
         case "nos":
             if ["entre", "contra", "sobre"].contains(previous) { return (Self.ptBRLocale, "nós") }
         case "pe":
