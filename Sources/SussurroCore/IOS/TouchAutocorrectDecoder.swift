@@ -57,7 +57,7 @@ public struct TouchTrace: Sendable, Equatable {
 }
 
 /// Tunables for spatial beam decoding. On iPhone QWERTY there are no primary-plane accent keys,
-/// so diacritic cost stays light (0.15) to avoid penalizing Brazilian Portuguese words.
+/// so diacritic cost stays light (0.25) to avoid penalizing Brazilian Portuguese words.
 struct TouchBeamParameters: Sendable, Equatable {
     var sigmaX = 0.29
     var sigmaY = 0.26

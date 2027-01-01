@@ -494,7 +494,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
             let shaped = applyCaseShape(deterministic, matching: token)
             // iOS takes “im” and “thats” for words. English needs the apostrophe, but in Portuguese “whats” is WhatsApp.
             let isContraction = deterministic.contains("'")
-            let isWord = validWord || (isContraction && lexicon?.lists(plainToken, in: .pt) == true)
+            let keepEnglishLiteral = !prefersPT && (lower == "mes" || lower == "apos")
+            let isWord = validWord || keepEnglishLiteral || (isContraction && lexicon?.lists(plainToken, in: .pt) == true)
             let ptCollisionRestore = !isContraction && !Self.ambiguousForms.contains(lower)
                 && ranking?.first == .pt
                 && lexicon?.portugueseExactExists(plainToken) != true
@@ -583,12 +584,12 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let lead = fixes.dropFirst().first.map { $0.score - best.score } ?? 1
         // A longer ending always needs a tap. Even one last letter must win clearly.
         let certain = (best.missingEnding == 0 && !best.isDoubtful) || (best.missingEnding < 2 && best.isListed && lead >= 0.4)
-        // A tap-only ending like "straw" or "stray" must not turn "stra" into "star".
+        // A frequent completion takes priority over a competing edit.
         let unfinished = trace != nil && best.missingEnding == 0 && rankedCompletions().contains {
             $0.isOffered && $0.word.count == token.count + 1 && $0.rank < 12
         }
         guard isAutocorrectEnabled, certain, !unfinished, token.count >= 3, best.score <= limit,
-              trace == nil || best.isConfidentTypedEdit(of: token, lead: lead, dictionaries: dictionaries) else {
+              trace == nil || best.isConfidentTypedEdit(of: token, lead: lead, dictionaries: dictionaries, ranking: ranking) else {
             var matches = completions()
             if trace != nil, best.isSlip, best.score <= limit, !best.isDoubtful {
                 matches.insert(best.word, at: min(1, matches.count))
@@ -985,8 +986,8 @@ public struct KeyboardAutocorrectEngine: Sendable {
             let common: Set<String> = [
                 "ele", "ela", "você", "voce", "isso", "quem", "onde", "tudo", "nada",
                 "ninguém", "ninguem", "alguém", "alguem", "não", "nao", "já", "ja",
-                "ainda", "aqui", "agora", "hoje", "amanhã", "amanha", "sempre", "nunca",
-                "também", "tambem", "lá", "la", "aí", "ai", "só", "so", "quase",
+                "ainda", "aqui", "agora", "hoje", "sempre", "nunca",
+                "também", "tambem", "lá", "la", "aí", "ai",
             ]
             if common.contains(previous) || (word == "sera" && ["que", "se", "qual", "quando", "quanto", "talvez"].contains(previous)) {
                 return (Self.ptBRLocale, word == "esta" ? "está" : "será")
@@ -1085,9 +1086,9 @@ public struct KeyboardAutocorrectEngine: Sendable {
             if cues.contains(previous), prefersPT || previous != "de" { return (Self.ptBRLocale, "lá") }
         case "da":
             let cues: Set<String> = [
-                "não", "nao", "me", "nem", "só", "so", "já", "ja", "nunca", "ainda", "ele", "ela", "você", "voce", "isso",
+                "não", "nao", "já", "ja", "nunca", "ele", "ela", "você", "voce", "isso",
             ]
-            if cues.contains(previous), prefersPT || previous != "me" { return (Self.ptBRLocale, "dá") }
+            if cues.contains(previous) { return (Self.ptBRLocale, "dá") }
         case "nos":
             if ["entre", "contra", "sobre"].contains(previous) { return (Self.ptBRLocale, "nós") }
         case "pe":
@@ -1339,28 +1340,31 @@ public struct KeyboardAutocorrectEngine: Sendable {
         /// Whether it changes the letters of a rare name or splits a word. “Novadigital” is a brand.
         let isDoubtful: Bool
 
-        func isConfidentTypedEdit(of token: String, lead: Double, dictionaries: Dictionaries) -> Bool {
+        func isConfidentTypedEdit(of token: String, lead: Double, dictionaries: Dictionaries,
+                                  ranking: KeyboardLexicon.Ranking) -> Bool {
             guard !isDoubtful else { return false }
             if missingEnding == 1 { return true }
             // Never turn an unfamiliar lowercase name into a capitalized proper noun via a slip.
             guard !(word.first?.isUppercase == true && token.first?.isLowercase == true),
                   let typed = TypingDistance.keys(token), let intended = TypingDistance.keys(word) else { return false }
-            // System guesses on longer words (including 2-slip typos) require dictionary confirmation,
-            // strong lead and bounded edit distance.
-            if !isListed {
-                guard token.count >= 7, lead >= 0.4, dictionaries.accept(word) else { return false }
-                return TypingDistance.isOneSlip(typed, intended) || cost <= 1.65
-            }
             guard TypingDistance.isOneSlip(typed, intended) else { return false }
+            if !isListed {
+                return token.count >= 7 && lead >= 0.4 && dictionaries.accept(word)
+            }
             if typed.count != intended.count {
-                if typed.count >= 4 { return true }
+                if typed.count >= 4 {
+                    // In Portuguese, “família” narrowly beats English “family” for “famila”.
+                    let restoresAccent = ranking.first == .pt && intended.count > typed.count
+                        && intended.contains { $0 >= 128 }
+                    return lead >= 0.1 || (lead > 0 && restoresAccent)
+                }
                 // 3-letter deletion of a very common 4-letter word (e.g. "ths"->"this", "tht"->"that", "tdo"->"tudo").
                 return typed.count == 3 && intended.count == 4 && rank < 8.5 && lead >= 0.35
             }
             var changed: Int?
             for i in typed.indices where TypingDistance.plain(typed[i]) != TypingDistance.plain(intended[i]) {
                 // Under the one-slip constraint, two changed positions must be a swap (e.g. "teh"->"the", "freind"->"friend").
-                if changed != nil { return true }
+                if changed != nil { return typed.count < 4 || !ranking.hasOneLetterEnding(typed) }
                 changed = i
             }
             guard let index = changed else { return false }

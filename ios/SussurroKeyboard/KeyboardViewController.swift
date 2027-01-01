@@ -2552,7 +2552,8 @@ extension KeyboardViewController: SussurroKeyPlaneDelegate {
         let words = decoder.words(
             along: path, centers: centers, lexicon: wordLists, after: before,
             primary: prefs.typing.language.resolve(dictation: appSettings.language),
-            personal: (prefs.typing.learnsTyping && canLearnTypedWords ? learnedWordsStore.suggestionSnapshot().words : []) + appSettings.personalVocabulary + lexiconWords
+            personal: appSettings.personalVocabulary,
+            passive: (prefs.typing.learnsTyping && canLearnTypedWords ? learnedWordsStore.suggestionSnapshot().words : []) + lexiconWords
         )
         timings.mark(.swipeRanked, since: .lift)
         let choices = words.enumerated().map { index, word in

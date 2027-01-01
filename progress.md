@@ -1,6 +1,6 @@
 # Sussurro 0.17.1 (build 44) · 2027-01-01
 
-Integrate the keyboard changes with the bilingual article rules from `9b42d0c`. Verify that Space corrects accented slips and preserves English phrases, then check the final Swift, iOS, web and distribution artifacts. The earlier simulator build lost its external disk before tests ran. Only the rerun counts.
+Integrated the bilingual keyboard with `9b42d0c`. The first simulator run on `768fd37` passed 76 tests. Two independent reviews identified a prefix that could become a different word, ambiguous Portuguese accent cues, an unfiltered vocabulary source, and a difference between the tested and installed index loader. The follow-up uses the same loader, separates saved vocabulary from learned terms and includes real Space and Backspace touches. Use the final replay results before drawing conclusions about speed or accuracy.
 
 # Sussurro 0.17.0 (build 43) · 2027-01-01
 

@@ -32,7 +32,7 @@ public struct KeyboardGlideDecoder: Sendable {
 
     /// Up to three words, likeliest first. `context` is the text before the cursor, whose language counts.
     public func words(along path: [CGPoint], centers: [Character: CGPoint], lexicon: KeyboardLexicon, after context: String = "",
-                      primary: SupportedLanguage, personal: [String] = []) -> [String] {
+                      primary: SupportedLanguage, personal: [String] = [], passive: [String] = []) -> [String] {
         guard lexicon.isReady, path.count > 1, let keys = Keys(centers) else { return [] }
         let stroke = path.map(keys.place)
         var search = Search(trace: Self.resample(stroke, Self.samples), keys: keys)
@@ -43,11 +43,12 @@ public struct KeyboardGlideDecoder: Sendable {
                            }) { bytes, handicap, letter, rank in
             search.considerBytes(bytes, penalty: Self.otherLanguage * handicap, firstHint: letter, rank: rank)
         }
-        for word in personal {
-            guard lexicon.allowsSystemSuggestion(word, in: primary),
-                  let letters = TypingDistance.keys(word), !letters.contains(UInt8(ascii: " ")) else { continue }
+        func consider(_ word: String) {
+            guard let letters = TypingDistance.keys(word), !letters.contains(UInt8(ascii: " ")) else { return }
             search.considerPersonal(letters: letters, word: word)
         }
+        for word in personal where lexicon.allowsSuggestion(word) { consider(word) }
+        for word in passive where lexicon.allowsSystemSuggestion(word, in: primary) { consider(word) }
         let detail = Self.resample(stroke, Self.samples * 2)
         let shape = Self.normalized(search.trace)
         let scored = search.pool.map { candidate in

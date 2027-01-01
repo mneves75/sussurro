@@ -56,7 +56,7 @@ final class SharedUITextCheckerBox {
         let valid = misspelled.location == NSNotFound
         if isProbe {
             if !valid { loadedLanguages.insert(language) }
-        } else {
+        } else if loadedLanguages.contains(language) {
             if validityCache.count >= Self.maxCachedValidities {
                 // Evict half instead of wiping the warm working set.
                 for key in validityCache.keys.prefix(Self.maxCachedValidities / 2) {
@@ -78,6 +78,7 @@ final class SharedUITextCheckerBox {
             in: word,
             language: language
         ) ?? []
+        guard loadedLanguages.contains(language), !result.isEmpty else { return result }
         if completionsCache.count >= Self.maxCachedLists { completionsCache.removeAll(keepingCapacity: true) }
         completionsCache[key] = result
         return result
@@ -93,6 +94,7 @@ final class SharedUITextCheckerBox {
             in: word,
             language: language
         ) ?? []
+        guard loadedLanguages.contains(language), !result.isEmpty else { return result }
         if guessesCache.count >= Self.maxCachedLists { guessesCache.removeAll(keepingCapacity: true) }
         guessesCache[key] = result
         return result

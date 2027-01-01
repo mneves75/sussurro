@@ -47,19 +47,6 @@ struct IndexColumn<Element: BitwiseCopyable & Sendable>: Sendable {
         self.buffer = UnsafeBufferPointer(start: start, count: count)
     }
 
-    init(copying array: [Element]) {
-        let n = array.count
-        let ptr = UnsafeMutablePointer<Element>.allocate(capacity: max(n, 1))
-        if n > 0 {
-            array.withUnsafeBufferPointer { src in
-                if let base = src.baseAddress {
-                    ptr.initialize(from: base, count: n)
-                }
-            }
-        }
-        self.init(taking: ptr, count: n)
-    }
-
     fileprivate init(_ memory: IndexMemory, offset: Int, count: Int) {
         self.memory = memory
         self.buffer = UnsafeBufferPointer(

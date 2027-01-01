@@ -313,7 +313,8 @@ struct KeyboardIndexFileTests {
         let mapped = try #require(lists.map(file))
         let afterMap = inUse()
         withExtendedLifetime((built, mapped)) {
-            // About 13 MB of arrays against the visited stamps, lines and excluded words.
+            let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            print("Keyboard index bytes=\(bytes), built heap delta=\(afterBuild - start), mapped heap delta=\(afterMap - afterBuild)")
             #expect(afterBuild - start > 9_000_000, "\(afterBuild - start)")
             #expect(afterMap - afterBuild < 4_000_000, "\(afterMap - afterBuild)")
         }

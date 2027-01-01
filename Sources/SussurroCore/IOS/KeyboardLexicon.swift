@@ -28,6 +28,17 @@ public final class KeyboardLexicon: Sendable {
             return items.sorted { $0.key < $1.key }.map(\.candidate)
         }
 
+        /// The strip only needs a few choices. A less frequent ending still protects a prefix from a swap.
+        func hasOneLetterEnding(_ typed: [UInt8]) -> Bool {
+            KeyboardLexicon.languages(first: first).contains { language in
+                let index = lexicon.words(in: language).beamIndex
+                guard let (lo, hi) = index.triePrefixRange(of: typed), lo < hi else { return false }
+                return (lo..<hi).contains { i in
+                    index.length(i) == typed.count + 1 && index.isOffered(i) && index.hasPrefix(i, of: typed)
+                }
+            }
+        }
+
         /// Replay inspects the original lookup before bilingual filtering and slot selection.
         func rawCompletions(for typed: String) -> [String] {
             guard let keys = TypingDistance.keys(typed) else { return [] }
@@ -90,72 +101,61 @@ public final class KeyboardLexicon: Sendable {
     private let english: RankedWords
     private let hiddenHashes: [UInt64]
 
-    private final class SharedLoadBox: Sendable {
-        let tasks = Mutex<[String: Task<KeyboardLexicon, Never>]>([:])
-        /// Coalesces an in-flight cold index build+write per bundle path so memory-warning recovery
-        /// awaits the single write and mmaps clean pages instead of running two cold builds at once.
-        let coldWrites = Mutex<[String: Task<Void, Never>]>([:])
+    private enum Load: Sendable {
+        case loading(Task<KeyboardLexicon, Never>)
+        case ready(KeyboardLexicon)
     }
-    private static let sharedLoads = SharedLoadBox()
+    private static let sharedLoads = Mutex<[String: Load]>([:])
 
-    /// Drops cached load tasks so an idle lexicon can be released on a memory warning before the next load.
+    /// A warning drops idle results. An active build stays shared until its cache write ends.
     public static func clearSharedLoadCache() {
-        sharedLoads.tasks.withLock { $0.removeAll() }
+        sharedLoads.withLock { loads in
+            loads = loads.filter { if case .loading = $0.value { true } else { false } }
+        }
     }
 
-    /// Bundled lists and their indexes are immutable for the process lifetime. Share one background build
-    /// across keyboard instances (and recover instantly after a memory warning instead of rebuilding).
     @concurrent public static func load(from bundle: Bundle) async -> KeyboardLexicon {
         let key = bundle.bundleURL.path
-        let task: Task<KeyboardLexicon, Never> = sharedLoads.tasks.withLock { cache in
-            if let existing = cache[key] { return existing }
-            let created = Task.detached(priority: .userInitiated) { await Self.loadUncached(from: bundle, cacheKey: key) }
-            cache[key] = created
-            return created
+        let load = sharedLoads.withLock { loads in
+            if let existing = loads[key] { return existing }
+            let work = Load.loading(Task.detached(priority: .userInitiated) {
+                let result = Self.loadUncached(from: bundle)
+                if let save = result.save {
+                    // Return the first usable dictionary immediately. The next opening can map the file.
+                    Task.detached(priority: .utility) {
+                        await save.value
+                        _ = sharedLoads.withLock { $0.removeValue(forKey: key) }
+                    }
+                } else {
+                    sharedLoads.withLock { $0[key] = result.lexicon.isReady ? .ready(result.lexicon) : nil }
+                }
+                return result.lexicon
+            })
+            loads[key] = work
+            return work
         }
-        return await task.value
+        switch load {
+        case .loading(let task): return await task.value
+        case .ready(let lexicon): return lexicon
+        }
     }
 
-    private static func loadUncached(from bundle: Bundle, cacheKey: String) async -> KeyboardLexicon {
+    private static func loadUncached(from bundle: Bundle) -> (lexicon: KeyboardLexicon, save: Task<Void, Never>?) {
         func file(_ name: String) -> Data {
             bundle.url(forResource: name, withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data()
         }
         let portuguese = file("Lexicon-pt_br"), english = file("Lexicon-en")
         #if os(iOS)
-        let indexFile = URL.cachesDirectory.appendingPathComponent("KeyboardIndex")
-        guard let indexKey = KeyboardIndexFile.key(portuguese: portuguese, english: english) else {
-            return KeyboardLexicon(portuguese: portuguese, english: english)
-        }
-        if let mapped = KeyboardLexicon(mapping: indexFile, key: indexKey, portuguese: portuguese, english: english) {
-            return mapped
-        }
-        // Coalesce cold build+write so memory-warning recovery never runs two concurrent cold builds,
-        // and immediately release the temporary heap copy in favor of clean read-only mmap pages.
-        let writer: Task<Void, Never> = sharedLoads.coldWrites.withLock { writes in
-            if let existing = writes[cacheKey] { return existing }
-            let created = Task.detached(priority: .userInitiated) {
-                defer { _ = sharedLoads.coldWrites.withLock { $0.removeValue(forKey: cacheKey) } }
-                let built = KeyboardLexicon(portuguese: portuguese, english: english)
-                guard built.isReady else { return }
-                built.save(to: indexFile, key: indexKey, portuguese: portuguese, english: english)
-            }
-            writes[cacheKey] = created
-            return created
-        }
-        await writer.value
-        if let mapped = KeyboardLexicon(mapping: indexFile, key: indexKey, portuguese: portuguese, english: english) {
-            return mapped
-        }
-        return KeyboardLexicon(portuguese: portuguese, english: english)
+        return indexed(portuguese: portuguese, english: english, at: URL.cachesDirectory.appendingPathComponent("KeyboardIndex"))
         #else
-        // Only the replay scripts load the lists on a Mac, where this folder is shared by every app.
-        return KeyboardLexicon(portuguese: portuguese, english: english)
+        // The Mac replay shares a cache directory with unrelated command-line programs.
+        return (KeyboardLexicon(portuguese: portuguese, english: english), nil)
         #endif
     }
 
     /// Maps a validated cached index for this build and word lists, or builds once and writes it
-    /// asynchronously off the critical path so subsequent extension launches map in ~1–2 ms.
-    public static func indexed(portuguese: Data, english: Data, at file: URL) -> (lexicon: KeyboardLexicon, save: Task<Void, Never>?) {
+    /// asynchronously. Callers can use the built copy even when the cache is unavailable.
+    static func indexed(portuguese: Data, english: Data, at file: URL) -> (lexicon: KeyboardLexicon, save: Task<Void, Never>?) {
         let key = KeyboardIndexFile.key(portuguese: portuguese, english: english)
         if let key, let mapped = KeyboardLexicon(mapping: file, key: key, portuguese: portuguese, english: english) {
             return (mapped, nil)

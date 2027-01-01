@@ -545,7 +545,10 @@ struct TouchAutocorrectTests {
     @Test func canonicalEquivalenceHasConsistentSuggestionFilter() {
         #expect(Self.lexicon.allowsSuggestion("cafe\u{301}") == Self.lexicon.allowsSuggestion("caf\u{00E9}"))
         #expect(Self.lexicon.allowsSuggestion("s\u{00E3}o") == Self.lexicon.allowsSuggestion("sa\u{0303}o"))
-        #expect(Self.lexicon.allowsSuggestion("nao") == Self.lexicon.allowsSuggestion("nao"))
+        #expect(Self.lexicon.allowsSuggestion("Bluetooth"))
+        for blocked in ["cacetes", "arsed", "pedo", "pedos", "thot", "cuck", "cucks", "hentai", "negroid", "erotica", "kike", "sonofabitch"] {
+            #expect(!Self.lexicon.allowsSuggestion(blocked))
+        }
     }
 
     @Test func accentedPortugueseAndShortRealTapSlipsAutoCorrectFluently() {
@@ -561,9 +564,17 @@ struct TouchAutocorrectTests {
         }
         // Accented 4-7 letter PT-BR neighbor slips must work even with centered real taps.
         for (typed, expected) in [("rapidp", "rápido"), ("tambwm", "também"), ("coracai", "coração"),
-                                  ("otimp", "ótimo"), ("vocw", "você"), ("minha famila", "família")] {
+                                  ("otimp", "ótimo"), ("vocw", "você"), ("famila", "família"), ("minha famila", "família")] {
             #expect(auto(typed, primary: .pt) == expected, "Typed \(typed)")
         }
+        // A later word can make the literal spelling necessary, as in “só esta vez” or “nem da minha”.
+        for text in ["só esta", "quase esta", "amanhã esta", "só da", "nem da", "ainda da", "lembro-me da", "stra"] {
+            #expect(auto(text) == nil, "Preserve \(text)")
+        }
+        for text in ["stra", "mes", "apos"] {
+            #expect(auto(text, primary: .en) == nil, "Preserve \(text) in English")
+        }
+        #expect(auto("nao da") == "dá")
         // Short English neighbor slip fixes to "and" instead of brand "AMD".
         #expect(auto("you amd", primary: .en) == "and")
         // Unoffered shorthand ("amgs") must never hijack typo "amga".
@@ -577,7 +588,7 @@ struct TouchAutocorrectTests {
         let fucaBorder = Self.borderTrace([("f", "f"), ("i", "u"), ("c", "c"), ("a", "a")])
         #expect(auto("fuca", primary: .pt, trace: fucaBorder) == "fica")
 
-        // Unoffered `?`-marked entries must never leak from learnedWords, contacts (including multi-word), firstAccentedForm or glide personal lists.
+        // Unoffered `?`-marked entries must never leak from learnedWords, contacts (including multi-word), firstAccentedForm or passively collected swipe terms.
         let learnedAmgs = engine.suggestions(contextBefore: "amg", primaryLanguage: .pt, checker: checker,
                                              learnedWords: ["amgs"], personalVocabulary: [], replacementRules: [],
                                              lexiconTerms: ["amgs Silva"], lexicon: Self.lexicon)
@@ -589,8 +600,12 @@ struct TouchAutocorrectTests {
         #expect(!accentedPqe.contains { $0.replacement.lowercased() == "pqê" })
         let glide = KeyboardGlideDecoder().words(along: "amgs".compactMap { Self.geometry.centers[$0] },
                                                  centers: Self.geometry.centers, lexicon: Self.lexicon,
-                                                 primary: .pt, personal: ["amgs"])
+                                                 primary: .pt, passive: ["amgs"])
         #expect(!glide.contains { $0.lowercased() == "amgs" })
+        let explicit = KeyboardGlideDecoder().words(along: "amgs".compactMap { Self.geometry.centers[$0] },
+                                                    centers: Self.geometry.centers, lexicon: Self.lexicon,
+                                                    primary: .pt, personal: ["amgs"])
+        #expect(explicit.contains { $0.lowercased() == "amgs" })
 
         // Same-length adjacent transposition ("teh" -> "the") gets transposition spatial cost, not two distant substitutions.
         let tehTaps = "teh".compactMap { Self.geometry.centers[$0] }

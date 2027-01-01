@@ -2,7 +2,7 @@
 
 ## 0.17.1 (build 44) — keyboard replay
 
-The two lists have 216,679 entries. Counting the entries eligible for suggestions by line marker, excluding the blocklist and unknown words, gives 116,917 in Portuguese and 95,709 in English. Build 43 had 112,131 and 29,199 respectively. This adds 71,296 eligible entries across the two languages.
+The two lists have 216,669 entries. Counting the entries eligible for suggestions by line marker, excluding the blocklist and unknown words, gives 116,916 in Portuguese and 95,701 in English. Build 43 had 112,131 and 29,199 respectively. This adds 71,287 eligible entries across the two languages.
 
 The simulator measures the engine at word boundaries. Recorded swipes measure the decoder. Neither test measures physical finger latency, memory pressure on a phone or microphone routing.
 
@@ -243,7 +243,7 @@ Averages hide a class of words that always fails, so these checks type every wor
 
 ### Time per key
 
-A letter no longer waits for guesses by iOS. In the replay iOS was asked in the middle of 0.8% of the Portuguese and 1.4% of the English keys, such as “conhecimen”. One answer took 10 to 13 ms of processor time (95th percentile up to 29 ms), which is more than a frame on a 120 Hz screen. The strip now asks after a pause of 300 ms, and Space asks at once. Everything else takes 0.2 to 0.3 ms at the median and 2.5 ms at the 95th percentile on the Mac.
+A letter no longer waits for guesses by iOS. In the replay iOS was asked in the middle of 0.8% of the Portuguese and 1.4% of the English keys, such as “conhecimen”. One answer took 10 to 13 ms of processor time (95th percentile up to 29 ms), which is more than a frame on a 120 Hz screen. The strip now asks after a pause of 150 ms, and Space asks at once. Everything else takes 0.2 to 0.3 ms at the median and 2.5 ms at the 95th percentile on the Mac.
 
 UIKit tests check the other changes to touch handling. A swipe redraws nothing but its trail. A second finger ends the swipe and types its word first. `CADisableMinimumFrameDurationOnPhone` allows 120 Hz in the app and the keyboard. Apple [requires the key](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays) on iPhone, but the rate of a keyboard extension can only be seen on a phone.
 

@@ -102,7 +102,7 @@ NOISE = """adn aish alexx allo als amaar andi ans aoi arr ayn bein bly bok bren 
 SHARED = """iPhone iPad iPod iMac AirPod AirPods iCloud FaceTime iMessage iOS macOS watchOS WhatsApp TikTok LinkedIn YouTube GitHub ChatGPT OpenAI
     Figma Canva Trello OneDrive PayPal eBay Xiaomi HBO Deezer BMW CEO CTO CFO KPI KPIs OKR OKRs ROI SaaS Linux HDMI FAQ CRM ERP NYC FBI MBA PDF
     API APIs URL HTML DNS GPT NFT NFTs USB GPS NBA NFL NSA CNN MTV IRS NGO EMT MMA UFC CPR MRI OCD TSA IMF
-    iPhones iPads iPods Claude Xcode SwiftUI TypeScript Cloudflare Tailscale Instagram Netflix Spotify Airbnb"""
+    Bluetooth iPhones iPads iPods Claude Xcode SwiftUI TypeScript Cloudflare Tailscale Instagram Netflix Spotify Airbnb"""
 SHORTHAND = {
     "pt_br": """zapzap aff affs nois zueira zoeira stalkear shippar printar coworking vei véi véio ocê pras prum pruma aee eae iae coé uai uia vish vishe vixi afe affz
         arre oxente dae daê noix tamos demorô parça parças parca mangar cerva sextou sabadou mitou mitar tranks findi findis
@@ -207,13 +207,14 @@ HIDDEN_WORDS = {
         rabudo peituda enrabar enrabado enrabada cornudo cornuda chifrudo chifruda escrotidão mongoloide debiloide galinhagem cafetina cafetinas gigolô
         zoófilo necrófilo sodomia sodomita sodomizar felação cunilíngua pentelha pentelhar pentelhudo cagona caganeira lazarento carcamano
         broxar broxou broxada brochada chota pinguelo cabaço cabaçudo lambisgoia mocreia baranga tribufu aidético aidética sirigaita rampeira
-        fiofó viadagem grelo culhão bimba bilau piriguete periguete biscate mulata mulato crica tição bugre bugres""",
+        fiofó viadagem grelo culhão bimba bilau piriguete periguete biscate mulata mulato crica tição bugre bugres cacetes""",
     "en": """asshat whorish lesbo trannies sissy sissies rimjob spick negress pickaninny honkey honkies redskin squaw mulatto mulattos spastic spaz
         spazzes mongoloid cretin vibrator scrotal pedophilia sodomy sodomize sodomite fellatio cunnilingus bestiality necrophilia zoophilia
         bukkake smut smutty slapper bellend nympho nymphomaniac floozy floozies strumpet harlot trollop bimbo weenie nutsack ballsack gonads
         crackhead dammit sambo injun quim hussy anally assed ejaculate ejaculated ejaculates ejaculating ejaculation ejaculations ejaculatory
         gangbanger gangbangers lesbos necrophiliac necrophiliacs necrophilic raper rapers sexpot sext sexting sexts sodomites sodomized
-        sodomizes sodomizing spastics vibrators wetback wetbacks""",
+        sodomizes sodomizing spastics vibrators wetback wetbacks
+        arsed pedo pedos thot thots cuck cucks hentai negroid erotica kike kikes sonofabitch""",
 }
 
 # The patterns above also match these harmless words.
