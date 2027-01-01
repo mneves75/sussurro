@@ -109,12 +109,12 @@ struct KeyboardIndexFileTests {
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: path)
         }
 
-        let first = KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
+        let first = await KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
         await (try #require(first.save)).value
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
             == ["KeyboardIndex", "KeyboardIndex.live.tmp"])
 
-        let second = KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
+        let second = await KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
         #expect(second.save == nil, "a saved index is mapped, not rebuilt and rewritten")
         let queries = ["casa", "cas", "voce", "the", "iphone", "kakashi", "droga", "damn", "xyz"]
         #expect(Self.answers(second.lexicon, queries) == Self.answers(first.lexicon, queries))
@@ -148,7 +148,7 @@ struct KeyboardIndexFileTests {
             try data.write(to: file)
             #expect(lists.map(file) == nil, "case \(number), \(data.count) bytes")
         }
-        let rebuilt = KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
+        let rebuilt = await KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
         await (try #require(rebuilt.save)).value
         #expect(try Data(contentsOf: file) == good)
 
@@ -220,7 +220,7 @@ struct KeyboardIndexFileTests {
         let new = Lists(pt: Data(String(decoding: old.pt, as: UTF8.self).replacing("casa coisa", with: "coisa casa").utf8), en: old.en)
         #expect(new.pt.count == old.pt.count)
         #expect(new.map(file) == nil)
-        let next = KeyboardLexicon.indexed(portuguese: new.pt, english: new.en, at: file)
+        let next = await KeyboardLexicon.indexed(portuguese: new.pt, english: new.en, at: file)
         await (try #require(next.save)).value
         #expect(Self.answers(try #require(new.map(file)), ["co", "ca"]) == Self.answers(new.build(), ["co", "ca"]))
         #expect(old.map(file) == nil)
@@ -283,15 +283,15 @@ struct KeyboardIndexFileTests {
         let folder = try Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: "KeyboardIndex"), lists = Self.small
-        for partial in [KeyboardLexicon.indexed(portuguese: lists.pt, english: Data(), at: file),
-                        KeyboardLexicon.indexed(portuguese: Data(), english: Data(), at: file)] {
+        for (pt, en) in [(lists.pt, Data()), (Data(), lists.en), (Data(), Data())] {
+            let partial = await KeyboardLexicon.indexed(portuguese: pt, english: en, at: file)
             #expect(partial.save == nil && !partial.lexicon.isReady)
         }
         #expect(!FileManager.default.fileExists(atPath: file.path))
 
         let missing = folder.appending(path: "none/KeyboardIndex")
         #expect(!lists.save(lists.build(), missing))
-        let result = KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: missing)
+        let result = await KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: missing)
         await (try #require(result.save)).value
         #expect(result.lexicon.isReady && result.lexicon.contains("casa"))
     }

@@ -574,7 +574,14 @@ struct TouchAutocorrectTests {
         for text in ["stra", "mes", "apos"] {
             #expect(auto(text, primary: .en) == nil, "Preserve \(text) in English")
         }
-        #expect(auto("nao da") == "dá")
+        for language in [SupportedLanguage.pt, .en] {
+            for phrase in ["tira isso da", "recebi isso da", "tira ela da", "tirou ele da", "tire você da",
+                           "saia já da", "nunca da", "e não da"] {
+                #expect(auto(phrase, primary: language) == nil, "Keep the preposition in \(phrase)")
+            }
+            #expect(auto("nao da", primary: language) == "dá")
+            #expect(auto("Oi! Não da", primary: language) == "dá")
+        }
         // Short English neighbor slip fixes to "and" instead of brand "AMD".
         #expect(auto("you amd", primary: .en) == "and")
         // Unoffered shorthand ("amgs") must never hijack typo "amga".

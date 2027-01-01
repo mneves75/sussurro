@@ -1085,10 +1085,12 @@ public struct KeyboardAutocorrectEngine: Sendable {
             ]
             if cues.contains(previous), prefersPT || previous != "de" { return (Self.ptBRLocale, "lá") }
         case "da":
-            let cues: Set<String> = [
-                "não", "nao", "já", "ja", "nunca", "ele", "ela", "você", "voce", "isso",
-            ]
-            if cues.contains(previous) { return (Self.ptBRLocale, "dá") }
+            // “Tira isso da mesa” and “e não da loja” need the preposition.
+            guard previous == "não" || previous == "nao" else { return nil }
+            _ = consumeSpaces()
+            if prefix.last.map({ $0.isNewline || ".!?".contains($0) }) ?? true {
+                return (Self.ptBRLocale, "dá")
+            }
         case "nos":
             if ["entre", "contra", "sobre"].contains(previous) { return (Self.ptBRLocale, "nós") }
         case "pe":

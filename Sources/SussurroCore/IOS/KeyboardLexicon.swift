@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 import Synchronization
 
 /// Brazilian Portuguese and US English words in order of use, for completions and corrections.
@@ -119,7 +120,7 @@ public final class KeyboardLexicon: Sendable {
         let load = sharedLoads.withLock { loads in
             if let existing = loads[key] { return existing }
             let work = Load.loading(Task.detached(priority: .userInitiated) {
-                let result = Self.loadUncached(from: bundle)
+                let result = await Self.loadUncached(from: bundle)
                 if let save = result.save {
                     // Return the first usable dictionary immediately. The next opening can map the file.
                     Task.detached(priority: .utility) {
@@ -140,13 +141,13 @@ public final class KeyboardLexicon: Sendable {
         }
     }
 
-    private static func loadUncached(from bundle: Bundle) -> (lexicon: KeyboardLexicon, save: Task<Void, Never>?) {
+    private static func loadUncached(from bundle: Bundle) async -> (lexicon: KeyboardLexicon, save: Task<Void, Never>?) {
         func file(_ name: String) -> Data {
             bundle.url(forResource: name, withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data()
         }
         let portuguese = file("Lexicon-pt_br"), english = file("Lexicon-en")
         #if os(iOS)
-        return indexed(portuguese: portuguese, english: english, at: URL.cachesDirectory.appendingPathComponent("KeyboardIndex"))
+        return await indexed(portuguese: portuguese, english: english, at: URL.cachesDirectory.appendingPathComponent("KeyboardIndex"))
         #else
         // The Mac replay shares a cache directory with unrelated command-line programs.
         return (KeyboardLexicon(portuguese: portuguese, english: english), nil)
@@ -155,12 +156,12 @@ public final class KeyboardLexicon: Sendable {
 
     /// Maps a validated cached index for this build and word lists, or builds once and writes it
     /// asynchronously. Callers can use the built copy even when the cache is unavailable.
-    static func indexed(portuguese: Data, english: Data, at file: URL) -> (lexicon: KeyboardLexicon, save: Task<Void, Never>?) {
+    static func indexed(portuguese: Data, english: Data, at file: URL) async -> (lexicon: KeyboardLexicon, save: Task<Void, Never>?) {
         let key = KeyboardIndexFile.key(portuguese: portuguese, english: english)
         if let key, let mapped = KeyboardLexicon(mapping: file, key: key, portuguese: portuguese, english: english) {
             return (mapped, nil)
         }
-        let built = KeyboardLexicon(portuguese: portuguese, english: english)
+        let built = await coldLoad(portuguese: portuguese, english: english)
         guard let key, built.isReady else { return (built, nil) }
         return (built, Task.detached(priority: .utility) {
             built.save(to: file, key: key, portuguese: portuguese, english: english)
@@ -184,10 +185,28 @@ public final class KeyboardLexicon: Sendable {
         self.hiddenHashes = Self.hashes(first.hidden, second.hidden)
     }
 
-    public init(portuguese: Data, english: Data) {
-        self.portuguese = RankedWords(portuguese)
-        self.english = RankedWords(english)
-        self.hiddenHashes = Self.hashes(self.portuguese.hidden, self.english.hidden)
+    public convenience init(portuguese: Data, english: Data) {
+        self.init(portuguese: RankedWords(portuguese), english: RankedWords(english))
+    }
+
+    private init(portuguese: RankedWords, english: RankedWords) {
+        self.portuguese = portuguese
+        self.english = english
+        self.hiddenHashes = Self.hashes(portuguese.hidden, english.hidden)
+    }
+
+    /// The temporary pools can overlap on a cold start. Serialize on a constrained extension.
+    private static func coldLoad(portuguese: Data, english: Data) async -> KeyboardLexicon {
+        #if os(iOS)
+        // As in KeyboardLaunchWork, zero means the platform reports no budget.
+        let available = os_proc_available_memory()
+        if available > 0 && available < 64 * 1_048_576 {
+            return KeyboardLexicon(portuguese: portuguese, english: english)
+        }
+        #endif
+        async let pt = RankedWords(portuguese)
+        let en = RankedWords(english)
+        return await KeyboardLexicon(portuguese: pt, english: en)
     }
 
     private static func hashes(_ portuguese: Set<String>, _ english: Set<String>) -> [UInt64] {
