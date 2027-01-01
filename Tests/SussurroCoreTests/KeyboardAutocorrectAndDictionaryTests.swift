@@ -622,7 +622,6 @@ struct KeyboardAutocorrectAndDictionaryTests {
             ("as areas", "áreas"),
             ("as cameras", "câmeras"),
             ("o publico", "público"),
-            ("não da", "dá"),
             ("na area", "área"),
             ("entre nos", "nós"),
             ("no chao", "chão"),
@@ -671,6 +670,15 @@ struct KeyboardAutocorrectAndDictionaryTests {
         for text in ["no audio", "do audio", "ele mascara", "meus pais", "uma faca", "Quero uma como esta",
                      "Você ta", "Eu to", "oque", "todos nos", "para nos", "eu publico", "casa da", "A series"] {
             #expect(auto(text, .pt) == nil, "PT negative control '\(text)' must not auto-replace, got \(auto(text, .pt) ?? "")")
+        }
+        for language in [SupportedLanguage.pt, .en] {
+            #expect(auto("não da", language) == "dá")
+            #expect(auto("Agora? Não da", language) == "dá")
+            #expect(auto("Hoje\nnao da", language) == "dá")
+            for text in ["tira isso da", "para você da", "tire ele da", "com ela da", "saia já da",
+                         "e não da", "nunca da", "para voce da", "saia ja da", "e nao da"] {
+                #expect(auto(text, language) == nil, "Keep the preposition in '\(text)'")
+            }
         }
         #expect(choices("oque", .pt).contains { $0.replacement == "o que" && !$0.willAutoReplace })
 

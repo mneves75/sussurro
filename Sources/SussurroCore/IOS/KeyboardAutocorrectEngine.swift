@@ -973,9 +973,11 @@ public struct KeyboardAutocorrectEngine: Sendable {
                 return deterministicCorrection(for: token)
             }
         case "da":
-            if ["não", "nao", "já", "ja", "nunca", "ele", "ela", "você", "voce", "isso"].contains(previous) {
-                return applyCaseShape("dá", matching: token)
-            }
+            // “Tira isso da mesa” and “do pai e não da mãe” need the preposition.
+            guard previous == "não" || previous == "nao" else { return nil }
+            _ = consumeSpaces()
+            if let last = prefix.last, !last.isNewline && !".!?".contains(last) { return nil }
+            return applyCaseShape("dá", matching: token)
         case "pe":
             if prefersPT, ["a", "ao", "em", "de", "do", "meu", "seu", "nosso"].contains(previous) { return applyCaseShape("pé", matching: token) }
         case "fe":
