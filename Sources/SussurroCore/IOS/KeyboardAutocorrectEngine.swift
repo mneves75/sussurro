@@ -1052,9 +1052,9 @@ public struct KeyboardAutocorrectEngine: Sendable {
             }
         case "camera", "cameras", "area", "areas", "serie", "series":
             let cues: Set<String> = [
-                "uma", "a", "as", "essa", "esta", "essas", "minha", "sua", "nossa", "outra", "nova", "da", "na", "pela", "nessa", "dessa",
+                "uma", "as", "essa", "esta", "essas", "minha", "sua", "nossa", "outra", "nova", "da", "na", "pela", "nessa", "dessa",
             ]
-            if cues.contains(previous), prefersPT || previous != "a" {
+            if cues.contains(previous) || (prefersPT && previous == "a" && !word.hasSuffix("s")) {
                 if let target = Self.portugueseCorrections[word] { return (Self.ptBRLocale, target) }
             }
         case "avo":

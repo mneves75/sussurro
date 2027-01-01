@@ -643,6 +643,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
             ("a pe", "pé"),
             ("com fe", "fé"),
             ("a serie", "série"),
+            ("as series", "séries"),
             ("o publico", "público"),
             ("não da", "dá"),
             ("na area", "área"),
@@ -690,7 +691,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
 
         for text in ["no audio", "do audio", "ele mascara", "meus pais", "uma faca", "Quero uma como esta",
-                     "Você ta", "Eu to", "oque", "todos nos", "para nos", "eu publico", "casa da"] {
+                     "Você ta", "Eu to", "oque", "todos nos", "para nos", "eu publico", "casa da", "A series"] {
             #expect(auto(text, .pt) == nil, "PT negative control '\(text)' must not auto-replace, got \(auto(text, .pt) ?? "")")
         }
         #expect(choices("oque", .pt).contains { $0.replacement == "o que" && !$0.willAutoReplace })
