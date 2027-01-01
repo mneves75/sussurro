@@ -104,6 +104,25 @@ enum TypingDistance {
             let n = typed[i + 1]
             if typed[i] == "c" && (n == "a" || n == "o" || n == "u") { cedillas.append(i) }
         }
+        // Portuguese stress/diacritics only fall on the last three vowel nuclei (oxítona/paroxítona/proparoxítona).
+        var vowelPositions: [Int] = []
+        vowelPositions.reserveCapacity(6)
+        var nuclei = 0
+        var inVowelRun = false
+        for pos in typed.indices.reversed() {
+            let ch = typed[pos]
+            let isVowel = ch == "a" || ch == "e" || ch == "i" || ch == "o" || ch == "u"
+            if isVowel {
+                if !inVowelRun {
+                    nuclei += 1
+                    inVowelRun = true
+                }
+                if nuclei <= 3 { vowelPositions.append(pos) }
+            } else {
+                inVowelRun = false
+                if nuclei >= 3 { break }
+            }
+        }
         var buf = typed
         var checked = 0
         for baseIndex in 0...cedillas.count {
@@ -116,7 +135,7 @@ enum TypingDistance {
                 if predicate(bare) { return bare }
                 if checked >= limit { buf[cpos] = "c"; return nil }
             }
-            for pos in typed.indices.reversed() {
+            for pos in vowelPositions {
                 let marks = accents(on: buf[pos], before: buf[(pos + 1)...])
                 if marks.isEmpty { continue }
                 let orig = buf[pos]
@@ -176,6 +195,13 @@ enum TypingDistance {
     static func neighbors(of letter: UInt8) -> [UInt8] {
         guard letter >= 97, letter <= 122 else { return [] }
         return neighborTable[Int(letter) - 97]
+    }
+
+    /// True when two lowercase ASCII letters sit directly next to each other on the same QWERTY row.
+    static func isHorizontalNeighbor(_ a: UInt8, _ b: UInt8) -> Bool {
+        guard a >= 97, a <= 122, b >= 97, b <= 122, a != b else { return false }
+        let ca = centers[Int(a) - 97], cb = centers[Int(b) - 97]
+        return ca.y == cb.y && abs(ca.x - cb.x) <= 1.05
     }
 
     /// How many letters `word` adds to the end of `typed`, or 0 when it changes any other. Accents do not count.
@@ -242,14 +268,30 @@ enum TypingDistance {
                     var last = bufB
                     var row = bufC
                     for j in 0..<width { last[j] = Double(j) }
-                    subTable.withUnsafeBufferPointer { subBuf in
+                    asciiSubTable.withUnsafeBufferPointer { subBuf in
                     let subP = subBuf.baseAddress!
                     for i in 1...typed.count {
                         row[0] = Double(i)
-                        let tRow = Int(typed[i - 1]) << 8
+                        let tByte = typed[i - 1]
+                        let tPlain = plain(tByte)
+                        let tAscii = (97...122).contains(tPlain) ? (Int(tPlain) - 97) * 26 : -1
                         for j in 1...word.count {
-                            var best = min(last[j] + 1, row[j - 1] + 1, last[j - 1] + subP[tRow | Int(word[j - 1])])
-                            if i > 1, j > 1, typed[i - 1] == word[j - 2], typed[i - 2] == word[j - 1] {
+                            let wByte = word[j - 1]
+                            let subCost: Double
+                            if tByte == wByte {
+                                subCost = 0
+                            } else {
+                                let wPlain = plain(wByte)
+                                if tPlain == wPlain {
+                                    subCost = tByte == tPlain ? 0.15 : 0.6
+                                } else if tAscii >= 0, (97...122).contains(wPlain) {
+                                    subCost = subP[tAscii + Int(wPlain) - 97]
+                                } else {
+                                    subCost = 1
+                                }
+                            }
+                            var best = min(last[j] + 1, row[j - 1] + 1, last[j - 1] + subCost)
+                            if i > 1, j > 1, tByte == word[j - 2], typed[i - 2] == wByte {
                                 best = min(best, beforeLast[j - 2] + 0.5)
                             }
                             row[j] = best
@@ -264,20 +306,24 @@ enum TypingDistance {
         return result
     }
 
-    /// Precomputed exact substitution costs indexed by [typed << 8 | word] bytes (512 KB shared process-wide,
-    /// bit-identical to the original formula and removes hypot/sqrt from the DP inner loop).
-    private static let subTable: [Double] = {
-        var t = [Double](repeating: 1, count: 65_536)
-        for a in 0..<256 {
-            for b in 0..<256 {
-                t[a * 256 + b] = substitutionTableValue(UInt8(a), UInt8(b))
+    /// Precomputed exact a–z key-pair substitution costs (676 Doubles = 5.4 KB, L1-cache resident,
+    /// replacing a 512 KB 256×256 table with bit-identical results).
+    private static let asciiSubTable: [Double] = {
+        var t = [Double](repeating: 1, count: 26 * 26)
+        for a in 0..<26 {
+            for b in 0..<26 {
+                t[a * 26 + b] = substitutionTableValue(UInt8(97 + a), UInt8(97 + b))
             }
         }
         return t
     }()
 
     private static func substitution(_ typed: UInt8, _ intended: UInt8) -> Double {
-        subTable[Int(typed) * 256 + Int(intended)]
+        if typed == intended { return 0 }
+        let (a, b) = (plain(typed), plain(intended))
+        if a == b { return typed == a ? 0.15 : 0.6 }
+        guard (97...122).contains(a), (97...122).contains(b) else { return 1 }
+        return asciiSubTable[(Int(a) - 97) * 26 + Int(b) - 97]
     }
 
     private static func substitutionTableValue(_ typed: UInt8, _ intended: UInt8) -> Double {

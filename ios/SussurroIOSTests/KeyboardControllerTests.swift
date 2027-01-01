@@ -1461,26 +1461,67 @@ struct KeyboardControllerTests {
         }
     }
 
+    private func tapKey(_ kind: KeyboardKeyModel.Kind, on plane: SussurroKeyPlaneView) throws {
+        let key = try #require(plane.keys.first { $0.kind == kind })
+        let touch = GlideTouch()
+        touch.point = CGPoint(x: key.frame.midX, y: key.frame.midY)
+        touch.time = ProcessInfo.processInfo.systemUptime
+        plane.touchesBegan([touch], with: nil)
+        plane.touchesEnded([touch], with: nil)
+    }
+
+    @Test func realTouchTypingFixesAccentedPortugueseAndContextualWordsWithUndo() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            @MainActor func typeAndSpace(_ phrase: String) throws {
+                field.text = ""
+                keyboard.textDidChange(nil)
+                for ch in phrase {
+                    if ch == " " {
+                        try tapKey(.space, on: plane)
+                    } else {
+                        try tapCenterLetter(String(ch), on: plane)
+                    }
+                }
+                try tapKey(.space, on: plane)
+            }
+            for (typed, expected) in [("rapidp", "rápido "), ("coracai", "coração "),
+                                      ("eu so", "eu só "), ("manda um audio", "manda um áudio ")] {
+                try typeAndSpace(typed)
+                #expect(field.text == expected, "Typed \(typed)")
+                try tapKey(.backspace, on: plane)
+                #expect(field.text == typed, "Undo \(typed)")
+            }
+
+            // Rare accent ("fuça") must yield to border-tap spatial decoding ("fica") both immediately and after pause.
+            for waitForPause in [false, true] {
+                field.text = ""
+                keyboard.textDidChange(nil)
+                try tapCenterLetter("f", on: plane)
+                try tapBorderLetter("i", hitting: "u", on: plane)
+                try tapCenterLetter("c", on: plane)
+                try tapCenterLetter("a", on: plane)
+                if waitForPause {
+                    try await Task.sleep(for: .milliseconds(220))
+                }
+                try tapKey(.space, on: plane)
+                #expect(field.text == "fica ", "fuca border tap waitForPause=\(waitForPause)")
+            }
+        }
+    }
+
     @Test func portugueseAccentedTapsAndContextInUIKit() async throws {
         try await withKeyboard { keyboard, plane in
             let field = keyboard.field
             let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
-            @MainActor func tapKey(_ kind: KeyboardKeyModel.Kind) throws {
-                let key = try #require(plane.keys.first { $0.kind == kind })
-                let touch = GlideTouch()
-                touch.point = CGPoint(x: key.frame.midX, y: key.frame.midY)
-                touch.time = ProcessInfo.processInfo.systemUptime
-                plane.touchesBegan([touch], with: nil)
-                plane.touchesEnded([touch], with: nil)
-            }
             @MainActor func typeWord(_ typed: String) throws {
                 field.text = ""
                 keyboard.textDidChange(nil)
                 for ch in typed {
                     if ch == " " {
-                        try tapKey(.space)
+                        try tapKey(.space, on: plane)
                     } else if ch.isUppercase {
-                        try tapKey(.shift)
+                        try tapKey(.shift, on: plane)
                         try tapCenterLetter(ch.lowercased(), on: plane)
                     } else {
                         try tapCenterLetter(String(ch), on: plane)
@@ -1500,7 +1541,7 @@ struct KeyboardControllerTests {
                 ("oque", "oque "),
             ] {
                 try typeWord(typed)
-                try tapKey(.space)
+                try tapKey(.space, on: plane)
                 #expect(field.text == expected, "UIKit tap '\(typed)' expected '\(expected)', got '\(field.text)'")
             }
 
@@ -1520,11 +1561,11 @@ struct KeyboardControllerTests {
             try typeWord("tanbem")
             try await waitUntil { strip.primarySuggestion?.replacement == "também" }
             #expect(strip.primarySuggestion?.willAutoReplace == true)
-            try tapKey(.space)
+            try tapKey(.space, on: plane)
             #expect(field.text == "também ")
-            try tapKey(.backspace)
+            try tapKey(.backspace, on: plane)
             #expect(field.text == "tanbem")
-            try tapKey(.space)
+            try tapKey(.space, on: plane)
             #expect(field.text == "tanbem ")
         }
     }

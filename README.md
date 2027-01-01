@@ -6,13 +6,17 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.17.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 43). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0170---2027-01-01).
+> **Sussurro v0.17.1** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 44). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0171---2027-01-01).
 
 ## iPhone and iPad
 
-Source **0.17.0 (43)** targets the Mac and internal TestFlight. The App Store submission in Brazil and the US is **1.0 (42)**. Public availability depends on Apple approval.
+Source **0.17.1 (44)** targets the Mac and iOS. The App Store archive targets **1.0 (44)**. Public availability depends on Apple approval.
 
 The keyboard uses the letters you typed, the positions of your taps and the words around them. It works offline with Portuguese and English in the same sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. The same keyboard keeps **meus pais**. Backspace undoes the last correction. Repeated rejections teach the keyboard to avoid that change. Open **Keyboard → Learning** or **Dictation → Learning** to see what the keyboard remembers. You can turn learning off, forget a word, restore an individual suggestion or clear everything learned. Personal vocabulary and explicit replacements stay available.
+
+## What changed in 0.17.1
+
+The keyboard now has 216,668 offline dictionary entries. It reuses the dictionary index and postpones slower spelling checks while you type. With Portuguese first, try `famila` and press Space for **família**. With English first, **as series** stays in English.
 
 ## What changed in 0.17.0
 
@@ -155,7 +159,7 @@ The host gives a fresh keyboard request priority over recovery. If the host is a
 ## Requirements & Setup
 
 1. **macOS 26+** on Apple Silicon + **Xcode 27+ with Swift 6.4** (tested on macOS 27.3, Apple M5 Pro, Xcode 27.3 / Swift 6.4.4).
-2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `6a63cfa0d53b4153ec0430e861e3fc058f007e48` automatically — no sibling checkout needed to build) and either export the Cohere Transcribe 2.0 Nano weights to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`, install the optional Apple Neural Engine Core ML v2 bundle from [`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml) (`519 MB`, 5/15/35 s windows + 10 ms word timestamps) via `./Scripts/fetch_cohere_coreml.sh`, or install the optional English-only [`FeanorLabs/Kirinki-110M`](https://huggingface.co/FeanorLabs/Kirinki-110M) bundle (`74.15 MB` ZIP, pre-compiled `.mlmodelc` + Edit-14M + OfflineITN) via `./Scripts/fetch_kirinki_coreml.sh`.
+2. Clone Sussurro (SwiftPM fetches [`BradleyFarquharson/cohere-metal`](https://github.com/BradleyFarquharson/cohere-metal) pinned at `f48edd5f476d1e65d2cb652f2f1a6458dce51aec` automatically — no sibling checkout needed to build) and either export the Cohere Transcribe 2.0 Nano weights to `~/.cache/cohere-metal/nano` using `cohere-metal/tools/export.py`, install the optional Apple Neural Engine Core ML v2 bundle from [`WhisperNotesHQ/cohere-transcribe-2-nano-coreml`](https://github.com/WhisperNotesHQ/cohere-transcribe-2-nano-coreml) (`519 MB`, 5/15/35 s windows + 10 ms word timestamps) via `./Scripts/fetch_cohere_coreml.sh`, or install the optional English-only [`FeanorLabs/Kirinki-110M`](https://huggingface.co/FeanorLabs/Kirinki-110M) bundle (`74.15 MB` ZIP, pre-compiled `.mlmodelc` + Edit-14M + OfflineITN) via `./Scripts/fetch_kirinki_coreml.sh`.
 3. Build, sign with Developer ID, and install into `/Applications/Sussurro.app`:
 
 ```sh
@@ -177,7 +181,7 @@ xcodebuild test -project ios/SussurroIOS.xcodeproj -scheme SussurroIOS -destinat
 
 ---
 
-Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `./init.sh check` or `swift test`. All fifteen trace checks require it. CI caches the SHA-256 verified `0.4.13` binary. `./init.sh check` runs the fast Swift tests in sequence so unrelated tests cannot delay clipboard callbacks on the main actor. Concurrency tests still exercise simultaneous operations. The fast suite skips `IntegrationTests`. Run `./init.sh check-models` for live Core ML (and Metal when `~/.cache/cohere-metal/nano/weights.bin` exists) integration tests.
+Install [Everystate](https://github.com/mattzcarey/everystate) on your `PATH` before running `./init.sh check` or `swift test`. All fifteen trace checks require it. CI caches the SHA-256 verified `0.4.14` binary. `./init.sh check` runs the fast Swift tests in sequence so unrelated tests cannot delay clipboard callbacks on the main actor. Concurrency tests still exercise simultaneous operations. The fast suite skips `IntegrationTests`. Run `./init.sh check-models` for live Core ML (and Metal when `~/.cache/cohere-metal/nano/weights.bin` exists) integration tests.
 
 The UIKit CI step uses the checked-in Xcode project and a simulator-only resource directory without speech weights. It runs the host, keyboard and recovery tests on an available iPhone with iOS 26 or later. Only `phase0DeviceTelemetryAndBenchmarks` requires real weights and is excluded. A run with zero passing tests fails. A runner without that simulator fails the job. Always stage real weights and run the full iOS scheme locally before installation.
 

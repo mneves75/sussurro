@@ -61,6 +61,18 @@ struct AboutIOSView: View {
                     }
                     LabeledContent("Robyn Speer · wordfreq", value: "CC BY-SA 4.0")
                     LabeledContent("Leipzig Corpora · ParlaIbero", value: "CC BY 4.0")
+                    LabeledContent("Google Books Ngram", value: "CC BY 3.0")
+                    NavigationLink("SCOWL · Kevin Atkinson et al.") {
+                        ScrollView {
+                            if let file = Bundle.main.url(forResource: "SCOWL", withExtension: "txt"),
+                               let notice = try? String(contentsOf: file, encoding: .utf8) {
+                                Text(verbatim: notice).textSelection(.enabled).padding()
+                            } else {
+                                Link("SCOWL", destination: URL(string: "https://wordlist.aspell.net/")!)
+                            }
+                        }
+                        .navigationTitle("SCOWL")
+                    }
                 } header: {
                     Text(L10n.acknowledgements(uiLanguage))
                 } footer: {

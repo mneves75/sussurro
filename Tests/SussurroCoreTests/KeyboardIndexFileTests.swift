@@ -1,3 +1,4 @@
+import CoreGraphics
 import Darwin
 import Foundation
 @testable import SussurroCore
@@ -28,6 +29,16 @@ struct KeyboardIndexFileTests {
         return Lists(pt: list("Lexicon-pt_br"), en: list("Lexicon-en"))
     }()
 
+    private static let centers: [Character: CGPoint] = {
+        var map: [Character: CGPoint] = [:]
+        for (y, (row, offset)) in [("qwertyuiop", 0.0), ("asdfghjkl", 0.35), ("zxcvbnm", 0.85)].enumerated() {
+            for (x, ch) in row.enumerated() {
+                map[ch] = CGPoint(x: Double(x) + offset, y: Double(y))
+            }
+        }
+        return map
+    }()
+
     private static func folder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "keyboard-index-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -48,7 +59,7 @@ struct KeyboardIndexFileTests {
         return out
     }
 
-    @Test("A mapped index answers like a fresh build and saves the same bytes")
+    @Test("A mapped index answers like a fresh build across lookups, touch beam and glide")
     func mappedEqualsBuilt() throws {
         let folder = try Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -66,6 +77,24 @@ struct KeyboardIndexFileTests {
         let queries = ["a", "vc", "você", "voce", "mostrarao", "transcri", "cafezinho", "iphones", "usa", "Sla", "mother's",
                        "encontra-se", "meu pais", "oque", "mascara", "audio", "cafe", "irma", "dms", "thw", "teh", "zzzzzz", "", "👍", String(repeating: "ção", count: 90)]
         #expect(Self.answers(mapped, queries) == Self.answers(built, queries))
+
+        // Verify spatial touch beam + glide decoding match between built and mapped lexicons.
+        let taps = "nindo".compactMap { Self.centers[$0] }
+        let rBuilt = built.ranking(after: ""[...], primary: .pt)
+        let rMapped = mapped.ranking(after: ""[...], primary: .pt)
+        let tbBuilt = built.touchBeamCandidates(taps: taps, token: "nindo", ranking: rBuilt,
+                                                centers: Self.centers, parameters: .default)
+        let tbMapped = mapped.touchBeamCandidates(taps: taps, token: "nindo", ranking: rMapped,
+                                                  centers: Self.centers, parameters: .default)
+        #expect(tbBuilt.matches.map(\.word) == tbMapped.matches.map(\.word))
+
+        let decoder = KeyboardGlideDecoder()
+        for word in ["coracao", "flamengo", "voce", "keyboard"] {
+            let stroke = word.compactMap { Self.centers[$0] }
+            #expect(decoder.words(along: stroke, centers: Self.centers, lexicon: built, primary: .pt)
+                    == decoder.words(along: stroke, centers: Self.centers, lexicon: mapped, primary: .pt),
+                    "glide(\(word))")
+        }
     }
 
     @Test("A launch saves the index and the next one maps it")
@@ -80,26 +109,31 @@ struct KeyboardIndexFileTests {
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: path)
         }
 
-        let first = KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
+        let first = await KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
         await (try #require(first.save)).value
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
             == ["KeyboardIndex", "KeyboardIndex.live.tmp"])
 
-        let second = KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
+        let second = await KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
         #expect(second.save == nil, "a saved index is mapped, not rebuilt and rewritten")
         let queries = ["casa", "cas", "voce", "the", "iphone", "kakashi", "droga", "damn", "xyz"]
         #expect(Self.answers(second.lexicon, queries) == Self.answers(first.lexicon, queries))
         #expect(!second.lexicon.allowsSuggestion("droga") && !second.lexicon.allowsSuggestion("damn"))
     }
 
-    @Test("A damaged, truncated or foreign file is ignored and replaced")
-    func damagedFiles() async throws {
+    @Test("A damaged, truncated, symlinked or structurally tampered file is ignored and replaced")
+    func damagedFilesAndStructuralTampering() async throws {
         let folder = try Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: "KeyboardIndex"), lists = Self.small
         #expect(lists.save(lists.build(), file))
         let good = try Data(contentsOf: file)
         let header = lists.key.count + 16
+
+        // Symlink to valid cache file -> rejected by O_NOFOLLOW.
+        let link = folder.appending(path: "LinkIndex")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        #expect(lists.map(link) == nil)
 
         var bad: [Data] = [Data(), Data("not an index".utf8), Data(repeating: 0, count: good.count),
                            Data(repeating: 0xFF, count: good.count), good + Data([0])]
@@ -114,13 +148,66 @@ struct KeyboardIndexFileTests {
             try data.write(to: file)
             #expect(lists.map(file) == nil, "case \(number), \(data.count) bytes")
         }
-        let rebuilt = KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
+        let rebuilt = await KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: file)
         await (try #require(rebuilt.save)).value
         #expect(try Data(contentsOf: file) == good)
 
         try FileManager.default.removeItem(at: file)
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         #expect(lists.map(file) == nil, "a folder at the path")
+
+        // Valid CRC-32 + header + BOTH languages, with positive control and targeted structural tampering.
+        let pt = Data("c0 casa\nXf xpto\n".utf8)
+        let en = Data("h0 home\nXf xyz\n".utf8)
+        let key = try #require(KeyboardIndexFile.key(portuguese: pt, english: en))
+        func writeTampered(bucketValue: UInt32 = 0, edgeValue: UInt32 = 0, zeroLengthWord: Bool = false) -> URL {
+            let url = folder.appending(path: "Tampered-\(UUID().uuidString)")
+            _ = KeyboardIndexFile.write(to: url, key: key) { writer in
+                func appendLang(letter: UInt8, word: String, hiddenWord: String, tamper: Bool) {
+                    let lineTable: [UInt32] = [UInt32(letter), 0x200, Float(1).bitPattern, 3, UInt32(word.utf8.count)]
+                    lineTable.withUnsafeBufferPointer { writer.append($0) }
+                    Array(hiddenWord.utf8).withUnsafeBufferPointer { writer.append($0) }
+                    let bytes = Array(word.utf8)
+                    bytes.withUnsafeBufferPointer { writer.append($0) } // utf8Pool
+                    bytes.withUnsafeBufferPointer { writer.append($0) } // codes
+                    let n = (tamper && zeroLengthWord) ? 2 : 1
+                    let offsets: [UInt32] = (tamper && zeroLengthWord) ? [0, 0, UInt32(bytes.count)] : [0, UInt32(bytes.count)]
+                    offsets.withUnsafeBufferPointer { writer.append($0) }
+                    let wordLoc: [UInt32] = (tamper && zeroLengthWord)
+                        ? [0, (0 << 8) | UInt32(bytes.count)]
+                        : [(0 << 8) | UInt32(bytes.count)]
+                    wordLoc.withUnsafeBufferPointer { writer.append($0) }
+                    let ranks = [Float](repeating: 0, count: n)
+                    ranks.withUnsafeBufferPointer { writer.append($0) }
+                    let flags = [UInt8](repeating: 4, count: n)
+                    flags.withUnsafeBufferPointer { writer.append($0) }
+                    let scanRank = (0..<n).map(UInt32.init)
+                    scanRank.withUnsafeBufferPointer { writer.append($0) }
+                    var buckets = [UInt32](repeating: 0, count: 16)
+                    if tamper { buckets[0] = bucketValue }
+                    buckets.withUnsafeBufferPointer { writer.append($0) }
+                    let hasBadEdge = tamper && edgeValue != 0
+                    let firstEdge: [UInt32] = [0, hasBadEdge ? 1 : 0]
+                    firstEdge.withUnsafeBufferPointer { writer.append($0) }
+                    let edges: [UInt32] = hasBadEdge ? [edgeValue] : []
+                    edges.withUnsafeBufferPointer { writer.append($0) }
+                    let depth: [UInt8] = [0]
+                    depth.withUnsafeBufferPointer { writer.append($0) }
+                    let term: [UInt32] = [0]
+                    term.withUnsafeBufferPointer { writer.append($0) }
+                    let subRange: [UInt64] = [UInt64(n) << 32]
+                    subRange.withUnsafeBufferPointer { writer.append($0) }
+                }
+                appendLang(letter: UInt8(ascii: "c"), word: "casa", hiddenWord: "xpto", tamper: true)
+                appendLang(letter: UInt8(ascii: "h"), word: "home", hiddenWord: "xyz", tamper: false)
+            }
+            return url
+        }
+        // Positive control: untouched two-language file written by this helper loads cleanly.
+        #expect(KeyboardLexicon(mapping: writeTampered(), key: key, portuguese: pt, english: en) != nil)
+        #expect(KeyboardLexicon(mapping: writeTampered(bucketValue: 99), key: key, portuguese: pt, english: en) == nil)
+        #expect(KeyboardLexicon(mapping: writeTampered(edgeValue: (UInt32(UInt8(ascii: "c")) << 24) | 99), key: key, portuguese: pt, english: en) == nil)
+        #expect(KeyboardLexicon(mapping: writeTampered(zeroLengthWord: true), key: key, portuguese: pt, english: en) == nil)
     }
 
     @Test("An index of other lists is stale")
@@ -133,7 +220,7 @@ struct KeyboardIndexFileTests {
         let new = Lists(pt: Data(String(decoding: old.pt, as: UTF8.self).replacing("casa coisa", with: "coisa casa").utf8), en: old.en)
         #expect(new.pt.count == old.pt.count)
         #expect(new.map(file) == nil)
-        let next = KeyboardLexicon.indexed(portuguese: new.pt, english: new.en, at: file)
+        let next = await KeyboardLexicon.indexed(portuguese: new.pt, english: new.en, at: file)
         await (try #require(next.save)).value
         #expect(Self.answers(try #require(new.map(file)), ["co", "ca"]) == Self.answers(new.build(), ["co", "ca"]))
         #expect(old.map(file) == nil)
@@ -196,15 +283,15 @@ struct KeyboardIndexFileTests {
         let folder = try Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: "KeyboardIndex"), lists = Self.small
-        for partial in [KeyboardLexicon.indexed(portuguese: lists.pt, english: Data(), at: file),
-                        KeyboardLexicon.indexed(portuguese: Data(), english: Data(), at: file)] {
+        for (pt, en) in [(lists.pt, Data()), (Data(), lists.en), (Data(), Data())] {
+            let partial = await KeyboardLexicon.indexed(portuguese: pt, english: en, at: file)
             #expect(partial.save == nil && !partial.lexicon.isReady)
         }
         #expect(!FileManager.default.fileExists(atPath: file.path))
 
         let missing = folder.appending(path: "none/KeyboardIndex")
         #expect(!lists.save(lists.build(), missing))
-        let result = KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: missing)
+        let result = await KeyboardLexicon.indexed(portuguese: lists.pt, english: lists.en, at: missing)
         await (try #require(result.save)).value
         #expect(result.lexicon.isReady && result.lexicon.contains("casa"))
     }
@@ -226,7 +313,8 @@ struct KeyboardIndexFileTests {
         let mapped = try #require(lists.map(file))
         let afterMap = inUse()
         withExtendedLifetime((built, mapped)) {
-            // About 13 MB of arrays against the visited stamps, lines and excluded words.
+            let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            print("Keyboard index bytes=\(bytes), built heap delta=\(afterBuild - start), mapped heap delta=\(afterMap - afterBuild)")
             #expect(afterBuild - start > 9_000_000, "\(afterBuild - start)")
             #expect(afterMap - afterBuild < 4_000_000, "\(afterMap - afterBuild)")
         }

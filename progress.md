@@ -1,3 +1,13 @@
+# Sussurro 0.17.1 (build 44) · 2027-01-01
+
+Integrated the bilingual keyboard with `9b42d0c`. The first simulator run on `768fd37` passed 76 tests. Two independent reviews identified a prefix that could become a different word, ambiguous Portuguese accent cues, an unfiltered vocabulary source, and a difference between the tested and installed index loader. The follow-up uses the same loader, separates saved vocabulary from learned terms and includes real Space and Backspace touches. The same probe observed 16 incorrect replacements before the fixes and none after them, with both positive controls intact. The full local iOS selection passed 77 tests. The CI recovery test missed the two-second deadline on both initial revisions. Saving in the background alone did not resolve that failure.
+
+The simulator checked 126,826 Portuguese and 111,126 English candidates. It rejected three additional spellings. Regeneration left 212,614 eligible entries and 4,054 preserve-only entries. The four-width website replay measured no shifts in 16 scenarios, including interactions.
+
+Parallel cold construction cut the three-run median from 1.335 to 0.688 seconds. The memory guard keeps sequential construction when headroom is limited. The recovery test passed on CI at `3ba3b2f` and locally after integrating `210805b`. The 77 local simulator tests passed with zero skipped. Both language priorities retained the preposition in five additional phrases that formerly changed on Space. The two English replays with the older Portuguese dictionary passed separately after iOS initially supplied the current dictionary.
+
+The [build 44 results](docs/ios-benchmarks.md) include the 330-slip comparison, incorrect replacements, the four alternating timing rounds, noisy taps, accents and swipes. The keyboard uses local dictionary and touch evidence. A model call for every keystroke would require a separate device budget and field consent. Prediction remains optional and tap-only. The repository has 15 Swift-backed TLA+ models and no TypeScript sources. No lifecycle changed. The measurements do not substantiate a 100-fold app-wide speedup, a 50% network reduction or a head-to-head result on hardware. Check signing, distribution and actual device performance independently.
+
 # Sussurro 0.17.0 (build 43) · 2027-01-01
 
 Integrated the Mac and iOS localization changes from `90f942c`, the feedback and dictionary restore flows from `2e72aac` and selected bilingual dictionary improvements from `e1026aa` on top of `38257b4`. Kept the shipped swipe decoder, memory-mapped index, privacy controls and held-space behavior. The older decoder from the closed PR #28 stays out.

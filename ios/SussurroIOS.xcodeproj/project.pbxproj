@@ -33,6 +33,7 @@
 		41B1F5E9F4D1DCCB4167640E /* VoiceSignal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 527A88145B4FF35AE10AA705 /* VoiceSignal.swift */; };
 		430145F8CFACCC62040640EB /* KeyboardSpeechPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C3016E2F74B508C88969215 /* KeyboardSpeechPreview.swift */; };
 		4767A9FBB3BCCDC8D38DF0A4 /* KeyboardDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3981748D4DA687C47A6345DA /* KeyboardDiagnostics.swift */; };
+		51C0A506A553DFCF86A954BF /* SCOWL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 9A79657B4120738656E5D2AB /* SCOWL.txt */; };
 		539979F8A7B2AEC6D81ABCA4 /* KeyboardEmojiController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DAF3C8DDFBA1B891516D50C /* KeyboardEmojiController.swift */; };
 		573B1427BC58A163E84D8E69 /* KeyboardSpeechPreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81026D80E7950DB2AAFA36B /* KeyboardSpeechPreviewTests.swift */; };
 		58ECA88673D155D20DEDEB2D /* ContainingAppOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BFCFB9881F793A568A1133E /* ContainingAppOpener.swift */; };
@@ -206,6 +207,7 @@
 		8CF990993C73656A116F091C /* WebKitKeyboardCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebKitKeyboardCapture.swift; sourceTree = "<group>"; };
 		93521D990D31EA9DE6D1D21D /* SussurroIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SussurroIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		96249F9D56020030C8DEBF03 /* SussurroIOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SussurroIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		9A79657B4120738656E5D2AB /* SCOWL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = SCOWL.txt; sourceTree = "<group>"; };
 		9AF5C791D1815DFBCD1D429D /* VocabularyReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyReviewView.swift; sourceTree = "<group>"; };
 		9CD97B60264414AB996AB27B /* SussurroIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SussurroIOSApp.swift; sourceTree = "<group>"; };
 		9D62158F9B5278245AF9739B /* SussurroKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = SussurroKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -312,6 +314,7 @@
 				B3E831854A589C876E98639A /* OnboardingIOSView.swift */,
 				7C914D4E2B26A99FA468442B /* Phase0DiagnosticsView.swift */,
 				4733BF71D1743F473E21A5CF /* RetranscriptionView.swift */,
+				9A79657B4120738656E5D2AB /* SCOWL.txt */,
 				3A9F0BD79F638F5715B4DB83 /* SettingsSummary.swift */,
 				E3E4780D86D6E45112337807 /* SetupSheetIOSView.swift */,
 				A1A92367A4A3E16B91B05566 /* SussurroIOS.entitlements */,
@@ -629,6 +632,7 @@
 				7F29838F259A97F61958CAA0 /* BundledModel in Resources */,
 				340256CB8742D0D71B85790F /* InfoPlist.strings in Resources */,
 				FFAF0C4F713BB2F78F7BA7F3 /* PrivacyInfo.xcprivacy in Resources */,
+				51C0A506A553DFCF86A954BF /* SCOWL.txt in Resources */,
 				9CC9C8D516CAC47B02452C8C /* code_switch_sample.wav in Resources */,
 				ACFAF76D5E790D27AC716E77 /* en_us_sample.wav in Resources */,
 				E1634B3F9DCDC6DB55BE868E /* pt_br_sample.wav in Resources */,
@@ -874,7 +878,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 43;
+				CURRENT_PROJECT_VERSION = 44;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -894,7 +898,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.17.0;
+				MARKETING_VERSION = 0.17.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1085,7 +1089,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 43;
+				CURRENT_PROJECT_VERSION = 44;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -1099,7 +1103,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.17.0;
+				MARKETING_VERSION = 0.17.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

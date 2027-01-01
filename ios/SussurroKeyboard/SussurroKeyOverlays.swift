@@ -52,10 +52,13 @@ final class KeyCalloutView: UIView {
     private var text = ""
     private var bubbleRect: CGRect = .zero
     private var stemRect: CGRect = .zero
+    private var cachedPath: UIBezierPath?
     private var fill: UIColor = .white
     private var textColor: UIColor = .black
     private var border: UIColor = .clear
+    private var lastPalette: SussurroKeyboardPalette?
     private let font = UIFont.systemFont(ofSize: 34, weight: .light)
+    private var textAttrs: [NSAttributedString.Key: Any] = [:]
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -63,6 +66,7 @@ final class KeyCalloutView: UIView {
         backgroundColor = .clear
         isUserInteractionEnabled = false
         isHidden = true
+        textAttrs = [.font: font, .foregroundColor: textColor]
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.22
         layer.shadowRadius = 4
@@ -75,10 +79,13 @@ final class KeyCalloutView: UIView {
     }
 
     func apply(palette: SussurroKeyboardPalette) {
+        guard lastPalette != palette else { return }
+        lastPalette = palette
         fill = palette.popupFill
         textColor = palette.keyText
+        textAttrs = [.font: font, .foregroundColor: textColor]
         border = palette.isDark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.12)
-        setNeedsDisplay()
+        if !isHidden { setNeedsDisplay() }
     }
 
     /// `keyFrame` and `hostBounds` are expressed in the superview's coordinate space.
@@ -103,10 +110,16 @@ final class KeyCalloutView: UIView {
         }
         let stem = CGRect(x: keyFrame.minX, y: bubble.maxY, width: keyFrame.width, height: max(8, keyFrame.maxY - bubble.maxY))
         let union = bubble.union(stem)
+        let newBubble = bubble.offsetBy(dx: -union.minX, dy: -union.minY)
+        let newStem = stem.offsetBy(dx: -union.minX, dy: -union.minY)
         frame = union
-        bubbleRect = bubble.offsetBy(dx: -union.minX, dy: -union.minY)
-        stemRect = stem.offsetBy(dx: -union.minX, dy: -union.minY)
-        layer.shadowPath = calloutPath().cgPath
+        if newBubble != bubbleRect || newStem != stemRect || cachedPath == nil {
+            bubbleRect = newBubble
+            stemRect = newStem
+            let path = calloutPath()
+            cachedPath = path
+            layer.shadowPath = path.cgPath
+        }
         isHidden = false
         setNeedsDisplay()
     }
@@ -116,17 +129,17 @@ final class KeyCalloutView: UIView {
     }
 
     override func draw(_ rect: CGRect) {
-        let path = calloutPath()
+        let path = cachedPath ?? calloutPath()
         fill.setFill()
         path.fill()
         border.setStroke()
         path.lineWidth = 0.5
         path.stroke()
 
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor]
-        let size = (text as NSString).size(withAttributes: attrs)
+        let nsText = text as NSString
+        let size = nsText.size(withAttributes: textAttrs)
         let origin = CGPoint(x: bubbleRect.midX - size.width / 2, y: bubbleRect.midY - size.height / 2)
-        (text as NSString).draw(at: origin, withAttributes: attrs)
+        nsText.draw(at: origin, withAttributes: textAttrs)
     }
 
     private func calloutPath() -> UIBezierPath {

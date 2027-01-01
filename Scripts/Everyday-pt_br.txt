@@ -203,6 +203,60 @@ priminho
 lámen
 esfirra esfirras migo enrolão agendei agendou
 eletro ecommerce
-távamos almocei almoçou almoçando jantei jantou jantando atualizei atualizou atualizando instalei instalou instalando testei testou testando cancelei cancelou cancelando corrigi corrigiu corrigindo melhorei melhorou melhorando baixei baixou baixando apaguei apagou apagando editei editou editando gravei gravou gravando compartilhei compartilhou compartilhando copiei copiou copiando colei colou colando cliquei clicou clicando digitei digitou digitando agendando reagendar reagendei reagendou remarquei remarcou verifiquei verificou verificando validei validou validando respondi expliquei explicando enviei enviou enviando fechei troquei botei botou viajei treinei treinou logar logado logada deslogar
-acento acentos acentuação ortografia vírgula maiúscula minúscula fone fones wifi bluetooth mouse login print prints apps reembolso frete rastreamento transportadora portaria padaria açougue hortifrúti drogaria lanchonete pizzaria cafeteria sorveteria churrascaria doceria janta pediatra pousada engarrafamento semáforo rotatória pedágio etanol nublado umidade natação sogro sogra cunhada genro ração veterinário cancelamento ouvidoria síndico síndica zelador porteiro eletricista encanador pedreiro pintor barbeiro barbearia cabeleireiro cabeleireira manicure pedicure esteticista indisponível compatível incompatível responsivo ágil ágeis prático válido válida inválido inválida híbrido híbrida otimização personalização devolução destinatário remetente cansaço linguiça pastel limões mamão pincel edredom lençol bênçãos portátil portáteis versátil versáteis bug bugs sprint backlog roadmap deadline deploy commit branch merge hotfix ticket despreço
-smartwatch dahora obrigadão autocorreção
+agendar agendando agendamos confirmei confirmou cancelando cancelei cancelou
+remarcar remarquei remarcou reagendar reagendei reagendou atrasei atrasou atrasando
+mandei mandou mandando enviei enviou enviando respondi respondeu respondendo
+recebi recebeu recebendo paguei pagou pagando transferi transferiu transferindo
+comprei comprou comprando pedi pediu pedindo fechei fechou fechando
+abri abriu abrindo testei testou testando rodei rodou rodando
+salvei salvou salvando baixei baixou baixando instalei instalou instalando
+atualizei atualizou atualizando configurei configurou configurando
+conectei conectou conectando gravei gravou gravando editei editou editando
+compartilhei compartilhou compartilhando corrigi corrigiu corrigindo
+ditei ditou ditando digitei digitou digitando revisei revisou revisando
+távamos almocei almoçou almoçando jantei jantou jantando melhorei melhorou melhorando
+apaguei apagou apagando copiei copiou copiando colei colou colando cliquei clicou clicando
+verifiquei verificou verificando validei validou validando expliquei explicando
+troquei botei botou viajei treinei treinou logar logado logada deslogar
+planejamento alinhamento acompanhamento levantamento fechamento faturamento
+rendimento investimento investimentos reembolso reembolsar renegociação
+parcelamento inadimplência faturas boletos comprovantes extratos recibos
+contracheques holerites rescisões férias décimo
+desenvolvedor desenvolvedora desenvolvedores engenharia arquitetura
+servidor servidores banco dados consulta consultas índice índices
+latência desempenho memória cache fluxo fluxos atalho atalhos
+navegador navegadores aplicativo aplicativos celular celulares carregadores
+fone fones caixinha relógio smartwatch tablet computador computadores monitor
+impressora roteadores tomada adaptador cabo cabos bateria baterias
+wifi bluetooth mouse login print prints apps bug bugs sprint backlog roadmap deadline deploy commit branch merge hotfix ticket
+consultório clínica laboratório exames receita receitas atestado atestados
+farmácias drogaria medicamento medicamentos consulta retorno cirurgião pediatra
+dermatologista cardiologista oftalmologista ginecologista nutricionista
+dentista fisioterapeuta terapia sessão sessões encaminhamento
+entrega entregas entregadores frete grátis rastreamento código postagem
+transportadora devolução troca garantia assistência técnica destinatário remetente
+restaurante lanchonete padaria açougue hortifrúti supermercado mercadinho
+pizzaria cafeteria sorveteria churrascaria doceria
+atacarejo sacolão feira cardápio sobremesa entrada prato principal
+almoço jantar janta café lanche cafezinho suco água refrigerante cerveja
+vinho drinque petisco porção rodízio delivery retirada balcão linguiça pastel limões mamão
+apartamento condomínio portaria síndico síndica zelador porteiro garagem elevador varanda quintal
+reforma pintura encanador eletricista pedreiro pintor faxina diarista lavanderia
+barbeiro barbearia cabeleireiro cabeleireira manicure pedicure esteticista
+viagem passagem passagens embarque desembarque aeroporto rodoviária
+hospedagem pousada diária reserva roteiro mala mochila passaporte visto
+trânsito engarrafamento semáforo rotatória estacionamento pedágio combustível gasolina
+etanol diesel oficina revisão pneu mecânico funilaria seguro franquia
+nublado umidade natação sogro sogra cunhada genro ração veterinário cancelamento ouvidoria
+reunião chamada videoconferência apresentação relatório planilha orçamento
+proposta contrato assinatura prazo cronograma entrega pendência prioridade
+feedback alinhado alinhada combinado combinada fechado fechada resolvido
+resolvida pendente urgente tranquilo tranquila perfeito perfeita excelente
+sensacional maravilhoso maravilhosa incrível fantástico ótimo ótima
+indisponível compatível incompatível responsivo ágil ágeis prático válido válida inválido inválida híbrido híbrida
+otimização personalização cansaço pincel edredom lençol bênçãos portátil portáteis versátil versáteis despreço
+beleza show massa top legal bacana maneiro daora dahora
+saudade saudades abraço abraços beijo beijos parabéns felicidades
+obrigadão valeu demais tranquilo bora simbora partiu falou
+autocorreção corretor predição sugestão sugestões pontuação acentuação acento acentos ortografia vírgula maiúscula minúscula
+pronúncia transcrição ditado microfone gravação áudio vídeo legenda legendas

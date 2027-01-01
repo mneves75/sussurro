@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.17.1] - 2027-01-01
+
+Build 44 expands the offline keyboard dictionaries to 117,397 Brazilian Portuguese entries and 99,271 English entries. Of those, 212,614 can appear as suggestions. The remaining 4,054 stay as typed.
+
+- The keyboard reuses its read-only dictionary index across openings, checks its structure before use and shares a cold build across concurrent requests.
+- Typing reuses learned-word snapshots and key geometry. Expensive system spelling checks wait until a pause or word boundary.
+- The keyboard recognizes more taps near the intended key, including mistakes in accented Portuguese words. Space can correct `famila` to **família**. Backspace restores the typed letters.
+- Swipe decoding keeps the 100 best candidates from a quick comparison before comparing their paths in detail. See the [simulator and swipe measurements](docs/ios-benchmarks.md).
+- SwiftPM pins `cohere-metal` at `f48edd5`. CI verifies the downloaded Everystate 0.4.14 binary before checking the fifteen models.
+
 ## [0.17.0] - 2027-01-01
 
 Build 43 brings the bilingual interface and dictionary changes onto the 0.16.0 keyboard.

@@ -220,7 +220,9 @@ final class SussurroStripView: UIView {
             switch suggestion.kind {
             case .keepLiteral where mapped[0] == nil:
                 mapped[0] = suggestion
-            case .primary where mapped[1] == nil, .revert where mapped[1] == nil:
+            case .primary where mapped[1] == nil:
+                mapped[1] = suggestion
+            case .revert where mapped[1] == nil:
                 mapped[1] = suggestion
             case .secondary where mapped[2] == nil:
                 mapped[2] = suggestion
@@ -233,6 +235,7 @@ final class SussurroStripView: UIView {
                 mapped[free] = suggestion
             }
         }
+        guard mapped != slotSuggestions else { return }
         slotSuggestions = mapped
         for (index, slot) in slots.enumerated() {
             let suggestion = mapped[index]
@@ -514,6 +517,7 @@ private final class StripSlotControl: UIControl {
     }
 
     func setText(_ text: String) {
+        guard label.text != text else { return }
         label.text = text
     }
 }

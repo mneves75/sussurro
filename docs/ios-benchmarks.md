@@ -1,5 +1,63 @@
 # Sussurro iOS Phase 0 Hardware Benchmarks & Falsification Log
 
+## 0.17.1 (build 44) — keyboard replay
+
+The two lists have 216,668 entries. Counting the entries eligible for suggestions by line marker, excluding the blocklist and unknown words, gives 116,915 in Portuguese and 95,699 in English. Build 43 had 112,131 and 29,199 respectively. This adds 71,284 eligible entries across the two languages.
+
+The simulator measures the engine at word boundaries. Recorded swipes measure the decoder. Neither test measures physical finger latency, memory pressure on a phone or microphone routing.
+
+### Corrections and suggestions
+
+The typed replay used the same sentences in both versions, with the language of the sentence first. The table combines the `slip` and `short slip` classes. “Unchanged” includes a correct suggestion that requires a tap. “Wrong” counts automatic replacements with another word. The 43 reference is `9b42d0c`, before its last preposition change.
+
+| Version and text | Trials | Corrected | Unchanged | Wrong |
+| --- | ---: | ---: | ---: | ---: |
+| 43 Portuguese | 155 | 111 | 43 | 1 |
+| 44 Portuguese | 155 | 125 | 29 | 1 |
+| 43 English | 175 | 118 | 53 | 4 |
+| 44 English | 175 | 146 | 26 | 3 |
+
+All 210 correct Portuguese words and 221 correct English words stayed intact with either language first. With the opposite language first, build 44 corrected 124 of 155 Portuguese slips and 146 of 175 English slips. The four wrong replacements in the matching-language replay were `fuca → fuça`, `managr → manage`, `sihning → shining` and `sould → would`. The expected words were `fica`, `manager`, `signing` and `should`. The lists were left independent of these individual examples.
+
+For simulated noisy taps, using coordinates increased correct automatic replacements from 46 to 59 of 77 in Portuguese and from 61 to 81 of 100 in English. Wrong replacements fell from one to zero and from three to one respectively. None of the five centered name controls changed with either priority.
+
+Of 18,711 Portuguese words typed without accents, 16,703 regained their accents automatically with Portuguese first and 1,991 were offered. Two became different words. With English first, 16,371 regained accents, 2,270 were offered and five became different words.
+
+### Timing under load
+
+The four-process typed replay changed direction between runs. In the last one, p95 was 12.50 ms for 43 and 15.10 ms for 44 in Portuguese, and 10.85 versus 12.85 ms in English. To isolate contention, the next comparison ran one simulator process at a time. Each version went first twice and second twice on the same sentences. The table gives the median of each run's median and p95 in milliseconds at mistyped word boundaries.
+
+| Language first and text | 43 median | 44 median | 43 p95 | 44 p95 | Rounds with lower p95 on 44 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Portuguese | 1.622 | 1.528 | 9.536 | 9.190 | 2 of 4 |
+| English | 1.097 | 0.818 | 6.525 | 6.103 | 3 of 4 |
+
+Portuguese p95 overlapped substantially. No claim of a consistent improvement on device or a comparison with Apple's keyboard follows from this test.
+
+The static site transferred 50,076 to 50,084 HTTP bytes on initial load in Chrome, five bytes above 43 at the two common widths. Both the request and response counts are included. The 16 combinations of locale, theme and width (375, 390, 768 and 1440) recorded zero shifts with or without recent interaction. Keyboard corrections use no network service.
+
+### Recorded swipes
+
+| First language | English recordings | Top 1 | Top 3 | Empty | Median | p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| English | 500 | 84.2% | 92.2% | 0% | 4.9 ms | 9.6 ms |
+| Portuguese | 500 | 73.6% | 88.2% | 0% | 5.2 ms | 10.7 ms |
+
+With English first, 43 had 84.4% top 1 and 92.0% top 3. The newer decoder lost one first choice and gained one top-three match. All 500 recordings remained in scope. These recordings cannot measure Portuguese swipe accuracy.
+
+### First use after losing the cache
+
+The recovery test waits one second after a memory warning, checks the available memory, then gives the keyboard two seconds to offer “português” for “porutgues”. The first two candidates missed that second deadline on CI. Moving the cache write out of the way was insufficient. Both indexes still had to be built.
+
+Each comparison below uses the same 216,668 entries. The simulator ran unoptimized Swift to reproduce the test configuration. Within one process, the median of three cold builds fell from 1.335 s to 0.688 s when the two languages could build concurrently. In a separate trial, starting a new process for each build gave the following medians over three runs per variant.
+
+| Cold construction | Elapsed | Peak process RSS |
+| --- | ---: | ---: |
+| Sequential | 1.348 s | 59,113,472 bytes |
+| Concurrent | 0.746 s | 60,784,640 bytes |
+
+The extra peak was 1.59 MiB. Below 64 MiB of reported headroom the keyboard builds one language at a time. Cached loads still map the file. On the Mac, the index fixture measured 19,787,520 bytes of additional heap for the built index and 145,472 for the mapped one. This comparison excludes mapped pages and does not measure the whole app.
+
 ## 0.15.1 (build 41) — integrated results (#33 + #45 + #46, 2026-12-31)
 
 Build 41 combines #33 (`f3a641c`), #45 (`0cd48a6`, including the memory-mapped index from #36) and #46 (`9ddd425`). The integrated replay ran at `ce5523e` on an iPhone 18 Pro simulator with iOS 27.3. After `b08fdd8`, #45 changed only its changelog entry.
@@ -237,7 +295,7 @@ Averages hide a class of words that always fails, so these checks type every wor
 
 ### Time per key
 
-A letter no longer waits for guesses by iOS. In the replay iOS was asked in the middle of 0.8% of the Portuguese and 1.4% of the English keys, such as “conhecimen”. One answer took 10 to 13 ms of processor time (95th percentile up to 29 ms), which is more than a frame on a 120 Hz screen. The strip now asks after a pause of 300 ms, and Space asks at once. Everything else takes 0.2 to 0.3 ms at the median and 2.5 ms at the 95th percentile on the Mac.
+A letter no longer waits for guesses by iOS. In the replay iOS was asked in the middle of 0.8% of the Portuguese and 1.4% of the English keys, such as “conhecimen”. One answer took 10 to 13 ms of processor time (95th percentile up to 29 ms), which is more than a frame on a 120 Hz screen. The strip now asks after a pause of 150 ms, and Space asks at once. Everything else takes 0.2 to 0.3 ms at the median and 2.5 ms at the 95th percentile on the Mac.
 
 UIKit tests check the other changes to touch handling. A swipe redraws nothing but its trail. A second finger ends the swipe and types its word first. `CADisableMinimumFrameDurationOnPhone` allows 120 Hz in the app and the keyboard. Apple [requires the key](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays) on iPhone, but the rate of a keyboard extension can only be seen on a phone.
 

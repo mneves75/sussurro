@@ -57,18 +57,46 @@ public final class LearnedWordsStore {
     /// are serialized by `flock`. Lock failures or epoch-write failures fail closed and never restamp a
     /// stale write with a newly rotated token.
     private final class EpochStore {
+        private struct VerifiedStamp: Equatable {
+            let dev: dev_t
+            let ino: UInt64
+            let ctimeSec: Int
+            let ctimeNsec: Int
+            let mtimeSec: Int
+            let mtimeNsec: Int
+            let size: off_t
+        }
+
         let directory: URL?
         let fileName: String
+        private let cachedFilePath: String?
+        private var verified: (stamp: VerifiedStamp, token: String)?
 
         init(directory: URL?, namespace: String) {
             self.directory = directory
-            self.fileName = "rejections-epoch-\(String(Self.fnvHex(namespace), radix: 16)).json"
+            let name = "rejections-epoch-\(String(Self.fnvHex(namespace), radix: 16)).json"
+            self.fileName = name
+            self.cachedFilePath = directory?.appendingPathComponent(name).path
         }
 
         static func fnvHex(_ s: String) -> UInt64 {
             var h: UInt64 = 0xcbf29ce484222325
             for b in s.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
             return h
+        }
+
+        private static func statStamp(at path: String) -> VerifiedStamp? {
+            var st = stat()
+            guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+            return VerifiedStamp(
+                dev: st.st_dev,
+                ino: st.st_ino,
+                ctimeSec: st.st_ctimespec.tv_sec,
+                ctimeNsec: st.st_ctimespec.tv_nsec,
+                mtimeSec: st.st_mtimespec.tv_sec,
+                mtimeNsec: st.st_mtimespec.tv_nsec,
+                size: st.st_size
+            )
         }
 
         @discardableResult
@@ -87,16 +115,33 @@ public final class LearnedWordsStore {
         func fileURL() -> URL? { directory?.appendingPathComponent(fileName) }
 
         func readToken() -> String? {
-            guard let url = fileURL(),
-                  (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true,
-                  let data = try? Data(contentsOf: url),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let token = obj["token"] as? String, !token.isEmpty else { return nil }
-            return token
+            guard let url = fileURL(), let path = cachedFilePath else { return nil }
+            for _ in 0..<2 {
+                guard let stamp = Self.statStamp(at: path) else {
+                    verified = nil
+                    return nil
+                }
+                // Fast path: unchanged (dev, ino, ctime, mtime, size) means neither content,
+                // atomic replacement, unlink nor xattr backup-exclusion changed since verification.
+                if let verified, verified.stamp == stamp {
+                    return verified.token
+                }
+                verified = nil
+                guard (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true,
+                      let data = try? Data(contentsOf: url),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let token = obj["token"] as? String, !token.isEmpty else { return nil }
+                if let postStamp = Self.statStamp(at: path), postStamp == stamp {
+                    verified = (postStamp, token)
+                    return token
+                }
+            }
+            return nil
         }
 
         @discardableResult
         func writeToken(_ token: String) -> Bool {
+            verified = nil
             guard ensureDir(), let url = fileURL() else { return false }
             guard let data = try? JSONSerialization.data(withJSONObject: ["token": token]),
                   (try? data.write(to: url, options: .atomic)) != nil else { return false }
@@ -118,6 +163,7 @@ public final class LearnedWordsStore {
         }
 
         func invalidate() -> Bool {
+            verified = nil
             guard let url = fileURL() else { return false }
             return Darwin.unlink(url.path) == 0 || errno == ENOENT
         }

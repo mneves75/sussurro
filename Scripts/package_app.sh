@@ -21,7 +21,7 @@ if [[ ${#ARCH_LIST[@]} -eq 0 ]]; then
   ARCH_LIST=("$HOST_ARCH")
 fi
 
-EXPECTED_COHERE_METAL_SHA="6a63cfa0d53b4153ec0430e861e3fc058f007e48"
+EXPECTED_COHERE_METAL_SHA="f48edd5f476d1e65d2cb652f2f1a6458dce51aec"
 if [[ "$CONF" == "release" && "${ALLOW_UNPINNED_COHERE:-0}" != "1" ]]; then
   if ! grep -q "$EXPECTED_COHERE_METAL_SHA" "$ROOT/Package.swift"; then
     echo "ERROR: Package.swift must pin cohere-metal at $EXPECTED_COHERE_METAL_SHA. Set ALLOW_UNPINNED_COHERE=1 to override." >&2
