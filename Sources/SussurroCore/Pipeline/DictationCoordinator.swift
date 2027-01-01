@@ -1460,6 +1460,7 @@ public final class DictationCoordinator {
     private func handleSettingsChanged(from old: AppSettings, to new: AppSettings) {
         if old.modifierPTTKey != new.modifierPTTKey ||
             old.doubleTapHandsFree != new.doubleTapHandsFree ||
+            old.escapeCancelsRecording != new.escapeCancelsRecording ||
             old.pasteLastShortcutEnabled != new.pasteLastShortcutEnabled ||
             old.carbonHotKeyEnabled != new.carbonHotKeyEnabled ||
             old.carbonKeyCode != new.carbonKeyCode ||

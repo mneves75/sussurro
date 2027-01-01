@@ -984,7 +984,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
             if prefersPT, ["pra", "para", "vem", "por", "até", "ate"].contains(previous) { return applyCaseShape("cá", matching: token) }
         case "area", "areas", "serie", "series", "cameras":
             if ["uma", "as", "essa", "esta", "essas", "minha", "sua", "nossa", "outra", "da", "na", "pela", "nessa", "dessa"].contains(previous)
-                || (prefersPT && previous == "a") {
+                || (prefersPT && previous == "a" && !word.hasSuffix("s")) {
                 let result = word.hasPrefix("area") ? "área" : (word == "cameras" ? "câmera" : "série")
                 return applyCaseShape(result + (word.hasSuffix("s") ? "s" : ""), matching: token)
             }
