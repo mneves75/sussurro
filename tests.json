@@ -2,7 +2,7 @@
   "version": "0.17.1",
   "build": 44,
   "appStoreVersion": "1.0",
-  "originBaseline": "9b42d0c523eb5bb404314f661ded2752b7ac9d40",
+  "originBaseline": "210805be4c19fcf4f606420c7d526bb5cdf35e4f",
   "status": "Keyboard dictionary expansion and autocorrection. Check both language priorities, immediate Space and Backspace. See progress.md for scope and verification limits.",
   "checks": {
     "native": "./init.sh check",
@@ -21,9 +21,11 @@
   "reviewChecks": {
     "original": "768fd37 with centered inputs changed 16 protected cases across both language priorities.",
     "corrected": "The 51a98a8 engine with updated iOS verdicts changed 0 of the same protected cases. Positive controls retained famila → família and nao da → dá.",
-    "simulator": "77 passed, 0 failed, 0 skipped including fixture discovery. The 52 keyboard images matched the first inspected set byte for byte.",
+    "simulator": "77 passed, 0 failed, 0 skipped including telemetry. 52 keyboard images matched the first inspected set byte for byte. UIKit emitted appearance-transition warnings in the simulator harness.",
     "web": "16 combinations of four widths, both locales and both themes. 0 shifts including recent input, 50,076–50,084 HTTP bytes initially.",
-    "ci": "Recovery missed its two-second deadline on 768fd37 and 51a98a8. Preserve the original deadlines and check the named case on the release candidate."
+    "ci": "Recovery missed its original deadline on 768fd37 and 51a98a8. It passed on 3ba3b2f in 2.968 s including the one-second guard. The merged engine e626f07 passed locally in 1.765 s.",
+    "context": "The simulator probe reproduced 10 incorrect preposition changes across both priorities. All 10 stayed literal with e626f07, and nao da still gained the accent.",
+    "spelling": "126826 Portuguese and 111126 English candidates rechecked. Both rejection files matched. Old-dictionary English runs required a separate retry. Zero changed correct words with either priority or dictionary."
   },
   "build42": {
     "version": "0.16.0",
@@ -1541,6 +1543,42 @@
           }
         }
       }
+    }
+  },
+  "typedReplay": {
+    "reference": "9b42d0c",
+    "candidateSource": "e626f07",
+    "command": "python3 Scripts/keyboard-replay/replay.py Scripts/keyboard-replay/sentences --typed",
+    "sample": "slip and short slip, sentence language first",
+    "referenceCounts": {
+      "corrected": 229,
+      "unchanged": 96,
+      "wrong": 5
+    },
+    "candidateCounts": {
+      "corrected": 271,
+      "unchanged": 55,
+      "wrong": 4
+    },
+    "correctlyTypedPreserved": {
+      "pt": 210,
+      "en": 221
+    }
+  },
+  "swipes": {
+    "count": 500,
+    "language": "en",
+    "englishFirst": {
+      "top1Pct": 84.2,
+      "top3Pct": 92.2,
+      "emptyPct": 0,
+      "p95MS": 9.6
+    },
+    "portugueseFirst": {
+      "top1Pct": 73.6,
+      "top3Pct": 88.2,
+      "emptyPct": 0,
+      "p95MS": 10.7
     }
   }
 }
