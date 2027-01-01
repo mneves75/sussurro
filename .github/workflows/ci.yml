@@ -21,7 +21,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 20
     env:
-      EVERYSTATE_VERSION: 0.4.13
+      EVERYSTATE_VERSION: 0.4.14
     steps:
       - name: Checkout Sussurro
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,8 +46,8 @@ jobs:
       - name: Install verified Everystate from the build cache or release
         run: |
           case "$(uname -m)" in
-            arm64) arch=arm64; sha=007c7ecf51531580a227f0f8521ed36103b04bd64941be615057389d8305fb40 ;;
-            x86_64) arch=x64; sha=e6eea418ad3e926ff9e45f1d95915716656205ae026ac507a4f1b4ed2110d7d9 ;;
+            arm64) arch=arm64; sha=add05a1632a573fd7b93a1b1e070fc1b9599831146fa3ee2b0ab0a573329d9ff ;;
+            x86_64) arch=x64; sha=856fbb62f983933bd91bedbd42a7e4933b9a8f111352f7fd96e7609579d80981 ;;
             *) exit 1 ;;
           esac
           archive=".build/everystate-v$EVERYSTATE_VERSION-darwin-$arch.tar.gz"
