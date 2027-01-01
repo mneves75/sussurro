@@ -16,7 +16,7 @@ The keyboard uses the letters you typed, the positions of your taps and the word
 
 ## What changed in 0.17.1
 
-The keyboard now has 216,669 offline dictionary entries. It reuses the dictionary index and postpones slower spelling checks while you type. With Portuguese first, try `famila` and press Space for **família**. With English first, **as series** stays in English.
+The keyboard now has 216,668 offline dictionary entries. It reuses the dictionary index and postpones slower spelling checks while you type. With Portuguese first, try `famila` and press Space for **família**. With English first, **as series** stays in English.
 
 ## What changed in 0.17.0
 

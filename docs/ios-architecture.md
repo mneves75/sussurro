@@ -51,7 +51,7 @@ The strip shares space among occupied slots. A lone undo label gets the entire s
 
 1. Replacement rules, then the user's own words: custom vocabulary, learned words, and the contacts and shortcuts in the [supplementary lexicon](https://developer.apple.com/documentation/uikit/uilexicon).
 2. The context rules above and a short table of accents, contractions and words that people write together. Space turns `concerteza` into **com certeza**, but `agente` is a word too, so **a gente** waits for a tap.
-3. `KeyboardLexicon`, two bundled lists in order of use. They hold 117,398 Brazilian Portuguese and 99,271 US English words (216,669 total). Swipes use the same lists.
+3. `KeyboardLexicon`, two bundled lists in order of use. They hold 117,397 Brazilian Portuguese and 99,271 US English words (216,668 total). Swipes use the same lists.
 4. The typed word with one accent, a cedilla or both, if the iOS Portuguese dictionary knows it that way. The lists miss rarer words, and the nearest listed one can mean something else: `mostrarao` is **mostrarão** (they will show), not `mostraram` (they showed). The engine asks only when no listed word differs by accents alone, because iOS also accepts misspellings such as `divulgacão`.
 5. Guesses from [UITextChecker](https://developer.apple.com/documentation/uikit/uitextchecker), when nothing above is one slip away. One guess takes 10 to 30 ms on the main thread, so a letter never waits for it. The strip asks after a pause of 150 ms, and Space asks at once.
 

@@ -2,7 +2,7 @@
 
 ## 0.17.1 (build 44) — keyboard replay
 
-The two lists have 216,669 entries. Counting the entries eligible for suggestions by line marker, excluding the blocklist and unknown words, gives 116,916 in Portuguese and 95,701 in English. Build 43 had 112,131 and 29,199 respectively. This adds 71,287 eligible entries across the two languages.
+The two lists have 216,668 entries. Counting the entries eligible for suggestions by line marker, excluding the blocklist and unknown words, gives 116,915 in Portuguese and 95,699 in English. Build 43 had 112,131 and 29,199 respectively. This adds 71,284 eligible entries across the two languages.
 
 The simulator measures the engine at word boundaries. Recorded swipes measure the decoder. Neither test measures physical finger latency, memory pressure on a phone or microphone routing.
 

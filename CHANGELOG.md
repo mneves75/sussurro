@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.17.1] - 2027-01-01
 
-Build 44 expands the offline keyboard dictionaries to 117,398 Brazilian Portuguese entries and 99,271 English entries. Of those, 212,617 can appear as suggestions. The remaining 4,052 stay as typed.
+Build 44 expands the offline keyboard dictionaries to 117,397 Brazilian Portuguese entries and 99,271 English entries. Of those, 212,614 can appear as suggestions. The remaining 4,054 stay as typed.
 
 - The keyboard reuses its read-only dictionary index across openings, checks its structure before use and shares a cold build across concurrent requests.
 - Typing reuses learned-word snapshots and key geometry. Expensive system spelling checks wait until a pause or word boundary.

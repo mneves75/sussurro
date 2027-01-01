@@ -1,6 +1,8 @@
 # Sussurro 0.17.1 (build 44) · 2027-01-01
 
-Integrated the bilingual keyboard with `9b42d0c`. The first simulator run on `768fd37` passed 76 tests. Two independent reviews identified a prefix that could become a different word, ambiguous Portuguese accent cues, an unfiltered vocabulary source, and a difference between the tested and installed index loader. The follow-up uses the same loader, separates saved vocabulary from learned terms and includes real Space and Backspace touches. Use the final replay results before drawing conclusions about speed or accuracy.
+Integrated the bilingual keyboard with `9b42d0c`. The first simulator run on `768fd37` passed 76 tests. Two independent reviews identified a prefix that could become a different word, ambiguous Portuguese accent cues, an unfiltered vocabulary source, and a difference between the tested and installed index loader. The follow-up uses the same loader, separates saved vocabulary from learned terms and includes real Space and Backspace touches. The same probe observed 16 incorrect replacements before the fixes and none after them, with both positive controls intact. The full local iOS selection passed 77 tests. The CI recovery test missed the two-second deadline on both initial revisions. Saving in the background alone did not resolve that failure.
+
+The simulator checked 126,826 Portuguese and 111,126 English candidates. It rejected three additional spellings. Regeneration left 212,614 eligible entries and 4,054 preserve-only entries. The four-width website replay measured no shifts in 16 scenarios, including interactions.
 
 # Sussurro 0.17.0 (build 43) · 2027-01-01
 
