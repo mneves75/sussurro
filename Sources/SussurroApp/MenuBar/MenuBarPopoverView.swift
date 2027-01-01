@@ -42,7 +42,7 @@ struct MenuBarPopoverView: View {
 
     private var headerSection: some View {
         HStack(spacing: 10) {
-            VoiceSignal(levels: coordinator.phase.isRecording ? coordinator.audioLevels : nil, compact: true)
+            LiveVoiceSignal(coordinator: coordinator)
                 .frame(width: 44, height: 36)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Sussurro")

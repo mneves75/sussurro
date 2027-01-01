@@ -26,6 +26,7 @@ struct SussurroIOSApp: App {
                 model.handleIncomingURL(url)
             }
             .onChange(of: scenePhase) { _, phase in
+                model.scenePhaseChanged(to: phase)
                 if phase == .active {
                     model.refreshSetupStatus()
                     Task { await model.processSharedInbox() }
@@ -110,12 +111,27 @@ final class AppModel {
     private let bridge = KeyboardBridgeStore()
     private let wal = AudioCaptureWAL(directory: AudioCaptureWAL.defaultDirectory())
     private var failedRecoveryJobs = Set<String>()
+    /// A shared file that failed, with everything that could change the result of another try.
+    private struct InboxAttempt: Hashable {
+        let name: String
+        let size: Int?
+        let modified: Date?
+        let language: SupportedLanguage
+        let mode: TranscriptMode
+        let engine: CompanionEnginePreference
+        let pairing: Int
+        let coreML: Bool
+        let kirinki: Bool
+    }
+    private var failedInboxAttempts = Set<InboxAttempt>()
+    private var backgroundEntries = 0
+    private var isInBackground = false
     private let keychainStore = CompanionKeychainStore()
     private let companionClient: CompanionClient
     private let companionSession: CompanionSessionController
     private let metalActor: CohereMetalActor
     private let coreMLActor = CohereCoreMLActor()
-    private let kirinkiActor = KirinkiCoreMLActor()
+    let kirinkiActor = KirinkiCoreMLActor()
     private let appleSpeechActor = AppleSpeechActor()
     private let learnedWordsStore = LearnedWordsStore()
     private let liveAFMRefiner = FoundationModelsLiveRefiner()
@@ -128,7 +144,7 @@ final class AppModel {
     private var lastBecameActiveAt: TimeInterval = Date().timeIntervalSince1970
     private var warmSessionEndDate: Date?
     private var warmSessionTask: Task<Void, Never>?
-    private var warmMachine = WarmSessionMachine()
+    var warmMachine = WarmSessionMachine()
     private var lastProcessedCommandID: String?
     private var setupPollTask: Task<Void, Never>?
     private var companionSyncRevision = 0
@@ -446,7 +462,7 @@ final class AppModel {
         ))
     }
 
-    private func handleWarmKeyboardCommand(_ command: KeyboardCommand) async {
+    func handleWarmKeyboardCommand(_ command: KeyboardCommand) async {
         switch command.kind {
         case .start:
             let age = Date().timeIntervalSince1970 - command.sentAt
@@ -474,6 +490,7 @@ final class AppModel {
                 warmUntil: warmSessionEndDate?.timeIntervalSince1970
             ))
             startLiveActivity(jobID: command.jobID)
+            warmUpEngine(for: command.language)
         case .stop:
             // Expiring the poller must not cancel an accepted final transcription.
             await Task { await stopAndTranscribe(warmJobID: command.jobID) }.value
@@ -691,6 +708,54 @@ final class AppModel {
         return polished.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? styled : polished
     }
 
+    /// The local recognizers, in the order a dictation tries them.
+    private enum LocalEngine: CaseIterable { case kirinki, metal, coreML }
+    /// Removing a model waits for its warm-up, which could otherwise load the files again after the unload.
+    private var warmUps: [LocalEngine: Task<Void, Never>] = [:]
+
+    private func canUse(_ local: LocalEngine, for language: SupportedLanguage) -> Bool {
+        switch local {
+        // For English dictation when Kirinki-110M is installed, run the 74 MB ANE + Edit-14M + ITN stack first.
+        case .kirinki:
+            return !isRemovingCoreML && language == .en && KirinkiCoreMLModelStore.installed() != nil
+        // Bundled or locally installed Cohere Transcribe 2.0 Nano (Metal 4 GPU + word timestamps)
+        case .metal:
+            #if targetEnvironment(simulator)
+            return false
+            #else
+            return metalStatus.hasRequiredWeights
+            #endif
+        case .coreML:
+            return !isRemovingCoreML && CohereCoreMLModelStore.installed() != nil
+        }
+    }
+
+    /// Warm-up and transcription share these settings, so different settings never cause a second load.
+    private func recognizer(
+        _ local: LocalEngine
+    ) -> (engine: any TranscriptionEngine, quantization: QuantizationMode, encoder: EncoderPreference) {
+        switch local {
+        case .kirinki: (kirinkiActor, .int4, .neuralEngine)
+        case .metal: (metalActor, .int4, .gpu)
+        case .coreML: (coreMLActor, .int8, .neuralEngine)
+        }
+    }
+
+    /// A warm keyboard dictation runs no live preview, so without this its engine first loads after Stop. Nothing
+    /// waits here: a Stop that arrives during the load queues behind it on the engine's actor, and a Cancel keeps the
+    /// engine for the next dictation.
+    private func warmUpEngine(for language: SupportedLanguage) {
+        guard !canUsePairedCompanion,
+              let local = LocalEngine.allCases.first(where: { canUse($0, for: language) }) else { return }
+        let (engine, quantization, encoder) = recognizer(local)
+        let previous = warmUps[local]
+        // A failure shows up again after Stop, where transcription falls back to the next engine.
+        warmUps[local] = Task {
+            await previous?.value
+            try? await engine.warmUp(quantization: quantization, encoder: encoder)
+        }
+    }
+
     func transcribeBestAvailable(
         samples: [Float],
         language: SupportedLanguage,
@@ -723,38 +788,16 @@ final class AppModel {
             }
         }
 
-        // For English dictation when Kirinki-110M is installed, run the 74 MB ANE + Edit-14M + ITN stack first.
-        if !isRemovingCoreML, language == .en, KirinkiCoreMLModelStore.installed() != nil {
+        for local in LocalEngine.allCases where canUse(local, for: language) {
+            let (engine, quantization, encoder) = recognizer(local)
             do {
-                let result = try await kirinkiActor.transcribe(
-                    samples: samples,
-                    language: .en,
-                    mode: mode,
-                    timestamps: timestamps,
-                    quantization: .int4,
-                    encoder: .neuralEngine
-                )
-                if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return result
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                // Fall through cleanly to Cohere / Apple Speech.
-            }
-        }
-
-        // Bundled or locally installed Cohere Transcribe 2.0 Nano (Metal 4 GPU + word timestamps)
-        #if !targetEnvironment(simulator)
-        if metalStatus.hasRequiredWeights {
-            do {
-                let result = try await metalActor.transcribe(
+                let result = try await engine.transcribe(
                     samples: samples,
                     language: language,
                     mode: mode,
-                    timestamps: timestamps && metalStatus.hasWordTimestamps,
-                    quantization: .int4,
-                    encoder: .gpu
+                    timestamps: timestamps && (local != .metal || metalStatus.hasWordTimestamps),
+                    quantization: quantization,
+                    encoder: encoder
                 )
                 // Retry empty final results locally, without starting a second recognizer for previews.
                 if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -763,28 +806,7 @@ final class AppModel {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                // Fall through cleanly to Core ML ANE / Apple Speech if Metal 4 cannot run on this device.
-            }
-        }
-        #endif
-
-        if !isRemovingCoreML, CohereCoreMLModelStore.installed() != nil {
-            do {
-                let result = try await coreMLActor.transcribe(
-                    samples: samples,
-                    language: language,
-                    mode: mode,
-                    timestamps: timestamps,
-                    quantization: .int8,
-                    encoder: .neuralEngine
-                )
-                if !timestamps || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return result
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                // Fall through cleanly to Apple Speech if Core ML cannot run on this device.
+                // Fall through cleanly to the next local engine, then Apple Speech.
             }
         }
 
@@ -843,7 +865,24 @@ final class AppModel {
         return await transcribeAndSave(samples: samples, sourceName: sourceName, keyboardJobID: nil, recoveryID: id)
     }
 
-    func processSharedFiles(in inbox: URL) async {
+    /// The system can take the GPU from a background app, so a failure that touches the background is not the file's.
+    func scenePhaseChanged(to phase: ScenePhase) {
+        isInBackground = phase == .background
+        if isInBackground { backgroundEntries &+= 1 }
+    }
+
+    private func inboxAttempt(_ name: String, _ values: URLResourceValues) -> InboxAttempt {
+        InboxAttempt(
+            name: name, size: values.fileSize, modified: values.contentModificationDate,
+            language: selectedLanguage, mode: selectedMode, engine: companionPreference,
+            pairing: companionSyncRevision, coreML: coreMLInstalled, kirinki: kirinkiInstalled)
+    }
+
+    /// `recognize` replaces the speech engines in tests.
+    func processSharedFiles(
+        in inbox: URL,
+        recognize: (@MainActor ([Float], UUID, String) async -> Bool)? = nil
+    ) async {
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: inbox,
             includingPropertiesForKeys: [.isRegularFileKey],
@@ -853,17 +892,46 @@ final class AppModel {
         }
 
         var refused = false
+        // Reported after the loop, so that a later success cannot hide them. They are not repeated.
+        var failedStatus: String?
+        var failedBanners: [String] = []
         for fileURL in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            var attempt: (key: InboxAttempt, values: URLResourceValues)?
+            let startedInBackground = isInBackground
+            let entries = backgroundEntries
+            // Decoding costs seconds of CPU for a long file, so a failure waits for the next launch.
+            // A setting changed during the attempt leaves unclear which one failed, so that attempt does not count.
+            defer {
+                if let attempt, !Task.isCancelled, !startedInBackground, entries == backgroundEntries,
+                   attempt.key == inboxAttempt(attempt.key.name, attempt.values) {
+                    failedInboxAttempts.insert(attempt.key)
+                }
+            }
             do {
-                guard try fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+                let values = try fileURL.resourceValues(
+                    forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey])
+                guard values.isRegularFile == true else { continue }
                 let id = UUID(uuidString: String(fileURL.lastPathComponent.prefix(36))) ?? UUID()
                 if let existing = history.first(where: { $0.id == id }),
                    await historyStore.clipURL(for: existing.audioFileName) != nil {
                     try FileManager.default.removeItem(at: fileURL)
                     continue
                 }
+                let key = inboxAttempt(fileURL.lastPathComponent, values)
+                guard !failedInboxAttempts.contains(key) else { continue }
+                attempt = (key, values)
                 let samples = try await AudioFileDecoder.decode16kMonoFloat(url: fileURL)
-                guard await recover(samples, id: id, sourceName: fileURL.lastPathComponent) else { continue }
+                let name = fileURL.lastPathComponent
+                let recognized = if let recognize {
+                    await recognize(samples, id, name)
+                } else {
+                    await recover(samples, id: id, sourceName: name)
+                }
+                guard recognized else {
+                    failedStatus = statusText
+                    continue
+                }
+                attempt = nil
                 try FileManager.default.removeItem(at: fileURL)
                 handoffBanner = fileURL.lastPathComponent
             } catch AudioDecodeError.fileTooLarge, AudioDecodeError.audioTooLong {
@@ -871,10 +939,12 @@ final class AppModel {
                 try? FileManager.default.removeItem(at: fileURL)
                 refused = true
             } catch {
-                handoffBanner = "\(fileURL.lastPathComponent): \(localizedMessage(error))"
+                failedBanners.append("\(fileURL.lastPathComponent): \(localizedMessage(error))")
             }
         }
-        if refused { handoffBanner = fileLimitMessage }
+        if let failedStatus { statusText = failedStatus }
+        let notices = (refused ? [fileLimitMessage] : []) + failedBanners
+        if !notices.isEmpty { handoffBanner = notices.joined(separator: "\n") }
     }
 
     func loadWords(for entryID: UUID) async -> [TimedWord] {
@@ -1340,6 +1410,18 @@ final class AppModel {
         }
     }
 
+    func discardPartialCoreMLDownload() async {
+        guard !isInstallingCoreML else { return }
+        activeInstallID = UUID()
+        coreMLInstallMessage = ""
+        defer { activeInstallID = nil }
+        do {
+            try await CohereCoreMLInstaller.discardKeptDownload()
+        } catch {
+            coreMLInstallMessage = localizedMessage(error)
+        }
+    }
+
     func removeCoreMLModel() async {
         guard !isInstallingCoreML else { return }
         let isPT = uiLanguage.resolvedIsPortuguese
@@ -1357,6 +1439,7 @@ final class AppModel {
         }
         guard work.beginRemoval() else { return }
         defer { finishWork() }
+        await warmUps[.coreML]?.value
         await coreMLActor.unload()
         do {
             try await CohereCoreMLInstaller.removeInstalled()
@@ -1417,6 +1500,18 @@ final class AppModel {
         }
     }
 
+    func discardPartialKirinkiDownload() async {
+        guard !isInstallingCoreML else { return }
+        activeInstallID = UUID()
+        kirinkiInstallMessage = ""
+        defer { activeInstallID = nil }
+        do {
+            try await KirinkiCoreMLInstaller.discardKeptDownload()
+        } catch {
+            kirinkiInstallMessage = localizedMessage(error)
+        }
+    }
+
     func removeKirinkiModel() async {
         guard !isInstallingCoreML else { return }
         let isPT = uiLanguage.resolvedIsPortuguese
@@ -1434,6 +1529,7 @@ final class AppModel {
         }
         guard work.beginRemoval() else { return }
         defer { finishWork() }
+        await warmUps[.kirinki]?.value
         await kirinkiActor.unload()
         do {
             try await KirinkiCoreMLInstaller.removeInstalled()

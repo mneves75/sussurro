@@ -60,6 +60,8 @@ private final class TypingProxy: NSObject, UITextDocumentProxy {
     var isSecureTextEntry = false
     var autocorrectionType = UITextAutocorrectionType.yes
     var autocapitalizationType = UITextAutocapitalizationType.sentences
+    var smartQuotesType = UITextSmartQuotesType.default
+    var smartDashesType = UITextSmartDashesType.default
     var hasText: Bool { !text.isEmpty }
     func adjustTextPosition(byCharacterOffset offset: Int) {}
     func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
@@ -1496,6 +1498,292 @@ struct KeyboardControllerTests {
                 keyboard.keyPlane(plane, didPerform: .space)
                 #expect(field.text == "fica ", "fuca border tap waitForPause=\(waitForPause)")
             }
+        }
+    }
+
+    @Test func portugueseAccentedTapsAndContextInUIKit() async throws {
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            @MainActor func tapKey(_ kind: KeyboardKeyModel.Kind) throws {
+                let key = try #require(plane.keys.first { $0.kind == kind })
+                let touch = GlideTouch()
+                touch.point = CGPoint(x: key.frame.midX, y: key.frame.midY)
+                touch.time = ProcessInfo.processInfo.systemUptime
+                plane.touchesBegan([touch], with: nil)
+                plane.touchesEnded([touch], with: nil)
+            }
+            @MainActor func typeWord(_ typed: String) throws {
+                field.text = ""
+                keyboard.textDidChange(nil)
+                for ch in typed {
+                    if ch == " " {
+                        try tapKey(.space)
+                    } else if ch.isUppercase {
+                        try tapKey(.shift)
+                        try tapCenterLetter(ch.lowercased(), on: plane)
+                    } else {
+                        try tapCenterLetter(String(ch), on: plane)
+                    }
+                }
+            }
+            for (typed, expected) in [
+                ("tanbem", "também "),
+                ("prpximo", "próximo "),
+                ("famila", "família "),
+                ("amga", "amga "),
+                ("Minha irma", "Minha irmã "),
+                ("no cafe", "no café "),
+                ("o video", "o vídeo "),
+                ("fadil", "fadil "),
+                ("no audio", "no audio "),
+                ("oque", "oque "),
+            ] {
+                try typeWord(typed)
+                try tapKey(.space)
+                #expect(field.text == expected, "UIKit tap '\(typed)' expected '\(expected)', got '\(field.text)'")
+            }
+
+            // Protected shorthand "oque" offers "o que" on tap without auto-replacing.
+            // Run before Backspace undo so the 1.2 s revert confirmation chip does not hide the suggestion slots.
+            try typeWord("oque")
+            try await waitUntil { strip.primarySuggestion?.replacement == "o que" }
+            let completion = try #require(strip.primarySuggestion)
+            #expect(!completion.willAutoReplace)
+            let oQueControl = try #require(
+                strip.subviews.compactMap { $0 as? UIControl }.first { !$0.isHidden && $0.accessibilityLabel == "o que" }
+            )
+            oQueControl.sendActions(for: .touchUpInside)
+            #expect(field.text == "o que ")
+
+            // Space after strip highlight, followed by one-Backspace undo, through real key-plane touches.
+            try typeWord("tanbem")
+            try await waitUntil { strip.primarySuggestion?.replacement == "também" }
+            #expect(strip.primarySuggestion?.willAutoReplace == true)
+            try tapKey(.space)
+            #expect(field.text == "também ")
+            try tapKey(.backspace)
+            #expect(field.text == "tanbem")
+            try tapKey(.space)
+            #expect(field.text == "tanbem ")
+        }
+    }
+
+    @Test func smartPunctuationHeldSpaceChordedShiftDictationSpacingAndDuoMetrics() async throws {
+        // Duo cover layout (Hex #4871) and iPhone SE height calibration.
+        let duoOld = KeyboardMetrics.resolve(KeyboardMetrics.Environment(
+            isPad: false, isFloating: false, isLandscape: false, containerWidth: 466, screenMaxDimension: 852,
+            systemMajorVersion: 27, systemMinorVersion: 2
+        ))
+        let duoNew = KeyboardMetrics.resolve(KeyboardMetrics.Environment(
+            isPad: false, isFloating: false, isLandscape: false, containerWidth: 466, screenMaxDimension: 852,
+            systemMajorVersion: 27, systemMinorVersion: 3
+        ))
+        let se = KeyboardMetrics.resolve(KeyboardMetrics.Environment(
+            isPad: false, isFloating: false, isLandscape: false, containerWidth: 375, screenMaxDimension: 667,
+            systemMajorVersion: 27, systemMinorVersion: 3
+        ))
+        #expect(duoOld.side == 6.5)
+        #expect(duoNew.side == 18.5)
+        #expect(se.keyHeight == 42)
+
+        // Enhanced auto-capitalization (CC = 9).
+        #expect(KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: "He said \"Hi.\" "))
+        #expect(KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: "Fim… "))
+        #expect(!KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: nil, hasText: true))
+        #expect(KeyboardLayoutEngine.shouldAutoCapitalize(contextBefore: nil, hasText: false))
+
+        try await withKeyboard { keyboard, plane in
+            let field = keyboard.field
+            let strip = try #require(keyboard.view.subviews.compactMap { $0 as? SussurroStripView }.first)
+            keyboard.access = true
+
+            // 1. Suggestion joiner drops the suggestion's trailing space before comma/period, including next-word suggestions.
+            field.text = ""
+            keyboard.textDidChange(nil)
+            for ch in "oque" { try tapCenterLetter(String(ch), on: plane) }
+            try await waitUntil { strip.primarySuggestion?.replacement == "o que" }
+            keyboard.strip(strip, didSelect: try #require(strip.primarySuggestion))
+            #expect(field.text == "o que ")
+            keyboard.keyPlane(plane, didPerform: .character(","))
+            #expect(field.text == "o que,")
+
+            field.text = "good "
+            field.documentContextAfterInput = nil
+            keyboard.textDidChange(nil)
+            keyboard.strip(strip, didSelect: KeyboardSuggestion(displayText: "morning", replacement: "morning", kind: .nextWord))
+            #expect(field.text == "good morning ")
+            keyboard.keyPlane(plane, didPerform: .character(","))
+            #expect(field.text == "good morning,")
+
+            field.text = "good "
+            field.documentContextAfterInput = " team"
+            keyboard.textDidChange(nil)
+            keyboard.strip(strip, didSelect: KeyboardSuggestion(displayText: "morning", replacement: "morning", kind: .nextWord))
+            #expect(field.text == "good morning")
+            field.documentContextAfterInput = nil
+
+            // 2. Mid-sentence held space avoids double space before existing space, flushes before next word, opening quote, and emoji.
+            field.text = ""
+            field.documentContextAfterInput = " fox"
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .character("b"))
+            keyboard.keyPlane(plane, didPerform: .character("i"))
+            keyboard.keyPlane(plane, didPerform: .character("g"))
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "big")
+            keyboard.keyPlane(plane, didPerform: .character("c"))
+            #expect(field.text == "big c")
+
+            field.text = ""
+            field.documentContextAfterInput = " fox"
+            field.smartQuotesType = .yes
+            keyboard.textDidChange(nil)
+            for ch in "big" { keyboard.keyPlane(plane, didPerform: .character(String(ch))) }
+            keyboard.keyPlane(plane, didPerform: .space)
+            keyboard.keyPlane(plane, didPerform: .character("\""))
+            #expect(field.text == "big “")
+
+            field.text = "big"
+            field.documentContextAfterInput = "\"quoted\""
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .space)
+            #expect(field.text == "big ")
+            field.documentContextAfterInput = nil
+
+            // 3. Smart quotes & em dashes in prose fields, respecting .no, sensitive content types, ASCII-only, and HostText safety.
+            field.text = ""
+            field.smartQuotesType = .yes
+            field.smartDashesType = .yes
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .character("\""))
+            keyboard.keyPlane(plane, didPerform: .character("h"))
+            keyboard.keyPlane(plane, didPerform: .character("i"))
+            keyboard.keyPlane(plane, didPerform: .character("\""))
+            #expect(field.text == "“hi”")
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            keyboard.keyPlane(plane, didPerform: .character("\""))
+            #expect(field.text == "“hi”—“")
+
+            // Curly apostrophe word deletion deletes the entire contraction.
+            field.text = "don’t"
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .deleteWord)
+            #expect(field.text == "")
+
+            // Unconfirmed full field or non-empty selection never deletes a real character on `--`.
+            field.text = "ab"
+            field.limit = 2
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            #expect(field.text == "ab")
+            field.limit = Int.max
+
+            field.text = "a-"
+            field.selectedText = "x"
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            #expect(field.text == "a--")
+            field.selectedText = nil
+
+            // Sensitive fields and ASCII-only keyboards never apply smart punctuation even when not secure.
+            field.text = ""
+            field.isSecureTextEntry = false
+            field.textContentType = .password
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .character("\""))
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            #expect(field.text == "\"--")
+            field.textContentType = nil
+
+            field.text = ""
+            field.keyboardType = .asciiCapable
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .character("'"))
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            #expect(field.text == "'--")
+            field.keyboardType = .default
+
+            field.text = ""
+            field.smartQuotesType = .no
+            field.smartDashesType = .no
+            keyboard.textDidChange(nil)
+            keyboard.keyPlane(plane, didPerform: .character("\""))
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            keyboard.keyPlane(plane, didPerform: .character("-"))
+            #expect(field.text == "\"--")
+            field.smartQuotesType = .default
+            field.smartDashesType = .default
+
+            // 4. Chorded Shift: works mid-sentence AND at sentence start (auto-cap active), while tapping Shift at sentence start still cancels auto-cap.
+            field.text = "hello "
+            keyboard.textDidChange(nil)
+            let shiftKey = try #require(plane.keys.first { $0.kind == .shift })
+            let shiftTouch = GlideTouch()
+            shiftTouch.point = CGPoint(x: shiftKey.frame.midX, y: shiftKey.frame.midY)
+            shiftTouch.time = ProcessInfo.processInfo.systemUptime
+            plane.touchesBegan([shiftTouch], with: nil)
+            try tapCenterLetter("a", on: plane)
+            try tapCenterLetter("b", on: plane)
+            plane.touchesEnded([shiftTouch], with: nil)
+            try tapCenterLetter("c", on: plane)
+            #expect(field.text == "hello ABc")
+
+            field.autocapitalizationType = .sentences
+            field.text = ""
+            keyboard.textDidChange(nil)
+            #expect(plane.keys.contains { $0.character == "A" })
+            let startShiftTouch = GlideTouch()
+            startShiftTouch.point = CGPoint(x: shiftKey.frame.midX, y: shiftKey.frame.midY)
+            startShiftTouch.time = ProcessInfo.processInfo.systemUptime
+            plane.touchesBegan([startShiftTouch], with: nil)
+            try tapCenterLetter("a", on: plane)
+            try tapCenterLetter("b", on: plane)
+            plane.touchesEnded([startShiftTouch], with: nil)
+            try tapCenterLetter("c", on: plane)
+            #expect(field.text == "ABc")
+
+            field.text = ""
+            keyboard.textDidChange(nil)
+            #expect(plane.keys.contains { $0.character == "A" })
+            let tapShiftTouch = GlideTouch()
+            tapShiftTouch.point = CGPoint(x: shiftKey.frame.midX, y: shiftKey.frame.midY)
+            tapShiftTouch.time = ProcessInfo.processInfo.systemUptime
+            plane.touchesBegan([tapShiftTouch], with: nil)
+            plane.touchesEnded([tapShiftTouch], with: nil)
+            try tapCenterLetter("a", on: plane)
+            #expect(field.text == "a")
+            field.autocapitalizationType = .none
+
+            // 5. Smart dictation spacing: leading space after word, no double space before existing space, Undo exact.
+            field.text = "Olá"
+            field.documentContextAfterInput = nil
+            keyboard.textDidChange(nil)
+            keyboard.deliverPersistedTranscript("Mundo", startedAt: TypingContext(field).target)
+            #expect(field.text == "Olá Mundo ")
+            keyboard.strip(strip, didTapChipAction: .undoDictation)
+            #expect(field.text == "Olá")
+
+            field.text = "Olá "
+            field.documentContextAfterInput = " hoje"
+            keyboard.textDidChange(nil)
+            keyboard.deliverPersistedTranscript("bom", startedAt: TypingContext(field).target)
+            #expect(field.text == "Olá bom")
+            field.documentContextAfterInput = nil
+
+            // 6. Lockdown Mode chip and localized capture error codes.
+            strip.showLockdownHint(in: .enUS)
+            #expect(strip.activeChip == .lockdownHint)
+            strip.hideChip(.lockdownHint)
+            #expect(strip.activeChip == nil)
+            #expect(WebKitKeyboardCapture.localizedError(code: "mic_denied", language: .ptBR) == "Permissão de microfone negada.")
+            #expect(WebKitKeyboardCapture.localizedError(code: "mic_denied", language: .enUS) == "Microphone permission denied.")
+            #expect(WebKitKeyboardCapture.localizedError(code: "mic_busy", language: .ptBR) == "Microfone ocupado por outro app.")
+            #expect(WebKitKeyboardCapture.localizedError(code: nil, language: .enUS) == "Audio capture error.")
         }
     }
 }

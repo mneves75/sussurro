@@ -73,6 +73,34 @@ struct BugRegressionPropertyTests {
         try checkTraceConformance(trace, specName: "KeyboardAudioStream")
     }
 
+    @Test func keyboardAudioPausesWatchdogDuringInterruptionAndTimesOutAtLimit() {
+        var stream = KeyboardAudioStream()
+        stream.apply(.start, at: .zero)
+        #expect(stream.apply(.samples([0.2, -0.2]), at: .milliseconds(100)) != .none)
+        #expect(stream.phase == .listening)
+
+        // A transient iOS interruption pauses the 4.5s silence watchdog.
+        stream.apply(.interrupted, at: .milliseconds(500))
+        #expect(stream.isInterrupted)
+        #expect(stream.apply(.tick, at: .milliseconds(6_000)) == .none)
+        #expect(stream.phase == .listening)
+
+        // Resuming resets the silence clock cleanly from the resume timestamp.
+        stream.apply(.resumed, at: .milliseconds(6_000))
+        #expect(!stream.isInterrupted)
+        #expect(stream.apply(.tick, at: .milliseconds(10_400)) == .none)
+        #expect(stream.apply(.tick, at: .milliseconds(10_500)) == .timedOut)
+        #expect(stream.phase == .idle)
+
+        // An indefinite interruption still times out at the bounded 12s limit.
+        stream.apply(.start, at: .milliseconds(11_000))
+        stream.apply(.interrupted, at: .milliseconds(11_200))
+        #expect(stream.apply(.tick, at: .milliseconds(23_199)) == .none)
+        #expect(stream.apply(.tick, at: .milliseconds(23_200)) == .timedOut)
+        #expect(stream.phase == .idle)
+        #expect(!stream.isInterrupted)
+    }
+
     // MARK: - 1. KeyboardInteractionMachine Properties & TLA+ Trace Conformance
 
     @Test func keyboardInteractionMachineHoldsAllInvariantsAcross1000RandomSteps() {

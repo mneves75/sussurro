@@ -45,10 +45,9 @@ struct TranscriptDetailIOSView: View {
     @State private var retranscribing = false
     let model: AppModel
 
-    @State private var words: [TimedWord] = []
+    @State private var playback = TranscriptPlayback()
+    private var words: [TimedWord] { playback.words }
     @State private var showRaw = false
-    @State private var isPlaying = false
-    @State private var currentTime: Double = 0
     @State private var duration: Double = 0
     @State private var player: AVAudioPlayer?
     @State private var playbackTimer: Task<Void, Never>?
@@ -89,26 +88,9 @@ struct TranscriptDetailIOSView: View {
                 }
 
                 if entry.audioFileName != nil {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ProgressView(value: min(currentTime, duration), total: max(duration, 0.001))
-                            .accessibilityLabel(l.resolvedIsPortuguese ? "Reprodução" : "Playback")
-                        Button(
-                            isPlaying
-                                ? (l.resolvedIsPortuguese ? "Pausar" : "Pause")
-                                : (l.resolvedIsPortuguese ? "Reproduzir" : "Play Clip"),
-                            systemImage: isPlaying ? "pause.fill" : "play.fill"
-                        ) {
-                            togglePlayback()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(player == nil)
-                        .frame(minHeight: 44)
-                        Text(String(format: "%.1fs / %.1fs", currentTime, duration))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                    PlaybackControls(playback: playback, duration: duration, canPlay: player != nil, l: l) {
+                        togglePlayback()
                     }
-                    .padding()
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
                 }
 
                 if !words.isEmpty && !showRaw {
@@ -152,7 +134,7 @@ struct TranscriptDetailIOSView: View {
         .sheet(isPresented: $retranscribing) {
             RetranscriptionView(original: entry, model: model) { saved in
                 acceptedEntry = saved
-                words = saved.words
+                playback.load(saved.words)
                 showRaw = false
                 rebuildExportFile()
             }
@@ -160,7 +142,7 @@ struct TranscriptDetailIOSView: View {
         .sheet(item: $share) { $0 }
         .navigationTitle(entry.sourceName.isEmpty ? L10n.historyTitle(l) : entry.sourceName)
         .task {
-            words = await model.loadWords(for: entry.id)
+            playback.load(await model.loadWords(for: entry.id))
             await prepareAudioPlayer()
             guard !Task.isCancelled else { return }
             rebuildExportFile()
@@ -198,31 +180,14 @@ struct TranscriptDetailIOSView: View {
     }
 
     private var wordFlowView: some View {
-        let activeIdx = activeWordIndex(at: currentTime)
+        let flags = playback.flags
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 6)], alignment: .leading, spacing: 6) {
             ForEach(Array(words.enumerated()), id: \.element.id) { idx, word in
-                Button {
+                TranscriptWord(text: word.text, highlight: flags[idx]) {
                     seekAndPlay(to: word.start)
-                } label: {
-                    Text(word.text)
-                        .font(.body)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(
-                            idx == activeIdx ? Color.accentColor.opacity(0.28) : Color.secondary.opacity(0.1),
-                            in: RoundedRectangle(cornerRadius: 6)
-                        )
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
             }
         }
-    }
-
-    private func activeWordIndex(at time: Double) -> Int? {
-        guard isPlaying || time > 0 else { return nil }
-        return SubtitleFormatter.activeWordIndex(at: time, in: words)
     }
 
     private func prepareAudioPlayer() async {
@@ -236,13 +201,13 @@ struct TranscriptDetailIOSView: View {
 
     private func togglePlayback() {
         guard let player else { return }
-        if isPlaying {
+        if playback.isPlaying {
             player.pause()
-            isPlaying = false
+            playback.isPlaying = false
             playbackTimer?.cancel()
         } else {
             player.play()
-            isPlaying = true
+            playback.isPlaying = true
             startTimer()
         }
     }
@@ -250,10 +215,10 @@ struct TranscriptDetailIOSView: View {
     private func seekAndPlay(to timestamp: Double) {
         guard let player else { return }
         player.currentTime = max(0, timestamp)
-        currentTime = player.currentTime
-        if !isPlaying {
+        playback.time = player.currentTime
+        if !playback.isPlaying {
             player.play()
-            isPlaying = true
+            playback.isPlaying = true
             startTimer()
         }
     }
@@ -262,9 +227,9 @@ struct TranscriptDetailIOSView: View {
         playbackTimer?.cancel()
         playbackTimer = Task { @MainActor in
             while !Task.isCancelled, let player {
-                currentTime = player.currentTime
+                playback.time = player.currentTime
                 if !player.isPlaying {
-                    isPlaying = false
+                    playback.isPlaying = false
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(50))
@@ -317,5 +282,60 @@ struct TranscriptDetailIOSView: View {
             SecurityAuditLog.shared.record(.transcriptExport, outcome: .failure, actor: .localUser, origin: .iosHistory)
             exportFailed = true
         }
+    }
+}
+
+/// The only view that reads the playback clock, so a tick does not re-evaluate the transcript.
+private struct PlaybackControls: View {
+    let playback: TranscriptPlayback
+    let duration: Double
+    let canPlay: Bool
+    let l: AppUILanguage
+    let toggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ProgressView(value: min(playback.time, duration), total: max(duration, 0.001))
+                .accessibilityLabel(l.resolvedIsPortuguese ? "Reprodução" : "Playback")
+            Button(action: toggle) {
+                Label(
+                    playback.isPlaying
+                        ? (l.resolvedIsPortuguese ? "Pausar" : "Pause")
+                        : (l.resolvedIsPortuguese ? "Reproduzir" : "Play Clip"),
+                    systemImage: playback.isPlaying ? "pause.fill" : "play.fill"
+                )
+                .frame(minWidth: 120, minHeight: 32)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!canPlay)
+            .frame(minHeight: 44)
+            Text(String(format: "%.1fs / %.1fs", playback.time, duration))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+    }
+}
+
+private struct TranscriptWord: View {
+    let text: String
+    let highlight: PlaybackWordFlag
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(text)
+                .font(.body)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    highlight.isActive ? Color.accentColor.opacity(0.28) : Color.secondary.opacity(0.1),
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

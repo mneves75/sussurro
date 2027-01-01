@@ -24,6 +24,7 @@ final class SussurroStripView: UIView {
         case undoDictation
         case paste
         case fullAccessHint
+        case lockdownHint
         case fieldChanged
         case copyReply
         case message
@@ -350,6 +351,17 @@ final class SussurroStripView: UIView {
         showChip(.fullAccessHint, message: pt ? "Acesso Total" : "Full Access",
                  actionTitle: pt ? "Abrir" : "Open", dismissible: true, autoHideAfter: .seconds(8))
         chipLabel.accessibilityLabel = L10n.kbdFullAccessBanner(language)
+        chipActionButton.accessibilityLabel = L10n.kbdOpenApp(language)
+    }
+
+    /// Explains why Lockdown Mode blocks WebKit audio in the keyboard without leaving the user's app unasked.
+    func showLockdownHint(in language: AppUILanguage) {
+        let pt = language.resolvedIsPortuguese
+        showChip(.lockdownHint, message: pt ? "Isolamento ativo" : "Lockdown Mode",
+                 actionTitle: pt ? "Abrir" : "Open", dismissible: true, autoHideAfter: .seconds(8))
+        chipLabel.accessibilityLabel = pt
+            ? "O Modo de Isolamento bloqueia o ditado no teclado. Use o app Sussurro para ditar."
+            : "Lockdown Mode blocks dictation in the keyboard. Open Sussurro to dictate."
         chipActionButton.accessibilityLabel = L10n.kbdOpenApp(language)
     }
 

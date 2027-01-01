@@ -149,9 +149,11 @@ private struct LearningIOSView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(pairs, id: \.self) { pair in
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: "\(pair.typed) → \(pair.correction)")
+                        .fixedSize(horizontal: false, vertical: true)
                     Button(pt ? "Voltar a sugerir" : "Suggest again") { remove(.rejection(pair)) }
+                        .frame(minHeight: 44, alignment: .leading)
                         .accessibilityLabel(pt ? "Voltar a sugerir \(pair.correction) para \(pair.typed)"
                                                 : "Suggest \(pair.correction) again for \(pair.typed)")
                 }
@@ -169,7 +171,10 @@ private struct LearningIOSView: View {
         let words = review.words.filter { matches($0) }
         return Section {
             if query.isEmpty {
-                LabeledContent(pt ? "Pendentes" : "Pending", value: String(review.pendingCount))
+                LabeledContent(pt ? "Pendentes" : "Pending") {
+                    Text(review.pendingCount, format: .number)
+                        .monospacedDigit()
+                }
                 Text(pt
                      ? "Uma palavra fica pendente até aparecer em três sessões. Palavras de duas letras precisam ser mantidas duas vezes."
                      : "A word waits until it appears in three sessions. Choose Keep twice for two-letter words.")
@@ -193,7 +198,8 @@ private struct LearningIOSView: View {
                 }
             }
         } header: {
-            Text("\(L10n.learnedWordsTitle(l)) (\(words.count))")
+            Text("\(L10n.learnedWordsTitle(l)) (\(words.count.formatted(.number)))")
+                .monospacedDigit()
         }
     }
 

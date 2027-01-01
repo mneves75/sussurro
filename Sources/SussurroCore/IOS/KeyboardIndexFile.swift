@@ -16,6 +16,7 @@ final class IndexMemory: Sendable {
         self.isMapped = false
     }
 
+    /// Maps a regular file (never following symlinks) for reading. Clean pages stay outside Jetsam dirty RAM.
     init?(mapping path: String) {
         let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
         guard fd >= 0 else { return nil }
@@ -131,11 +132,11 @@ enum KeyboardIndexFile {
         return Reader(memory: memory, offset: header)
     }
 
+    /// Writes beside `url` and renames atomically, so a reader sees a whole file or none.
     @discardableResult
     static func write(to url: URL, key: Data, _ body: (inout Writer) -> Void) -> Bool {
-        let folder = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = url.lastPathComponent
+        let folder = url.deletingLastPathComponent(), name = url.lastPathComponent
+        // Clean stale unfinished temp files from a killed extension while leaving recent writes intact.
         for entry in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         where entry.hasPrefix(name + ".") && entry.hasSuffix(".tmp") {
             var info = stat()

@@ -6,19 +6,25 @@ Native **macOS 26/27 (Tahoe) Liquid Glass** menu bar dictation and local transcr
 
 **[Website (pt-BR / en-US)](https://mneves75.github.io/sussurro/)** · **[Security & Privacy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**
 
-> **Sussurro v0.15.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 40). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0150---2026-12-30).
+> **Sussurro v0.16.0** runs on Apple silicon Macs, iPhones and iPads with system version 26 or later (source build 42). [Watch both demos in Brazilian Portuguese or US English](https://mneves75.github.io/sussurro/) or [read the changes](CHANGELOG.md#0160---2026-12-31).
 
 ## iPhone and iPad
 
-Source **0.15.0 (40)** targets **1.0 (40)** on the App Store in Brazil and the US. Public availability depends on Apple approval.
+Source **0.16.0 (42)** is for the Mac, internal TestFlight and the App Store. The App Store submission in Brazil and the US is **1.0 (42)**. Public availability depends on Apple approval.
 
-The keyboard uses the letters you typed, the positions of your taps and the words around them. It works offline with Portuguese and English in the same sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, after `rapidp` for **rápido**, or after `meu pais` for **meu país**. The same keyboard keeps **meus pais** and **para nos ajudar**. Backspace undoes the last correction. Repeated rejections teach the keyboard to avoid that change. Open **Keyboard → Learning** or **Dictation → Learning** to see what the keyboard remembers. You can turn learning off, forget a word, restore an individual suggestion or clear everything learned. Personal vocabulary and explicit replacements stay available.
+The keyboard uses the letters you typed, the positions of your taps and the words around them. It works offline with Portuguese and English in the same sentence. Type `transcri` and tap **transcrição**. Press Space after `mensage` for **mensagem**, or after `meu pais` for **meu país**. The same keyboard keeps **meus pais**. Backspace undoes the last correction. Repeated rejections teach the keyboard to avoid that change. Open **Keyboard → Learning** or **Dictation → Learning** to see what the keyboard remembers. You can turn learning off, forget a word, restore an individual suggestion or clear everything learned. Personal vocabulary and explicit replacements stay available.
+
+## What changed in 0.16.0
+
+Applies learnings from auditing `anomalyco/hex` (`dc0f6c0`) plus a five-pass mobile and web UI polish: suggestion punctuation joiners, mid-sentence held space, smart quotes and em dashes (`--` → `—`), chorded Shift, quick punctuation/currency hold variants, smart dictation boundary spacing, quiet `<0.30 s` short-tap stop, inline Lockdown Mode hint, WebKit audio interruption resilience with localized errors, Duo/SE keyboard metrics, and Dynamic Type / AX5 + mobile-native web polish. See [the changes](CHANGELOG.md#0160---2026-12-31).
+
+## What changed in 0.15.1
+
+Combines the `0.14.1` keyboard/vocabulary fixes (#33), the twelve `0.15.0` performance wins (#45), and stronger `pt-BR` keyboard accent restoration, slip ranking and lexicon curation (#46). See [the changes](CHANGELOG.md#0151---2026-12-31).
 
 ## What changed in 0.15.0
 
-- **Instant keyboard startup and 54× less dirty RAM:** The bilingual dictionary index (`KeyboardIndexFile`) now maps directly from clean read-only pages (`2.74 ms` warm load, `+0.47 MB` dirty RAM vs `134.5 ms` / `+25.5 MB`).
-- **Fluid real-tap autocorrection in Portuguese and English:** Real taps now auto-correct accented Portuguese neighbor slips (`rapidp` → **rápido**, `coracai` → **coração**, `tambwm` → **também**, `vocw` → **você**), short neighbor slips (`you amd` → **and**) and contextual accents (`eu só`, `vou até`, `manda um áudio`, `abre a câmera`, `minha avó` / `meu avô`, `isso é`) without disturbing unknown names (`0/5` dead-center rewrites) or English phrases (`no audio`, `a camera`).
-- **51% more words with faster swipes:** Expanded the bundled dictionaries to `117,384` Portuguese and `99,280` English words (`216,664` total) while making swipe decoding faster (`3.4 ms` median / `6.9 ms` p95 EN, `4.4 ms` / `8.8 ms` p95 PT) via octave-major lower-bound pruning. See [measurements](docs/ios-benchmarks.md#0150-build-40).
+Less waiting and less memory. When the paired Mac refuses the connection, the iPhone tries its Tailscale address, if there is one, without the 12-second wait. If neither address connects, Automatic routing uses the iPhone's own engine. An interrupted model download can continue where it stopped. Large replacement dictionaries, long English recordings and imported files need less processor time or memory. The gains were measured on a Mac. See [the numbers](CHANGELOG.md#0150---2026-12-30).
 
 ## What changed in 0.14.1
 
@@ -27,6 +33,7 @@ Each keyboard prompt belongs to the field where you started it. Switching fields
 In **Dictation**, entering a word you already saved shows its spelling and keeps your input. Manual entry allows distinct accented spellings. Import flags accent differences for review. When reviewing a transcription, you can reuse an exact saved spelling for a new replacement. Turn on **Always replace** to create the rule.
 
 To remove a phrase, leave **Replace with** completely empty. A space counts as replacement text. The rule preserves the spaces on either side of the phrase, so removing a word in mid-sentence can leave two spaces.
+
 
 ## Dictation and learning
 
@@ -113,7 +120,7 @@ The host gives a fresh keyboard request priority over recovery. If the host is a
 ## Highlights
 
 - **In-Process Metal Inference (`~20–35 ms`):** Links `CohereMetal` directly inside `actor CohereMetalActor`, keeping 871 MB weights mmap'd once. Calls `engine.keepWarm()` strictly while recording so M5 Pro GPU clocks stay hot without idle battery drain.
-- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff and host ownership, keyboard interaction, keyboard planes, keyboard audio, keyboard capture ownership, warm-session, paste delivery, audio capture lifecycle, companion session, companion routing, engine routing, and model install lifecycle state machines are modeled in `Specs/` (15 TLA+ models, `5,082` distinct states), model-checked, and trace-verified (`everystate conform`) in CI.
+- **Formally Verified Lifecycle (`everystate` TLA+):** Core dictation, Push-to-Talk, iOS capture handoff and host ownership, keyboard interaction, keyboard planes, keyboard audio, keyboard capture ownership, warm-session, paste delivery, audio capture lifecycle, companion session, companion routing, engine routing, and model install lifecycle state machines are modeled in `Specs/` (15 TLA+ models, `5,090` distinct states), model-checked, and trace-verified (`everystate conform`) in CI.
 - **Keyboard audio.** The local meter waits for a real microphone signal. If the stream stalls, the keyboard ends capture and processes any audio it received. Warm sessions send the keyboard a level every 150 ms while recording.
 - **Recover dictation on iOS.** With Full Access enabled, tap the history icon beside the voice key to choose from five recent transcripts. The menu loads saved text on demand. If the destination changes, an eligible field offers **Insert here** for 12 seconds. Otherwise the saved transcript remains in History. It does not collect clipboard history.
 - **Keyboard and Mac Companion.** The keyboard supports slide-to-select accents, a spacebar trackpad and three suggestion slots. Its voice bar shows the dictation language and recent levels during local and app-assisted dictation. On a 10-second synthetic signal the existing `SRB2` codec sent 44,165 B versus 98,967 B with `SRB1`. The [benchmarks](docs/ios-benchmarks.md) distinguish request bodies, response bodies and total traffic.
@@ -150,6 +157,8 @@ The host gives a fresh keyboard request priority over recovery. If the host is a
 ```sh
 INSTALL_APPS=1 ./Scripts/package_app.sh release
 ```
+
+Before you give the app to anyone else, run `./Scripts/notarize_app.sh`. It uploads the installed app to Apple, waits for approval and attaches the ticket, so other Macs open it. It needs the `asc` command, signed in with `asc auth login`.
 
 `./init.sh` and CI use SwiftPM's default Swift Build. The deprecated native backend (`swift test --build-system native`, or `SWIFTPM_BUILD_SYSTEM=native` for packaging) cannot find the FoundationModels macro plugin on Xcode 27.2. Use it only on a toolchain where it still builds. The packaging script queries the selected backend for the binary and resource bundle paths.
 

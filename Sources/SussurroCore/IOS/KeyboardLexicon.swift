@@ -134,7 +134,7 @@ public final class KeyboardLexicon: Sendable {
         let writer: Task<Void, Never> = sharedLoads.coldWrites.withLock { writes in
             if let existing = writes[cacheKey] { return existing }
             let created = Task.detached(priority: .userInitiated) {
-                defer { sharedLoads.coldWrites.withLock { $0.removeValue(forKey: cacheKey) } }
+                defer { _ = sharedLoads.coldWrites.withLock { $0.removeValue(forKey: cacheKey) } }
                 let built = KeyboardLexicon(portuguese: portuguese, english: english)
                 guard built.isReady else { return }
                 built.save(to: indexFile, key: indexKey, portuguese: portuguese, english: english)
@@ -148,6 +148,7 @@ public final class KeyboardLexicon: Sendable {
         }
         return KeyboardLexicon(portuguese: portuguese, english: english)
         #else
+        // Only the replay scripts load the lists on a Mac, where this folder is shared by every app.
         return KeyboardLexicon(portuguese: portuguese, english: english)
         #endif
     }
@@ -161,7 +162,7 @@ public final class KeyboardLexicon: Sendable {
         }
         let built = KeyboardLexicon(portuguese: portuguese, english: english)
         guard let key, built.isReady else { return (built, nil) }
-        return (built, Task.detached(priority: .medium) {
+        return (built, Task.detached(priority: .utility) {
             built.save(to: file, key: key, portuguese: portuguese, english: english)
         })
     }
@@ -372,6 +373,23 @@ public final class KeyboardLexicon: Sendable {
         }
     }
 
+    /// Whether the exact spelling (with or without accents) exists in the Portuguese list.
+    func portugueseExactExists(_ word: String) -> Bool {
+        TypingDistance.keys(word).flatMap { portuguese.match($0, anyAccent: false) } != nil
+    }
+
+    /// When a bare spelling is absent from Portuguese but exists only in accented form, returns the
+    /// offered accented candidate together with the bare word's English rank (or `.unlisted`).
+    func portugueseAccentRestore(for word: String) -> (match: RankedWords.Match, englishRank: Float)? {
+        guard let keys = TypingDistance.keys(word), !keys.isEmpty else { return nil }
+        guard portuguese.match(keys, anyAccent: false) == nil else { return nil }
+        guard let accented = portuguese.match(keys, anyAccent: true),
+              accented.isOffered, !accented.isVulgar, allowsSuggestion(accented.word),
+              accented.word.lowercased() != word.lowercased() else { return nil }
+        let englishRank = english.rank(of: keys, anyAccent: false)
+        return (accented, englishRank)
+    }
+
     /// How the lists write a word: “iPhone” for “iphone”, “sla” for “Sla”, “Apple” for “apple”.
     /// `isWord` tells whether it is right in lowercase too.
     func spelling(of word: String) -> (match: RankedWords.Match?, isWord: Bool) {
@@ -473,6 +491,7 @@ struct RankedWords: Sendable {
         self.beamIndex = WordBeamIndex(lines: self.lines)
     }
 
+    /// A line is saved as five numbers. Its words are a place in `source`, the list it came from.
     fileprivate func write(to file: inout KeyboardIndexFile.Writer, source: Data) {
         var table: [UInt32] = []
         for letter in lines.keys.sorted() {

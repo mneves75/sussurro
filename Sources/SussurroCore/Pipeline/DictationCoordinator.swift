@@ -36,6 +36,13 @@ public enum DictationPhase: Equatable, Sendable {
         if case let .transcribing(progress) = self { return progress }
         return nil
     }
+
+    /// What the HUD animates on. The live preview text changes about twice a second, and a spring
+    /// restarted at each change never settles, so the text is left out.
+    public var hudAnimationKey: DictationPhase {
+        guard case let .recording(handsFree, startedAt, _) = self else { return self }
+        return .recording(handsFree: handsFree, startedAt: startedAt, livePreview: nil)
+    }
 }
 
 public enum AppNavigationRoute: Equatable, Sendable {
@@ -182,6 +189,7 @@ public final class DictationCoordinator {
             guard let self else { return }
             let loaded = await self.historyStore.loadEntries()
             let bytes = await self.historyStore.totalClipsBytes()
+            guard !Task.isCancelled else { return }
             if self.history.isEmpty {
                 self.history = loaded
             } else {
@@ -862,6 +870,7 @@ public final class DictationCoordinator {
     }
 
     public func clearHistory() {
+        historyLoadTask?.cancel()
         let deleted = history.map { SyncTombstone(id: $0.id) }
         settings.entryTombstones += deleted
         history.removeAll()
@@ -1579,6 +1588,20 @@ public final class DictationCoordinator {
         }
     }
 
+    public func discardPartialCoreMLDownload() async {
+        guard !isInstallingCoreML else { return }
+        isInstallingCoreML = true
+        coreMLInstallStatus = ""
+        defer { isInstallingCoreML = false }
+        do {
+            try await CohereCoreMLInstaller.discardKeptDownload()
+        } catch let error as CohereCoreMLInstaller.InstallError {
+            coreMLInstallStatus = error.localizedDescription(portuguese: preferPortugueseUI)
+        } catch {
+            coreMLInstallStatus = error.localizedDescription
+        }
+    }
+
     public func removeCoreMLModel() async {
         guard !isInstallingCoreML else { return }
         let isPT = preferPortugueseUI
@@ -1665,6 +1688,20 @@ public final class DictationCoordinator {
             } else {
                 kirinkiInstallStatus = error.localizedDescription
             }
+        }
+    }
+
+    public func discardPartialKirinkiDownload() async {
+        guard !isInstallingKirinki else { return }
+        isInstallingKirinki = true
+        kirinkiInstallStatus = ""
+        defer { isInstallingKirinki = false }
+        do {
+            try await KirinkiCoreMLInstaller.discardKeptDownload()
+        } catch let error as KirinkiCoreMLInstaller.InstallError {
+            kirinkiInstallStatus = error.localizedDescription(portuguese: preferPortugueseUI)
+        } catch {
+            kirinkiInstallStatus = error.localizedDescription
         }
     }
 

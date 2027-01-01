@@ -655,4 +655,39 @@ struct TouchAutocorrectTests {
         storeA.learnExplicitly("FreshAfterClear")
         #expect(storeB.suggestionSnapshot().words == ["FreshAfterClear"])
     }
+
+    @Test func accentedPortugueseSubstitutionsWithTouchTraceAndUnknownNamesStayLiteral() {
+        let checker = NarrowChecker()
+        var engine = KeyboardAutocorrectEngine()
+        func slots(_ typed: String, trace: TouchTrace) -> [KeyboardSuggestion] {
+            engine.suggestions(contextBefore: typed, primaryLanguage: .pt, checker: checker,
+                               learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
+                               lexicon: Self.lexicon, touchTrace: trace)
+        }
+        for (typed, expected) in [
+            ("tanbem", "também"), ("alnoco", "almoço"), ("codugo", "código"),
+            ("prpximo", "próximo"), ("rapifo", "rápido"), ("coracso", "coração"),
+            ("amabha", "amanhã"), ("servuco", "serviço"), ("emtao", "então"),
+        ] {
+            let centered = slots(typed, trace: Self.centerTrace(typed))
+            #expect(centered.first(where: \.willAutoReplace)?.replacement == expected,
+                    "Centered tap '\(typed)' expected '\(expected)', got \(centered.map { $0.replacement + ($0.willAutoReplace ? "*" : "") })")
+        }
+        for (steps, expected) in [
+            ([("p", "p"), ("r", "r"), ("e", "e"), ("c", "v"), ("o", "o")] as [(intended: Character, hit: Character)], "preço"),
+            ([("o", "o"), ("p", "p"), ("c", "v"), ("a", "a"), ("o", "o")] as [(intended: Character, hit: Character)], "opção"),
+        ] {
+            let word = String(steps.map(\.hit))
+            let offered = slots(word, trace: Self.centerTrace(word))
+            #expect(offered.contains { $0.replacement == expected }, "5-letter '\(word)' should still offer '\(expected)'")
+            let bordered = slots(word, trace: Self.borderTrace(steps))
+            #expect(bordered.first(where: \.willAutoReplace)?.replacement == expected,
+                    "Border tap '\(word)' should auto-replace to '\(expected)', got \(bordered.map { $0.replacement + ($0.willAutoReplace ? "*" : "") })")
+        }
+        for name in ["fadil", "karima", "jannis", "zulmira", "taiane"] {
+            let centered = slots(name, trace: Self.centerTrace(name))
+            #expect(centered.allSatisfy { !$0.willAutoReplace },
+                    "Dead-center unknown name '\(name)' must never auto-rewrite, got \(centered.map(\.replacement))")
+        }
+    }
 }

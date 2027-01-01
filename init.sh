@@ -39,11 +39,12 @@ case "$cmd" in
     ;;
   check-models)
     echo "==> Running live-weight model integration tests..."
+    # Core ML keeps a compiled model warm while any suite holds it, which hides a slow first dictation.
     if [[ -f "$HOME/.cache/cohere-metal/nano/weights.bin" ]]; then
-      "${swift_test[@]}" --filter IntegrationTests
+      "${swift_test[@]}" --no-parallel --filter IntegrationTests
     else
       echo "Note: skipping CohereMetalIntegrationTests (weights absent at ~/.cache/cohere-metal/nano/weights.bin)."
-      "${swift_test[@]}" --filter CoreMLIntegrationTests
+      "${swift_test[@]}" --no-parallel --filter CoreMLIntegrationTests
     fi
     ;;
   web)

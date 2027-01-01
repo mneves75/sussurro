@@ -203,23 +203,24 @@ struct HexHomeIOSView: View {
 
             // App Interface Language + Utilities
             VStack(spacing: 0) {
-                HStack {
-                    Label(L10n.interfaceLanguageLabel(l), systemImage: "globe")
-                        .font(.subheadline)
-                    Spacer()
-                    Picker(L10n.interfaceLanguageLabel(l), selection: Binding(
-                        get: { model.uiLanguage },
-                        set: { model.setUILanguage($0) }
-                    )) {
-                        ForEach(AppUILanguage.allCases) { option in
-                            Text(option.displayName(in: l)).tag(option)
-                        }
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Label(L10n.interfaceLanguageLabel(l), systemImage: "globe")
+                            .font(.subheadline)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 8)
+                        interfaceLanguagePicker
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(L10n.interfaceLanguageLabel(l), systemImage: "globe")
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        interfaceLanguagePicker
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
+                .frame(minHeight: 44)
 
                 Divider().padding(.leading, 14)
 
@@ -248,6 +249,19 @@ struct HexHomeIOSView: View {
 
     private var aboutTitle: String {
         l.resolvedIsPortuguese ? "Sobre o Sussurro" : "About Sussurro"
+    }
+
+    private var interfaceLanguagePicker: some View {
+        Picker(L10n.interfaceLanguageLabel(l), selection: Binding(
+            get: { model.uiLanguage },
+            set: { model.setUILanguage($0) }
+        )) {
+            ForEach(AppUILanguage.allCases) { option in
+                Text(option.displayName(in: l)).tag(option)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
     }
 
     @ViewBuilder

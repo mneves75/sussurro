@@ -277,12 +277,17 @@ final class AccentCalloutView: UIView {
                 palette.actionFill.setFill()
                 UIBezierPath(roundedRect: cell.insetBy(dx: 1, dy: 1), cornerRadius: 7.9).fill()
             }
+            let text = variants[i] as NSString
+            var drawFont = font
+            var size = text.size(withAttributes: [.font: drawFont])
+            if size.width > cell.width - 4, size.width > 0 {
+                drawFont = font.withSize(max(13, font.pointSize * (cell.width - 4) / size.width))
+                size = text.size(withAttributes: [.font: drawFont])
+            }
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: font,
+                .font: drawFont,
                 .foregroundColor: selected ? palette.actionText : palette.keyText,
             ]
-            let text = variants[i] as NSString
-            let size = text.size(withAttributes: attrs)
             text.draw(at: CGPoint(x: cell.midX - size.width / 2, y: cell.midY - size.height / 2), withAttributes: attrs)
         }
     }

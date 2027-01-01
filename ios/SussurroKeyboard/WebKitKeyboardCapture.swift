@@ -22,6 +22,7 @@ final class WebKitKeyboardCapture: NSObject, WKNavigationDelegate, WKUIDelegate,
     private var onFailure: (@MainActor (String) -> Void)?
     private var onStopped: (@MainActor () -> Void)?
     private var watchdog: Task<Void, Never>?
+    private var uiLanguage: AppUILanguage = .system
     var isCapturing: Bool { audio.phase != .idle }
     var isAvailable: Bool { !needsRebuild && !(capability?.isUnavailable ?? false) }
 
@@ -49,11 +50,14 @@ final class WebKitKeyboardCapture: NSObject, WKNavigationDelegate, WKUIDelegate,
     }
 
     func startCapture(
+        uiLanguage: AppUILanguage = .system,
         onSamples: @escaping @MainActor ([Float], Float) -> Void,
         onFailure: @escaping @MainActor (String) -> Void
     ) {
+        self.uiLanguage = uiLanguage
+        let pt = uiLanguage.resolvedIsPortuguese
         guard isAvailable, !isCapturing else {
-            onFailure("Captura no teclado indisponível.")
+            onFailure(pt ? "Captura no teclado indisponível." : "In-keyboard capture is unavailable.")
             return
         }
         session &+= 1
@@ -66,7 +70,10 @@ final class WebKitKeyboardCapture: NSObject, WKNavigationDelegate, WKUIDelegate,
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled, let self, self.session == session else { return }
                 if self.audio.apply(.tick, at: self.now) == .timedOut {
-                    self.fail("Sem sinal do microfone. Tente novamente no app Sussurro.")
+                    let msg = self.uiLanguage.resolvedIsPortuguese
+                        ? "Sem sinal do microfone. Tente novamente no app Sussurro."
+                        : "No microphone signal. Try again in the Sussurro app."
+                    self.fail(msg)
                     return
                 }
             }
@@ -76,8 +83,8 @@ final class WebKitKeyboardCapture: NSObject, WKNavigationDelegate, WKUIDelegate,
 
     private func evaluateStartScript() {
         webView.evaluateJavaScript("window.sussurroStart(\(session)); true;") { [weak self, session] _, error in
-            guard let self, self.session == session, self.isCapturing, let error else { return }
-            self.fail(error.localizedDescription)
+            guard let self, self.session == session, self.isCapturing, error != nil else { return }
+            self.fail(Self.localizedError(code: "capture_failed", language: self.uiLanguage))
         }
     }
 
@@ -135,7 +142,10 @@ final class WebKitKeyboardCapture: NSObject, WKNavigationDelegate, WKUIDelegate,
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        fail("Processo de áudio WebKit encerrado pelo sistema.")
+        let msg = uiLanguage.resolvedIsPortuguese
+            ? "Processo de áudio WebKit encerrado pelo sistema."
+            : "WebKit audio process was terminated by the system."
+        fail(msg)
     }
 
     // MARK: - WKUIDelegate
@@ -173,13 +183,33 @@ final class WebKitKeyboardCapture: NSObject, WKNavigationDelegate, WKUIDelegate,
             if case let .display(level) = audio.apply(.samples(samples), at: now) {
                 onSamples?(samples, level)
             }
+        case "interrupted":
+            if isCapturing, body["id"] as? Int == session { audio.apply(.interrupted, at: now) }
+        case "resumed":
+            if isCapturing, body["id"] as? Int == session { audio.apply(.resumed, at: now) }
         case "stopped":
             if body["id"] as? Int == session, audio.phase == .draining { finish() }
         case "error":
             guard isCapturing, body["id"] as? Int == session else { return }
-            fail(body["message"] as? String ?? "Erro ao capturar áudio.")
+            fail(Self.localizedError(code: body["code"] as? String, language: uiLanguage))
         default:
             break
+        }
+    }
+
+    static func localizedError(code: String?, language: AppUILanguage) -> String {
+        let pt = language.resolvedIsPortuguese
+        return switch code {
+        case "mic_denied":
+            pt ? "Permissão de microfone negada." : "Microphone permission denied."
+        case "mic_unavailable":
+            pt ? "Microfone indisponível." : "Microphone unavailable."
+        case "mic_disconnected":
+            pt ? "Microfone desconectado." : "Microphone disconnected."
+        case "mic_busy":
+            pt ? "Microfone ocupado por outro app." : "Microphone is busy in another app."
+        default:
+            pt ? "Erro ao capturar áudio." : "Audio capture error."
         }
     }
 
@@ -198,10 +228,10 @@ final class WebKitKeyboardCapture: NSObject, WKNavigationDelegate, WKUIDelegate,
     window.sussurroStart = async function(id) {
       if (current) release(current);
       const job = current = {id};
-      const fail = message => {
+      const fail = (message, code) => {
         if (current !== job) return;
         release(job);
-        post({type: "error", id, message});
+        post({type: "error", id, message, code});
       };
       try {
         const audio = {channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false};
@@ -213,14 +243,19 @@ final class WebKitKeyboardCapture: NSObject, WKNavigationDelegate, WKUIDelegate,
         }
         if (current !== job) return release(job);
         const track = job.stream.getAudioTracks()[0];
-        if (!track || track.readyState === "ended") return fail("Microfone indisponível.");
-        track.onended = () => fail("Microfone desconectado.");
+        if (!track || track.readyState === "ended") return fail("Microphone unavailable.", "mic_unavailable");
+        track.onended = () => fail("Microphone disconnected.", "mic_disconnected");
         const ctx = job.ctx = new AudioContext();
-        const resume = () => {
-          if (current === job && (ctx.state === "suspended" || ctx.state === "interrupted"))
-            ctx.resume().catch(() => {});
+        const reportState = () => {
+          if (current !== job) return;
+          if (track.muted || ctx.state === "suspended" || ctx.state === "interrupted") {
+            post({type: "interrupted", id});
+            if (ctx.state === "suspended" || ctx.state === "interrupted") ctx.resume().catch(() => {});
+          } else if (ctx.state === "running") {
+            post({type: "resumed", id});
+          }
         };
-        ctx.onstatechange = track.onunmute = resume;
+        ctx.onstatechange = track.onmute = track.onunmute = reportState;
         await ctx.resume();
         if (current !== job) return;
         const source = ctx.createMediaStreamSource(job.stream);
@@ -240,7 +275,12 @@ final class WebKitKeyboardCapture: NSObject, WKNavigationDelegate, WKUIDelegate,
         source.connect(node);
         node.connect(ctx.destination);
       } catch (error) {
-        fail(error.message || String(error));
+        const name = error && error.name;
+        let code = "capture_failed";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") code = "mic_denied";
+        else if (name === "NotFoundError" || name === "DevicesNotFoundError") code = "mic_unavailable";
+        else if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") code = "mic_busy";
+        fail("", code);
       }
     };
     window.sussurroStop = async function(discard, id) {

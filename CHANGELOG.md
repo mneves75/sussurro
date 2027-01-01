@@ -6,17 +6,56 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-31
+
+Build 42 applies the latest learnings from auditing `anomalyco/hex` (`dc0f6c0`) alongside a five-pass mobile and web UI polish (`/break-ui`, `/fix-layout-shift`, `/mobile-native`, `/improve-animations review`, `/emil-design-eng`).
+
+### Keyboard & Dictation
+
+- **Smart suggestion joiners & held mid-sentence space:** Typing `,`, `.`, `!`, `?`, `;`, or `:` right after tapping a suggestion drops the suggestion's trailing space (`“o que,”` instead of `“o que ,”`). Pressing Space or tapping a suggestion mid-sentence before an existing space or closing mark holds the space instead of doubling it, flushing it only when you start the next word.
+- **Smart quotes, em dashes & quick punctuation holds:** Prose fields curl `"` and `'` (`“ ” ‘ ’`) and turn `--` into `—` while honoring `smartQuotesType == .no` and `smartDashesType == .no`. Holding `.`, `-`, `?`, `!`, `$`, `"`, or `'` opens quick punctuation and currency variants (`! ? , … : ;`, `— – •`, `R$ € £ ¥`), with automatic font scaling on narrow keys.
+- **Chorded Shift & sharper auto-capitalization:** Holding Shift while tapping multiple letters keeps uppercase until you lift Shift — including at sentence start when auto-capitalization is active (`KeyboardPlane.tla` formally verified across 15 distinct states; 5,090 total across all 15 models). Auto-capitalization now recognizes closing quotes/brackets and `…`, and avoids capitalizing when a web field reports `nil` before-text while `hasText` is true.
+- **Smart dictation spacing:** Persisted dictations add a leading space after an adjacent word and omit the trailing space before an existing space or closing mark, while keeping one-tap Undo exact.
+- **Capture reliability & layout:** Stopping dictation before `0.30 s` ends quietly without an error toast. Lockdown Mode explains itself inline with an explicit **Open** action instead of silently hopping out of the active app. WebKit audio capture pauses its silence watchdog during transient iOS audio interruptions (bounded to 12 s) and localizes every error message in pt-BR and en-US. Added iPhone SE (`42 pt`) and iOS 27.3+ folded Duo cover (`18.5 pt`) keyboard metrics.
+
+### Mobile & Web Polish
+
+- Adapted iOS setup checklist rows, replacement rule rows, Home language picker, Companion actions, Model Manager download row, and Learning counters for narrow (`320 pt`) and AX5 Dynamic Type without clipping or digit jitter; stabilized Play/Pause button width in transcript playback.
+- Updated `docs/` with `viewport-fit=cover` + safe-area insets, pointer-gated `:hover`, `-webkit-tap-highlight-color: transparent`, `overscroll-behavior: contain` on inner scrollable panels, `--ease-out` (`cubic-bezier(0.23, 1, 0.32, 1)`), and 140 ms tactile press feedback (reduced-motion safe).
+- Guarded `DictationCoordinator.bootstrap()` history load against task cancellation.
+
+## [0.15.1] - 2026-12-31
+
+Build 41 integrates PR #33 (`0.14.1` build 39), PR #45 (`0.15.0` build 40, twelve performance wins) and PR #46 (`pt-BR` keyboard dictionary and autocorrect). It targets the Mac app, internal TestFlight and the App Store. `1.0 (41)` replaced `1.0 (39)` in App Review on 2026-12-31.
+
+### Keyboard (`pt-BR`)
+
+- Restores common Portuguese accents on 6–7 letter typos and frequent 5-letter words with centered taps while keeping unknown 5-letter names (`fadil`) literal (`score <= 1.55`), and lowers the spatial touch accent penalty (`accentCost = 0.25`).
+- Restores Portuguese-only accented words whose bare spelling collides with English (`irmã`, `chão`, `mão`, `vídeo`, `câmera`, `sofá`, `café`, `áudio`, `João`, `francês`, `cadê`) without overriding Portuguese words accepted by iOS (`ele mascara`) or ambiguous English phrases (`no audio`, `do audio`, `no cafe`).
+- Keeps 108 chat abbreviations, including `amgs`, `sla`, `qnd` and `oque`, out of suggestions from the Portuguese list. You can still type them, save your own spelling or tap **o que** to expand `oque`.
+- The Portuguese list gains 24 entries and drops 42. Six existing abbreviations now use capital letters, including `UTI` and `AVC`.
+
 ## [0.15.0] - 2026-12-30
 
-Build 40 targets App Store version `1.0` for iPhone and iPad. The Mac and source version is `0.15.0`.
+Build 40 makes slow paths faster and lighter. The ratios below were measured on a Mac with synthetic data. The iPhone gains still need to be timed on a device.
 
-### Keyboard & Dictionary
+### Added
 
-- **Zero-copy memory-mapped lexicon index (`KeyboardIndexFile`).** The keyboard compiles its bidirectional lookup tables and trie once into an `O_NOFOLLOW` CRC-32-validated, Mach-O-UUID-keyed cache file and maps clean read-only pages on launch. Warm load drops from `134.5 ms` / `+25.5 MB` dirty RAM to `2.74 ms` / `+0.47 MB` dirty RAM (49× faster load, 54× less dirty RAM), and memory-warning recovery coalesces any in-flight build instead of rebuilding twice.
-- **Fluid real-tap autocorrection in Brazilian Portuguese and English.** Accented 4–7 letter Portuguese slips (`rapidp` → **rápido**, `tambwm` → **também**, `coracai` → **coração**, `otimp` → **ótimo**, `vocw` → **você**), short neighbor slips (`you amd` → **and**), and longer two-slip dictionary guesses now auto-correct on real centered taps while keeping unknown names untouched (`0/5` dead-center rewrites). In simulator real-tap replays (`--typed`), Portuguese short slips jumped from `11.1%` to `55.6%`, first-letter slips from `80.5%` to `93.0%`, regular slips from `78.1%` to `86.7%`, and English short slips from `23.3%` to `68.3%` (`0` wrong). Across 18,708 unaccented Portuguese words (`--accents`), wrong rewrites fell from `25` to `2` (PT first) and from `38` to `5` (EN first).
-- **Richer contextual accents and next-word predictions.** Added unambiguous Portuguese contextual rules (`eu só`, `vou até`, `manda um áudio/vídeo`, `abre a câmera`, `na área`, `não dá`, `minha avó` / `meu avô`, `o público`, `vou lá`, `pra cá`, `a pé`, `com fé`, `isso é`, `a série`, `entre nós`) while preserving English phrases (`no audio`, `no video`, `a camera`, `so good`, `I ate`) and Portuguese clitics (`para nos ajudar`, `todos nos ajudaram`). Expanded next-word bigrams to 160+ Portuguese and English triggers.
-- **51% larger bilingual vocabulary (216,664 words, 212,600+ offered).** Expanded English from `28,756` to `95,700+` offered words using pinned upstream frequency lists and Portuguese to `116,890+` offered words with modern tech, everyday, medical, financial and colloquial terms, while filtering `?`-marked unoffered abbreviations across completions, guesses, learned words, contacts and swipes and blocking 29 additional vulgar derivatives.
-- **Faster keystrokes and swipes.** Mid-word typing defers synchronous `UITextChecker` guesses and multi-probe accent scans until Space/pause, `LearnedWordsStore` verifies its backup-excluded epoch file via `lstat` (`3.75 µs/key` vs `113.8 µs/key`, 30× faster), `TypingDistance` fits its substitution table in L1 cache (`5.4 KB`), UIKit caches touch geometry, key text metrics, callout paths and skips redundant strip updates, and octave-pruned `KeyboardGlideDecoder` runs in `3.4 ms` median / `6.9 ms` p95 (EN) and `4.4 ms` / `8.8 ms` p95 (PT) — faster than 0.14 even with 51% more words.
+- A model download that loses its connection continues where it stopped if the server supports it. The app retries up to three times while new data arrives, and Retry continues from the same point. **Discard Partial Download** removes the unfinished file while no model is installed.
+
+### Changed
+
+- When the paired Mac refuses the connection, the iPhone no longer waits 12 seconds. It tries the Tailscale address if there is one. If neither address connects, Automatic routing uses the iPhone's own engine and Mac Only reports the failure. If the paired address stays silent, the Tailscale address is tried after half a second. A Mac that never answers took about 8 seconds in our test.
+- Dictionaries with more than 512 replacement rules no longer compile every rule on each dictation (520 rules: 392 to 1.6 ms).
+- The iOS keyboard saves its word index after the first launch of a build and maps it on later launches (38.8 to 2.8 ms of processor time, 26.5 to 3.6 MB of memory). If the file can't be saved, the keyboard rebuilds the index as before.
+- In a warm keyboard session, the iPhone starts warming up an available local speech engine when recording begins, unless the paired Mac is configured to handle the request. If Automatic routing later falls back to the iPhone, local loading may begin after Stop.
+- Uncompressed WAV, AIFF and CAF files and most M4A files are decoded once instead of twice on system 27.
+- Long English recordings keep about 16 MB more memory while decoding one hour, down from 842 MB. Stopping also interrupts a running preview.
+- Verifying and unpacking a model no longer holds the whole archive in memory.
+- A shared file that fails to transcribe is not decoded again on every return to the app. A new launch, changed settings or a changed file tries it again.
+- With the History window or the menu bar panel open, microphone levels redraw only the small signal.
+- The recording overlay no longer restarts its animation for each piece of preview text.
+- During playback on iPhone and iPad, only the playback controls and the words whose highlight changes are redrawn. Processor time falls by about half and an open transcript uses about 90 MB more memory.
 
 ## [0.14.1] - 2026-12-30
 

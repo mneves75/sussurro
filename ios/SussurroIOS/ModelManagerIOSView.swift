@@ -12,6 +12,10 @@ struct ModelManagerIOSView: View {
 
     private var l: AppUILanguage { model.uiLanguage }
 
+    private var discardLabel: String {
+        l.resolvedIsPortuguese ? "Descartar download incompleto" : "Discard Partial Download"
+    }
+
     var body: some View {
         List {
             Section {
@@ -77,6 +81,7 @@ struct ModelManagerIOSView: View {
                     "Jetsam Kill Guard",
                     value: killCount >= 2 ? "Tripped (\(killCount))" : "OK (\(killCount)/2)"
                 )
+                .monospacedDigit()
 
                 if killCount > 0 {
                     Button(l.resolvedIsPortuguese ? "Reiniciar Kill Guard" : "Reset Keyboard Kill Guard") {
@@ -97,7 +102,7 @@ struct ModelManagerIOSView: View {
                 }
                 .disabled(model.isInstallingCoreML || CohereCoreMLModelStore.isUsingOverrideDirectory)
 
-                HStack {
+                HStack(spacing: 12) {
                     TextField(l.resolvedIsPortuguese ? "URL HTTPS opcional (.zip)" : "Optional HTTPS .zip URL", text: $customZipURLString)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
@@ -105,11 +110,20 @@ struct ModelManagerIOSView: View {
                     Button(l.resolvedIsPortuguese ? "Baixar" : "Download") {
                         Task { await model.installCoreML(.mirror(customZipURLString)) }
                     }
+                    .buttonStyle(.borderless)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minHeight: 44)
                     .disabled(model.isInstallingCoreML || AppModel.ModelSource.mirrorURL(customZipURLString) == nil || CohereCoreMLModelStore.isUsingOverrideDirectory)
                 }
 
                 if model.isInstallingCoreML {
                     ProgressView(model.coreMLInstallMessage)
+                }
+                if !model.coreMLInstalled, !model.isInstallingCoreML, CohereCoreMLInstaller.hasKeptDownload() {
+                    Button(discardLabel, role: .destructive) {
+                        Task { await model.discardPartialCoreMLDownload() }
+                    }
+                    .disabled(CohereCoreMLModelStore.isUsingOverrideDirectory)
                 }
                 if model.coreMLInstalled {
                     Button(l.resolvedIsPortuguese ? "Remover pacote Core ML" : "Remove Core ML Bundle", role: .destructive) {
@@ -160,6 +174,7 @@ struct ModelManagerIOSView: View {
                     "Kirinki Kill Guard",
                     value: kirinkiKillCount >= 2 ? "Tripped (\(kirinkiKillCount))" : "OK (\(kirinkiKillCount)/2)"
                 )
+                .monospacedDigit()
                 if kirinkiKillCount > 0 {
                     Button(l.resolvedIsPortuguese ? "Reiniciar Kirinki Kill Guard" : "Reset Kirinki Kill Guard") {
                         LoadGuard(modelKey: "kirinkiCoreML").reset()
@@ -178,6 +193,12 @@ struct ModelManagerIOSView: View {
                 .disabled(model.isInstallingCoreML || KirinkiCoreMLModelStore.isUsingOverrideDirectory)
                 if model.isInstallingCoreML && !model.kirinkiInstallMessage.isEmpty {
                     ProgressView(model.kirinkiInstallMessage)
+                }
+                if !model.kirinkiInstalled, !model.isInstallingCoreML, KirinkiCoreMLInstaller.hasKeptDownload() {
+                    Button(discardLabel, role: .destructive) {
+                        Task { await model.discardPartialKirinkiDownload() }
+                    }
+                    .disabled(KirinkiCoreMLModelStore.isUsingOverrideDirectory)
                 }
                 if model.kirinkiInstalled {
                     Button(l.resolvedIsPortuguese ? "Remover Kirinki-110M" : "Remove Kirinki-110M", role: .destructive) {

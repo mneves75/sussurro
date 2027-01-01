@@ -25,6 +25,8 @@ final class SussurroKeyPlaneView: UIView {
     enum Action: Equatable {
         case character(String)
         case shift
+        case shiftDown
+        case shiftUp
         case layerSwitch(KeyboardLayer)
         case globe
         case emoji
@@ -300,6 +302,7 @@ final class SussurroKeyPlaneView: UIView {
 
     /// Cancels every in-flight touch (e.g. when the recording panel replaces the keys).
     func resetTouches(reason: String) {
+        let hadHeldShift = tracked.values.contains { keyModel(withID: $0.keyID)?.kind == .shift }
         if KeyboardDiagnostics.enabled, let glide = tracked.values.first(where: { $0.mode == .glide }) {
             KeyboardDiagnostics.event("glide.drop", "reason=\(reason) id=\(glide.probe.id)")
         }
@@ -312,6 +315,7 @@ final class SussurroKeyPlaneView: UIView {
         trail.path = nil
         hideKeyCallout()
         hideAccentCallout()
+        if hadHeldShift { emit(.shiftUp) }
         setNeedsDisplay()
     }
 
@@ -522,7 +526,7 @@ final class SussurroKeyPlaneView: UIView {
             switch key.kind {
             case .shift:
                 record.committed = true
-                emit(.shift)
+                emit(.shiftDown)
             case .backspace:
                 record.mode = .backspaceRepeat
                 record.committed = true
@@ -765,7 +769,9 @@ final class SussurroKeyPlaneView: UIView {
                 finishGlide(record, at: touch.location(in: self), time: touch.timestamp)
             case .key:
                 logUnpromoted(record, outcome: record.committed ? "none" : "tap")
-                if !record.committed, let key, !isGlobe,
+                if key?.kind == .shift {
+                    emit(.shiftUp)
+                } else if !record.committed, let key, !isGlobe,
                    bounds.insetBy(dx: -20, dy: -20).contains(touch.location(in: self)) {
                     commit(key, point: touch.location(in: self), duration: touch.timestamp - record.began)
                 }
@@ -808,7 +814,10 @@ final class SussurroKeyPlaneView: UIView {
                     logUnpromoted(record, outcome: "cancelled")
                 }
             }
-            if tracked.removeValue(forKey: id)?.mode == .glide { trail.opacity = 0 }
+            if let removed = tracked.removeValue(forKey: id) {
+                if removed.mode == .glide { trail.opacity = 0 }
+                if keyModel(withID: removed.keyID)?.kind == .shift { emit(.shiftUp) }
+            }
             if calloutOwner == id { hideKeyCallout() }
             if accentOwner == id { hideAccentCallout() }
         }

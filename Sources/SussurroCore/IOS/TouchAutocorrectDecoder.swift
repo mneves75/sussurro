@@ -61,10 +61,10 @@ public struct TouchTrace: Sendable, Equatable {
 struct TouchBeamParameters: Sendable, Equatable {
     var sigmaX = 0.29
     var sigmaY = 0.26
-    var accentCost = 0.15
-    var deletionCost = 6.5
-    var insertionCost = 6.5
-    var transpositionCost = 4.5
+    var accentCost = 0.25
+    var deletionCost = 7.0
+    var insertionCost = 7.0
+    var transpositionCost = 5.0
     var beamWidth = 32
     var maxBranchLetters = 6
     var maxEdits = 1
@@ -650,6 +650,7 @@ struct WordBeamIndex: Sendable {
         }
         firstEdgePtr[nodeCount] = UInt32(eWrite)
 
+        // Terminal blocks: words sharing exact plain sequence are contiguous in codes and share lastNodeArr.
         let termPtr = UnsafeMutablePointer<UInt32>.allocate(capacity: nodeCount)
         termPtr.initialize(repeating: 0, count: nodeCount)
         var i = 0
