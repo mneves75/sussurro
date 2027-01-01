@@ -1052,9 +1052,10 @@ public struct KeyboardAutocorrectEngine: Sendable {
             }
         case "camera", "cameras", "area", "areas", "serie", "series":
             let cues: Set<String> = [
-                "uma", "as", "essa", "esta", "essas", "minha", "sua", "nossa", "outra", "nova", "da", "na", "pela", "nessa", "dessa",
+                "uma", "essa", "esta", "essas", "minha", "sua", "nossa", "outra", "nova", "da", "na", "pela", "nessa", "dessa",
             ]
-            if cues.contains(previous) || (prefersPT && previous == "a" && !word.hasSuffix("s")) {
+            let article = word.hasSuffix("s") ? "as" : "a"
+            if cues.contains(previous) || (prefersPT && previous == article) {
                 if let target = Self.portugueseCorrections[word] { return (Self.ptBRLocale, target) }
             }
         case "avo":
@@ -1352,7 +1353,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
             }
             guard TypingDistance.isOneSlip(typed, intended) else { return false }
             if typed.count != intended.count {
-                if typed.count >= 4 { return lead >= 0.1 }
+                if typed.count >= 4 { return true }
                 // 3-letter deletion of a very common 4-letter word (e.g. "ths"->"this", "tht"->"that", "tdo"->"tudo").
                 return typed.count == 3 && intended.count == 4 && rank < 8.5 && lead >= 0.35
             }
