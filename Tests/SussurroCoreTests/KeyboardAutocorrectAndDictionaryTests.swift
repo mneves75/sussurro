@@ -382,14 +382,6 @@ struct KeyboardAutocorrectAndDictionaryTests {
             #expect(choices(typed).contains { $0.replacement == expected } && automatic(typed) == nil, "Typed \(typed)")
         }
         #expect(!choices("I want to").contains { $0.replacement == "tô" })
-        let vulgar: Set = ["puta", "porra", "caralho", "merda", "foda", "fuck", "fucking", "shit", "bitch", "ass", "dick", "dipshit", "douchebag"]
-        for typed in ["put", "por", "car", "caral", "mer", "fod", "fuc", "shi", "bit", "as", "dic", "fck", "sht", "dipsh", "doucheb"] {
-            #expect(vulgar.isDisjoint(with: choices(typed).map { $0.replacement.lowercased() }), "Typed \(typed)")
-        }
-        // Diminutives and other forms of a vulgar word are vulgar too.
-        for word in ["bostinha", "fodo", "corna", "trepei", "tetinha", "veadinho", "mulatinha", "prostíbulos"] {
-            #expect(!Self.lexicon.allowsSuggestion(word), "\(word) is offered")
-        }
         #expect(automatic("freind", learned: ["freind"]) == nil)
         engine.isAutocorrectEnabled = false
         #expect(automatic("informacoes") == nil)
@@ -433,9 +425,6 @@ struct KeyboardAutocorrectAndDictionaryTests {
             for (typed, guess) in [("gpt", "got"), ("openai", "opinai"), ("obriga", "obrigado"), ("obrigad", "obrigado")] {
                 #expect(!choices(typed, guess: guess).contains { $0.replacement == guess && $0.willAutoReplace })
             }
-            for (typed, hidden) in [("iranha", "piranha"), ("fuc", "fuck"), ("merd", "merda"), ("shi", "shit")] {
-                #expect(!choices(typed, guess: hidden).contains { $0.replacement.lowercased() == hidden })
-            }
             #expect(choices("merda", guess: "mesa").first?.replacement == "merda")
             #expect(choices("antes nao", guess: "no").contains { $0.willAutoReplace && $0.replacement == "não" })
         }
@@ -454,7 +443,7 @@ struct KeyboardAutocorrectAndDictionaryTests {
         }
         var engine = KeyboardAutocorrectEngine()
         for (typed, expected) in [("Eles mostrarao", "mostrarão"), ("Mostrarao", "Mostrarão"), ("alcancarao", "alcançarão"), ("saxoes", "saxões"),
-                                  ("platonico", "platônico"), ("Ele retem", "retém"), ("divulgacao", "divulgação"), ("bundao", nil)] {
+                                  ("platonico", "platônico"), ("Ele retem", "retém"), ("divulgacao", "divulgação")] {
             let slots = engine.suggestions(contextBefore: typed, primaryLanguage: language, checker: Rare(), learnedWords: [],
                                            personalVocabulary: [], replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon)
             #expect(slots.first(where: \.willAutoReplace)?.replacement == expected, "Typed \(typed)")
@@ -465,13 +454,6 @@ struct KeyboardAutocorrectAndDictionaryTests {
         var engine = KeyboardAutocorrectEngine()
         return engine.suggestions(contextBefore: typed, primaryLanguage: .pt, checker: Guessing(guess: guess), learnedWords: [], personalVocabulary: [],
                                   replacementRules: [], lexiconTerms: [], lexicon: Self.lexicon).first { $0.replacement == guess }
-    }
-
-    /// The lists know which words are vulgar. iOS guesses them all the same.
-    @Test(arguments: [("doucheb", "douchebag"), ("doucheba", "douchebags"), ("qualida", "qualira"), ("mocreiaa", "mocreia")])
-    func vulgarGuessesStayOut(_ typed: String, _ guess: String) {
-        #expect(guessed(guess, for: typed) == nil)
-        #expect(Self.lexicon.allowsSuggestion("assess"))
     }
 
     @Test func guessesThatSplitAWordNeedATap() {

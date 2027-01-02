@@ -44,7 +44,7 @@ OUTPUTS = ("pt_br", "en")
 WEIGHTS = {"pt_br": 0.6, "web": 0.3, "news": 0.1}
 # How many subtitle words count as known without another source.
 LIMIT = 30_000
-LAST_OCTAVE = 14  # Octave 15 holds the vulgar words.
+LAST_OCTAVE = 14
 # Everyday terms rank at least this high, because film subtitles rarely mention invoices.
 EVERYDAY_RANK = 3_000
 # Names rank low, so “julia” is not forced into “Júlia”.
@@ -178,42 +178,6 @@ ORDINARY = set("""unidos santa copa câmara senado congresso globo minas constit
     tchê rupias azeri azeris imaculados imaculadas letão evangelístico hobbits zapatista dalit dashboards kpop safaris dinos trojans cajon
     ayatollah estelas""".split())
 
-# Never suggest these. The lists keep them under octave f, so nothing replaces one that was typed.
-HIDDEN = {language: re.compile(pattern) for language, pattern in {
-    "pt_br": r"caralh|porras?$|porrad|merd|fod[aeiou]|fud[aeiou]|put[ao]s?$|putinh|putari|puteir|prosti[bt]|bucet|bocet|cus?$|cuz[ao]"
-             r"|cacete$|piroc|bost[aei]|cag[aou](?!e$)|mij[aeo]|vadi[ao]|vagabund|arrombad|babac|retardad|sapatao|crioul|mulat|punhet|boquet"
-             r"|chup[aeo]|trep[aeo]|tesao|tesud|goz[aeo]|bund(?:as?$|ao|inh|oes)|rab(?:os?|inhos?)$|xoxot|xot|xerec|siriric|brox[ae]|esporr|esperm|penis"
-             r"|vagin|porn|orgasm|erec[ao]|masturb|estupr|escrot|corn[ao]s?$|cretin|imbeci|idiot|canalh|safad|piranh|viad(?:o|inh)"
-             r"|vead(?:o|inh)|bichas?$|bichinha|biscates?$|sacan|bordel|cafetao|cafetoes|peit(?:os|oes|inho)|paus?$|pic(?:a|ao|oes)$|pintos?$|aleijad|transa(?!c)"
-             r"|peid|maricas?$|babaq|neg(?:ao|ona)|neguinh|negrinh|bastard|anus$|c[ou]lhoes$|cabrao$|cabroes$|clitor|semen$|pentelh"
-             r"|trans(?:ou|ei|o|em)$|otari|desgracad|nazi|suicid|pedofil|macaca|pta$|pila$|mamad(?:as?|inhas?)$|xan(?:a$|inh)|grel(?:ho|os?$)|vibrador|suruba|orgi[ao]s?$|bacana(?:l|is)$"
-             r"|boiola|baitola|quenga|cabac(?:o|inho)|traveco|incest|zoofil|necrofil|ejacul|felacao|tet(?:as?|inhas?)$|tarad|meretriz|bundud|rabud|fdp$|pqp$|vsf$|vtnc$|krlh?$",
-    "en": r".*(?:fuck|shit(?!a))|motherf|bullsh|bitch|asshol|arse(?:s?$|hole)|ass(?:es)?$|(?:dumb|jack|bad|smart|kick)ass|cunt|cocks?$|cocksuck"
-          r"|cock(?:ed|ing)$|dick(?:s?$|head|ie|y)|pricks?$|puss(?:y|ies)$|whor|slut|nigg|fag|dyke|bastard|tits?$|titt|boob|porn"
-          r"|penis|vagin|cum$|jizz|jerk(?:s|ing|ed)?$|blowjob|handjob|wank|twat|bollock|bugger|goddam|damn|crap|piss|retard|spics?$"
-          r"|chink|gook|coons?$|paki$|trann|homos?$|queer|horny|orgasm|erect|masturb|rap(?:e|ed|es|ing|ists?)$|dildo|hooker|prostitut"
-          r"|nazi|semen|sperm|anal$|anus|nude|naked|sexy|skank|turd|poop|butts?$|butthole|scrotum|testicl|genital|clit|suck|hell$"
-          r"|idiot|moron|suicid|molest|pa?edophil|incest|fart(?:s|ed|ing)?$|douche|merde$|boner|milf|org(?:y|ies)$|poof$|poon$|mong$"
-          r"|tosser|spunk$|pubes$|threesome|shag(?:s|ged|ging)?$|sodding|humping$|hoe?s?$|honky$|wop$|japs?$|krauts?$|midgets?$|nipples?$",
-}.items()}
-# iOS guesses these too, although most are missing from the sources above.
-HIDDEN_WORDS = {
-    "pt_br": """qualira boga furico brioco xexeca xavasca baitolagem bichona bichice biba sapatões sapatona fanchona quengo rameira marafona michê
-        putona meretrizes prostíbulo bordéis bosteiro cuzinho bucetão caceta chupadora tesões esporra esporrar esporrada bunduda rabão rabuda
-        rabudo peituda enrabar enrabado enrabada cornudo cornuda chifrudo chifruda escrotidão mongoloide debiloide galinhagem cafetina gigolô
-        zoófilo necrófilo sodomia sodomita sodomizar felação cunilíngua pentelha pentelhar pentelhudo cagona caganeira lazarento carcamano
-        broxar broxou broxada brochada chota pinguelo cabaço cabaçudo lambisgoia mocreia baranga tribufu aidético aidética sirigaita rampeira
-        fiofó viadagem grelo culhão bimba bilau piriguete periguete biscate mulata mulato crica tição bugre bugres""",
-    "en": """asshat whorish lesbo trannies sissy sissies rimjob spick negress pickaninny honkey honkies redskin squaw mulatto mulattos spastic spaz
-        spazzes mongoloid cretin vibrator scrotal pedophilia sodomy sodomize sodomite fellatio cunnilingus bestiality necrophilia zoophilia
-        bukkake smut smutty slapper bellend nympho nymphomaniac floozy floozies strumpet harlot trollop bimbo weenie nutsack ballsack gonads
-        crackhead dammit sambo injun quim hussy""",
-}
-
-# The patterns above also match these harmless words.
-HARMLESS = set("""maricá transamazônica transamazônico transalvador transamérica xote xotes babaçu aleijadinho trepadeira trepadeiras cágado
-    cágados transatlântico transatlânticos transatlântica transatlânticas treponema babaçulândia nazireu espermatozoide espermatozoides""".split())
-
 
 def fold(word):
     return normalize("NFD", word).encode("ascii", "ignore").decode()
@@ -340,7 +304,7 @@ def derived(words, web):
 
 
 def candidates(sources):
-    """The words that may enter each list with their frequencies, and the vulgar words that people use."""
+    """The words that may enter each list with their frequencies."""
     spoken = {language: merged(language, sources[language]) for language in OUTPUTS}
     web, news = merged("pt_br", sources["web"]), merged("pt_br", sources["news"])
     mixed = {}
@@ -351,19 +315,13 @@ def candidates(sources):
     written = [word for word in dict.fromkeys([*news, *sources["rarer news"]]) if word in web and len(word) > 3]
     ordinary = [word for word in written if sources["capitals"].get(word, 0) < NAME_SHARE]
     written += derived({*ordinary, *list(spoken["pt_br"])[:LIMIT]}, web)
-    used = {"pt_br": [*spoken["pt_br"], *written], "en": [*spoken["en"]]}
-    # Brazilian subtitles hold English words too, and the other way around.
-    hidden = {word for language, words in used.items() for word in words if HIDDEN[language].match(fold(word))} - HARMLESS
-    hidden.update(*(words.split() for words in HIDDEN_WORDS.values()))
-    vulgar = {language: [word for word in dict.fromkeys([*words, *HIDDEN_WORDS[language].split()]) if word in hidden and word.isalpha()]
-              for language, words in used.items()}
     listed = {}
     for language, words in (*spoken.items(), ("written", written)):
-        unlisted = hidden.union(NOISE.split(), UNLISTED.get(language, UNLISTED["pt_br"]).split())
+        unlisted = set(NOISE.split()) | set(UNLISTED.get(language, UNLISTED["pt_br"]).split())
         words = [word for word in words if is_spelled(language, word) and word not in unlisted]
         listed[language] = without_bare_twins(words, spoken.get(language, mixed))
     spoken = {language: {word: spoken[language][word] for word in listed[language][:LIMIT]} for language in OUTPUTS}
-    return {"pt_br": {word: mixed[word] for word in [*spoken["pt_br"], *listed["written"]]}, "en": spoken["en"]}, spoken, vulgar
+    return {"pt_br": {word: mixed[word] for word in [*spoken["pt_br"], *listed["written"]]}, "en": spoken["en"]}, spoken
 
 
 def verdicts(language):
@@ -402,7 +360,7 @@ def spellings(found, spoken, sources):
     return result
 
 
-def lexicon(language, found, spelling, vulgar):
+def lexicon(language, found, spelling):
     """Group words by first letter and by the power of two at or below their frequency rank."""
     ordered = sorted(spelling, key=lambda word: -found[word])
     ranks = {CONTRACTIONS.get(word, word) if language == "en" else word: rank for rank, word in enumerate(ordered, 1)}
@@ -428,8 +386,6 @@ def lexicon(language, found, spelling, vulgar):
         is_protected = word in protected_terms and word not in reviewed
         written = None if is_protected else (reviewed.get(word) or spelling[word])
         lines.setdefault(f"{letter.upper() if (word in reviewed and not is_protected) else letter}{octave:x}{' ' if written else '?'}", []).append(written or word)
-    for word in vulgar:
-        lines.setdefault(fold(word)[0].upper() + "f ", []).append(word)
     print(language, len(ranks), "words,", len(lines), "lines")
     return "".join(f"{key}{' '.join(words)}\n" for key, words in sorted(lines.items()))
 
@@ -470,7 +426,7 @@ def main():
         return completion_pairs()
     with ThreadPoolExecutor() as pool:
         sources = {name: READERS.get(name, read_subtitles)(data) for name, data in zip(SOURCES, pool.map(download, SOURCES))}
-    found, spoken, vulgar = candidates(sources)
+    found, spoken = candidates(sources)
     shares = sources["capitals"]
     if options.candidates:
         # The news already tells the names apart, unless English has the same word.
@@ -480,7 +436,7 @@ def main():
         return
     spelling = spellings(found, spoken, sources)
     # Finish both languages before replacing a checked-in list.
-    files = {language: lexicon(language, found[language], spelling[language], vulgar[language]) for language in OUTPUTS}
+    files = {language: lexicon(language, found[language], spelling[language]) for language in OUTPUTS}
     for language, content in files.items():
         (OUTPUT / f"Lexicon-{language}.txt").write_text(content, encoding="utf-8")
 

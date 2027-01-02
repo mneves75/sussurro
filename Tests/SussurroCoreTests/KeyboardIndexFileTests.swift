@@ -89,7 +89,7 @@ struct KeyboardIndexFileTests {
         #expect(second.save == nil, "a saved index is mapped, not rebuilt and rewritten")
         let queries = ["casa", "cas", "voce", "the", "iphone", "kakashi", "droga", "damn", "xyz"]
         #expect(Self.answers(second.lexicon, queries) == Self.answers(first.lexicon, queries))
-        #expect(!second.lexicon.allowsSuggestion("droga") && !second.lexicon.allowsSuggestion("damn"))
+        #expect(second.lexicon.allowsSuggestion("droga") && second.lexicon.allowsSuggestion("damn"))
     }
 
     @Test("A damaged, truncated or foreign file is ignored and replaced")

@@ -81,7 +81,6 @@ public final class KeyboardLexicon: Sendable {
 
     private let portuguese: RankedWords
     private let english: RankedWords
-    private let hiddenHashes: [UInt64]
 
     private final class SharedLoadBox: Sendable {
         let tasks = Mutex<[String: Task<KeyboardLexicon, Never>]>([:])
@@ -149,30 +148,11 @@ public final class KeyboardLexicon: Sendable {
               let second = RankedWords(&reader, source: english), reader.isAtEnd else { return nil }
         self.portuguese = first
         self.english = second
-        self.hiddenHashes = Self.hashes(first.hidden, second.hidden)
     }
 
     public init(portuguese: Data, english: Data) {
         self.portuguese = RankedWords(portuguese)
         self.english = RankedWords(english)
-        self.hiddenHashes = Self.hashes(self.portuguese.hidden, self.english.hidden)
-    }
-
-    private static func hashes(_ portuguese: Set<String>, _ english: Set<String>) -> [UInt64] {
-        var hashes = Set<UInt64>()
-        for w in portuguese { hashes.insert(fnv64(w)) }
-        for w in english { hashes.insert(fnv64(w)) }
-        return hashes.sorted()
-    }
-
-    @inline(__always)
-    private static func fnv64(_ s: String) -> UInt64 {
-        var h: UInt64 = 0xcbf29ce484222325
-        for b in s.utf8 {
-            h ^= UInt64(b)
-            h = h &* 0x100000001b3
-        }
-        return h
     }
 
     /// Spatial beam candidates for touch decoding: offered words only (never vulgar or `?`-marked
@@ -197,10 +177,10 @@ public final class KeyboardLexicon: Sendable {
         return (literalSpatial, matches)
     }
 
-    /// Both exclusion lists must be available before any external source can offer a word.
-    public var isReady: Bool { !portuguese.hidden.isEmpty && !english.hidden.isEmpty }
+    /// Both word lists must be loaded before external sources offer words.
+    public var isReady: Bool { !portuguese.isEmpty && !english.isEmpty }
 
-    /// Rejects vulgar words and words explicitly marked unoffered (`?`) unless offered in `language`.
+    /// Rejects words explicitly marked unoffered (`?`) unless offered in `language`.
     /// User vocabulary, contacts and replacement rules still use `allowsSuggestion(_:)`.
     func allowsSystemSuggestion(_ word: String, in language: SupportedLanguage) -> Bool {
         guard allowsSuggestion(word) else { return false }
@@ -212,54 +192,7 @@ public final class KeyboardLexicon: Sendable {
     }
 
     public func allowsSuggestion(_ text: String) -> Bool {
-        guard isReady else { return false }
-        func hidden(_ word: String) -> Bool {
-            // Swift Set<String> compares canonically (NFC/NFD). Only use byte-hash prefilter for pure ASCII keys.
-            guard word.utf8.allSatisfy({ $0 < 0x80 }) else {
-                return portuguese.hidden.contains(word) || english.hidden.contains(word)
-            }
-            // Fast 64-bit hash binary search over sorted hashes; exact Set lookup only on a hash hit.
-            let h = Self.fnv64(word)
-            let arr = hiddenHashes
-            var lo = 0, hi = arr.count
-            while lo < hi {
-                let mid = (lo + hi) >> 1
-                if arr[mid] < h { lo = mid + 1 } else { hi = mid }
-            }
-            if lo < arr.count, arr[lo] == h {
-                return portuguese.hidden.contains(word) || english.hidden.contains(word)
-            }
-            return false
-        }
-        // Fast path for a single ASCII-letter word (the usual candidate from the bundled lists):
-        // no `split` array allocation and no Unicode binary-property lookup per character.
-        var allAsciiLetters = !text.isEmpty, hasUpper = false, lastByte: UInt8 = 0, secondLastByte: UInt8 = 0
-        for b in text.utf8 {
-            if b >= 97 && b <= 122 {
-                secondLastByte = lastByte; lastByte = b
-                continue
-            }
-            if b >= 65 && b <= 90 {
-                hasUpper = true
-                secondLastByte = lastByte; lastByte = b
-                continue
-            }
-            allAsciiLetters = false
-            break
-        }
-        if allAsciiLetters {
-            let word = hasUpper ? text.lowercased() : text
-            if hidden(word) { return false }
-            if (lastByte | 0x20) == UInt8(ascii: "s"), !((secondLastByte | 0x20) == UInt8(ascii: "s") && text.count >= 2) {
-                return !hidden(String(word.dropLast()))
-            }
-            return true
-        }
-        return text.split(whereSeparator: { !$0.isLetter }).allSatisfy { part in
-            let word = part.lowercased()
-            // “Assess” is no plural.
-            return !hidden(word) && (!word.hasSuffix("s") || word.hasSuffix("ss") || !hidden(String(word.dropLast())))
-        }
+        isReady
     }
 
     /// Visits every word that may be offered and starts with one of the 26 letters marked in `initials`: its UTF-8
@@ -422,6 +355,7 @@ struct RankedWords: Sendable {
         }
     }
     private let lines: [UInt8: [Line]]
+    var isEmpty: Bool { lines.isEmpty }
     private(set) var hidden: Set<String> = []
     let beamIndex: WordBeamIndex
 

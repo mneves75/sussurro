@@ -77,8 +77,8 @@ struct KeyboardCompletionPairTests {
         let result = slots("takecare", .split)
         #expect(result.map(\.replacement) == ["takecare", "take care"])
         #expect(!result.contains { $0.willAutoReplace })
-        let hidden = KeyboardLexicon(portuguese: Data("Xf care".utf8),
-                                     english: Data("t4 take\nc4 care\nXf xyz".utf8))
-        #expect(slots("takecare", .split, lists: hidden).count == 1)
+        let unoffered = KeyboardLexicon(portuguese: Data("a1 casa".utf8),
+                                        english: Data("t4 take\nc4?care".utf8))
+        #expect(slots("takecare", .split, lists: unoffered).count == 1)
     }
 }

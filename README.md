@@ -77,7 +77,7 @@ Space turns “concerteza” into **com certeza** and leaves “levinho” and �
 
 The iOS keyboard has a new Portuguese and English dictionary. TestFlight 1.0 (29) had two short lists, but they only filled slots that iOS left empty, so they rarely appeared. It could also change words you typed correctly, such as “friday” to “Frida” or “joão” to “jogo”. Two lists of about 30,000 words each now supply the suggestions in order of use, and a word on either list never becomes another word.
 
-In English text, Space fixes “im”, “thats” and “whats”. In Portuguese “whats” stays, because it means WhatsApp. Handles, paths and links stay as typed, and the keyboard never suggests vulgar words. These results come from the iPhone simulator. See [the measurements and limits](docs/ios-benchmarks.md#0110-build-30-keyboard-dictionary) and [the release notes](CHANGELOG.md#0110---2026-12-23). The Mac app has no user-visible changes in this version.
+In English text, Space fixes “im”, “thats” and “whats”. In Portuguese “whats” stays, because it means WhatsApp. Handles, paths and links stay as typed. These results come from the iPhone simulator. See [the measurements and limits](docs/ios-benchmarks.md#0110-build-30-keyboard-dictionary) and [the release notes](CHANGELOG.md#0110---2026-12-23). The Mac app has no user-visible changes in this version.
 
 ## What changed in 0.10.0
 

@@ -217,21 +217,14 @@ struct TouchAutocorrectTests {
         #expect(rejected.contains { $0.replacement == "régio" }, "Rejected pair stays available as a tappable suggestion")
     }
 
-    @Test func iosCompletionsFillStripWithoutAutoReplacingAndRespectExclusions() {
-        let vulgar = Self.lexiconExcludesFirstVulgarWord()
-        let checker = NarrowChecker(completionsByWord: ["zztrans": ["transcrição", "transcrito", vulgar]])
+    @Test func iosCompletionsFillStripWithoutAutoReplacing() {
+        let checker = NarrowChecker(completionsByWord: ["zztrans": ["transcrição", "transcrito"]])
         var engine = KeyboardAutocorrectEngine()
         let slots = engine.suggestions(contextBefore: "zztrans", primaryLanguage: .pt, checker: checker,
                                       learnedWords: [], personalVocabulary: [], replacementRules: [], lexiconTerms: [],
                                       lexicon: Self.lexicon)
         #expect(slots.contains { $0.replacement == "transcrito" && !$0.willAutoReplace },
                 "iOS completions should fill a free strip slot without auto-replacing")
-        #expect(!slots.map(\.replacement).contains(vulgar), "Never offer hidden/vulgar words even from system completions")
-    }
-
-    private static func lexiconExcludesFirstVulgarWord() -> String {
-        // Known hidden vulgar form from Lexicon's octave f / exclusion tests.
-        "caralho"
     }
 
     @Test func touchEvidenceKeepsMissingEndingAndAccentCapitalization() {

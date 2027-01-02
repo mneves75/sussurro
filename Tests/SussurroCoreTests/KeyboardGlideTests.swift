@@ -85,16 +85,6 @@ struct KeyboardGlideTests {
         #expect(!words(line("zylkor")).contains("Zylkor"))
     }
 
-    @Test func vulgarWordsAreNeverOffered() throws {
-        let vulgar = String(decoding: Self.portuguese, as: UTF8.self).split(separator: "\n")
-            .filter { $0.dropFirst().first == "f" }.compactMap { $0.dropFirst(3).split(separator: " ").first }.prefix(8).map(String.init)
-        try #require(vulgar.count == 8)
-        for word in vulgar {
-            let offered = words(line(Self.plain(word)), personal: [word])
-            #expect(!offered.contains { $0.lowercased() == word }, "A path offered a vulgar word")
-        }
-    }
-
     @Test func missingListsOfferNothing() {
         let empty = KeyboardLexicon(portuguese: Data(), english: Data())
         let decoder = KeyboardGlideDecoder()

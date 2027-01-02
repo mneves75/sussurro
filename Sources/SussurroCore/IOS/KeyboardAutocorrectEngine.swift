@@ -389,7 +389,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
                 let code = language == .en ? Self.enUSLocale : Self.ptBRLocale
                 for raw in checker.completions(forPartialWord: plainToken, language: code) {
                     let item = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                    // iOS suggestions never bypass the bundled vulgar/offered-list filter.
+                    // iOS suggestions still respect the bundled offered-list filter.
                     guard item.count > token.count, item.count <= token.count + 8,
                           item.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }),
                           lexicon?.allowsSystemSuggestion(item, in: language) == true else { continue }
