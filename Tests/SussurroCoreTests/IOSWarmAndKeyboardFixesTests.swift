@@ -72,6 +72,30 @@ struct IOSWarmAndKeyboardFixesTests {
         engine.setIdleRetentionLimit(nil)
         engine.ingestConvertedSamplesForTesting([7, 8])
         #expect(engine.snapshotSamples() == [3, 4, 5, 6, 7, 8])
+
+        // Exercise strict 8_000-sample (500 ms) warm-idle retention across 25 tap batches.
+        engine.discardBufferedSamples()
+        engine.setIdleRetentionLimit(8_000)
+        for batch in 0..<25 {
+            let base = batch * 1_024
+            let chunk = (0..<1_024).map { Float(base + $0) }
+            engine.ingestConvertedSamplesForTesting(chunk)
+        }
+        let totalFed = 25 * 1_024
+        let snap = engine.snapshotSamples()
+        #expect(snap.count == 8_000)
+        #expect(snap.first == Float(totalFed - 8_000))
+        #expect(snap.last == Float(totalFed - 1))
+        let preview = engine.previewSamples(after: 0)
+        #expect(preview?.count == 8_000)
+        #expect(preview?.samples.first == Float(totalFed - 8_000))
+
+        engine.setIdleRetentionLimit(nil)
+        engine.ingestConvertedSamplesForTesting([99_999])
+        let stopped = engine.stop()
+        #expect(stopped.samples.count == 8_001)
+        #expect(stopped.samples.first == Float(totalFed - 8_000))
+        #expect(stopped.samples.last == 99_999)
     }
 
     // MARK: Passive learning privacy boundary

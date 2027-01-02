@@ -59,6 +59,14 @@ public actor CohereCoreMLActor: TranscriptionEngine {
         let step: MLModel
         let melFiltersTransposed: [Float]
         let tokenizer: CohereCoreMLTokenizer
+        // Reusable scratch tensors across chunks (actor-isolated, serialized per chunk).
+        let paddedHidden: MLMultiArray
+        let crossBias: MLMultiArray
+        let selfKeys: MLMultiArray
+        let selfValues: MLMultiArray
+        let promptArr: MLMultiArray
+        let tokenArr: MLMultiArray
+        let posArr: MLMultiArray
     }
 
     private struct TimingRuntime {
@@ -497,7 +505,14 @@ public actor CohereCoreMLActor: TranscriptionEngine {
                 prefill: prefillModel,
                 step: stepModel,
                 melFiltersTransposed: melFiltersTransposed,
-                tokenizer: tokenizer
+                tokenizer: tokenizer,
+                paddedHidden: try Self.denseMultiArray([1, Self.maxEncoderFrames, Self.encoderHiddenDim], .float16),
+                crossBias: try Self.denseMultiArray([1, Self.maxEncoderFrames], .float16),
+                selfKeys: try Self.denseMultiArray([Self.decoderLayers, Self.kvHeads, Self.cacheCapacity, Self.headDim], .float16),
+                selfValues: try Self.denseMultiArray([Self.decoderLayers, Self.kvHeads, Self.cacheCapacity, Self.headDim], .float16),
+                promptArr: try Self.denseMultiArray([6], .int32),
+                tokenArr: try Self.denseMultiArray([1], .int32),
+                posArr: try Self.denseMultiArray([1], .int32)
             )
             self.runtime = loaded
             self.currentStatus = .ready(quantization: .int8, encoder: .neuralEngine)
@@ -596,19 +611,34 @@ public actor CohereCoreMLActor: TranscriptionEngine {
             type: .float16
         )
 
-        let padded = try Self.denseMultiArray([1, Self.maxEncoderFrames, Self.encoderHiddenDim], .float16)
+        let padded = loaded.paddedHidden
         let hiddenStrides = hidden.strides.map(\.intValue)
         try withExtendedLifetime((hidden, padded)) {
             let src = hidden.dataPointer.assumingMemoryBound(to: Float16.self)
             let dst = padded.dataPointer.assumingMemoryBound(to: Float16.self)
-            for t in 0..<window.validEncoder {
-                let srcBase = t * hiddenStrides[1]
-                let dstBase = t * Self.encoderHiddenDim
-                for c in 0..<Self.encoderHiddenDim {
-                    let v = src[srcBase + c * hiddenStrides[2]]
-                    guard v.isFinite else { throw CohereCoreMLRuntimeError.nonFiniteLogits }
-                    dst[dstBase + c] = v
+            if hiddenStrides[2] == 1 {
+                let rowBytes = Self.encoderHiddenDim * MemoryLayout<Float16>.size
+                for t in 0..<window.validEncoder {
+                    let rowSrc = src.advanced(by: t * hiddenStrides[1])
+                    guard Self.allFiniteFloat16(rowSrc, count: Self.encoderHiddenDim) else {
+                        throw CohereCoreMLRuntimeError.nonFiniteLogits
+                    }
+                    memcpy(dst.advanced(by: t * Self.encoderHiddenDim), rowSrc, rowBytes)
                 }
+            } else {
+                for t in 0..<window.validEncoder {
+                    let srcBase = t * hiddenStrides[1]
+                    let dstBase = t * Self.encoderHiddenDim
+                    for c in 0..<Self.encoderHiddenDim {
+                        let v = src[srcBase + c * hiddenStrides[2]]
+                        guard v.isFinite else { throw CohereCoreMLRuntimeError.nonFiniteLogits }
+                        dst[dstBase + c] = v
+                    }
+                }
+            }
+            let tailCount = (Self.maxEncoderFrames - window.validEncoder) * Self.encoderHiddenDim
+            if tailCount > 0 {
+                memset(dst.advanced(by: window.validEncoder * Self.encoderHiddenDim), 0, tailCount * MemoryLayout<Float16>.size)
             }
         }
 
@@ -629,7 +659,7 @@ public actor CohereCoreMLActor: TranscriptionEngine {
             dims: [Self.decoderLayers, Self.crossHeads, Self.maxEncoderFrames, Self.headDim],
             type: .float16
         )
-        let crossBias = try Self.denseMultiArray([1, Self.maxEncoderFrames], .float16)
+        let crossBias = loaded.crossBias
         withExtendedLifetime(crossBias) {
             let cbPtr = crossBias.dataPointer.assumingMemoryBound(to: Float16.self)
             for t in 0..<Self.maxEncoderFrames {
@@ -693,16 +723,15 @@ public actor CohereCoreMLActor: TranscriptionEngine {
         )
 
         let tDec0 = ContinuousClock.now
-        let selfKeys = try Self.denseMultiArray(
-            [Self.decoderLayers, Self.kvHeads, Self.cacheCapacity, Self.headDim],
-            .float16
-        )
-        let selfValues = try Self.denseMultiArray(
-            [Self.decoderLayers, Self.kvHeads, Self.cacheCapacity, Self.headDim],
-            .float16
-        )
+        let selfKeys = loaded.selfKeys
+        let selfValues = loaded.selfValues
+        let kvBytes = Self.decoderLayers * Self.kvHeads * Self.cacheCapacity * Self.headDim * MemoryLayout<Float16>.size
+        withExtendedLifetime((selfKeys, selfValues)) {
+            memset(selfKeys.dataPointer, 0, kvBytes)
+            memset(selfValues.dataPointer, 0, kvBytes)
+        }
 
-        let promptArr = try Self.denseMultiArray([6], .int32)
+        let promptArr = loaded.promptArr
         withExtendedLifetime(promptArr) {
             let ptr = promptArr.dataPointer.assumingMemoryBound(to: Int32.self)
             for i in 0..<6 {
@@ -725,8 +754,8 @@ public actor CohereCoreMLActor: TranscriptionEngine {
             position: 0
         )
 
-        let tokenArr = try Self.denseMultiArray([1], .int32)
-        let posArr = try Self.denseMultiArray([1], .int32)
+        let tokenArr = loaded.tokenArr
+        let posArr = loaded.posArr
         let stepProvider = try MLDictionaryFeatureProvider(dictionary: [
             "token": MLFeatureValue(multiArray: tokenArr),
             "position": MLFeatureValue(multiArray: posArr),
@@ -988,6 +1017,26 @@ public actor CohereCoreMLActor: TranscriptionEngine {
         return try argmaxFinite(logits)
     }
 
+    /// Vectorized IEEE-754 binary16 finiteness check: an exponent of all 1s (`0x7C00`) marks NaN or ±Inf.
+    @inline(__always)
+    private static func allFiniteFloat16(_ ptr: UnsafePointer<Float16>, count: Int) -> Bool {
+        let raw = UnsafeRawPointer(ptr)
+        let expMask = SIMD8<UInt16>(repeating: 0x7C00)
+        var i = 0
+        let limit = count & ~7
+        while i < limit {
+            let v = raw.loadUnaligned(fromByteOffset: i * 2, as: SIMD8<UInt16>.self)
+            if any((v & expMask) .== expMask) { return false }
+            i += 8
+        }
+        while i < count {
+            let bits = raw.loadUnaligned(fromByteOffset: i * 2, as: UInt16.self)
+            if (bits & 0x7C00) == 0x7C00 { return false }
+            i += 1
+        }
+        return true
+    }
+
     internal static func scatterKV(
         from src: MLMultiArray,
         into dst: MLMultiArray,
@@ -1005,17 +1054,33 @@ public actor CohereCoreMLActor: TranscriptionEngine {
         try withExtendedLifetime((src, dst)) {
             let srcPtr = src.dataPointer.assumingMemoryBound(to: Float16.self)
             let dstPtr = dst.dataPointer.assumingMemoryBound(to: Float16.self)
-            for layer in 0..<Self.decoderLayers {
-                for head in 0..<Self.kvHeads {
-                    for t in 0..<count {
-                        let fromBase = layer * s[0] + head * s[1] + t * s[2]
-                        let toBase = ((layer * Self.kvHeads + head) * Self.cacheCapacity + position + t) * Self.headDim
-                        for d in 0..<Self.headDim {
-                            let value = srcPtr[fromBase + d * s[3]]
-                            guard value.isFinite else {
+            if s[3] == 1 {
+                let rowBytes = Self.headDim * MemoryLayout<Float16>.size
+                for layer in 0..<Self.decoderLayers {
+                    for head in 0..<Self.kvHeads {
+                        let dstHeadBase = (layer * Self.kvHeads + head) * Self.cacheCapacity + position
+                        for t in 0..<count {
+                            let rowSrc = srcPtr.advanced(by: layer * s[0] + head * s[1] + t * s[2])
+                            guard Self.allFiniteFloat16(rowSrc, count: Self.headDim) else {
                                 throw CohereCoreMLRuntimeError.nonFiniteLogits
                             }
-                            dstPtr[toBase + d] = value
+                            memcpy(dstPtr.advanced(by: (dstHeadBase + t) * Self.headDim), rowSrc, rowBytes)
+                        }
+                    }
+                }
+            } else {
+                for layer in 0..<Self.decoderLayers {
+                    for head in 0..<Self.kvHeads {
+                        for t in 0..<count {
+                            let fromBase = layer * s[0] + head * s[1] + t * s[2]
+                            let toBase = ((layer * Self.kvHeads + head) * Self.cacheCapacity + position + t) * Self.headDim
+                            for d in 0..<Self.headDim {
+                                let value = srcPtr[fromBase + d * s[3]]
+                                guard value.isFinite else {
+                                    throw CohereCoreMLRuntimeError.nonFiniteLogits
+                                }
+                                dstPtr[toBase + d] = value
+                            }
                         }
                     }
                 }
@@ -1030,7 +1095,44 @@ public actor CohereCoreMLActor: TranscriptionEngine {
             throw CohereCoreMLRuntimeError.invalidModelShape
         }
         return try withExtendedLifetime(logits) {
-            let ptr = logits.dataPointer.assumingMemoryBound(to: Float.self)
+            let raw = UnsafeRawPointer(logits.dataPointer)
+            if stride == 1 {
+                let n = Self.vocabSize
+                let expMask = SIMD4<UInt32>(repeating: 0x7F80_0000)
+                var bestVals = SIMD4<Float>(repeating: -Float.infinity)
+                var bestIdxs = SIMD4<Int32>(repeating: 0)
+                let step = SIMD4<Int32>(repeating: 4)
+                var curIdxs = SIMD4<Int32>(0, 1, 2, 3)
+                var anyNonFinite = false
+
+                let vecCount = n / 4
+                for v in 0..<vecCount {
+                    let vals = raw.loadUnaligned(fromByteOffset: v * 16, as: SIMD4<Float>.self)
+                    let bits = unsafeBitCast(vals, to: SIMD4<UInt32>.self)
+                    if any((bits & expMask) .== expMask) {
+                        anyNonFinite = true
+                        break
+                    }
+                    let gt = vals .> bestVals
+                    bestVals.replace(with: vals, where: gt)
+                    bestIdxs.replace(with: curIdxs, where: gt)
+                    curIdxs &+= step
+                }
+                if anyNonFinite { throw CohereCoreMLRuntimeError.nonFiniteLogits }
+
+                var bestIdx = Int(bestIdxs[0])
+                var bestVal = bestVals[0]
+                for lane in 1..<4 {
+                    let v = bestVals[lane]
+                    let idx = Int(bestIdxs[lane])
+                    if v > bestVal || (v == bestVal && idx < bestIdx) {
+                        bestVal = v
+                        bestIdx = idx
+                    }
+                }
+                return bestIdx
+            }
+            let ptr = raw.assumingMemoryBound(to: Float.self)
             var bestIdx = 0
             var bestVal = -Float.infinity
             for i in 0..<Self.vocabSize {

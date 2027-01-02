@@ -702,6 +702,10 @@ public enum CompanionBinaryCodec {
         var bestPartK = [Int](repeating: 0, count: 4)
         var fBuf = [Double](repeating: 0, count: blockSize)
         var bBuf = [Double](repeating: 0, count: blockSize)
+        var tmpF32 = [Float](repeating: 0, count: blockSize + 256)
+        var ltpDbl = [Double](repeating: 0, count: blockSize + 256)
+        var burgTmp = [Double](repeating: 0, count: blockSize)
+        var bitScratch = [UInt8](repeating: 0, count: blockSize * 4 + 64)
 
         samples.withUnsafeBufferPointer { sPtr in
             guard let sBase = sPtr.baseAddress else { return }
@@ -733,6 +737,8 @@ public enum CompanionBinaryCodec {
                     count: m,
                     f: &fBuf,
                     b: &bBuf,
+                    tmp: &burgTmp,
+                    f32: &tmpF32,
                     into: &candidateCoeffs
                 )
                 var bestTotalBits = (1 + m * 2) * 8
@@ -757,16 +763,54 @@ public enum CompanionBinaryCodec {
                             guard let cBase = cPtr.baseAddress else { return }
                             residuals.withUnsafeMutableBufferPointer { resBuf in
                                 guard let rBase = resBuf.baseAddress else { return }
-                                for i in order..<m {
-                                    var acc: Int64 = 0
-                                    let idx = start + i - 1
-                                    for j in 0..<order {
-                                        acc &+= Int64(cBase[j]) &* Int64(sBase[idx - j])
+                                switch order {
+                                case 2:
+                                    let c0 = Int64(cBase[0]), c1 = Int64(cBase[1])
+                                    for i in 2..<m {
+                                        let idx = start + i
+                                        let acc = c0 &* Int64(sBase[idx - 1]) &+ c1 &* Int64(sBase[idx - 2])
+                                        let rawPred = (acc + roundBias) >> shift
+                                        let pred = min(32767, max(-32768, rawPred))
+                                        let res = Int64(sBase[idx]) - pred
+                                        rBase[i - 2] = UInt32((res << 1) ^ (res >> 63))
                                     }
-                                    let rawPred = (acc + roundBias) >> shift
-                                    let pred = min(32767, max(-32768, rawPred))
-                                    let res = Int64(sBase[start + i]) - pred
-                                    rBase[i - order] = UInt32((res << 1) ^ (res >> 63))
+                                case 4:
+                                    let c0 = Int64(cBase[0]), c1 = Int64(cBase[1]), c2 = Int64(cBase[2]), c3 = Int64(cBase[3])
+                                    for i in 4..<m {
+                                        let idx = start + i
+                                        let acc = c0 &* Int64(sBase[idx - 1]) &+ c1 &* Int64(sBase[idx - 2])
+                                            &+ c2 &* Int64(sBase[idx - 3]) &+ c3 &* Int64(sBase[idx - 4])
+                                        let rawPred = (acc + roundBias) >> shift
+                                        let pred = min(32767, max(-32768, rawPred))
+                                        let res = Int64(sBase[idx]) - pred
+                                        rBase[i - 4] = UInt32((res << 1) ^ (res >> 63))
+                                    }
+                                case 8:
+                                    let c0 = Int64(cBase[0]), c1 = Int64(cBase[1]), c2 = Int64(cBase[2]), c3 = Int64(cBase[3])
+                                    let c4 = Int64(cBase[4]), c5 = Int64(cBase[5]), c6 = Int64(cBase[6]), c7 = Int64(cBase[7])
+                                    for i in 8..<m {
+                                        let idx = start + i
+                                        let acc = c0 &* Int64(sBase[idx - 1]) &+ c1 &* Int64(sBase[idx - 2])
+                                            &+ c2 &* Int64(sBase[idx - 3]) &+ c3 &* Int64(sBase[idx - 4])
+                                            &+ c4 &* Int64(sBase[idx - 5]) &+ c5 &* Int64(sBase[idx - 6])
+                                            &+ c6 &* Int64(sBase[idx - 7]) &+ c7 &* Int64(sBase[idx - 8])
+                                        let rawPred = (acc + roundBias) >> shift
+                                        let pred = min(32767, max(-32768, rawPred))
+                                        let res = Int64(sBase[idx]) - pred
+                                        rBase[i - 8] = UInt32((res << 1) ^ (res >> 63))
+                                    }
+                                default:
+                                    for i in order..<m {
+                                        var acc: Int64 = 0
+                                        let idx = start + i - 1
+                                        for j in 0..<order {
+                                            acc &+= Int64(cBase[j]) &* Int64(sBase[idx - j])
+                                        }
+                                        let rawPred = (acc + roundBias) >> shift
+                                        let pred = min(32767, max(-32768, rawPred))
+                                        let res = Int64(sBase[start + i]) - pred
+                                        rBase[i - order] = UInt32((res << 1) ^ (res >> 63))
+                                    }
                                 }
 
                                 let roBuf = UnsafeBufferPointer(resBuf)
@@ -813,7 +857,7 @@ public enum CompanionBinaryCodec {
                 }
 
                 if start >= 256,
-                   let ltp = computePitchLTP(samples: sPtr, start: start, count: m, shift: 13) {
+                   let ltp = computePitchLTP(samples: sPtr, start: start, count: m, shift: 13, f32: &tmpF32, dbl: &ltpDbl) {
                     let roundBias: Int64 = ltp.shift > 0 ? (Int64(1) << (ltp.shift - 1)) : 0
                     residuals.withUnsafeMutableBufferPointer { resBuf in
                         guard let rBase = resBuf.baseAddress else { return }
@@ -881,7 +925,7 @@ public enum CompanionBinaryCodec {
                         var le = c.littleEndian
                         withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
                     }
-                    appendPartitionedRiceBits(to: &out, residuals: bestResiduals, count: m, partCount: partCount, partK: bestPartK)
+                    appendPartitionedRiceBits(to: &out, scratch: &bitScratch, residuals: bestResiduals, count: m, partCount: partCount, partK: bestPartK)
                     start += m
                     continue
                 }
@@ -914,7 +958,7 @@ public enum CompanionBinaryCodec {
                             withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
                         }
                     }
-                    appendPartitionedRiceBits(to: &out, residuals: bestResiduals, count: resCount, partCount: partCount, partK: bestPartK)
+                    appendPartitionedRiceBits(to: &out, scratch: &bitScratch, residuals: bestResiduals, count: resCount, partCount: partCount, partK: bestPartK)
                     start += m
                     continue
                 }
@@ -932,81 +976,132 @@ public enum CompanionBinaryCodec {
 
     private static func appendPartitionedRiceBits(
         to out: inout Data,
+        scratch: inout [UInt8],
         residuals: [UInt32],
         count: Int,
         partCount: Int,
         partK: [Int]
     ) {
-        var bitAcc: UInt64 = 0
-        var bitCount = 0
-        @inline(__always) func writeBits(_ bits: UInt64, bitWidth: Int) {
-            bitAcc = (bitAcc << bitWidth) | bits
-            bitCount += bitWidth
-            while bitCount >= 8 {
-                bitCount -= 8
-                out.append(UInt8(truncatingIfNeeded: bitAcc >> bitCount))
-            }
-        }
-        for p in 0..<partCount {
-            let lo = (p * count) / partCount
-            let hi = ((p + 1) * count) / partCount
-            let k = partK[p]
-            let lowMask: UInt64 = (1 << k) - 1
-            for i in lo..<hi {
-                let u = residuals[i]
-                let q = Int(u >> k)
-                if q > 0 {
-                    var rem = q
-                    while rem >= 32 {
-                        writeBits(0, bitWidth: 32)
-                        rem -= 32
+        // Worst-case block output fits well inside count * 4 + 64 bytes when Rice beats raw Int16.
+        let maxBytes = max(scratch.count, count * 130 + 64)
+        var written = 0
+        residuals.withUnsafeBufferPointer { rBuf in
+            guard let rBase = rBuf.baseAddress else { return }
+            if scratch.count < count * 4 + 64 { scratch = [UInt8](repeating: 0, count: count * 4 + 64) }
+            var bitAcc: UInt64 = 0
+            var bitCount = 0
+
+            @inline(__always) func flushBytes() {
+                while bitCount >= 8 {
+                    bitCount -= 8
+                    if written == scratch.count {
+                        scratch.append(contentsOf: repeatElement(0, count: min(maxBytes - scratch.count, max(1024, scratch.count))))
                     }
-                    if rem > 0 { writeBits(0, bitWidth: rem) }
-                }
-                writeBits(1, bitWidth: 1)
-                if k > 0 {
-                    writeBits(UInt64(u) & lowMask, bitWidth: k)
+                    scratch[written] = UInt8(truncatingIfNeeded: bitAcc >> bitCount)
+                    written += 1
                 }
             }
+            @inline(__always) func writeBits(_ bits: UInt64, bitWidth: Int) {
+                bitAcc = (bitAcc << bitWidth) | bits
+                bitCount += bitWidth
+                if bitCount >= 8 { flushBytes() }
+            }
+
+            for p in 0..<partCount {
+                let lo = (p * count) / partCount
+                let hi = ((p + 1) * count) / partCount
+                let k = partK[p]
+                let lowMask: UInt64 = (1 << k) - 1
+                for i in lo..<hi {
+                    let u = rBase[i]
+                    let q = Int(u >> k)
+                    if q + 1 + k <= 56 {
+                        writeBits((UInt64(1) << k) | (UInt64(u) & lowMask), bitWidth: q + 1 + k)
+                    } else {
+                        var rem = q
+                        while rem >= 32 {
+                            writeBits(0, bitWidth: 32)
+                            rem -= 32
+                        }
+                        if rem > 0 { writeBits(0, bitWidth: rem) }
+                        writeBits((UInt64(1) << k) | (UInt64(u) & lowMask), bitWidth: 1 + k)
+                    }
+                }
+            }
+            if bitCount > 0 {
+                if written == scratch.count { scratch.append(0) }
+                scratch[written] = UInt8(truncatingIfNeeded: bitAcc << (8 - bitCount))
+                written += 1
+            }
         }
-        if bitCount > 0 {
-            out.append(UInt8(truncatingIfNeeded: bitAcc << (8 - bitCount)))
+        scratch.withUnsafeBufferPointer { buf in
+            if let base = buf.baseAddress, written > 0 {
+                out.append(base, count: written)
+            }
         }
     }
 
     private struct RiceBitReader {
         var cursor: Int
         let len: Int
-        var bitAcc: UInt64 = 0
+        /// MSB-aligned bit buffer holding `bitCount` valid bits in the top `bitCount` positions of `bitBuf`.
+        var bitBuf: UInt64 = 0
         var bitCount = 0
+
+        @inline(__always)
+        private mutating func refill(bytes: UnsafeBufferPointer<UInt8>) {
+            guard let base = bytes.baseAddress else { return }
+            while bitCount <= 56 && cursor < len {
+                if bitCount == 0 && cursor + 8 <= len {
+                    bitBuf = UnsafeRawPointer(base + cursor).loadUnaligned(as: UInt64.self).bigEndian
+                    cursor += 8
+                    bitCount = 64
+                    return
+                }
+                bitBuf |= UInt64(base[cursor]) << (56 - bitCount)
+                cursor += 1
+                bitCount += 8
+            }
+        }
+
+        /// Rewinds unused whole bytes back into `cursor` after decoding a block.
+        mutating func alignToByteBoundary() {
+            let extraBytes = bitCount >> 3
+            cursor -= extraBytes
+            bitCount = 0
+            bitBuf = 0
+        }
 
         @inline(__always)
         mutating func nextRiceSample(bytes: UnsafeBufferPointer<UInt8>, k: Int) -> Int64? {
             var q: UInt32 = 0
             while true {
-                if bitCount == 0 {
-                    guard cursor < len else { return nil }
-                    bitAcc = UInt64(bytes[cursor])
-                    cursor += 1
-                    bitCount = 8
+                if bitCount < 32 { refill(bytes: bytes) }
+                guard bitCount > 0 else { return nil }
+                let lz = bitBuf.leadingZeroBitCount
+                if lz < bitCount {
+                    q += UInt32(lz)
+                    guard q <= 1024 else { return nil }
+                    let consume = lz + 1
+                    bitBuf = consume == 64 ? 0 : (bitBuf << consume)
+                    bitCount -= consume
+                    break
+                } else {
+                    q += UInt32(bitCount)
+                    guard q <= 1024 else { return nil }
+                    bitBuf = 0
+                    bitCount = 0
                 }
-                bitCount -= 1
-                if ((bitAcc >> bitCount) & 1) == 1 { break }
-                q += 1
-                guard q <= 1024 else { return nil }
             }
             let rem: UInt32
             if k == 0 {
                 rem = 0
             } else {
-                while bitCount < k {
-                    guard cursor < len else { return nil }
-                    bitAcc = (bitAcc << 8) | UInt64(bytes[cursor])
-                    cursor += 1
-                    bitCount += 8
-                }
+                if bitCount < k { refill(bytes: bytes) }
+                guard bitCount >= k else { return nil }
+                rem = UInt32(bitBuf >> (64 - k))
+                bitBuf <<= k
                 bitCount -= k
-                rem = UInt32((bitAcc >> bitCount) & ((UInt64(1) << k) - 1))
             }
             let u = (q << k) | rem
             return Int64(u >> 1) ^ -Int64(u & 1)
@@ -1028,10 +1123,28 @@ public enum CompanionBinaryCodec {
         let meanU = max(1, Int(sumU / UInt64(count)))
         var guessK = minK
         while (1 << (guessK + 1)) <= meanU && guessK < 14 { guessK += 1 }
-        var bestK = guessK
-        var bestBits = Int.max
         let loCand = max(minK, guessK - 1)
         let hiCand = min(14, max(minK, guessK + 2))
+        let nCand = hiCand - loCand + 1
+        // Single-pass evaluation over all candidate Rice parameters (at most 4).
+        if nCand == 4 {
+            let k0 = loCand, k1 = loCand + 1, k2 = loCand + 2, k3 = loCand + 3
+            var b0 = count * (1 + k0), b1 = count * (1 + k1), b2 = count * (1 + k2), b3 = count * (1 + k3)
+            for i in lo..<hi {
+                let u = Int(residuals[i])
+                b0 += u >> k0
+                b1 += u >> k1
+                b2 += u >> k2
+                b3 += u >> k3
+            }
+            var bestK = k0, bestBits = b0
+            if b1 < bestBits { bestBits = b1; bestK = k1 }
+            if b2 < bestBits { bestBits = b2; bestK = k2 }
+            if b3 < bestBits { bestBits = b3; bestK = k3 }
+            return (bestK, bestBits)
+        }
+        var bestK = guessK
+        var bestBits = Int.max
         for candK in loCand...hiCand {
             var bits = count * (1 + candK)
             for i in lo..<hi {
@@ -1112,24 +1225,77 @@ public enum CompanionBinaryCodec {
                     var reader = RiceBitReader(cursor: cursor, len: len)
                     let resCount = m - order
                     let roundBias: Int64 = shift > 0 ? (Int64(1) << (shift - 1)) : 0
-                    for p in 0..<partCount {
-                        let lo = (p * resCount) / partCount
-                        let hi = ((p + 1) * resCount) / partCount
-                        let k = partK[p]
-                        for resIdx in lo..<hi {
-                            guard let signedRes = reader.nextRiceSample(bytes: bytes, k: k) else { return false }
-                            var acc: Int64 = 0
-                            let sampleIdx = outIdx + order + resIdx
-                            for j in 0..<order {
-                                acc &+= coeffs[j] &* Int64(output[sampleIdx - 1 - j])
+                    let decodedOK = output.withUnsafeMutableBufferPointer { outBuf -> Bool in
+                        guard let oBase = outBuf.baseAddress else { return false }
+                        switch order {
+                        case 2:
+                            let c0 = coeffs[0], c1 = coeffs[1]
+                            for p in 0..<partCount {
+                                let lo = (p * resCount) / partCount, hi = ((p + 1) * resCount) / partCount, k = partK[p]
+                                for resIdx in lo..<hi {
+                                    guard let signedRes = reader.nextRiceSample(bytes: bytes, k: k) else { return false }
+                                    let sampleIdx = outIdx + 2 + resIdx
+                                    let acc = c0 &* Int64(oBase[sampleIdx - 1]) &+ c1 &* Int64(oBase[sampleIdx - 2])
+                                    let pred = min(32767, max(-32768, (acc + roundBias) >> shift))
+                                    let sample = pred + signedRes
+                                    guard sample >= -32768, sample <= 32767 else { return false }
+                                    oBase[sampleIdx] = Int16(sample)
+                                }
                             }
-                            let rawPred = (acc + roundBias) >> shift
-                            let pred = min(32767, max(-32768, rawPred))
-                            let sample = pred + signedRes
-                            guard sample >= -32768, sample <= 32767 else { return false }
-                            output[sampleIdx] = Int16(sample)
+                        case 4:
+                            let c0 = coeffs[0], c1 = coeffs[1], c2 = coeffs[2], c3 = coeffs[3]
+                            for p in 0..<partCount {
+                                let lo = (p * resCount) / partCount, hi = ((p + 1) * resCount) / partCount, k = partK[p]
+                                for resIdx in lo..<hi {
+                                    guard let signedRes = reader.nextRiceSample(bytes: bytes, k: k) else { return false }
+                                    let sampleIdx = outIdx + 4 + resIdx
+                                    let acc = c0 &* Int64(oBase[sampleIdx - 1]) &+ c1 &* Int64(oBase[sampleIdx - 2])
+                                        &+ c2 &* Int64(oBase[sampleIdx - 3]) &+ c3 &* Int64(oBase[sampleIdx - 4])
+                                    let pred = min(32767, max(-32768, (acc + roundBias) >> shift))
+                                    let sample = pred + signedRes
+                                    guard sample >= -32768, sample <= 32767 else { return false }
+                                    oBase[sampleIdx] = Int16(sample)
+                                }
+                            }
+                        case 8:
+                            let c0 = coeffs[0], c1 = coeffs[1], c2 = coeffs[2], c3 = coeffs[3]
+                            let c4 = coeffs[4], c5 = coeffs[5], c6 = coeffs[6], c7 = coeffs[7]
+                            for p in 0..<partCount {
+                                let lo = (p * resCount) / partCount, hi = ((p + 1) * resCount) / partCount, k = partK[p]
+                                for resIdx in lo..<hi {
+                                    guard let signedRes = reader.nextRiceSample(bytes: bytes, k: k) else { return false }
+                                    let sampleIdx = outIdx + 8 + resIdx
+                                    let acc = c0 &* Int64(oBase[sampleIdx - 1]) &+ c1 &* Int64(oBase[sampleIdx - 2])
+                                        &+ c2 &* Int64(oBase[sampleIdx - 3]) &+ c3 &* Int64(oBase[sampleIdx - 4])
+                                        &+ c4 &* Int64(oBase[sampleIdx - 5]) &+ c5 &* Int64(oBase[sampleIdx - 6])
+                                        &+ c6 &* Int64(oBase[sampleIdx - 7]) &+ c7 &* Int64(oBase[sampleIdx - 8])
+                                    let pred = min(32767, max(-32768, (acc + roundBias) >> shift))
+                                    let sample = pred + signedRes
+                                    guard sample >= -32768, sample <= 32767 else { return false }
+                                    oBase[sampleIdx] = Int16(sample)
+                                }
+                            }
+                        default:
+                            for p in 0..<partCount {
+                                let lo = (p * resCount) / partCount, hi = ((p + 1) * resCount) / partCount, k = partK[p]
+                                for resIdx in lo..<hi {
+                                    guard let signedRes = reader.nextRiceSample(bytes: bytes, k: k) else { return false }
+                                    var acc: Int64 = 0
+                                    let sampleIdx = outIdx + order + resIdx
+                                    for j in 0..<order {
+                                        acc &+= coeffs[j] &* Int64(oBase[sampleIdx - 1 - j])
+                                    }
+                                    let pred = min(32767, max(-32768, (acc + roundBias) >> shift))
+                                    let sample = pred + signedRes
+                                    guard sample >= -32768, sample <= 32767 else { return false }
+                                    oBase[sampleIdx] = Int16(sample)
+                                }
+                            }
                         }
+                        return true
                     }
+                    guard decodedOK else { return false }
+                    reader.alignToByteBoundary()
                     cursor = reader.cursor
                 case 0x04:
                     guard cursor + 2 <= len else { return false }
@@ -1157,23 +1323,29 @@ public enum CompanionBinaryCodec {
                     cursor += 6
                     var reader = RiceBitReader(cursor: cursor, len: len)
                     let roundBias: Int64 = shift > 0 ? (Int64(1) << (shift - 1)) : 0
-                    for p in 0..<partCount {
-                        let lo = (p * m) / partCount
-                        let hi = ((p + 1) * m) / partCount
-                        let k = partK[p]
-                        for resIdx in lo..<hi {
-                            guard let signedRes = reader.nextRiceSample(bytes: bytes, k: k) else { return false }
-                            let sampleIdx = outIdx + resIdx
-                            let acc = c0 &* Int64(output[sampleIdx - lag + 1])
-                                &+ c1 &* Int64(output[sampleIdx - lag])
-                                &+ c2 &* Int64(output[sampleIdx - lag - 1])
-                            let rawPred = (acc + roundBias) >> shift
-                            let pred = min(32767, max(-32768, rawPred))
-                            let sample = pred + signedRes
-                            guard sample >= -32768, sample <= 32767 else { return false }
-                            output[sampleIdx] = Int16(sample)
+                    let decodedOK = output.withUnsafeMutableBufferPointer { outBuf -> Bool in
+                        guard let oBase = outBuf.baseAddress else { return false }
+                        for p in 0..<partCount {
+                            let lo = (p * m) / partCount
+                            let hi = ((p + 1) * m) / partCount
+                            let k = partK[p]
+                            for resIdx in lo..<hi {
+                                guard let signedRes = reader.nextRiceSample(bytes: bytes, k: k) else { return false }
+                                let sampleIdx = outIdx + resIdx
+                                let acc = c0 &* Int64(oBase[sampleIdx - lag + 1])
+                                    &+ c1 &* Int64(oBase[sampleIdx - lag])
+                                    &+ c2 &* Int64(oBase[sampleIdx - lag - 1])
+                                let rawPred = (acc + roundBias) >> shift
+                                let pred = min(32767, max(-32768, rawPred))
+                                let sample = pred + signedRes
+                                guard sample >= -32768, sample <= 32767 else { return false }
+                                oBase[sampleIdx] = Int16(sample)
+                            }
                         }
+                        return true
                     }
+                    guard decodedOK else { return false }
+                    reader.alignToByteBoundary()
                     cursor = reader.cursor
                 default:
                     return false
@@ -1188,88 +1360,108 @@ public enum CompanionBinaryCodec {
         samples: UnsafeBufferPointer<Int16>,
         start: Int,
         count: Int,
-        shift: Int
+        shift: Int,
+        f32: inout [Float],
+        dbl: inout [Double]
     ) -> (lag: Int, shift: Int, c0: Int16, c1: Int16, c2: Int16)? {
         guard let sBase = samples.baseAddress else { return nil }
-        var coarseLag = 0
-        var coarseScore = -Double.infinity
-        var lag = 17
-        while lag <= 254 {
-            var corr = 0.0
-            var energy = 0.0
-            var i = 0
-            while i < count {
-                let x = Double(sBase[start + i])
-                let y = Double(sBase[start + i - lag])
-                corr += x * y
-                energy += y * y
-                i += 8
-            }
-            if energy > 1.0 {
-                let norm = (corr * abs(corr)) / energy
-                if norm > coarseScore {
-                    coarseScore = norm
-                    coarseLag = lag
+        let history = 256
+        let winLen = history + count
+        let winStart = start - history
+
+        // Convert the 1280-sample window once with Accelerate so coarse/fine lag search and 3×3 normal equations run in NEON.
+        return f32.withUnsafeMutableBufferPointer { fBuf in
+            dbl.withUnsafeMutableBufferPointer { dBuf -> (lag: Int, shift: Int, c0: Int16, c1: Int16, c2: Int16)? in
+                guard let fp = fBuf.baseAddress, let dp = dBuf.baseAddress else { return nil }
+                vDSP_vflt16(sBase + winStart, 1, fp, 1, vDSP_Length(winLen))
+                vDSP_vspdp(fp, 1, dp, 1, vDSP_Length(winLen))
+
+                let xCur = dp + history
+                var coarseLag = 0
+                var coarseScore = -Double.infinity
+                var lag = 17
+                while lag <= 254 {
+                    let yPtr = xCur - lag
+                    var corr = 0.0
+                    var energy = 0.0
+                    var i = 0
+                    while i < count {
+                        let y = yPtr[i]
+                        corr += xCur[i] * y
+                        energy += y * y
+                        i += 8
+                    }
+                    if energy > 1.0 {
+                        let norm = (corr * abs(corr)) / energy
+                        if norm > coarseScore {
+                            coarseScore = norm
+                            coarseLag = lag
+                        }
+                    }
+                    lag += 4
                 }
-            }
-            lag += 4
-        }
-        guard coarseLag >= 16, coarseScore > 0 else { return nil }
+                guard coarseLag >= 16, coarseScore > 0 else { return nil }
 
-        var bestLag = coarseLag
-        var bestScore = -Double.infinity
-        for fineLag in max(17, coarseLag - 4)...min(254, coarseLag + 4) {
-            var corr = 0.0
-            var energy = 0.0
-            var i = 0
-            while i < count {
-                let x = Double(sBase[start + i])
-                let y = Double(sBase[start + i - fineLag])
-                corr += x * y
-                energy += y * y
-                i += 4
-            }
-            if energy > 1.0 {
-                let norm = (corr * abs(corr)) / energy
-                if norm > bestScore {
-                    bestScore = norm
-                    bestLag = fineLag
+                var bestLag = coarseLag
+                var bestScore = -Double.infinity
+                for fineLag in max(17, coarseLag - 4)...min(254, coarseLag + 4) {
+                    let yPtr = xCur - fineLag
+                    var corr = 0.0
+                    var energy = 0.0
+                    var i = 0
+                    while i < count {
+                        let y = yPtr[i]
+                        corr += xCur[i] * y
+                        energy += y * y
+                        i += 4
+                    }
+                    if energy > 1.0 {
+                        let norm = (corr * abs(corr)) / energy
+                        if norm > bestScore {
+                            bestScore = norm
+                            bestLag = fineLag
+                        }
+                    }
                 }
+                guard bestLag >= 16, bestScore > 0 else { return nil }
+
+                let nLen = vDSP_Length(count)
+                let p0 = xCur - bestLag + 1
+                let p1 = xCur - bestLag
+                let p2 = xCur - bestLag - 1
+                var m00 = 0.0, m01 = 0.0, m02 = 0.0, m11 = 0.0, m12 = 0.0, m22 = 0.0
+                var b0 = 0.0, b1 = 0.0, b2 = 0.0
+                vDSP_svesqD(p0, 1, &m00, nLen); m00 += 1e-3
+                vDSP_dotprD(p0, 1, p1, 1, &m01, nLen)
+                vDSP_dotprD(p0, 1, p2, 1, &m02, nLen)
+                vDSP_svesqD(p1, 1, &m11, nLen); m11 += 1e-3
+                vDSP_dotprD(p1, 1, p2, 1, &m12, nLen)
+                vDSP_svesqD(p2, 1, &m22, nLen); m22 += 1e-3
+                vDSP_dotprD(xCur, 1, p0, 1, &b0, nLen)
+                vDSP_dotprD(xCur, 1, p1, 1, &b1, nLen)
+                vDSP_dotprD(xCur, 1, p2, 1, &b2, nLen)
+
+                let det = m00 * (m11 * m22 - m12 * m12)
+                    - m01 * (m01 * m22 - m12 * m02)
+                    + m02 * (m01 * m12 - m11 * m02)
+                guard abs(det) > 1e-6 else { return nil }
+                let invDet = 1.0 / det
+                let f0 = ((m11 * m22 - m12 * m12) * b0 + (m02 * m12 - m01 * m22) * b1 + (m01 * m12 - m02 * m11) * b2) * invDet
+                let f1 = ((m02 * m12 - m01 * m22) * b0 + (m00 * m22 - m02 * m02) * b1 + (m01 * m02 - m00 * m12) * b2) * invDet
+                let f2 = ((m01 * m12 - m02 * m11) * b0 + (m01 * m02 - m00 * m12) * b1 + (m00 * m11 - m01 * m01) * b2) * invDet
+
+                let maxAbs = max(abs(f0), max(abs(f1), abs(f2)))
+                var actualShift = shift
+                while actualShift > 0 && (maxAbs * Double(1 << actualShift)).rounded() > 32_767.0 {
+                    actualShift -= 1
+                }
+                let scale = Double(1 << actualShift)
+                func quant(_ v: Double) -> Int16 {
+                    Int16(max(-32_767.0, min(32_767.0, (v * scale).rounded())))
+                }
+                return (bestLag, actualShift, quant(f0), quant(f1), quant(f2))
             }
         }
-        guard bestLag >= 16, bestScore > 0 else { return nil }
-
-        var m00 = 1e-3, m01 = 0.0, m02 = 0.0, m11 = 1e-3, m12 = 0.0, m22 = 1e-3
-        var b0 = 0.0, b1 = 0.0, b2 = 0.0
-        for i in 0..<count {
-            let y = Double(sBase[start + i])
-            let baseIdx = start + i - bestLag
-            let x0 = Double(sBase[baseIdx + 1])
-            let x1 = Double(sBase[baseIdx])
-            let x2 = Double(sBase[baseIdx - 1])
-            m00 += x0 * x0; m01 += x0 * x1; m02 += x0 * x2
-            m11 += x1 * x1; m12 += x1 * x2; m22 += x2 * x2
-            b0 += y * x0; b1 += y * x1; b2 += y * x2
-        }
-        let det = m00 * (m11 * m22 - m12 * m12)
-            - m01 * (m01 * m22 - m12 * m02)
-            + m02 * (m01 * m12 - m11 * m02)
-        guard abs(det) > 1e-6 else { return nil }
-        let invDet = 1.0 / det
-        let f0 = ((m11 * m22 - m12 * m12) * b0 + (m02 * m12 - m01 * m22) * b1 + (m01 * m12 - m02 * m11) * b2) * invDet
-        let f1 = ((m02 * m12 - m01 * m22) * b0 + (m00 * m22 - m02 * m02) * b1 + (m01 * m02 - m00 * m12) * b2) * invDet
-        let f2 = ((m01 * m12 - m02 * m11) * b0 + (m01 * m02 - m00 * m12) * b1 + (m00 * m11 - m01 * m01) * b2) * invDet
-
-        let maxAbs = max(abs(f0), max(abs(f1), abs(f2)))
-        var actualShift = shift
-        while actualShift > 0 && (maxAbs * Double(1 << actualShift)).rounded() > 32_767.0 {
-            actualShift -= 1
-        }
-        let scale = Double(1 << actualShift)
-        func quant(_ v: Double) -> Int16 {
-            Int16(max(-32_767.0, min(32_767.0, (v * scale).rounded())))
-        }
-        return (bestLag, actualShift, quant(f0), quant(f1), quant(f2))
     }
 
     private static func computeBurgLPCs(
@@ -1278,6 +1470,8 @@ public enum CompanionBinaryCodec {
         count: Int,
         f: inout [Double],
         b: inout [Double],
+        tmp: inout [Double],
+        f32: inout [Float],
         into outCandidates: inout [LPCCandidate]
     ) -> Int {
         let maxOrder = count >= 32 ? 8 : (count >= 8 ? 4 : 0)
@@ -1286,69 +1480,70 @@ public enum CompanionBinaryCodec {
         var prev = [Double](repeating: 0, count: maxOrder)
         var candIdx = 0
 
-        f.withUnsafeMutableBufferPointer { fBuf in
-            b.withUnsafeMutableBufferPointer { bBuf in
-                guard let fBase = fBuf.baseAddress, let bBase = bBuf.baseAddress else { return }
-                for i in 0..<count {
-                    let v = Double(sBase[start + i])
-                    fBase[i] = v
-                    bBase[i] = v
-                }
+        f32.withUnsafeMutableBufferPointer { f32Buf in
+            f.withUnsafeMutableBufferPointer { fBuf in
+                b.withUnsafeMutableBufferPointer { bBuf in
+                    tmp.withUnsafeMutableBufferPointer { tBuf in
+                        guard let fp = f32Buf.baseAddress, let fBase = fBuf.baseAddress,
+                              let bBase = bBuf.baseAddress, let tBase = tBuf.baseAddress else { return }
+                        vDSP_vflt16(sBase + start, 1, fp, 1, vDSP_Length(count))
+                        vDSP_vspdp(fp, 1, fBase, 1, vDSP_Length(count))
+                        memcpy(bBase, fBase, count * MemoryLayout<Double>.size)
 
-                @inline(__always) func appendCandidate(order: Int, wide: Bool, maxShift: Int, limit: Double) {
-                    var maxAbs = 0.0
-                    for j in 0..<order {
-                        let v = abs(a[j])
-                        if v > maxAbs { maxAbs = v }
-                    }
-                    var shift = maxShift
-                    while shift > 0 && (maxAbs * Double(1 << shift)).rounded() > limit {
-                        shift -= 1
-                    }
-                    let scale = Double(1 << shift)
-                    outCandidates[candIdx].order = order
-                    outCandidates[candIdx].shift = shift
-                    outCandidates[candIdx].wideCoeffs = wide
-                    for j in 0..<order {
-                        let scaled = (a[j] * scale).rounded()
-                        outCandidates[candIdx].coeffs[j] = Int32(max(-limit, min(limit, scaled)))
-                    }
-                    candIdx += 1
-                }
-
-                for k in 0..<maxOrder {
-                    var num = 0.0
-                    var den = 0.0
-                    for i in (k + 1)..<count {
-                        let fi = fBase[i]
-                        let biPrev = bBase[i - 1]
-                        num += fi * biPrev
-                        den += fi * fi + biPrev * biPrev
-                    }
-                    guard den > 1e-9 else { break }
-                    let rc = max(-0.999999, min(0.999999, (2.0 * num) / den))
-                    a[k] = rc
-                    for j in 0..<k {
-                        a[j] = prev[j] - rc * prev[k - 1 - j]
-                    }
-                    for j in 0...k { prev[j] = a[j] }
-
-                    if k + 1 < maxOrder {
-                        var i = count - 1
-                        while i >= k + 1 {
-                            let fi = fBase[i]
-                            let biPrev = bBase[i - 1]
-                            fBase[i] = fi - rc * biPrev
-                            bBase[i] = biPrev - rc * fi
-                            i -= 1
+                        @inline(__always) func appendCandidate(order: Int, wide: Bool, maxShift: Int, limit: Double) {
+                            var maxAbs = 0.0
+                            for j in 0..<order {
+                                let v = abs(a[j])
+                                if v > maxAbs { maxAbs = v }
+                            }
+                            var shift = maxShift
+                            while shift > 0 && (maxAbs * Double(1 << shift)).rounded() > limit {
+                                shift -= 1
+                            }
+                            let scale = Double(1 << shift)
+                            outCandidates[candIdx].order = order
+                            outCandidates[candIdx].shift = shift
+                            outCandidates[candIdx].wideCoeffs = wide
+                            for j in 0..<order {
+                                let scaled = (a[j] * scale).rounded()
+                                outCandidates[candIdx].coeffs[j] = Int32(max(-limit, min(limit, scaled)))
+                            }
+                            candIdx += 1
                         }
-                    }
 
-                    let order = k + 1
-                    if order == 2 {
-                        appendCandidate(order: order, wide: false, maxShift: 14, limit: 32_767.0)
-                    } else if order == 4 || order == 8 {
-                        appendCandidate(order: order, wide: true, maxShift: 22, limit: Double(Int32.max - 1))
+                        for k in 0..<maxOrder {
+                            let stepLen = vDSP_Length(count - k - 1)
+                            let fSlice = fBase + k + 1
+                            let bPrev = bBase + k
+                            var num = 0.0, denF = 0.0, denB = 0.0
+                            vDSP_dotprD(fSlice, 1, bPrev, 1, &num, stepLen)
+                            vDSP_svesqD(fSlice, 1, &denF, stepLen)
+                            vDSP_svesqD(bPrev, 1, &denB, stepLen)
+                            let den = denF + denB
+                            guard den > 1e-9 else { break }
+                            let rc = max(-0.999999, min(0.999999, (2.0 * num) / den))
+                            a[k] = rc
+                            for j in 0..<k {
+                                a[j] = prev[j] - rc * prev[k - 1 - j]
+                            }
+                            for j in 0...k { prev[j] = a[j] }
+
+                            if k + 1 < maxOrder {
+                                // Compute disjoint new forward/backward errors via Accelerate FMA before storing into shifted b[k+1..].
+                                var negRC = -rc
+                                vDSP_vsmaD(bPrev, 1, &negRC, fSlice, 1, tBase, 1, stepLen)
+                                vDSP_vsmaD(fSlice, 1, &negRC, bPrev, 1, fSlice, 1, stepLen)
+                                memcpy(bBase + k + 1, fSlice, Int(stepLen) * MemoryLayout<Double>.size)
+                                memcpy(fSlice, tBase, Int(stepLen) * MemoryLayout<Double>.size)
+                            }
+
+                            let order = k + 1
+                            if order == 2 {
+                                appendCandidate(order: order, wide: false, maxShift: 14, limit: 32_767.0)
+                            } else if order == 4 || order == 8 {
+                                appendCandidate(order: order, wide: true, maxShift: 22, limit: Double(Int32.max - 1))
+                            }
+                        }
                     }
                 }
             }

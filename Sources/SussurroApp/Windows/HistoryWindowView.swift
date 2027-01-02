@@ -25,12 +25,12 @@ struct HistoryWindowView: View {
         }
     }
 
-    private var selectedEntry: HistoryEntry? {
+    private func selectedEntry(in entries: [HistoryEntry]) -> HistoryEntry? {
         if let id = coordinator.selectedHistoryID,
-           let found = filteredEntries.first(where: { $0.id == id }) {
+           let found = entries.first(where: { $0.id == id }) {
             return found
         }
-        return filteredEntries.first
+        return entries.first
     }
 
     private var sidebarSelectionBinding: Binding<UUID?> {
@@ -46,6 +46,8 @@ struct HistoryWindowView: View {
     }
 
     var body: some View {
+        let entries = filteredEntries
+        let activeEntry = selectedEntry(in: entries)
         NavigationSplitView {
             VStack(spacing: 0) {
                 liveStudioSidebarButton
@@ -61,7 +63,7 @@ struct HistoryWindowView: View {
                     Text(query.isEmpty ? String(localized: "History") : String(localized: "Results"))
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Text(filteredEntries.count, format: .number)
+                    Text(entries.count, format: .number)
                         .monospacedDigit()
                 }
                 .font(.subheadline.weight(.semibold))
@@ -69,7 +71,7 @@ struct HistoryWindowView: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 6)
 
-                if filteredEntries.isEmpty {
+                if entries.isEmpty {
                     ContentUnavailableView(
                         query.isEmpty ? String(localized: "No Transcripts") : String(localized: "No Results"),
                         systemImage: query.isEmpty ? "mic.slash" : "magnifyingglass",
@@ -81,7 +83,7 @@ struct HistoryWindowView: View {
                     )
                     .frame(maxHeight: .infinity)
                 } else {
-                    List(filteredEntries, selection: sidebarSelectionBinding) { entry in
+                    List(entries, selection: sidebarSelectionBinding) { entry in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
                                 Label(entry.displaySource,
@@ -124,7 +126,7 @@ struct HistoryWindowView: View {
             .searchable(text: $searchText, prompt: "Search history")
             .navigationSplitViewColumnWidth(min: 260, ideal: 310, max: 390)
         } detail: {
-            if coordinator.phase.isBusy || coordinator.showingLiveStudio || selectedEntry == nil {
+            if coordinator.phase.isBusy || coordinator.showingLiveStudio || activeEntry == nil {
                 LiveStudioView(
                     coordinator: coordinator,
                     openSettingsWindow: openSettingsWindow,
@@ -134,7 +136,7 @@ struct HistoryWindowView: View {
                         coordinator.showingLiveStudio = false
                     }
                 )
-            } else if let entry = selectedEntry {
+            } else if let entry = activeEntry {
                 TranscriptDetailView(entry: entry, coordinator: coordinator)
             }
         }

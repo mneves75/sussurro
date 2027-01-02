@@ -730,8 +730,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         scored.sort { $0.score < $1.score }
         guard let best = scored.first else { return nil }
         let literalScore = literalSpatial + parameters.lmWeight * parameters.unknownLiteralLM
-        let foldedBest = best.word.folding(options: .diacriticInsensitive, locale: nil).lowercased()
-        let accentOnly = foldedBest == token.folding(options: .diacriticInsensitive, locale: nil).lowercased()
+        let accentOnly = Self.accentFoldedKey(Self.fastLower(best.word)) == Self.accentFoldedKey(Self.fastLower(token))
         let margin = accentOnly ? min(parameters.autoMargin, 1.5) : parameters.autoMargin
         let sameLength = best.word.count == token.count
         let automatic = sameLength
@@ -851,6 +850,76 @@ public struct KeyboardAutocorrectEngine: Sendable {
         return slots
     }
 
+    private static let clearPTContextualWords: Set<String> = ["so", "ate", "audio", "eh", "cafe", "sera", "video", "videos", "camera", "sofa"]
+    private static let enContractionSubjects: Set<String> = ["i", "you", "he", "she", "it", "we", "they", "this", "that", "there", "who", "which", "what"]
+    private static let facaAdverbCues: Set<String> = ["agora", "depois", "então", "entao"]
+    private static let facaDirectCues: Set<String> = ["não", "nao", "nunca", "talvez", "você"]
+    private static let facaQueSubjects: Set<String> = ["eu", "ele", "ela", "voce"]
+    private static let facaQueVerbs: Set<String> = ["quero", "espero", "preciso", "peço", "peco"]
+    private static let estaSeraCues: Set<String> = [
+        "ele", "ela", "você", "voce", "isso", "quem", "onde", "tudo", "aqui", "já", "ja", "não", "nao",
+        "ainda", "também", "tambem", "hoje", "agora", "sempre", "nunca", "lá", "la", "aí", "ai", "nada",
+        "ninguém", "ninguem", "alguém", "alguem",
+    ]
+    private static let seraExtraCues: Set<String> = ["que", "quando", "se", "talvez"]
+    private static let pluralVerbCues: Set<String> = [
+        "eles", "elas", "vocês", "voces", "quais", "já", "ja", "não", "nao", "todos", "todas",
+        "esses", "essas", "estes", "estas", "aqui", "lá", "la", "também", "tambem", "ainda",
+        "sempre", "nunca", "quantos", "quantas", "onde",
+    ]
+    private static let paisCues: Set<String> = [
+        "meu", "nosso", "neste", "nesse", "deste", "desse", "do", "no", "o", "um",
+        "este", "esse", "aquele", "pelo", "todo", "cada", "outro",
+    ]
+    private static let cafeCues: Set<String> = [
+        "um", "meu", "tomar", "quero", "de", "o", "esse", "este",
+        "aquele", "com", "sem", "mais", "bom", "outro", "da", "pelo",
+    ]
+    private static let videoCues: Set<String> = [
+        "o", "os", "um", "uns", "meu", "meus", "seu", "nosso", "esse", "esses", "este", "estes",
+        "outro", "outros", "manda", "mandar", "mandei", "envia", "enviar", "grava", "gravar", "gravei",
+        "assisti", "assistir", "ver", "vi", "vendo", "de", "da", "sem", "com",
+    ]
+    private static let cameraCues: Set<String> = [
+        "uma", "minha", "sua", "nossa", "essa", "esta", "outra", "nova", "na", "da", "pela",
+        "com", "sem", "de",
+    ]
+    private static let sofaCues: Set<String> = [
+        "o", "um", "meu", "seu", "nosso", "esse", "este", "nesse", "desse", "outro", "novo",
+        "de", "com", "sem",
+    ]
+    private static let laCues: Set<String> = [
+        "vou", "vai", "ir", "fui", "foi", "ate", "até", "fica", "ficou", "fiquei", "esta", "está",
+        "ta", "tá", "por", "pra", "para", "de", "da", "chega", "chegou", "mora", "aqui", "ali",
+    ]
+    private static let ehCues: Set<String> = [
+        "ele", "ela", "isso", "isto", "você", "voce", "não", "nao", "que", "qual", "quem", "onde",
+        "como", "tudo", "aqui", "hoje", "agora", "também", "tambem", "já", "ja", "só",
+        "esse", "essa", "este", "esta", "aquele", "aquela",
+    ]
+    private static let soCues: Set<String> = [
+        "eu", "você", "voce", "ele", "ela", "não", "nao", "mas", "é", "está", "esta",
+        "foi", "vai", "vou", "tem", "tinha", "quero", "preciso", "falta", "faltam", "fica", "ficou",
+        "aqui", "agora", "hoje", "amanhã", "amanha", "depois", "por", "para", "pra",
+    ]
+    private static let ateCues: Set<String> = [
+        "vou", "vai", "ir", "fui", "foi", "fica", "ficou", "fiquei", "espera", "espero", "esperar",
+        "trabalha", "trabalho", "estuda", "chega", "chego", "volta", "volto", "daqui", "de", "desde",
+        "mesmo", "nem", "tudo", "aqui", "agora", "hoje",
+    ]
+    private static let audioCues: Set<String> = [
+        "um", "o", "esse", "este", "meu", "seu", "nosso", "outro", "manda", "mandar",
+        "mandei", "envia", "enviar", "enviei", "grava", "gravar", "gravei", "ouve", "ouvir", "ouvi",
+        "escuta", "escutar", "sem", "com", "de",
+    ]
+    private static let avoFemCues: Set<String> = ["minha", "sua", "nossa", "da", "na", "pela", "uma"]
+    private static let avoMascCues: Set<String> = ["meu", "seu", "nosso", "do", "pelo", "um"]
+    private static let publicoCues: Set<String> = ["o", "do", "ao", "um", "em", "setor", "transporte", "serviço", "concurso", "espaço", "hospital"]
+    private static let peCues: Set<String> = ["a", "ao", "em", "de", "do", "meu", "seu", "nosso"]
+    private static let feCues: Set<String> = ["com", "sem", "ter", "tenho", "tem", "muita", "minha", "sua", "pela"]
+    private static let caCues: Set<String> = ["pra", "para", "vem", "por", "até", "ate"]
+    private static let feminineNounCues: Set<String> = ["uma", "essa", "esta", "essas", "minha", "sua", "nossa", "outra", "da", "na", "pela", "nessa", "dessa"]
+
     // Only inspect whole preceding words, within the same line. A comma is
     // allowed after an introductory phrase, never between subject and verb.
     private func contextualCorrection(for word: String, token: String, in context: String, ranking: KeyboardLexicon.Ranking?) -> String? {
@@ -864,7 +933,7 @@ public struct KeyboardAutocorrectEngine: Sendable {
         let isEnglish = ranking.map { $0.first == .en && $0.isClear } ?? false
         let isClearPT = ranking.map { $0.first == .pt && $0.isClear } ?? false
         let prefersPT = ranking?.first == .pt
-        if isClearPT, ["so", "ate", "audio", "eh", "cafe", "sera", "video", "videos", "camera", "sofa"].contains(word) {
+        if isClearPT, Self.clearPTContextualWords.contains(word) {
             return deterministicCorrection(for: token)
         }
         var prefix = context.dropLast(token.count)
@@ -890,22 +959,21 @@ public struct KeyboardAutocorrectEngine: Sendable {
         }
         guard let previous = precedingWord() else { return nil }
         if word == "cant" || word == "wont" {
-            return ["i", "you", "he", "she", "it", "we", "they", "this", "that", "there", "who", "which", "what"].contains(previous)
-                ? deterministicCorrection(for: token) : nil
+            return Self.enContractionSubjects.contains(previous) ? deterministicCorrection(for: token) : nil
         }
         guard !isEnglish else { return nil }
         switch word {
         case "faca":
             if previous == "favor", consumeSpaces(), precedingWord() == "por" { return deterministicCorrection(for: token) }
-            if ["agora", "depois", "então", "entao"].contains(previous) { return deterministicCorrection(for: token) }
+            if Self.facaAdverbCues.contains(previous) { return deterministicCorrection(for: token) }
             guard !comma else { return nil }
-            if ["não", "nao", "nunca", "talvez", "você"].contains(previous) { return deterministicCorrection(for: token) }
+            if Self.facaDirectCues.contains(previous) { return deterministicCorrection(for: token) }
             // “Que faca” alone can introduce a noun. Look one word further for a verb cue.
-            if ["eu", "ele", "ela", "voce"].contains(previous), consumeSpaces(),
+            if Self.facaQueSubjects.contains(previous), consumeSpaces(),
                precedingWord() == "que" { return deterministicCorrection(for: token) }
             // Keep “Você quer que faca?” literal when there is no subject after “que”.
             if previous == "que", consumeSpaces(), let verb = precedingWord(),
-               ["quero", "espero", "preciso", "peço", "peco"].contains(verb) { return deterministicCorrection(for: token) }
+               Self.facaQueVerbs.contains(verb) { return deterministicCorrection(for: token) }
         case "esta", "sera":
             if previous == "como" {
                 // “Como está?” but “quero uma como esta”.
@@ -913,65 +981,42 @@ public struct KeyboardAutocorrectEngine: Sendable {
                 if let last = prefix.last, !last.isNewline && !".!?".contains(last) { return nil }
                 return deterministicCorrection(for: token)
             }
-            if ["ele", "ela", "você", "voce", "isso", "quem", "onde", "tudo", "aqui", "já", "ja", "não", "nao",
-                "ainda", "também", "tambem", "hoje", "agora", "sempre", "nunca", "lá", "la", "aí", "ai", "nada",
-                "ninguém", "ninguem", "alguém", "alguem"].contains(previous) { return deterministicCorrection(for: token) }
-            if word == "sera", ["que", "quando", "se", "talvez"].contains(previous) { return deterministicCorrection(for: token) }
+            if Self.estaSeraCues.contains(previous) { return deterministicCorrection(for: token) }
+            if word == "sera", Self.seraExtraCues.contains(previous) { return deterministicCorrection(for: token) }
         case "sao", "estao", "serao":
-            if ["eles", "elas", "vocês", "voces", "quais", "já", "ja", "não", "nao", "todos", "todas",
-                "esses", "essas", "estes", "estas", "aqui", "lá", "la", "também", "tambem", "ainda",
-                "sempre", "nunca", "quantos", "quantas", "onde"].contains(previous) { return deterministicCorrection(for: token) }
+            if Self.pluralVerbCues.contains(previous) { return deterministicCorrection(for: token) }
         case "pais":
-            if ["meu", "nosso", "neste", "nesse", "deste", "desse", "do", "no", "o", "um",
-                "este", "esse", "aquele", "pelo", "todo", "cada", "outro"].contains(previous) { return deterministicCorrection(for: token) }
+            if Self.paisCues.contains(previous) { return deterministicCorrection(for: token) }
         case "cafe":
-            if ["um", "meu", "tomar", "quero", "de", "o", "esse", "este",
-                "aquele", "com", "sem", "mais", "bom", "outro", "da", "pelo"].contains(previous)
-                || (prefersPT && ["no", "do"].contains(previous)) { return deterministicCorrection(for: token) }
+            if Self.cafeCues.contains(previous)
+                || (prefersPT && (previous == "no" || previous == "do")) { return deterministicCorrection(for: token) }
         case "video", "videos":
-            if ["o", "os", "um", "uns", "meu", "meus", "seu", "nosso", "esse", "esses", "este", "estes",
-                "outro", "outros", "manda", "mandar", "mandei", "envia", "enviar", "grava", "gravar", "gravei",
-                "assisti", "assistir", "ver", "vi", "vendo", "de", "da", "sem", "com"].contains(previous)
-                || (prefersPT && ["no", "do"].contains(previous)) { return deterministicCorrection(for: token) }
+            if Self.videoCues.contains(previous)
+                || (prefersPT && (previous == "no" || previous == "do")) { return deterministicCorrection(for: token) }
         case "camera":
-            if ["uma", "minha", "sua", "nossa", "essa", "esta", "outra", "nova", "na", "da", "pela",
-                "com", "sem", "de"].contains(previous)
+            if Self.cameraCues.contains(previous)
                 || (prefersPT && previous == "a") { return deterministicCorrection(for: token) }
         case "sofa":
-            if ["o", "um", "meu", "seu", "nosso", "esse", "este", "nesse", "desse", "outro", "novo",
-                "de", "com", "sem"].contains(previous)
-                || (prefersPT && ["no", "do"].contains(previous)) { return deterministicCorrection(for: token) }
+            if Self.sofaCues.contains(previous)
+                || (prefersPT && (previous == "no" || previous == "do")) { return deterministicCorrection(for: token) }
         case "la":
-            if ["vou", "vai", "ir", "fui", "foi", "ate", "até", "fica", "ficou", "fiquei", "esta", "está",
-                "ta", "tá", "por", "pra", "para", "de", "da", "chega", "chegou", "mora", "aqui", "ali"].contains(previous) {
-                return deterministicCorrection(for: token)
-            }
+            if Self.laCues.contains(previous) { return deterministicCorrection(for: token) }
         case "nos":
             if previous == "entre" { return deterministicCorrection(for: token) }
         case "eh":
-            if ["ele", "ela", "isso", "isto", "você", "voce", "não", "nao", "que", "qual", "quem", "onde",
-                "como", "tudo", "aqui", "hoje", "agora", "também", "tambem", "já", "ja", "só",
-                "esse", "essa", "este", "esta", "aquele", "aquela"].contains(previous) { return deterministicCorrection(for: token) }
+            if Self.ehCues.contains(previous) { return deterministicCorrection(for: token) }
         case "so":
-            if ["eu", "você", "voce", "ele", "ela", "não", "nao", "mas", "é", "está", "esta",
-                "foi", "vai", "vou", "tem", "tinha", "quero", "preciso", "falta", "faltam", "fica", "ficou",
-                "aqui", "agora", "hoje", "amanhã", "amanha", "depois", "por", "para", "pra"].contains(previous)
+            if Self.soCues.contains(previous)
                 || (prefersPT && previous == "era") { return deterministicCorrection(for: token) }
         case "ate":
-            if ["vou", "vai", "ir", "fui", "foi", "fica", "ficou", "fiquei", "espera", "espero", "esperar",
-                "trabalha", "trabalho", "estuda", "chega", "chego", "volta", "volto", "daqui", "de", "desde",
-                "mesmo", "nem", "tudo", "aqui", "agora", "hoje"].contains(previous) { return deterministicCorrection(for: token) }
+            if Self.ateCues.contains(previous) { return deterministicCorrection(for: token) }
         case "audio":
-            if ["um", "o", "esse", "este", "meu", "seu", "nosso", "outro", "manda", "mandar",
-                "mandei", "envia", "enviar", "enviei", "grava", "gravar", "gravei", "ouve", "ouvir", "ouvi",
-                "escuta", "escutar", "sem", "com", "de"].contains(previous) { return deterministicCorrection(for: token) }
+            if Self.audioCues.contains(previous) { return deterministicCorrection(for: token) }
         case "avo":
-            if ["minha", "sua", "nossa", "da", "na", "pela", "uma"].contains(previous) { return applyCaseShape("avó", matching: token) }
-            if ["meu", "seu", "nosso", "do", "pelo", "um"].contains(previous) { return applyCaseShape("avô", matching: token) }
+            if Self.avoFemCues.contains(previous) { return applyCaseShape("avó", matching: token) }
+            if Self.avoMascCues.contains(previous) { return applyCaseShape("avô", matching: token) }
         case "publico":
-            if ["o", "do", "ao", "um", "em", "setor", "transporte", "serviço", "concurso", "espaço", "hospital"].contains(previous) {
-                return deterministicCorrection(for: token)
-            }
+            if Self.publicoCues.contains(previous) { return deterministicCorrection(for: token) }
         case "da":
             // “Tira isso da mesa” and “do pai e não da mãe” need the preposition.
             guard previous == "não" || previous == "nao" else { return nil }
@@ -979,16 +1024,16 @@ public struct KeyboardAutocorrectEngine: Sendable {
             if let last = prefix.last, !last.isNewline && !".!?".contains(last) { return nil }
             return applyCaseShape("dá", matching: token)
         case "pe":
-            if prefersPT, ["a", "ao", "em", "de", "do", "meu", "seu", "nosso"].contains(previous) { return applyCaseShape("pé", matching: token) }
+            if prefersPT, Self.peCues.contains(previous) { return applyCaseShape("pé", matching: token) }
         case "fe":
-            if prefersPT, ["com", "sem", "ter", "tenho", "tem", "muita", "minha", "sua", "pela"].contains(previous) { return applyCaseShape("fé", matching: token) }
+            if prefersPT, Self.feCues.contains(previous) { return applyCaseShape("fé", matching: token) }
         case "ca":
-            if prefersPT, ["pra", "para", "vem", "por", "até", "ate"].contains(previous) { return applyCaseShape("cá", matching: token) }
+            if prefersPT, Self.caCues.contains(previous) { return applyCaseShape("cá", matching: token) }
         case "area", "areas", "serie", "series", "cameras":
             // Both “a” and “as” are English words as well as Portuguese articles.
             let plural = word.hasSuffix("s")
             if (prefersPT && previous == (plural ? "as" : "a"))
-                || ["uma", "essa", "esta", "essas", "minha", "sua", "nossa", "outra", "da", "na", "pela", "nessa", "dessa"].contains(previous) {
+                || Self.feminineNounCues.contains(previous) {
                 let result = word.hasPrefix("area") ? "área" : (word == "cameras" ? "câmera" : "série")
                 return applyCaseShape(result + (plural ? "s" : ""), matching: token)
             }

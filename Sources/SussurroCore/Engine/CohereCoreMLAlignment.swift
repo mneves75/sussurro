@@ -296,42 +296,105 @@ public struct CohereCoreMLSparseProjection: Sendable {
               Set(classes).count == count else {
             throw CohereCoreMLRuntimeError.alignmentFailed("Invalid sparse projection request")
         }
-        var wTransposed = [Float](repeating: 0, count: width * count)
+        // Unpack BF16 rows contiguously into [count, width] (zero strided transpose) and validate finiteness via exponent mask.
+        var wRows = [Float](repeating: 0, count: count * width)
         var bias = [Float](repeating: 0, count: count)
         try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-            func readBF16(_ index: Int) -> Float {
-                let high = UInt32(raw[2 * index + 1]) << 24
-                return Float(bitPattern: high | (UInt32(raw[2 * index]) << 16))
-            }
-            for (i, id) in classes.enumerated() {
-                let row = id * (width + 1)
-                for c in 0..<width {
-                    wTransposed[c * count + i] = readBF16(row + c)
+            guard let base = raw.baseAddress else { return }
+            try wRows.withUnsafeMutableBufferPointer { wBuf in
+                try bias.withUnsafeMutableBufferPointer { bBuf in
+                    guard let wp = wBuf.baseAddress, let bp = bBuf.baseAddress else { return }
+                    for (i, id) in classes.enumerated() {
+                        let rowByteStart = id * (width + 1) * 2
+                        let dstRow = wp + i * width
+                        var c = 0
+                        let limit = width & ~3
+                        let expMask = SIMD4<UInt16>(repeating: 0x7F80)
+                        while c < limit {
+                            let h = base.loadUnaligned(fromByteOffset: rowByteStart + c * 2, as: SIMD4<UInt16>.self)
+                            let hLE = SIMD4<UInt16>(
+                                UInt16(littleEndian: h[0]), UInt16(littleEndian: h[1]),
+                                UInt16(littleEndian: h[2]), UInt16(littleEndian: h[3])
+                            )
+                            if any((hLE & expMask) .== expMask) {
+                                throw CohereCoreMLRuntimeError.alignmentFailed("Invalid BF16 weight or bias")
+                            }
+                            let bits = SIMD4<UInt32>(
+                                UInt32(hLE[0]) << 16, UInt32(hLE[1]) << 16,
+                                UInt32(hLE[2]) << 16, UInt32(hLE[3]) << 16
+                            )
+                            let f = unsafeBitCast(bits, to: SIMD4<Float>.self)
+                            dstRow[c] = f[0]
+                            dstRow[c + 1] = f[1]
+                            dstRow[c + 2] = f[2]
+                            dstRow[c + 3] = f[3]
+                            c += 4
+                        }
+                        while c < width {
+                            let h = UInt16(littleEndian: base.loadUnaligned(fromByteOffset: rowByteStart + c * 2, as: UInt16.self))
+                            if (h & 0x7F80) == 0x7F80 {
+                                throw CohereCoreMLRuntimeError.alignmentFailed("Invalid BF16 weight or bias")
+                            }
+                            dstRow[c] = Float(bitPattern: UInt32(h) << 16)
+                            c += 1
+                        }
+                        let bh = UInt16(littleEndian: base.loadUnaligned(fromByteOffset: rowByteStart + width * 2, as: UInt16.self))
+                        if (bh & 0x7F80) == 0x7F80 {
+                            throw CohereCoreMLRuntimeError.alignmentFailed("Invalid BF16 weight or bias")
+                        }
+                        bp[i] = Float(bitPattern: UInt32(bh) << 16)
+                    }
                 }
-                bias[i] = readBF16(row + width)
-            }
-            guard wTransposed.allSatisfy(\.isFinite), bias.allSatisfy(\.isFinite) else {
-                throw CohereCoreMLRuntimeError.alignmentFailed("Invalid BF16 weight or bias")
             }
         }
+        var wTransposed = [Float](repeating: 0, count: width * count)
         var scores = [Float](repeating: 0, count: frames * count)
-        vDSP_mmul(
-            input,
-            1,
-            wTransposed,
-            1,
-            &scores,
-            1,
-            vDSP_Length(frames),
-            vDSP_Length(count),
-            vDSP_Length(width)
-        )
-        for t in 0..<frames {
-            for i in classes.indices {
-                scores[t * count + i] += bias[i]
+        input.withUnsafeBufferPointer { inBuf in
+            wRows.withUnsafeBufferPointer { wBuf in
+                wTransposed.withUnsafeMutableBufferPointer { wtBuf in
+                    bias.withUnsafeBufferPointer { bBuf in
+                        scores.withUnsafeMutableBufferPointer { sBuf in
+                            guard let a = inBuf.baseAddress, let b = wBuf.baseAddress,
+                                  let bt = wtBuf.baseAddress, let bp = bBuf.baseAddress,
+                                  let s = sBuf.baseAddress else { return }
+                            vDSP_mtrans(b, 1, bt, 1, vDSP_Length(width), vDSP_Length(count))
+                            vDSP_mmul(
+                                a, 1,
+                                bt, 1,
+                                s, 1,
+                                vDSP_Length(frames),
+                                vDSP_Length(count),
+                                vDSP_Length(width)
+                            )
+                            let vCount = vDSP_Length(count)
+                            for t in 0..<frames {
+                                let row = s + t * count
+                                vDSP_vadd(row, 1, bp, 1, row, 1, vCount)
+                            }
+                        }
+                    }
+                }
             }
         }
-        guard scores.allSatisfy(\.isFinite) else {
+        let allFinite = scores.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return true }
+            let total = scores.count
+            var i = 0
+            let limit = total & ~3
+            let expMask = SIMD4<UInt32>(repeating: 0x7F80_0000)
+            while i < limit {
+                let v = base.loadUnaligned(fromByteOffset: i * 4, as: SIMD4<UInt32>.self)
+                if any((v & expMask) .== expMask) { return false }
+                i += 4
+            }
+            while i < total {
+                let bits = base.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self)
+                if (bits & 0x7F80_0000) == 0x7F80_0000 { return false }
+                i += 1
+            }
+            return true
+        }
+        guard allFinite else {
             throw CohereCoreMLRuntimeError.alignmentFailed("Non-finite CTC score")
         }
         return scores
@@ -515,22 +578,55 @@ enum CohereCoreMLTensorReader {
             throw CohereCoreMLRuntimeError.invalidModelShape
         }
         let strides = array.strides.map(\.intValue)
-        func copy<T: BinaryFloatingPoint>(_ ptr: UnsafePointer<T>) -> [Float] {
+        let values: [Float] = withExtendedLifetime(array) {
             var out = [Float](repeating: 0, count: count * width)
-            for i in 0..<count {
-                let rowBase = i * strides[1]
-                for j in 0..<width {
-                    out[i * width + j] = Float(ptr[rowBase + j * strides[2]])
+            if array.dataType == .float16 {
+                let src = array.dataPointer.assumingMemoryBound(to: Float16.self)
+                out.withUnsafeMutableBufferPointer { dstBuf in
+                    guard let dst = dstBuf.baseAddress else { return }
+                    if strides[2] == 1 {
+                        for i in 0..<count {
+                            var srcV = vImage_Buffer(
+                                data: UnsafeMutableRawPointer(mutating: src.advanced(by: i * strides[1])),
+                                height: 1, width: vImagePixelCount(width),
+                                rowBytes: width * MemoryLayout<Float16>.size
+                            )
+                            var dstV = vImage_Buffer(
+                                data: UnsafeMutableRawPointer(dst.advanced(by: i * width)),
+                                height: 1, width: vImagePixelCount(width),
+                                rowBytes: width * MemoryLayout<Float>.size
+                            )
+                            vImageConvert_Planar16FtoPlanarF(&srcV, &dstV, 0)
+                        }
+                    } else {
+                        for i in 0..<count {
+                            let rowBase = i * strides[1]
+                            for j in 0..<width {
+                                dst[i * width + j] = Float(src[rowBase + j * strides[2]])
+                            }
+                        }
+                    }
+                }
+            } else {
+                let src = array.dataPointer.assumingMemoryBound(to: Float.self)
+                out.withUnsafeMutableBufferPointer { dstBuf in
+                    guard let dst = dstBuf.baseAddress else { return }
+                    if strides[2] == 1 {
+                        let rowBytes = width * MemoryLayout<Float>.size
+                        for i in 0..<count {
+                            memcpy(dst.advanced(by: i * width), src.advanced(by: i * strides[1]), rowBytes)
+                        }
+                    } else {
+                        for i in 0..<count {
+                            let rowBase = i * strides[1]
+                            for j in 0..<width {
+                                dst[i * width + j] = src[rowBase + j * strides[2]]
+                            }
+                        }
+                    }
                 }
             }
             return out
-        }
-        let values = withExtendedLifetime(array) {
-            if array.dataType == .float16 {
-                copy(array.dataPointer.assumingMemoryBound(to: Float16.self))
-            } else {
-                copy(array.dataPointer.assumingMemoryBound(to: Float.self))
-            }
         }
         guard values.allSatisfy(\.isFinite) else {
             throw CohereCoreMLRuntimeError.nonFiniteLogits

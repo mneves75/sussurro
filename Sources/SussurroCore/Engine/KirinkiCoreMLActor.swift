@@ -1,3 +1,4 @@
+import Accelerate
 import CoreML
 import Foundation
 
@@ -58,14 +59,16 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
     private weak var warmedPreprocessor: MLModel?
     private var currentStatus: EngineStatus = .unloaded
 
-    // Reusable buffers to avoid per-frame allocations inside the TDT loop.
+    // Reusable buffers & providers to avoid per-frame allocations inside the TDT loop.
     private var audioSignalBuf: MLMultiArray?
     private var audioLengthBuf: MLMultiArray?
+    private var preprocessorProvider: MLDictionaryFeatureProvider?
     private var targetsBuf: MLMultiArray?
     private var targetLengthBuf: MLMultiArray?
     private var hStateBuf: MLMultiArray?
     private var cStateBuf: MLMultiArray?
     private var encStepBuf: MLMultiArray?
+    private var encTransposedF32: [Float] = []
     private var encoderDim: Int = 512
 
     public init(
@@ -152,11 +155,13 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
         vocab = []
         audioSignalBuf = nil
         audioLengthBuf = nil
+        preprocessorProvider = nil
         targetsBuf = nil
         targetLengthBuf = nil
         hStateBuf = nil
         cStateBuf = nil
         encStepBuf = nil
+        encTransposedF32.removeAll(keepingCapacity: false)
         loadedComputeUnits = nil
         currentStatus = .unloaded
         await previousEditor?.unload()
@@ -396,8 +401,14 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
             let hType = dec.modelDescription.inputDescriptionsByName["h_in"]?.multiArrayConstraint?.dataType ?? .float32
             let cType = dec.modelDescription.inputDescriptionsByName["c_in"]?.multiArrayConstraint?.dataType ?? .float32
 
-            audioSignalBuf = try MLMultiArray(shape: [1, NSNumber(value: Self.maxAudioSamples)], dataType: .float32)
-            audioLengthBuf = try MLMultiArray(shape: [1], dataType: .int32)
+            let sigBuf = try MLMultiArray(shape: [1, NSNumber(value: Self.maxAudioSamples)], dataType: .float32)
+            let lenBuf = try MLMultiArray(shape: [1], dataType: .int32)
+            audioSignalBuf = sigBuf
+            audioLengthBuf = lenBuf
+            preprocessorProvider = try MLDictionaryFeatureProvider(dictionary: [
+                "audio_signal": MLFeatureValue(multiArray: sigBuf),
+                "audio_length": MLFeatureValue(multiArray: lenBuf),
+            ])
             targetsBuf = try MLMultiArray(shape: [1, 1], dataType: .int32)
             targetLengthBuf = try MLMultiArray(shape: [1], dataType: .int32)
             hStateBuf = try MLMultiArray(shape: [1, 1, NSNumber(value: Self.decoderHidden)], dataType: hType)
@@ -449,10 +460,11 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
 
         let clock = ContinuousClock()
         let encStart = clock.now
-        let preOut = try preprocessor.prediction(from: MLDictionaryFeatureProvider(dictionary: [
+        let preInput = try preprocessorProvider ?? MLDictionaryFeatureProvider(dictionary: [
             "audio_signal": MLFeatureValue(multiArray: audioSignalBuf),
             "audio_length": MLFeatureValue(multiArray: audioLengthBuf),
-        ]))
+        ])
+        let preOut = try preprocessor.prediction(from: preInput)
         let encMs = elapsedMs(since: encStart, clock: clock)
 
         guard let enc = preOut.featureValue(for: "encoder")?.multiArrayValue,
@@ -463,7 +475,11 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
 
         let encDim = enc.shape[1].intValue
         let encMaxFrames = enc.shape[2].intValue
-        let encLen = min(encLenArr[0].intValue, encMaxFrames)
+        let rawEncLen = try Self.readScalarInt(encLenArr, name: "encoder_length")
+        guard rawEncLen >= 0 else {
+            throw KirinkiCoreMLError.invalidModelOutput("negative encoder_length")
+        }
+        let encLen = min(rawEncLen, encMaxFrames)
         let decStart = clock.now
 
         zeroArray(hStateBuf)
@@ -490,27 +506,65 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
         var emittedAtT = 0
         let s1 = enc.strides[1].intValue
         let s2 = enc.strides[2].intValue
+        let dstStride = encStepBuf.strides.count > 1 ? encStepBuf.strides[1].intValue : 1
+        let copyDim = min(encDim, encoderDim)
+
+        // Pre-transpose contiguous [1, encDim, encMaxFrames] Float32 encoder output once via vDSP_mtrans so each
+        // TDT frame step is a single contiguous memcpy instead of a 512-element stride-188 gather.
+        let useTransposedF32 = enc.dataType == .float32 && encStepBuf.dataType == .float32
+            && s2 == 1 && s1 == encMaxFrames && dstStride == 1 && encLen > 0 && copyDim == encDim
+        if useTransposedF32 {
+            let needed = encMaxFrames * encDim
+            if encTransposedF32.count < needed {
+                encTransposedF32 = [Float](repeating: 0, count: needed)
+            }
+            withExtendedLifetime(enc) {
+                let sp = enc.dataPointer.assumingMemoryBound(to: Float.self)
+                encTransposedF32.withUnsafeMutableBufferPointer { dstBuf in
+                    if let dp = dstBuf.baseAddress {
+                        vDSP_mtrans(sp, 1, dp, 1, vDSP_Length(encMaxFrames), vDSP_Length(encDim))
+                    }
+                }
+            }
+        }
+
+        var jointProvider = try MLDictionaryFeatureProvider(dictionary: [
+            "encoder_step": MLFeatureValue(multiArray: encStepBuf),
+            "decoder_step": MLFeatureValue(multiArray: decStep),
+        ])
 
         while t < encLen {
             // Stop waits for a running preview, so leave as soon as it is cancelled.
             if cancellable { try Task.checkCancellation() }
-            copyEncoderSlice(from: enc, frame: t, dim: encDim, s1: s1, s2: s2, into: encStepBuf)
-            let jOut = try joint.prediction(from: MLDictionaryFeatureProvider(dictionary: [
-                "encoder_step": MLFeatureValue(multiArray: encStepBuf),
-                "decoder_step": MLFeatureValue(multiArray: decStep),
-            ]))
+            if useTransposedF32 {
+                let dp = encStepBuf.dataPointer.assumingMemoryBound(to: Float.self)
+                encTransposedF32.withUnsafeBufferPointer { tb in
+                    if let base = tb.baseAddress {
+                        memcpy(dp, base.advanced(by: t * encDim), encDim * MemoryLayout<Float>.size)
+                    }
+                }
+            } else {
+                copyEncoderSlice(from: enc, frame: t, dim: encDim, s1: s1, s2: s2, into: encStepBuf)
+            }
+            let jOut = try joint.prediction(from: jointProvider)
             guard let tokArr = jOut.featureValue(for: "token_id")?.multiArrayValue,
                   let durArr = jOut.featureValue(for: "duration")?.multiArrayValue else {
                 throw KirinkiCoreMLError.invalidModelOutput("missing token_id or duration")
             }
-            let tok = tokArr[0].intValue
-            let dur = durArr[0].intValue
+            let tok = try Self.readScalarInt(tokArr, name: "token_id")
+            let dur = try Self.readScalarInt(durArr, name: "duration")
+            guard tok >= 0, let tok32 = Int32(exactly: tok) else {
+                throw KirinkiCoreMLError.invalidModelOutput("invalid token_id")
+            }
+            guard dur >= 0 else {
+                throw KirinkiCoreMLError.invalidModelOutput("negative duration")
+            }
             if tok == Int(Self.blankID) {
                 t += max(1, dur)
                 emittedAtT = 0
             } else {
                 tokens.append((id: tok, time: chunkStartSec + Double(t) * Self.frameDurationSeconds))
-                targetsBuf.dataPointer.assumingMemoryBound(to: Int32.self)[0] = Int32(tok)
+                targetsBuf.dataPointer.assumingMemoryBound(to: Int32.self)[0] = tok32
                 decOut = try decoder.prediction(from: MLDictionaryFeatureProvider(dictionary: [
                     "targets": MLFeatureValue(multiArray: targetsBuf),
                     "target_length": MLFeatureValue(multiArray: targetLengthBuf),
@@ -525,6 +579,10 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
                 decStep = nextDec
                 curH = nextH
                 curC = nextC
+                jointProvider = try MLDictionaryFeatureProvider(dictionary: [
+                    "encoder_step": MLFeatureValue(multiArray: encStepBuf),
+                    "decoder_step": MLFeatureValue(multiArray: decStep),
+                ])
                 if dur > 0 {
                     t += dur
                     emittedAtT = 0
@@ -540,6 +598,44 @@ public actor KirinkiCoreMLActor: TranscriptionEngine {
 
         let decMs = elapsedMs(since: decStart, clock: clock)
         return (tokens, encMs, decMs)
+    }
+
+    @inline(__always)
+    private static func readScalarInt(_ array: MLMultiArray, name: String) throws -> Int {
+        guard array.count > 0 else {
+            throw KirinkiCoreMLError.invalidModelOutput("empty \(name)")
+        }
+        return try withExtendedLifetime(array) {
+            let raw = UnsafeRawPointer(array.dataPointer)
+            switch array.dataType {
+            case .int32:
+                return Int(raw.loadUnaligned(as: Int32.self))
+            case .float32:
+                let v = raw.loadUnaligned(as: Float.self)
+                guard v.isFinite, v >= Float(Int32.min), v < Float(Int32.max) else {
+                    throw KirinkiCoreMLError.invalidModelOutput("non-finite or out-of-range \(name)")
+                }
+                return Int(Int32(v))
+            case .float16:
+                let v = raw.loadUnaligned(as: Float16.self)
+                guard v.isFinite else {
+                    throw KirinkiCoreMLError.invalidModelOutput("non-finite \(name)")
+                }
+                return Int(v)
+            case .double:
+                let v = raw.loadUnaligned(as: Double.self)
+                guard v.isFinite, v >= Double(Int32.min), v <= Double(Int32.max) else {
+                    throw KirinkiCoreMLError.invalidModelOutput("non-finite or out-of-range \(name)")
+                }
+                return Int(Int32(v))
+            default:
+                let v = array[0].doubleValue
+                guard v.isFinite, v >= Double(Int32.min), v <= Double(Int32.max) else {
+                    throw KirinkiCoreMLError.invalidModelOutput("non-finite or out-of-range \(name)")
+                }
+                return Int(Int32(v))
+            }
+        }
     }
 
     private func zeroArray(_ array: MLMultiArray) {

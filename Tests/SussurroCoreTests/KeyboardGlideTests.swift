@@ -83,6 +83,12 @@ struct KeyboardGlideTests {
     @Test func personalWordsAreSwipedToo() {
         #expect(words(line("zylkor"), personal: ["Zylkor"]).first == "Zylkor")
         #expect(!words(line("zylkor")).contains("Zylkor"))
+
+        // Collapsed lengths 64 and 65 must never trap fixed-size fine-scoring scratch buffers.
+        let word64 = String(repeating: "ab", count: 32)
+        let word65 = word64 + "a"
+        #expect(words(line(word64), personal: [word64]).first == word64)
+        #expect(words(line(word65), personal: [word65]).first == word65)
     }
 
     @Test func missingListsOfferNothing() {

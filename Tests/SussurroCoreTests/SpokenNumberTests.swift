@@ -192,6 +192,18 @@ struct SpokenNumberTests {
         #expect(cost(copies: 60) < 8 * cost(copies: 15))
     }
 
+    @Test func itnFastTriggerScanPreservesEdgeCases() {
+        let plain = "Just ordinary English prose without digits or special tokens."
+        #expect(OfflineITNFormatter.format(plain) == plain)
+        #expect(OfflineITNFormatter.format("a\u{1F}b") == "ab")
+        #expect(OfflineITNFormatter.format("Meet at seven thirtyam.") == "Meet at 7:30 AM.")
+        #expect(OfflineITNFormatter.format("Meet at eight thirtya.m. sharp.") == "Meet at 8:30 AM. sharp.")
+        #expect(OfflineITNFormatter.format("Doctor Smith checked src slash main and Q four v two point one.") == "Dr. Smith checked src/main and Q4 v2.1.")
+        #expect(OfflineITNFormatter.format("Email alex at example dot com or visit docs dot swift dot org.") == "Email alex@example.com or visit docs.swift.org.")
+        #expect(OfflineITNFormatter.format("Order forty two on one twenty three Main Street on March twenty first.") == "Order 42 on 123 Main Street on March 21st.")
+        #expect(OfflineITNFormatter.format("one twenty Main Doctor Smith") == "120 Main Dr. Smith")
+    }
+
     // MARK: - Spoken numbers, written independently of the parser under test
 
     /// Always at least 21, so the formatter writes digits.

@@ -169,189 +169,476 @@ public enum OfflineITNFormatter: Sendable {
         }
     }
 
+    private struct TriggerFlags {
+        var numberWords = 0
+        var digitWords = 0
+        var hasOrdinal = false
+        var hasAt = false
+        var hasDot = false
+        var hasDoctor = false
+        var hasHashPound = false
+        var hasLabeledID = false
+        var hasQ = false
+        var hasLabeledSmall = false
+        var hasV = false
+        var hasPercent = false
+        var hasDollar = false
+        var hasCent = false
+        var hasPoint = false
+        var hasMeridiem = false
+        var hasTimePrep = false
+        var hasStreet = false
+        var hasMonth = false
+        var hasSlash = false
+        var hasUnitSep = false
+
+        @inline(__always) var hasNumber: Bool { numberWords > 0 }
+        @inline(__always) var any: Bool {
+            numberWords > 0 || digitWords > 0 || hasOrdinal || hasDot || hasDoctor || hasSlash
+        }
+    }
+
+    private static let trigBitNumber: UInt32 = 1 << 0
+    private static let trigBitDigit: UInt32 = 1 << 1
+    private static let trigBitOrdinal: UInt32 = 1 << 2
+    private static let trigBitPoint: UInt32 = 1 << 3
+    private static let trigBitPercent: UInt32 = 1 << 4
+    private static let trigBitDollar: UInt32 = 1 << 5
+    private static let trigBitCent: UInt32 = 1 << 6
+    private static let trigBitHashPound: UInt32 = 1 << 7
+    private static let trigBitSlash: UInt32 = 1 << 8
+    private static let trigBitDoctor: UInt32 = 1 << 9
+    private static let trigBitLabeledID: UInt32 = 1 << 10
+    private static let trigBitLabeledSmall: UInt32 = 1 << 11
+    private static let trigBitTimePrep: UInt32 = 1 << 12
+    private static let trigBitStreet: UInt32 = 1 << 13
+    private static let trigBitMonth: UInt32 = 1 << 14
+
+    private struct TriggerSlot {
+        var lo: UInt64 = 0
+        var hi: UInt32 = 0
+        var mask: UInt32 = 0
+    }
+
+    /// Flat 512-slot open-addressed ASCII table (8 KB, L1-resident) for zero-allocation lookup of 4...12 byte ITN trigger words.
+    private static let triggerTable: [TriggerSlot] = {
+        let size = 512
+        let mask = size - 1
+        var table = [TriggerSlot](repeating: TriggerSlot(), count: size)
+        func insert(_ word: String, _ bit: UInt32) {
+            let bytes = Array(word.utf8)
+            guard bytes.count >= 4, bytes.count <= 12 else { return }
+            var lo: UInt64 = 0
+            var hi: UInt32 = 0
+            for idx in 0..<bytes.count {
+                if idx < 8 {
+                    lo |= UInt64(bytes[idx]) << UInt64(idx * 8)
+                } else {
+                    hi |= UInt32(bytes[idx]) << UInt32((idx - 8) * 8)
+                }
+            }
+            var slot = Int(((lo ^ (lo >> 33) ^ UInt64(hi) &* 0x9E37_79B1) &* 0xFF51_AFD7_ED55_8CCD) >> 55) & mask
+            while table[slot].mask != 0 {
+                if table[slot].lo == lo && table[slot].hi == hi {
+                    table[slot].mask |= bit
+                    return
+                }
+                slot = (slot + 1) & mask
+            }
+            table[slot] = TriggerSlot(lo: lo, hi: hi, mask: bit)
+        }
+        for w in units.keys where w != "oh" { insert(w, trigBitNumber | trigBitDigit) }
+        for w in teens.keys { insert(w, trigBitNumber) }
+        for w in tens.keys { insert(w, trigBitNumber) }
+        for w in scales.keys { insert(w, trigBitNumber) }
+        for w in ordinalWords.keys { insert(w, trigBitOrdinal) }
+        insert("point", trigBitPoint)
+        insert("percent", trigBitPercent)
+        insert("dollar", trigBitDollar)
+        insert("dollars", trigBitDollar)
+        insert("cent", trigBitCent)
+        insert("cents", trigBitCent)
+        insert("hash", trigBitHashPound)
+        insert("pound", trigBitHashPound)
+        insert("slash", trigBitSlash)
+        insert("doctor", trigBitDoctor)
+        for w in ["invoice", "order", "ticket", "issue", "case", "confirmation", "ext", "extension", "pin", "port", "code"] {
+            insert(w, trigBitLabeledID)
+        }
+        for w in ["version", "build", "terminal", "gate", "tier", "phase", "step", "part", "chapter", "room", "floor"] {
+            insert(w, trigBitLabeledSmall)
+        }
+        for w in ["at", "around", "by", "until", "till", "before", "after"] {
+            insert(w, trigBitTimePrep)
+        }
+        for w in ["street", "st", "avenue", "ave", "road", "rd", "lane", "ln", "court", "ct",
+                  "drive", "dr", "boulevard", "blvd", "way", "place", "pl", "parkway", "pkwy", "circle", "cir", "trail", "trl"] {
+            insert(w, trigBitStreet)
+        }
+        for w in ["january", "february", "march", "april", "may", "june",
+                  "july", "august", "september", "october", "november", "december"] {
+            insert(w, trigBitMonth)
+        }
+        return table
+    }()
+
+    /// Single zero-allocation UTF-8 scan computing sound necessary trigger flags for all 28 ITN rules.
+    /// Plain English prose without numbers, domains, titles, or slashes exits in < 0.2 µs instead of running 28 regexes.
+    private static func scanTriggers(_ text: String) -> TriggerFlags {
+        var flags = TriggerFlags()
+        var copy = text
+        triggerTable.withUnsafeBufferPointer { tblBuf in
+            guard let tbl = tblBuf.baseAddress else { return }
+            let tblMask = 511
+            copy.withUTF8 { raw in
+                guard let base = raw.baseAddress else { return }
+                let n = raw.count
+                var i = 0
+                var wordBuf = (UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
+                               UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0))
+                withUnsafeMutableBytes(of: &wordBuf) { wRaw in
+                    let wp = wRaw.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                    while i < n {
+                        let b = base[i]
+                        if b == 0x1F { flags.hasUnitSep = true; i += 1; continue }
+                        let isUpper = b >= 65 && b <= 90
+                        let isLower = b >= 97 && b <= 122
+                        guard isUpper || isLower else { i += 1; continue }
+
+                        let start = i
+                        var len = 0
+                        while i < n {
+                            let c = base[i]
+                            if c >= 65 && c <= 90 {
+                                if len < 16 { wp[len] = c | 0x20 }
+                                len += 1
+                                i += 1
+                            } else if c >= 97 && c <= 122 {
+                                if len < 16 { wp[len] = c }
+                                len += 1
+                                i += 1
+                            } else {
+                                break
+                            }
+                        }
+
+                        // Catch attached "a.m" / "p.m" (including "thirtya.m.") and attached "thirtyam" / "fivepm".
+                        if len <= 16, i + 1 < n, base[i] == 46, (base[i + 1] | 0x20) == 109 {
+                            let lastC = wp[len - 1]
+                            if lastC == 97 || lastC == 112 { flags.hasMeridiem = true }
+                        }
+                        if len == 1 {
+                            let c0 = wp[0]
+                            if c0 == 113 && base[start] == 81 { flags.hasQ = true } // 'Q'
+                            else if c0 == 118 { flags.hasV = true } // 'v' / 'V'
+                            continue
+                        }
+                        if len >= 4 && len <= 16 && wp[len - 1] == 109 && (wp[len - 2] == 97 || wp[len - 2] == 112) {
+                            flags.hasMeridiem = true
+                        }
+                        guard len <= 12 else { continue }
+                        let c0 = wp[0], c1 = wp[1]
+                        switch len {
+                        case 2:
+                            if c0 == 111 && c1 == 104 { flags.digitWords += 1 } // oh
+                            else if c0 == 97 && c1 == 116 { flags.hasAt = true; flags.hasTimePrep = true } // at
+                            else if (c0 == 97 || c0 == 112) && c1 == 109 { flags.hasMeridiem = true } // am, pm
+                            else if c0 == 98 && c1 == 121 { flags.hasTimePrep = true } // by
+                            else if (c0 == 115 && c1 == 116) || (c0 == 114 && c1 == 100) || (c0 == 108 && c1 == 110)
+                                 || (c0 == 99 && c1 == 116) || (c0 == 100 && c1 == 114) || (c0 == 112 && c1 == 108) {
+                                flags.hasStreet = true
+                            }
+                        case 3:
+                            let c2 = wp[2]
+                            if c0 == 111 && c1 == 110 && c2 == 101 { flags.numberWords += 1; flags.digitWords += 1 } // one
+                            else if c0 == 116 && c1 == 119 && c2 == 111 { flags.numberWords += 1; flags.digitWords += 1 } // two
+                            else if c0 == 115 && c1 == 105 && c2 == 120 { flags.numberWords += 1; flags.digitWords += 1 } // six
+                            else if c0 == 116 && c1 == 101 && c2 == 110 { flags.numberWords += 1 } // ten
+                            else if c0 == 100 && c1 == 111 && c2 == 116 { flags.hasDot = true } // dot
+                            else if (c0 == 101 && c1 == 120 && c2 == 116) || (c0 == 112 && c1 == 105 && c2 == 110) {
+                                flags.hasLabeledID = true
+                            } else if c0 == 109 && c1 == 97 && c2 == 121 { flags.hasMonth = true } // may
+                            else if (c0 == 97 && c1 == 118 && c2 == 101) || (c0 == 119 && c1 == 97 && c2 == 121)
+                                 || (c0 == 99 && c1 == 105 && c2 == 114) || (c0 == 116 && c1 == 114 && c2 == 108) {
+                                flags.hasStreet = true
+                            }
+                        default:
+                            // Zero-pad tail bytes [len..<12] so packed (lo: UInt64, hi: UInt32) matches table keys directly.
+                            for z in len..<12 { wp[z] = 0 }
+                            let lo = wRaw.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
+                            let hi = wRaw.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
+                            var slot = Int(((lo ^ (lo >> 33) ^ UInt64(hi) &* 0x9E37_79B1) &* 0xFF51_AFD7_ED55_8CCD) >> 55) & tblMask
+                            while true {
+                                let entry = tbl[slot]
+                                if entry.mask == 0 { break }
+                                if entry.lo == lo && entry.hi == hi {
+                                    let m = entry.mask
+                                    if (m & trigBitNumber) != 0 { flags.numberWords += 1 }
+                                    if (m & trigBitDigit) != 0 { flags.digitWords += 1 }
+                                    if (m & trigBitOrdinal) != 0 { flags.hasOrdinal = true }
+                                    if (m & trigBitPoint) != 0 { flags.hasPoint = true }
+                                    if (m & trigBitPercent) != 0 { flags.hasPercent = true }
+                                    if (m & trigBitDollar) != 0 { flags.hasDollar = true }
+                                    if (m & trigBitCent) != 0 { flags.hasCent = true }
+                                    if (m & trigBitHashPound) != 0 { flags.hasHashPound = true }
+                                    if (m & trigBitSlash) != 0 { flags.hasSlash = true }
+                                    if (m & trigBitDoctor) != 0 { flags.hasDoctor = true }
+                                    if (m & trigBitLabeledID) != 0 { flags.hasLabeledID = true }
+                                    if (m & trigBitLabeledSmall) != 0 { flags.hasLabeledSmall = true }
+                                    if (m & trigBitTimePrep) != 0 { flags.hasTimePrep = true }
+                                    if (m & trigBitStreet) != 0 { flags.hasStreet = true }
+                                    if (m & trigBitMonth) != 0 { flags.hasMonth = true }
+                                    break
+                                }
+                                slot = (slot + 1) & tblMask
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return flags
+    }
+
     public static func format(_ text: String) -> String {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return text }
-        var out = separateNumbers(text)
+        let flags = scanTriggers(text)
+        guard flags.any else {
+            return flags.hasUnitSep ? text.replacingOccurrences(of: numberBoundary, with: "") : text
+        }
+
+        let didSeparate = flags.numberWords >= 2
+        var out = didSeparate ? separateNumbers(text) : text
 
         // 1. Emails, standalone domains/files, titles
-        out = replace(out, with: emailRE) { match, ns in
-            let user = group(match, 1, in: ns)
-            let domain = group(match, 2, in: ns)
-            let tld = group(match, 3, in: ns)
-            guard !emailBlocklist.contains(user.lowercased()), !emailBlocklist.contains(domain.lowercased()) else {
-                return group(match, 0, in: ns)
+        if flags.hasAt && flags.hasDot {
+            out = replace(out, with: emailRE) { match, ns in
+                let user = group(match, 1, in: ns)
+                let domain = group(match, 2, in: ns)
+                let tld = group(match, 3, in: ns)
+                guard !emailBlocklist.contains(user.lowercased()), !emailBlocklist.contains(domain.lowercased()) else {
+                    return group(match, 0, in: ns)
+                }
+                return "\(user.lowercased())@\(domain.lowercased()).\(tld.lowercased())"
             }
-            return "\(user.lowercased())@\(domain.lowercased()).\(tld.lowercased())"
         }
-        out = replace(out, with: domainRE) { match, ns in
-            let p1 = group(match, 1, in: ns)
-            let p2 = optionalGroup(match, 2, in: ns)
-            let ext = group(match, 3, in: ns)
-            guard !emailBlocklist.contains(p1.lowercased()) else { return group(match, 0, in: ns) }
-            if let p2, emailBlocklist.contains(p2.lowercased()) { return group(match, 0, in: ns) }
-            var parts = [p1.lowercased()]
-            if let p2 { parts.append(p2.lowercased()) }
-            parts.append(ext.lowercased())
-            return parts.joined(separator: ".")
+        if flags.hasDot {
+            out = replace(out, with: domainRE) { match, ns in
+                let p1 = group(match, 1, in: ns)
+                let p2 = optionalGroup(match, 2, in: ns)
+                let ext = group(match, 3, in: ns)
+                guard !emailBlocklist.contains(p1.lowercased()) else { return group(match, 0, in: ns) }
+                if let p2, emailBlocklist.contains(p2.lowercased()) { return group(match, 0, in: ns) }
+                var parts = [p1.lowercased()]
+                if let p2 { parts.append(p2.lowercased()) }
+                parts.append(ext.lowercased())
+                return parts.joined(separator: ".")
+            }
         }
-        out = replace(out, with: doctorRE) { match, ns in "Dr. \(group(match, 1, in: ns))" }
+        if flags.hasDoctor {
+            out = replace(out, with: doctorRE) { match, ns in "Dr. \(group(match, 1, in: ns))" }
+        }
 
         // 1b. Phone numbers
-        out = replace(out, with: phone10RE) { match, ns in
-            let digits = (1...10).compactMap { units[group(match, $0, in: ns).lowercased()].map(String.init) }.joined()
-            guard digits.count == 10 else { return group(match, 0, in: ns) }
-            let a = digits.prefix(3), b = digits.dropFirst(3).prefix(3), c = digits.suffix(4)
-            return "(\(a)) \(b)-\(c)"
+        if flags.digitWords >= 10 {
+            out = replace(out, with: phone10RE) { match, ns in
+                let digits = (1...10).compactMap { units[group(match, $0, in: ns).lowercased()].map(String.init) }.joined()
+                guard digits.count == 10 else { return group(match, 0, in: ns) }
+                let a = digits.prefix(3), b = digits.dropFirst(3).prefix(3), c = digits.suffix(4)
+                return "(\(a)) \(b)-\(c)"
+            }
         }
-        out = replace(out, with: phone7RE) { match, ns in
-            let prefix = group(match, 1, in: ns)
-            let digits = (2...8).compactMap { units[group(match, $0, in: ns).lowercased()].map(String.init) }.joined()
-            guard digits.count == 7 else { return group(match, 0, in: ns) }
-            return "\(prefix) \(digits.prefix(3))-\(digits.suffix(4))"
+        if flags.digitWords >= 7 {
+            out = replace(out, with: phone7RE) { match, ns in
+                let prefix = group(match, 1, in: ns)
+                let digits = (2...8).compactMap { units[group(match, $0, in: ns).lowercased()].map(String.init) }.joined()
+                guard digits.count == 7 else { return group(match, 0, in: ns) }
+                return "\(prefix) \(digits.prefix(3))-\(digits.suffix(4))"
+            }
         }
 
         // 1c. Identifiers, quarters, labeled small integers
-        out = replace(out, with: hashIDRE) { match, ns in
-            guard let parsed = parseDigitRunOrPair(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
-            return "#\(parsed)"
+        if flags.hasHashPound && (flags.hasNumber || flags.digitWords > 0) {
+            out = replace(out, with: hashIDRE) { match, ns in
+                guard let parsed = parseDigitRunOrPair(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
+                return "#\(parsed)"
+            }
         }
-        out = replace(out, with: labeledIDRE) { match, ns in
-            let label = group(match, 1, in: ns)
-            let sepKW = optionalGroup(match, 2, in: ns)?.lowercased()
-            let numRaw = group(match, 3, in: ns)
-            guard let parsed = parseDigitRunOrPair(numRaw) else { return group(match, 0, in: ns) }
-            return (sepKW == "hash" || sepKW == "pound") ? "\(label) #\(parsed)" : "\(label) \(parsed)"
+        if flags.hasLabeledID && (flags.hasNumber || flags.digitWords > 0) {
+            out = replace(out, with: labeledIDRE) { match, ns in
+                let label = group(match, 1, in: ns)
+                let sepKW = optionalGroup(match, 2, in: ns)?.lowercased()
+                let numRaw = group(match, 3, in: ns)
+                guard let parsed = parseDigitRunOrPair(numRaw) else { return group(match, 0, in: ns) }
+                return (sepKW == "hash" || sepKW == "pound") ? "\(label) #\(parsed)" : "\(label) \(parsed)"
+            }
         }
-        out = replace(out, with: quarterRE) { match, ns in
-            let n = units[group(match, 2, in: ns).lowercased()] ?? 0
-            return "\(group(match, 1, in: ns))\(n)"
+        if flags.hasQ && flags.digitWords > 0 {
+            out = replace(out, with: quarterRE) { match, ns in
+                let n = units[group(match, 2, in: ns).lowercased()] ?? 0
+                return "\(group(match, 1, in: ns))\(n)"
+            }
         }
-        out = replace(out, with: labeledSmallIntRE) { match, ns in
-            let n = units[group(match, 2, in: ns).lowercased()] ?? 0
-            return "\(group(match, 1, in: ns)) \(n)"
+        if flags.hasLabeledSmall && flags.digitWords > 0 {
+            out = replace(out, with: labeledSmallIntRE) { match, ns in
+                let n = units[group(match, 2, in: ns).lowercased()] ?? 0
+                return "\(group(match, 1, in: ns)) \(n)"
+            }
         }
 
         // 2. Version strings
-        out = replace(out, with: versionDecRE) { match, ns in
-            parseDottedPhrase(group(match, 2, in: ns), group(match, 3, in: ns)).map { "v\($0)" } ?? group(match, 0, in: ns)
-        }
-        out = replace(out, with: versionIntRE) { match, ns in
-            guard let val = parseNumberWords(group(match, 2, in: ns)) else { return group(match, 0, in: ns) }
-            return "v\(val)"
+        if flags.hasV && flags.hasNumber {
+            if flags.hasPoint {
+                out = replace(out, with: versionDecRE) { match, ns in
+                    parseDottedPhrase(group(match, 2, in: ns), group(match, 3, in: ns)).map { "v\($0)" } ?? group(match, 0, in: ns)
+                }
+            }
+            out = replace(out, with: versionIntRE) { match, ns in
+                guard let val = parseNumberWords(group(match, 2, in: ns)) else { return group(match, 0, in: ns) }
+                return "v\(val)"
+            }
         }
 
         // 3. Percentages
-        out = replace(out, with: decPercentRE) { match, ns in
-            guard let dec = parseDecimalPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) else {
-                return group(match, 0, in: ns)
+        if flags.hasPercent && flags.hasNumber {
+            if flags.hasPoint {
+                out = replace(out, with: decPercentRE) { match, ns in
+                    guard let dec = parseDecimalPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) else {
+                        return group(match, 0, in: ns)
+                    }
+                    return "\(dec)%"
+                }
             }
-            return "\(dec)%"
-        }
-        out = replace(out, with: intPercentRE) { match, ns in
-            guard let val = parseNumberWords(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
-            return "\(val)%"
+            out = replace(out, with: intPercentRE) { match, ns in
+                guard let val = parseNumberWords(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
+                return "\(val)%"
+            }
         }
 
         // 4. Currency
-        out = replace(out, with: dollarsCentsRE) { match, ns in
-            guard let d = parseNumberWords(group(match, 1, in: ns)),
-                  let c = parseNumberWords(group(match, 2, in: ns)),
-                  (0...99).contains(c) else { return group(match, 0, in: ns) }
-            return formatCurrency(d, cents: c)
-        }
-        out = replace(out, with: decScaleDollarsRE) { match, ns in
-            guard let dec = parseDecimalPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) else {
-                return group(match, 0, in: ns)
+        if flags.hasDollar && flags.hasNumber {
+            if flags.hasCent {
+                out = replace(out, with: dollarsCentsRE) { match, ns in
+                    guard let d = parseNumberWords(group(match, 1, in: ns)),
+                          let c = parseNumberWords(group(match, 2, in: ns)),
+                          (0...99).contains(c) else { return group(match, 0, in: ns) }
+                    return formatCurrency(d, cents: c)
+                }
             }
-            return "$\(dec) \(group(match, 3, in: ns).lowercased())"
-        }
-        out = replace(out, with: dollarsRE) { match, ns in
-            let high = group(match, 4, in: ns)
-            guard let highValue = parseNumberWords(high) else { return group(match, 0, in: ns) }
-            guard let low = optionalGroup(match, 2, in: ns) else { return formatCurrency(highValue) }
-            // "between two and three hundred dollars" may start at $2 or at $200, so "two" stays as spoken.
-            let isClear = hasScale(low) || !hasScale(high)
-            let lowText = isClear ? parseNumberWords(low).map { formatCurrency($0) } : nil
-            return group(match, 1, in: ns) + (lowText ?? low) + group(match, 3, in: ns) + formatCurrency(highValue)
+            if flags.hasPoint {
+                out = replace(out, with: decScaleDollarsRE) { match, ns in
+                    guard let dec = parseDecimalPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) else {
+                        return group(match, 0, in: ns)
+                    }
+                    return "$\(dec) \(group(match, 3, in: ns).lowercased())"
+                }
+            }
+            out = replace(out, with: dollarsRE) { match, ns in
+                let high = group(match, 4, in: ns)
+                guard let highValue = parseNumberWords(high) else { return group(match, 0, in: ns) }
+                guard let low = optionalGroup(match, 2, in: ns) else { return formatCurrency(highValue) }
+                // "between two and three hundred dollars" may start at $2 or at $200, so "two" stays as spoken.
+                let isClear = hasScale(low) || !hasScale(high)
+                let lowText = isClear ? parseNumberWords(low).map { formatCurrency($0) } : nil
+                return group(match, 1, in: ns) + (lowText ?? low) + group(match, 3, in: ns) + formatCurrency(highValue)
+            }
         }
 
         // 5. Standalone decimals
-        out = replace(out, with: decimalRE) { match, ns in
-            parseDottedPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) ?? group(match, 0, in: ns)
+        if flags.hasPoint && flags.hasNumber {
+            out = replace(out, with: decimalRE) { match, ns in
+                parseDottedPhrase(group(match, 1, in: ns), group(match, 2, in: ns)) ?? group(match, 0, in: ns)
+            }
         }
 
         // 6. Times
-        out = replaceTimes(out)
-
-        // 6b. Street addresses and digit runs
-        out = replace(out, with: streetAddrRE) { match, ns in
-            guard let parsed = parseDigitRunOrPair(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
-            return "\(parsed) \(group(match, 2, in: ns))"
+        if flags.hasNumber && (flags.hasMeridiem || flags.hasTimePrep) {
+            out = replaceTimes(out, hasMeridiem: flags.hasMeridiem, hasTimePrep: flags.hasTimePrep)
         }
-        out = replace(out, with: digitRun3PlusRE) { match, ns in
-            let after = neighbors(of: match.range, in: ns).after
-            if let nextW = firstGroup(after, with: nextWordRE), scaleNextBlocklist.contains(nextW) {
-                return group(match, 0, in: ns)
+
+        // 6b. Street addresses and digit runs (step 1 "Doctor" -> "Dr." can introduce a street suffix).
+        if (flags.hasStreet || flags.hasDoctor) && (flags.hasNumber || flags.digitWords > 0) {
+            out = replace(out, with: streetAddrRE) { match, ns in
+                guard let parsed = parseDigitRunOrPair(group(match, 1, in: ns)) else { return group(match, 0, in: ns) }
+                return "\(parsed) \(group(match, 2, in: ns))"
             }
-            return parseDigitRunOrPair(group(match, 1, in: ns)) ?? group(match, 0, in: ns)
+        }
+        if flags.digitWords >= 3 {
+            out = replace(out, with: digitRun3PlusRE) { match, ns in
+                let after = neighbors(of: match.range, in: ns).after
+                if let nextW = firstGroup(after, with: nextWordRE), scaleNextBlocklist.contains(nextW) {
+                    return group(match, 0, in: ns)
+                }
+                return parseDigitRunOrPair(group(match, 1, in: ns)) ?? group(match, 0, in: ns)
+            }
         }
 
         // 7. Month-ordinals & compound ordinals
-        out = replace(out, with: monthOrdRE) { match, ns in
-            guard let ord = parseOrdinal(group(match, 2, in: ns)) else { return group(match, 0, in: ns) }
-            return "\(group(match, 1, in: ns)) \(ord)"
-        }
-        out = replace(out, with: compoundOrdRE) { match, ns in
-            // "a thirty second break" is a length of time.
-            let isDuration = group(match, 2, in: ns).lowercased() == "second"
-                && neighbors(of: match.range, in: ns).before.split(separator: " ").last == "a"
-            return isDuration ? group(match, 0, in: ns) : parseOrdinal(group(match, 0, in: ns)) ?? group(match, 0, in: ns)
+        if flags.hasOrdinal {
+            if flags.hasMonth {
+                out = replace(out, with: monthOrdRE) { match, ns in
+                    guard let ord = parseOrdinal(group(match, 2, in: ns)) else { return group(match, 0, in: ns) }
+                    return "\(group(match, 1, in: ns)) \(ord)"
+                }
+            }
+            if flags.hasNumber {
+                out = replace(out, with: compoundOrdRE) { match, ns in
+                    // "a thirty second break" is a length of time.
+                    let isDuration = group(match, 2, in: ns).lowercased() == "second"
+                        && neighbors(of: match.range, in: ns).before.split(separator: " ").last == "a"
+                    return isDuration ? group(match, 0, in: ns) : parseOrdinal(group(match, 0, in: ns)) ?? group(match, 0, in: ns)
+                }
+            }
         }
 
         // 8. Standalone numbers >= 10, years, and 2..9 before explicit units
-        out = replace(out, with: standaloneNumRE) { match, ns in
-            let raw = group(match, 0, in: ns)
-            let lower = raw.lowercased()
-            let (before, after) = neighbors(of: match.range, in: ns)
+        if flags.hasNumber {
+            out = replace(out, with: standaloneNumRE) { match, ns in
+                let raw = group(match, 0, in: ns)
+                let lower = raw.lowercased()
+                let (before, after) = neighbors(of: match.range, in: ns)
 
-            if scales[lower] != nil || ["a hundred", "a thousand", "a million", "a billion"].contains(lower) {
-                return raw
-            }
-            if firstGroup(after, with: orToAfterRE) != nil || firstMatch(before, with: orToBeforeRE) {
-                return raw
-            }
-            if (lower == "a hundred" || lower == "one hundred") && after.hasPrefix("percent") {
-                return raw
-            }
-            guard let val = parseNumberWords(raw) else { return raw }
-            let nextWord = firstGroup(after, with: nextWordRE)
-            if val >= 10 {
-                let tokens = splitTokens(lower), tokenCount = tokens.count
-                if parseSpokenYear(tokens) != nil, nextWord == "year" || nextWord == "years" {
-                    return raw  // "twenty ten year olds"
+                if scales[lower] != nil || ["a hundred", "a thousand", "a million", "a billion"].contains(lower) {
+                    return raw
                 }
-                if (1900...2099).contains(val), tokenCount == 2 || tokenCount == 3 {
+                if firstGroup(after, with: orToAfterRE) != nil || firstMatch(before, with: orToBeforeRE) {
+                    return raw
+                }
+                if (lower == "a hundred" || lower == "one hundred") && after.hasPrefix("percent") {
+                    return raw
+                }
+                guard let val = parseNumberWords(raw) else { return raw }
+                let nextWord = firstGroup(after, with: nextWordRE)
+                if val >= 10 {
+                    let tokens = splitTokens(lower), tokenCount = tokens.count
+                    if parseSpokenYear(tokens) != nil, nextWord == "year" || nextWord == "years" {
+                        return raw  // "twenty ten year olds"
+                    }
+                    if (1900...2099).contains(val), tokenCount == 2 || tokenCount == 3 {
+                        return String(val)
+                    }
+                    return formatInt(val)
+                }
+                if (2...9).contains(val), let nextWord, unitNouns.contains(nextWord) {
                     return String(val)
                 }
-                return formatInt(val)
+                return raw
             }
-            if (2...9).contains(val), let nextWord, unitNouns.contains(nextWord) {
-                return String(val)
-            }
-            return raw
         }
 
         // 9. Slash paths
-        out = replace(out, with: slashPathRE) { match, ns in
-            let lhs = group(match, 1, in: ns)
-            let rhs = group(match, 2, in: ns)
-            guard !slashBlocklist.contains(lhs.lowercased()), !slashBlocklist.contains(rhs.lowercased()) else {
-                return group(match, 0, in: ns)
+        if flags.hasSlash {
+            out = replace(out, with: slashPathRE) { match, ns in
+                let lhs = group(match, 1, in: ns)
+                let rhs = group(match, 2, in: ns)
+                guard !slashBlocklist.contains(lhs.lowercased()), !slashBlocklist.contains(rhs.lowercased()) else {
+                    return group(match, 0, in: ns)
+                }
+                return "\(lhs)/\(rhs)"
             }
-            return "\(lhs)/\(rhs)"
         }
 
-        return out.replacingOccurrences(of: numberBoundary, with: "")
+        return (didSeparate || flags.hasUnitSep) ? out.replacingOccurrences(of: numberBoundary, with: "") : out
     }
 
     /// The few words on each side of a match, never the whole text: a long dictation would then cost its length squared.
@@ -484,33 +771,38 @@ public enum OfflineITNFormatter: Sendable {
         return tokens[1] == "oh" ? century + unit : tens[tokens[1]].map { century + $0 + unit }
     }
 
-    private static func replaceTimes(_ text: String) -> String {
-        var out = replace(text, with: timeMinRE) { match, ns in
-            guard let h = parseNumberWords(group(match, 1, in: ns)), (1...12).contains(h),
-                  let minText = parseMinute(group(match, 2, in: ns)) else { return group(match, 0, in: ns) }
-            let mer = group(match, 3, in: ns).replacingOccurrences(of: ".", with: "").uppercased()
-            return "\(h):\(minText) \(mer)"
-        }
-        out = replace(out, with: timeHourRE) { match, ns in
-            guard let h = parseNumberWords(group(match, 1, in: ns)), (1...12).contains(h) else { return group(match, 0, in: ns) }
-            let mer = group(match, 2, in: ns).replacingOccurrences(of: ".", with: "").uppercased()
-            return "\(h) \(mer)"
-        }
-        out = replace(out, with: prepTimeHMRE) { match, ns in
-            let after = neighbors(of: match.range, in: ns).after
-            if let nextW = firstGroup(after, with: nextWordRE), timeFollowBlocklist.contains(nextW) {
-                return group(match, 0, in: ns)
+    private static func replaceTimes(_ text: String, hasMeridiem: Bool, hasTimePrep: Bool) -> String {
+        var out = text
+        if hasMeridiem {
+            out = replace(out, with: timeMinRE) { match, ns in
+                guard let h = parseNumberWords(group(match, 1, in: ns)), (1...12).contains(h),
+                      let minText = parseMinute(group(match, 2, in: ns)) else { return group(match, 0, in: ns) }
+                let mer = group(match, 3, in: ns).replacingOccurrences(of: ".", with: "").uppercased()
+                return "\(h):\(minText) \(mer)"
             }
-            if after.hasPrefix("a.m") || after.hasPrefix("p.m") || after.hasPrefix("am") || after.hasPrefix("pm") {
-                return group(match, 0, in: ns)
+            out = replace(out, with: timeHourRE) { match, ns in
+                guard let h = parseNumberWords(group(match, 1, in: ns)), (1...12).contains(h) else { return group(match, 0, in: ns) }
+                let mer = group(match, 2, in: ns).replacingOccurrences(of: ".", with: "").uppercased()
+                return "\(h) \(mer)"
             }
-            guard let h = parseNumberWords(group(match, 2, in: ns)), (1...12).contains(h),
-                  let minText = parseMinute(group(match, 3, in: ns)) else { return group(match, 0, in: ns) }
-            return "\(group(match, 1, in: ns)) \(h):\(minText)"
         }
-        out = replace(out, with: prepTimeHRE) { match, ns in
-            guard let h = parseNumberWords(group(match, 2, in: ns)), (1...12).contains(h) else { return group(match, 0, in: ns) }
-            return "\(group(match, 1, in: ns)) \(h)"
+        if hasTimePrep {
+            out = replace(out, with: prepTimeHMRE) { match, ns in
+                let after = neighbors(of: match.range, in: ns).after
+                if let nextW = firstGroup(after, with: nextWordRE), timeFollowBlocklist.contains(nextW) {
+                    return group(match, 0, in: ns)
+                }
+                if after.hasPrefix("a.m") || after.hasPrefix("p.m") || after.hasPrefix("am") || after.hasPrefix("pm") {
+                    return group(match, 0, in: ns)
+                }
+                guard let h = parseNumberWords(group(match, 2, in: ns)), (1...12).contains(h),
+                      let minText = parseMinute(group(match, 3, in: ns)) else { return group(match, 0, in: ns) }
+                return "\(group(match, 1, in: ns)) \(h):\(minText)"
+            }
+            out = replace(out, with: prepTimeHRE) { match, ns in
+                guard let h = parseNumberWords(group(match, 2, in: ns)), (1...12).contains(h) else { return group(match, 0, in: ns) }
+                return "\(group(match, 1, in: ns)) \(h)"
+            }
         }
         return out
     }

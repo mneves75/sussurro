@@ -378,7 +378,7 @@ struct HexHomeIOSView: View {
         VStack(spacing: 10) {
             headerStatusPill
             if model.isRecording || !textSize.isAccessibilitySize {
-                WaveformStripIOSView(levels: model.isRecording ? model.audioLevels : nil, uiLanguage: l)
+                LiveWaveformStripIOSView(model: model, uiLanguage: l)
             }
             Text(model.statusText.isEmpty
                  ? (l.resolvedIsPortuguese ? "Toque em Ditar para começar." : "Tap Dictate to start.")
@@ -730,6 +730,17 @@ private extension Color {
 }
 
 /// Apple Intelligence rim palette (matches the macOS caret pill): #64D2FF → #8FA8FF → #C4A5FF.
+/// Isolates 30 Hz `model.audioLevels` updates so live mic metering redraws only the waveform strip,
+/// not the entire 700-line Home view tree.
+private struct LiveWaveformStripIOSView: View {
+    let model: AppModel
+    let uiLanguage: AppUILanguage
+
+    var body: some View {
+        WaveformStripIOSView(levels: model.isRecording ? model.audioLevels : nil, uiLanguage: uiLanguage)
+    }
+}
+
 private enum LiveDictationPalette {
     static var iceCyan: Color { Color(red: 100 / 255, green: 210 / 255, blue: 255 / 255) }
     static var periwinkle: Color { Color(red: 143 / 255, green: 168 / 255, blue: 255 / 255) }

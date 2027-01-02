@@ -38,6 +38,7 @@ final class KeyboardSpeechPreview {
     private var audio: AsyncStream<[Float]>.Continuation?
     private var eligible: (@MainActor () -> Bool)?
     private var update: (@MainActor (LivePreviewTranscript?) -> Void)?
+    private var releaseWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     init(recognize: @escaping Recognize = KeyboardSpeechPreview.run) {
         self.recognize = recognize
@@ -61,7 +62,10 @@ final class KeyboardSpeechPreview {
         let (stream, continuation) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingOldest(12))
         audio = continuation
         consumer = Task { [weak self, generation, recognize] in
-            defer { self?.consumer = nil }
+            defer {
+                self?.consumer = nil
+                self?.resumeReleaseWaiters()
+            }
             guard !Task.isCancelled else { return }
             await recognize(language, stream) { [weak self] transcript in
                 guard let self, self.generation == generation else { return }
@@ -100,9 +104,38 @@ final class KeyboardSpeechPreview {
     /// A cancelled analyzer can take time to unload. The final path avoids loading
     /// Core ML while it is still present and recording never waits on a stuck task.
     func waitForRelease(timeout: Duration = .milliseconds(200)) async {
-        let deadline = ContinuousClock.now + timeout
-        while isReleasing, !Task.isCancelled, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(5))
+        guard isReleasing, !Task.isCancelled else { return }
+        let waiterID = UUID()
+        let timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            self?.resumeReleaseWaiter(waiterID)
+        }
+        defer { timeoutTask.cancel() }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if !isReleasing || Task.isCancelled {
+                    continuation.resume()
+                    return
+                }
+                releaseWaiters[waiterID] = continuation
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.resumeReleaseWaiter(waiterID)
+            }
+        }
+    }
+
+    private func resumeReleaseWaiter(_ id: UUID) {
+        releaseWaiters.removeValue(forKey: id)?.resume()
+    }
+
+    private func resumeReleaseWaiters() {
+        let waiters = releaseWaiters
+        releaseWaiters.removeAll(keepingCapacity: false)
+        for continuation in waiters.values {
+            continuation.resume()
         }
     }
 

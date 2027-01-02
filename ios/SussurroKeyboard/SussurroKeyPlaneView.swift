@@ -119,8 +119,38 @@ final class SussurroKeyPlaneView: UIView {
     private var calloutTask: Task<Void, Never>?
     private var accentOwner: ObjectIdentifier?
     private var symbolCache: [String: UIImage] = [:]
+    private var labelStyleCache: LabelStyleCache?
     private var lastRenderSignature: RenderSignature?
     private var lastAccessibilitySignature: AccessibilitySignature?
+
+    private struct LabelStyleCache {
+        let landscape: Bool
+        let bold: Bool
+        let palette: SussurroKeyboardPalette
+        let letterAttrs: [NSAttributedString.Key: Any]
+        let nonLetterAttrs: [NSAttributedString.Key: Any]
+        let layerAttrs: [NSAttributedString.Key: Any]
+        let spaceAttrs: [NSAttributedString.Key: Any]
+        let langMarkAttrs: [NSAttributedString.Key: Any]
+        let returnAttrs: [NSAttributedString.Key: Any]
+        let returnActionAttrs: [NSAttributedString.Key: Any]
+
+        init(landscape: Bool, bold: Bool, palette: SussurroKeyboardPalette) {
+            self.landscape = landscape
+            self.bold = bold
+            self.palette = palette
+            let weight: UIFont.Weight = bold ? .semibold : .regular
+            let letterFont = UIFont.systemFont(ofSize: landscape ? 19 : 23, weight: weight)
+            let nonLetterFont = UIFont.systemFont(ofSize: landscape ? 19 : 21.5, weight: weight)
+            self.letterAttrs = [.font: letterFont, .foregroundColor: palette.keyText]
+            self.nonLetterAttrs = [.font: nonLetterFont, .foregroundColor: palette.keyText]
+            self.layerAttrs = [.font: UIFont.systemFont(ofSize: 16, weight: .regular), .foregroundColor: palette.keyText]
+            self.spaceAttrs = [.font: UIFont.systemFont(ofSize: 14.5), .foregroundColor: palette.keyTextMuted]
+            self.langMarkAttrs = [.font: UIFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: palette.keyTextMuted]
+            self.returnAttrs = [.font: UIFont.systemFont(ofSize: 16, weight: .regular), .foregroundColor: palette.keyText]
+            self.returnActionAttrs = [.font: UIFont.systemFont(ofSize: 16, weight: .semibold), .foregroundColor: palette.actionText]
+        }
+    }
 
     private struct AccessibilitySignature: Equatable {
         let keys: [KeyboardKeyModel]
@@ -250,6 +280,7 @@ final class SussurroKeyPlaneView: UIView {
 
     func handleMemoryWarning() {
         symbolCache.removeAll()
+        labelStyleCache = nil
         for task in lingerTasks.values { task.cancel() }
         lingerTasks.removeAll()
         lingeringKeyIDs.removeAll()
@@ -277,7 +308,7 @@ final class SussurroKeyPlaneView: UIView {
     // MARK: Drawing
 
     override func draw(_ rect: CGRect) {
-        guard let palette, let metrics else { return }
+        guard let palette, let metrics, let ctx = UIGraphicsGetCurrentContext() else { return }
         let pressed = pressedKeyIDs().union(lingeringKeyIDs)
         defer {
             timings.mark(.frame, since: .launch)
@@ -286,7 +317,8 @@ final class SussurroKeyPlaneView: UIView {
         let radius = metrics.keyCornerRadius
         let scale = max(1, contentScaleFactor)
         let trackpadActive = isTrackpadActive
-        if trackpadActive { UIGraphicsGetCurrentContext()?.setAlpha(0.6) }
+        let styles = resolvedLabelStyles(palette: palette, landscape: metrics.isPhoneLandscape)
+        if trackpadActive { ctx.setAlpha(0.6) }
         for key in keys where key.frame.intersects(rect) {
             let isPressed = pressed.contains(key.id)
             let frame = key.frame
@@ -296,12 +328,26 @@ final class SussurroKeyPlaneView: UIView {
                                  width: ((frame.maxX * scale).rounded() - x) / scale,
                                  height: ((frame.maxY * scale).rounded() - y) / scale)
             let fill = trackpadActive ? palette.keyFill : fillColor(for: key, pressed: isPressed, palette: palette)
-            fill.setFill()
-            UIBezierPath(roundedRect: aligned, cornerRadius: radius).fill()
+            ctx.setFillColor(fill.cgColor)
+            ctx.addPath(CGPath(roundedRect: aligned, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
             if !trackpadActive {
-                drawLabel(for: key, pressed: isPressed, palette: palette)
+                drawLabel(for: key, pressed: isPressed, palette: palette, styles: styles)
             }
         }
+    }
+
+    private func resolvedLabelStyles(palette: SussurroKeyboardPalette, landscape: Bool) -> LabelStyleCache {
+        let bold = UIAccessibility.isBoldTextEnabled
+        if let cached = labelStyleCache,
+           cached.landscape == landscape,
+           cached.bold == bold,
+           cached.palette == palette {
+            return cached
+        }
+        let fresh = LabelStyleCache(landscape: landscape, bold: bold, palette: palette)
+        labelStyleCache = fresh
+        return fresh
     }
 
     private func drawTrail(_ path: [CGPoint]) {
@@ -339,71 +385,73 @@ final class SussurroKeyPlaneView: UIView {
                            weight: UIAccessibility.isBoldTextEnabled ? .semibold : .regular)
     }
 
-    private func drawLabel(for key: KeyboardKeyModel, pressed: Bool, palette: SussurroKeyboardPalette) {
-        let color = key.kind == .returnKey && returnUsesAction ? palette.actionText : palette.keyText
+    private func drawLabel(for key: KeyboardKeyModel, pressed: Bool, palette: SussurroKeyboardPalette, styles: LabelStyleCache) {
+        let isActionReturn = key.kind == .returnKey && returnUsesAction
+        let color = isActionReturn ? palette.actionText : palette.keyText
         switch key.kind {
         case let .character(value):
             let isLetter = value.first?.isLetter ?? false
-            drawText(value, in: key.frame, font: Self.characterFont(value, landscape: metrics?.isPhoneLandscape == true),
-                     color: color, nudgeUp: isLetter && value.first?.isLowercase == true ? 2 : 1)
+            drawText(value, in: key.frame, attrs: isLetter ? styles.letterAttrs : styles.nonLetterAttrs,
+                     nudgeUp: isLetter && value.first?.isLowercase == true ? 2 : 1)
         case .shift:
             let name = switch shiftState {
             case .lower: "shift"
             case .upper: "shift.fill"
             case .capsLock: "capslock.fill"
             }
-            drawSymbol(name, in: key.frame, color: color)
+            drawSymbol(name, cacheKey: name, in: key.frame, color: color)
         case .backspace:
-            drawSymbol(pressed ? "delete.left.fill" : "delete.left", in: key.frame, color: color)
+            let name = pressed ? "delete.left.fill" : "delete.left"
+            drawSymbol(name, cacheKey: name, in: key.frame, color: color)
         case .globe:
-            drawSymbol("globe", in: key.frame, color: color)
+            drawSymbol("globe", cacheKey: "globe", in: key.frame, color: color)
         case .emoji:
-            drawSymbol("face.smiling", in: key.frame, color: color)
+            drawSymbol("face.smiling", cacheKey: "face.smiling", in: key.frame, color: color)
         case let .layerSwitch(layer):
             let label = switch layer {
             case .letters: "ABC"
             case .numbers: "123"
             case .symbols: "#+="
             }
-            drawText(label, in: key.frame, font: .systemFont(ofSize: 16, weight: .regular), color: color)
+            drawText(label, in: key.frame, attrs: styles.layerAttrs)
         case .space:
             if let mark = lastRenderSignature?.languageMark {
                 let corner = CGRect(x: key.frame.maxX - 47, y: key.frame.maxY - 21, width: 44, height: 18)
-                drawText(mark, in: corner, font: .systemFont(ofSize: 11, weight: .medium), color: palette.keyTextMuted)
+                drawText(mark, in: corner, attrs: styles.langMarkAttrs)
             } else {
-                drawText(spaceLabel, in: key.frame, font: .systemFont(ofSize: 14.5), color: palette.keyTextMuted)
+                drawText(spaceLabel, in: key.frame, attrs: styles.spaceAttrs)
             }
         case .returnKey:
             if lastRenderSignature?.showReturnSymbol == true {
-                drawSymbol("return", in: key.frame, color: color)
+                drawSymbol("return", cacheKey: isActionReturn ? "return.action" : "return", in: key.frame, color: color)
             } else {
-                drawText(returnLabel, in: key.frame, font: .systemFont(ofSize: 16, weight: returnUsesAction ? .semibold : .regular), color: color)
+                drawText(returnLabel, in: key.frame, attrs: isActionReturn ? styles.returnActionAttrs : styles.returnAttrs)
             }
         }
     }
 
-    private func drawText(_ text: String, in frame: CGRect, font: UIFont, color: UIColor, nudgeUp: CGFloat = 0) {
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+    private func drawText(_ text: String, in frame: CGRect, attrs: [NSAttributedString.Key: Any], nudgeUp: CGFloat = 0) {
         let nsText = text as NSString
         var size = nsText.size(withAttributes: attrs)
-        var drawFont = font
-        if size.width > frame.width - 6, size.width > 0 {
-            drawFont = font.withSize(max(10, font.pointSize * (frame.width - 6) / size.width))
-            size = nsText.size(withAttributes: [.font: drawFont])
+        var drawAttrs = attrs
+        if size.width > frame.width - 6, size.width > 0, let font = attrs[.font] as? UIFont {
+            let shrunk = font.withSize(max(10, font.pointSize * (frame.width - 6) / size.width))
+            drawAttrs[.font] = shrunk
+            size = nsText.size(withAttributes: drawAttrs)
         }
         let origin = CGPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2 - nudgeUp)
-        nsText.draw(at: origin, withAttributes: [.font: drawFont, .foregroundColor: color])
+        nsText.draw(at: origin, withAttributes: drawAttrs)
     }
 
-    private func drawSymbol(_ name: String, in frame: CGRect, color: UIColor) {
+    private func drawSymbol(_ name: String, cacheKey: String, in frame: CGRect, color: UIColor) {
         let image: UIImage?
-        if let cached = symbolCache[name] {
+        if let cached = symbolCache[cacheKey] {
             image = cached
         } else {
             let config = UIImage.SymbolConfiguration(pointSize: metrics?.isPhoneLandscape == true ? 18 : 19, weight: .regular)
             let made = UIImage(systemName: name, withConfiguration: config)?
                 .withTintColor(color, renderingMode: .alwaysOriginal)
-            if let made { symbolCache[name] = made }
+            if let made { symbolCache[cacheKey] = made }
             image = made
         }
         guard let image else { return }
@@ -521,7 +569,7 @@ final class SussurroKeyPlaneView: UIView {
             switch record.mode {
             case .key, .glide:
                 // A fast finger turns between two frames. The screen reports those points too.
-                if !trackGlide(&record, id: id, samples: (event?.coalescedTouches(for: touch) ?? []) + [touch]) {
+                if !trackGlide(&record, id: id, samples: event?.coalescedTouches(for: touch) ?? [], finalTouch: touch) {
                     handleKeyDrag(&record, id: id, point: point)
                 }
             case .accent:
@@ -564,24 +612,26 @@ final class SussurroKeyPlaneView: UIView {
     }
 
     /// Turns a tap into a swipe once the finger is far enough from its start. After that only one word can come of it.
-    private func trackGlide(_ record: inout TrackedTouch, id: ObjectIdentifier, samples: [UITouch]) -> Bool {
+    private func trackGlide(_ record: inout TrackedTouch, id: ObjectIdentifier, samples: [UITouch], finalTouch: UITouch? = nil) -> Bool {
         guard !record.committed, record.glideTarget != nil, var previous = record.path.last,
               let width = keys.first?.frame.width, let metrics else { return false }
         // In landscape and on an iPad the next row is closer than the next key in the same row, so each direction has its own scale.
         let toNextKey = width + metrics.gap, toNextRow = min(toNextKey, metrics.keyHeight + metrics.rowGap)
         // After a slow frame the finger can be back at its first key, as in “obrigado”.
         var reach: CGFloat = 0
-        for sample in samples {
+        @inline(__always) func ingest(_ sample: UITouch) {
             let point = sample.location(in: self)
             let fromStart = hypot((point.x - record.startPoint.x) / toNextKey, (point.y - record.startPoint.y) / toNextRow)
             reach = max(reach, fromStart)
             if fromStart > 0.4, record.left == nil { record.left = sample.timestamp }
             let distance = hypot(point.x - previous.x, point.y - previous.y)
-            guard distance >= 3, record.path.count < 2048 else { continue }
+            guard distance >= 3, record.path.count < 2048 else { return }
             record.path.append(point)
             record.travel += distance
             previous = point
         }
+        for sample in samples { ingest(sample) }
+        if let finalTouch, samples.last !== finalTouch { ingest(finalTouch) }
         if record.mode != .glide {
             guard let left = record.left else { return false }
             // Inside a word a short slide is a sloppy tap. After a wait for the popup it corrects one.

@@ -100,18 +100,130 @@ public actor AppleSpeechActor: TranscriptionEngine {
         encoder: EncoderPreference
     ) async throws -> TranscriptionResult {
         guard !samples.isEmpty else { throw AppleSpeechError.emptyAudio }
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sussurro-applespeech-\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: tempURL) }
-        try AudioCaptureEngine.writeWAV(samples: samples, to: tempURL)
-        return try await transcribeFile(
-            url: tempURL,
-            language: language,
-            mode: mode,
-            timestamps: timestamps,
-            quantization: quantization,
-            encoder: encoder
+        let started = ContinuousClock.now
+        let resolved = try await resolveModule(for: language)
+        let audioSeconds = Double(samples.count) / 16_000.0
+
+        guard let sourceFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 16_000,
+            channels: 1,
+            interleaved: false
+        ) else {
+            throw AppleSpeechError.converterFailed
+        }
+        let targetFormat = await SpeechAnalyzer.bestAvailableAudioFormat(
+            compatibleWith: [resolved.module],
+            considering: sourceFormat
+        ) ?? sourceFormat
+
+        let context = AnalysisContext()
+        if !hints.isEmpty { context.contextualStrings[.general] = hints }
+        let analyzer = SpeechAnalyzer(modules: [resolved.module])
+        if !hints.isEmpty { try await analyzer.setContext(context) }
+
+        let inputs = SampleChunkSequence(
+            samples: samples,
+            sourceFormat: sourceFormat,
+            targetFormat: targetFormat
         )
+        let collector = Task { try await Self.collectFinalResults(from: resolved) }
+        do {
+            _ = try await analyzer.analyzeSequence(inputs)
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+            let textParts = try await collector.value
+            return Self.makeResult(textParts: textParts, audioSeconds: audioSeconds, started: started)
+        } catch {
+            collector.cancel()
+            await analyzer.cancelAndFinishNow()
+            throw error
+        }
+    }
+
+    /// Pull-based chunked `AnalyzerInput` stream so in-memory PCM feeds `SpeechAnalyzer` with O(1) memory,
+    /// natural backpressure, and zero risk of dropping chunks on long dictations.
+    private struct SampleChunkSequence: AsyncSequence, Sendable {
+        typealias Element = AnalyzerInput
+
+        let samples: [Float]
+        let sourceFormat: AVAudioFormat
+        let targetFormat: AVAudioFormat
+        let chunkFrames: Int = 16_000
+
+        struct AsyncIterator: AsyncIteratorProtocol {
+            let samples: [Float]
+            let sourceFormat: AVAudioFormat
+            let targetFormat: AVAudioFormat
+            let chunkFrames: Int
+            var offset: Int = 0
+            var converter: AVAudioConverter?
+            var converterInitialized: Bool = false
+
+            mutating func next() async throws -> AnalyzerInput? {
+                if !converterInitialized {
+                    converterInitialized = true
+                    if targetFormat != sourceFormat {
+                        guard let conv = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
+                            throw AppleSpeechError.converterFailed
+                        }
+                        converter = conv
+                    }
+                }
+                let ratio = targetFormat.sampleRate / sourceFormat.sampleRate
+                while offset < samples.count {
+                    try Task.checkCancellation()
+                    let count = Swift.min(chunkFrames, samples.count - offset)
+                    let frameCount = AVAudioFrameCount(count)
+                    guard let srcBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: frameCount),
+                          let srcCh = srcBuffer.floatChannelData?[0] else {
+                        throw AppleSpeechError.converterFailed
+                    }
+                    srcBuffer.frameLength = frameCount
+                    samples.withUnsafeBufferPointer { buf in
+                        if let base = buf.baseAddress {
+                            srcCh.update(from: base.advanced(by: offset), count: count)
+                        }
+                    }
+                    offset += count
+
+                    let outBuffer: AVAudioPCMBuffer
+                    if let converter {
+                        let cap = AVAudioFrameCount(ceil(Double(count) * ratio)) + 512
+                        guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: cap) else {
+                            throw AppleSpeechError.converterFailed
+                        }
+                        var fed = false
+                        var convError: NSError?
+                        let isLast = offset >= samples.count
+                        converter.convert(to: converted, error: &convError) { _, outStatus in
+                            if fed {
+                                outStatus.pointee = isLast ? .endOfStream : .noDataNow
+                                return nil
+                            }
+                            fed = true
+                            outStatus.pointee = .haveData
+                            return srcBuffer
+                        }
+                        if let convError { throw convError }
+                        guard converted.frameLength > 0 else { continue }
+                        outBuffer = converted
+                    } else {
+                        outBuffer = srcBuffer
+                    }
+                    return AnalyzerInput(buffer: outBuffer)
+                }
+                return nil
+            }
+        }
+
+        func makeAsyncIterator() -> AsyncIterator {
+            AsyncIterator(
+                samples: samples,
+                sourceFormat: sourceFormat,
+                targetFormat: targetFormat,
+                chunkFrames: chunkFrames
+            )
+        }
     }
 
     public func transcribeFile(
@@ -136,6 +248,14 @@ public actor AppleSpeechActor: TranscriptionEngine {
             finishAfterFile: true
         )
 
+        let textParts = try await Self.collectFinalResults(from: resolved)
+        _ = analyzer
+        return Self.makeResult(textParts: textParts, audioSeconds: audioSeconds, started: started)
+    }
+
+    private static func collectFinalResults(
+        from resolved: (module: any SpeechModule, kind: ModuleKind, locale: Locale)
+    ) async throws -> [String] {
         var textParts: [String] = []
         switch resolved.kind {
         case .speechTranscriber:
@@ -155,8 +275,14 @@ public actor AppleSpeechActor: TranscriptionEngine {
                 }
             }
         }
-        _ = analyzer
+        return textParts
+    }
 
+    private static func makeResult(
+        textParts: [String],
+        audioSeconds: Double,
+        started: ContinuousClock.Instant
+    ) -> TranscriptionResult {
         let elapsed = ContinuousClock.now - started
         let totalMs = Double(elapsed.components.seconds) * 1_000.0 + Double(elapsed.components.attoseconds) / 1e15
         let fullText = textParts

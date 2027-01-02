@@ -116,6 +116,9 @@ public final class AudioCaptureEngine: Sendable {
     }
 
     private let state = Mutex(CaptureState())
+    /// Single recycled planar Float32 scratch buffer swapped in/out around each tap so steady-state
+    /// hardware callbacks do zero heap allocations while staying 100% Swift 6 region-isolated.
+    private let tapScratch = Mutex<[Float]>([])
     private let configQueue = DispatchQueue(label: "dev.mneves.Sussurro.audioConfig", qos: .userInitiated)
     private let retirementDrain = AudioEngineRetirementDrain()
     private let targetFormat: AVAudioFormat
@@ -396,101 +399,108 @@ public final class AudioCaptureEngine: Sendable {
         guard frames > 0, channels > 0, sampleRate > 0 else { return nil }
 
         var planar = [Float](repeating: 0, count: frames * channels)
+        let ok = planar.withUnsafeMutableBufferPointer { dst -> Bool in
+            guard let base = dst.baseAddress else { return false }
+            return normalizeIntoPlanarBuffer(from: src, frames: frames, channels: channels) { ch in
+                base.advanced(by: ch * frames)
+            }
+        }
+        guard ok else { return nil }
+        return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+    }
+
+    /// Vectorized normalization from any supported hardware PCM format directly into caller-owned planar Float32 channel pointers.
+    private static func normalizeIntoPlanarBuffer(
+        from src: AVAudioPCMBuffer,
+        frames: Int,
+        channels: Int,
+        channelPointer: (Int) -> UnsafeMutablePointer<Float>
+    ) -> Bool {
         let isInterleaved = src.format.isInterleaved
+        let vLen = vDSP_Length(frames)
 
         switch src.format.commonFormat {
         case .pcmFormatFloat32:
             if !isInterleaved, let chData = src.floatChannelData {
-                planar.withUnsafeMutableBufferPointer { dst in
-                    guard let base = dst.baseAddress else { return }
-                    for ch in 0..<channels {
-                        base.advanced(by: ch * frames).update(from: chData[ch], count: frames)
-                    }
+                for ch in 0..<channels {
+                    channelPointer(ch).update(from: chData[ch], count: frames)
                 }
-                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+                return true
             }
             if isInterleaved, let mData = src.audioBufferList.pointee.mBuffers.mData {
                 let raw = mData.assumingMemoryBound(to: Float.self)
-                for f in 0..<frames {
-                    for ch in 0..<channels {
-                        planar[ch * frames + f] = raw[f * channels + ch]
-                    }
+                let stride = vDSP_Stride(channels)
+                var one: Float = 1.0
+                for ch in 0..<channels {
+                    vDSP_vsmul(raw.advanced(by: ch), stride, &one, channelPointer(ch), 1, vLen)
                 }
-                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+                return true
             }
 
         case .pcmFormatFloat64:
-            if !isInterleaved, let chData = src.audioBufferList.pointee.mBuffers.mData {
-                _ = chData // handled generically via UnsafeAudioBufferList below
-            }
             let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: src.audioBufferList))
             if isInterleaved, let firstData = list.first?.mData {
                 let raw = firstData.assumingMemoryBound(to: Double.self)
-                for f in 0..<frames {
-                    for ch in 0..<channels {
-                        planar[ch * frames + f] = Float(raw[f * channels + ch])
-                    }
+                let stride = vDSP_Stride(channels)
+                for ch in 0..<channels {
+                    vDSP_vdpsp(raw.advanced(by: ch), stride, channelPointer(ch), 1, vLen)
                 }
-                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+                return true
             } else if list.count >= channels {
                 for ch in 0..<channels {
-                    guard let ptr = list[ch].mData?.assumingMemoryBound(to: Double.self) else { return nil }
-                    for f in 0..<frames {
-                        planar[ch * frames + f] = Float(ptr[f])
-                    }
+                    guard let ptr = list[ch].mData?.assumingMemoryBound(to: Double.self) else { return false }
+                    vDSP_vdpsp(ptr, 1, channelPointer(ch), 1, vLen)
                 }
-                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+                return true
             }
 
         case .pcmFormatInt16:
-            let scale: Float = 1.0 / 32_768.0
+            var scale: Float = 1.0 / 32_768.0
             if !isInterleaved, let chData = src.int16ChannelData {
                 for ch in 0..<channels {
-                    let srcPtr = chData[ch]
-                    let offset = ch * frames
-                    for f in 0..<frames {
-                        planar[offset + f] = Float(srcPtr[f]) * scale
-                    }
+                    let dst = channelPointer(ch)
+                    vDSP_vflt16(chData[ch], 1, dst, 1, vLen)
+                    vDSP_vsmul(dst, 1, &scale, dst, 1, vLen)
                 }
-                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+                return true
             }
             if isInterleaved, let mData = src.audioBufferList.pointee.mBuffers.mData {
                 let raw = mData.assumingMemoryBound(to: Int16.self)
-                for f in 0..<frames {
-                    for ch in 0..<channels {
-                        planar[ch * frames + f] = Float(raw[f * channels + ch]) * scale
-                    }
+                let stride = vDSP_Stride(channels)
+                for ch in 0..<channels {
+                    let dst = channelPointer(ch)
+                    vDSP_vflt16(raw.advanced(by: ch), stride, dst, 1, vLen)
+                    vDSP_vsmul(dst, 1, &scale, dst, 1, vLen)
                 }
-                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+                return true
             }
 
         case .pcmFormatInt32:
-            let scale: Float = 1.0 / 2_147_483_648.0
+            var scale: Float = 1.0 / 2_147_483_648.0
             if !isInterleaved, let chData = src.int32ChannelData {
                 for ch in 0..<channels {
-                    let srcPtr = chData[ch]
-                    let offset = ch * frames
-                    for f in 0..<frames {
-                        planar[offset + f] = Float(srcPtr[f]) * scale
-                    }
+                    let dst = channelPointer(ch)
+                    vDSP_vflt32(chData[ch], 1, dst, 1, vLen)
+                    vDSP_vsmul(dst, 1, &scale, dst, 1, vLen)
                 }
-                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+                return true
             }
             if isInterleaved, let mData = src.audioBufferList.pointee.mBuffers.mData {
                 let raw = mData.assumingMemoryBound(to: Int32.self)
-                for f in 0..<frames {
-                    for ch in 0..<channels {
-                        planar[ch * frames + f] = Float(raw[f * channels + ch]) * scale
-                    }
+                let stride = vDSP_Stride(channels)
+                for ch in 0..<channels {
+                    let dst = channelPointer(ch)
+                    vDSP_vflt32(raw.advanced(by: ch), stride, dst, 1, vLen)
+                    vDSP_vsmul(dst, 1, &scale, dst, 1, vLen)
                 }
-                return SendableTapChunk(data: planar, frameLength: frames, channelCount: channels, sampleRate: sampleRate)
+                return true
             }
 
         default:
             break
         }
 
-        return nil
+        return false
     }
 
     /// Direct, testable converter entry point used by format-resilience tests for Int16/Int32/Float32/Float64 hardware buffers.
@@ -597,8 +607,7 @@ public final class AudioCaptureEngine: Sendable {
         s.reusableOutBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: cap)
 
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] buffer, _ in
-            guard let self, let chunk = Self.extractNormalizedChunk(from: buffer) else { return }
-            self.processTapChunk(chunk)
+            self?.processTapBuffer(buffer)
         }
     }
 
@@ -668,7 +677,38 @@ public final class AudioCaptureEngine: Sendable {
         scheduleRetirement(engine: detachedOnFailure.0, observer: detachedOnFailure.1)
     }
 
-    private func processTapChunk(_ chunk: SendableTapChunk) {
+    /// Zero-allocation steady-state tap callback: reuses a single swapped planar buffer outside the lock
+    /// so Swift 6 region isolation never merges the CoreAudio `AVAudioPCMBuffer` into `CaptureState`.
+    private func processTapBuffer(_ buffer: AVAudioPCMBuffer) {
+        let frames = Int(buffer.frameLength)
+        let channels = Int(buffer.format.channelCount)
+        let sampleRate = buffer.format.sampleRate
+        guard frames > 0, channels > 0, sampleRate > 0 else { return }
+
+        let needed = frames * channels
+        var planar = tapScratch.withLock { pool -> [Float] in
+            var buf: [Float] = []
+            swap(&buf, &pool)
+            return buf
+        }
+        defer {
+            tapScratch.withLock { pool in
+                if pool.count < planar.count {
+                    swap(&pool, &planar)
+                }
+            }
+        }
+        if planar.count < needed {
+            planar = [Float](repeating: 0, count: needed)
+        }
+        let ok = planar.withUnsafeMutableBufferPointer { dst -> Bool in
+            guard let base = dst.baseAddress else { return false }
+            return Self.normalizeIntoPlanarBuffer(from: buffer, frames: frames, channels: channels) { ch in
+                base.advanced(by: ch * frames)
+            }
+        }
+        guard ok else { return }
+
         let callbacks: (
             meter: (@Sendable ([Float]) -> Void, [Float])?,
             firstPCM: (@Sendable () -> Void)?
@@ -677,33 +717,33 @@ public final class AudioCaptureEngine: Sendable {
                   let converter = s.converter, let normalizedFormat = s.normalizedInputFormat else {
                 return (nil, nil)
             }
-            let frames = AVAudioFrameCount(chunk.frameLength)
+            let frameCount = AVAudioFrameCount(frames)
             let inBuffer: AVAudioPCMBuffer
             if let cachedIn = s.reusableInBuffer,
                cachedIn.format.channelCount == normalizedFormat.channelCount,
-               cachedIn.frameCapacity >= frames {
-                cachedIn.frameLength = frames
+               cachedIn.frameCapacity >= frameCount {
+                cachedIn.frameLength = frameCount
                 inBuffer = cachedIn
             } else {
-                guard let freshIn = AVAudioPCMBuffer(pcmFormat: normalizedFormat, frameCapacity: max(frames, 1024)) else {
+                guard let freshIn = AVAudioPCMBuffer(pcmFormat: normalizedFormat, frameCapacity: max(frameCount, 1024)) else {
                     return (nil, nil)
                 }
-                freshIn.frameLength = frames
+                freshIn.frameLength = frameCount
                 s.reusableInBuffer = freshIn
                 inBuffer = freshIn
             }
             if let dstData = inBuffer.floatChannelData {
-                let channels = min(Int(normalizedFormat.channelCount), chunk.channelCount)
-                chunk.data.withUnsafeBufferPointer { srcPtr in
+                let copyChannels = min(Int(normalizedFormat.channelCount), channels)
+                planar.withUnsafeBufferPointer { srcPtr in
                     guard let base = srcPtr.baseAddress else { return }
-                    for ch in 0..<channels {
-                        dstData[ch].update(from: base.advanced(by: ch * chunk.frameLength), count: chunk.frameLength)
+                    for ch in 0..<copyChannels {
+                        dstData[ch].update(from: base.advanced(by: ch * frames), count: frames)
                     }
                 }
             }
 
             let ratio = targetFormat.sampleRate / max(normalizedFormat.sampleRate, 1.0)
-            let neededFrames = AVAudioFrameCount(Double(frames) * ratio) + 64
+            let neededFrames = AVAudioFrameCount(Double(frameCount) * ratio) + 64
             let outBuffer: AVAudioPCMBuffer
             if let cached = s.reusableOutBuffer, cached.frameCapacity >= neededFrames {
                 cached.frameLength = 0

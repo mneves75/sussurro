@@ -111,6 +111,13 @@ struct WordBeamIndex: Sendable {
     private let nodeDepth: IndexColumn<UInt8>      // trie path depth (word letter count) at node
     private let nodeTerm: IndexColumn<UInt32>      // (termCount << 24) | termLo; 0 termCount for non-terminal nodes
     private let nodeSubRange: IndexColumn<UInt64>  // low32 = subtree first word index, high32 = subtree end word index (+1)
+    // Compact (first, last)-bucketed, rank-ordered unique collapsed glide paths (0...25) for SIMD swipe decoding.
+    private let glideBucketOffsets: IndexColumn<UInt32>   // 677 offsets into `glidePathOffsets` (first * 26 + last)
+    private let glidePathOffsets: IndexColumn<UInt32>     // pathCount + 1 offsets into `glidePaths`
+    private let glidePaths: IndexColumn<UInt8>            // concatenated collapsed 0...25 letter paths
+    private let glidePathMinRank: IndexColumn<Float>      // sequential minRank per unique path (eliminates 3-level pointer chase)
+    private let glidePathWordOffsets: IndexColumn<UInt32> // pathCount + 1 offsets into `glideWordIndices`
+    private let glideWordIndices: IndexColumn<UInt32>     // word indices sorted by (rank, scanRank) within each path
     private let visitedBox: VisitedBox
 
     /// Generation-stamped slot table: every `edits == 1` state on a trie node has `depth - pos` in {-1,0,+1},
@@ -157,6 +164,15 @@ struct WordBeamIndex: Sendable {
     private struct TrieParts {
         var firstEdge: IndexColumn<UInt32>, edges: IndexColumn<UInt32>, depth: IndexColumn<UInt8>, term: IndexColumn<UInt32>
         var sub: IndexColumn<UInt64>
+    }
+
+    private struct GlideParts {
+        var bucketOffsets: IndexColumn<UInt32>
+        var pathOffsets: IndexColumn<UInt32>
+        var paths: IndexColumn<UInt8>
+        var pathMinRank: IndexColumn<Float>
+        var pathWordOffsets: IndexColumn<UInt32>
+        var wordIndices: IndexColumn<UInt32>
     }
 
     init(lines: [UInt8: [RankedWords.Line]]) {
@@ -216,41 +232,52 @@ struct WordBeamIndex: Sendable {
         self.nodeDepth = t.depth
         self.nodeTerm = t.term
         self.nodeSubRange = t.sub
+        let g = Self.buildGlideIndex(codes: parts.codes, offsets: parts.offsets, ranks: parts.ranks,
+                                     flags: parts.flags, scanRank: parts.scanRank, count: n)
+        self.glideBucketOffsets = g.bucketOffsets
+        self.glidePathOffsets = g.pathOffsets
+        self.glidePaths = g.paths
+        self.glidePathMinRank = g.pathMinRank
+        self.glidePathWordOffsets = g.pathWordOffsets
+        self.glideWordIndices = g.wordIndices
         self.visitedBox = VisitedBox(stampCount: t.depth.count * 3)
     }
 
     private static let plainTable: [UInt8] = (0..<256).map { TypingDistance.plain(UInt8($0)) }
 
-    /// Closure-free pointer heapsort on UInt64 (fast even in unoptimized debug builds).
-    private static func heapSift(_ p: UnsafeMutablePointer<UInt64>, _ root0: Int, _ end: Int) {
-        var root = root0
-        while true {
-            var child = 2 * root + 1
-            if child >= end { return }
-            if child + 1 < end, p[child] < p[child + 1] { child += 1 }
-            if p[root] < p[child] {
-                let tmp = p[root]; p[root] = p[child]; p[child] = tmp
-                root = child
-            } else {
-                return
-            }
-        }
-    }
-
-    private static func heapSortInts(_ p: UnsafeMutablePointer<UInt64>, _ count: Int) {
+    /// 4-pass 10-bit LSD radix sort on the upper 40-bit primary key (`packed >> 24`), preserving exact tie stability.
+    private static func radixSortPacked(_ p: UnsafeMutablePointer<UInt64>, _ count: Int) {
         guard count > 1 else { return }
-        var start = (count - 2) / 2
-        while start >= 0 {
-            heapSift(p, start, count)
-            if start == 0 { break }
-            start -= 1
+        let aux = UnsafeMutablePointer<UInt64>.allocate(capacity: count)
+        defer { aux.deallocate() }
+        var counts = [Int](repeating: 0, count: 1024)
+        var src = p
+        var dst = aux
+        for pass in 0..<4 {
+            let shift = UInt64(24 + pass * 10)
+            counts.withUnsafeMutableBufferPointer { cBuf in
+                let cp = cBuf.baseAddress!
+                memset(cp, 0, 1024 * MemoryLayout<Int>.stride)
+                for i in 0..<count {
+                    cp[Int((src[i] >> shift) & 0x3FF)] += 1
+                }
+                var sum = 0
+                for b in 0..<1024 {
+                    let c = cp[b]
+                    cp[b] = sum
+                    sum += c
+                }
+                for i in 0..<count {
+                    let val = src[i]
+                    let bucket = Int((val >> shift) & 0x3FF)
+                    let pos = cp[bucket]
+                    cp[bucket] = pos + 1
+                    dst[pos] = val
+                }
+            }
+            swap(&src, &dst)
         }
-        var end = count - 1
-        while end > 0 {
-            let tmp = p[0]; p[0] = p[end]; p[end] = tmp
-            end -= 1
-            heapSift(p, 0, end + 1)
-        }
+        // 4 passes (even) guarantees the sorted result lives back in `p`.
     }
 
     /// Local staging buffers go out of scope on return, so init keeps only compact final arrays.
@@ -349,7 +376,7 @@ struct WordBeamIndex: Sendable {
                 _ = bcP
             }
         }
-        heapSortInts(packed, m)
+        radixSortPacked(packed, m)
 
         let orderRaw = UnsafeMutablePointer<Int>.allocate(capacity: max(m, 1))
         defer { orderRaw.deallocate() }
@@ -552,11 +579,360 @@ struct WordBeamIndex: Sendable {
         )
     }
 
+    /// Builds a compact `(first, last)`-bucketed index of unique collapsed 0...25 letter paths for offered words.
+    /// Within each bucket, paths are sorted by minimum rank ascending so swipe decoding tightens its bound early
+    /// and breaks out of the rest of each bucket as soon as `prior + bucketFloor >= limit`.
+    private static func buildGlideIndex(
+        codes: IndexColumn<UInt8>,
+        offsets: IndexColumn<UInt32>,
+        ranks: IndexColumn<Float>,
+        flags: IndexColumn<UInt8>,
+        scanRank: IndexColumn<UInt32>,
+        count: Int
+    ) -> GlideParts {
+        let bucketCount = 676
+        if count == 0 {
+            let bOff = UnsafeMutablePointer<UInt32>.allocate(capacity: bucketCount + 1)
+            bOff.initialize(repeating: 0, count: bucketCount + 1)
+            let pOff = UnsafeMutablePointer<UInt32>.allocate(capacity: 1); pOff[0] = 0
+            let pBytes = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+            let pMinR = UnsafeMutablePointer<Float>.allocate(capacity: 1)
+            let pwOff = UnsafeMutablePointer<UInt32>.allocate(capacity: 1); pwOff[0] = 0
+            let wIdx = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+            return GlideParts(
+                bucketOffsets: IndexColumn(taking: bOff, count: bucketCount + 1),
+                pathOffsets: IndexColumn(taking: pOff, count: 1),
+                paths: IndexColumn(taking: pBytes, count: 0),
+                pathMinRank: IndexColumn(taking: pMinR, count: 0),
+                pathWordOffsets: IndexColumn(taking: pwOff, count: 1),
+                wordIndices: IndexColumn(taking: wIdx, count: 0)
+            )
+        }
+
+        let maxPathBytes = max(codes.count, 1)
+        let rawPaths = UnsafeMutablePointer<UInt8>.allocate(capacity: maxPathBytes)
+        defer { rawPaths.deallocate() }
+        let entrySpan = UnsafeMutablePointer<UInt32>.allocate(capacity: count) // (pathOff << 6) | pathLen
+        defer { entrySpan.deallocate() }
+        let entryWord = UnsafeMutablePointer<UInt32>.allocate(capacity: count)
+        defer { entryWord.deallocate() }
+        let entryBucket = UnsafeMutablePointer<UInt16>.allocate(capacity: count)
+        defer { entryBucket.deallocate() }
+        var bucketCounts = [Int](repeating: 0, count: bucketCount)
+
+        var offeredCount = 0
+        var rawPathPos = 0
+        plainTable.withUnsafeBufferPointer { plB in
+            codes.withUnsafeBufferPointer { cB in
+                offsets.withUnsafeBufferPointer { oB in
+                    flags.withUnsafeBufferPointer { fB in
+                        let plP = plB.baseAddress!, cp = cB.baseAddress!, op = oB.baseAddress!, fp = fB.baseAddress!
+                        for w in 0..<count {
+                            guard (fp[w] & 4) != 0 else { continue }
+                            let s = Int(op[w]), e = Int(op[w + 1])
+                            let pStart = rawPathPos
+                            var pLen = 0
+                            var lastLetter: UInt8 = 255
+                            for k in s..<e {
+                                let plain = plP[Int(cp[k])]
+                                guard plain >= 97 && plain <= 122 else { continue }
+                                let code = plain - 97
+                                if code != lastLetter {
+                                    if pLen < 63 {
+                                        rawPaths[rawPathPos] = code
+                                        rawPathPos += 1
+                                        pLen += 1
+                                    }
+                                    lastLetter = code
+                                }
+                            }
+                            if pLen < 2 {
+                                rawPathPos = pStart
+                                continue
+                            }
+                            let first = Int(rawPaths[pStart])
+                            let last = Int(rawPaths[pStart + pLen - 1])
+                            let b = first * 26 + last
+                            entrySpan[offeredCount] = (UInt32(pStart) << 6) | UInt32(pLen)
+                            entryWord[offeredCount] = UInt32(w)
+                            entryBucket[offeredCount] = UInt16(b)
+                            bucketCounts[b] += 1
+                            offeredCount += 1
+                        }
+                    }
+                }
+            }
+        }
+
+        var bucketStart = [Int](repeating: 0, count: bucketCount + 1)
+        for b in 0..<bucketCount { bucketStart[b + 1] = bucketStart[b] + bucketCounts[b] }
+
+        let bucketedEntries = UnsafeMutablePointer<Int>.allocate(capacity: max(offeredCount, 1))
+        defer { bucketedEntries.deallocate() }
+        var writeCursor = bucketStart
+        for idx in 0..<offeredCount {
+            let b = Int(entryBucket[idx])
+            bucketedEntries[writeCursor[b]] = idx
+            writeCursor[b] += 1
+        }
+
+        // O(n) open-addressed FNV-1a deduplication per bucket (zero string-closure sort) + packed UInt64 rank sort.
+        let outBucketOffsets = UnsafeMutablePointer<UInt32>.allocate(capacity: bucketCount + 1)
+        let tmpPathStart = UnsafeMutablePointer<UInt32>.allocate(capacity: max(offeredCount, 1))
+        defer { tmpPathStart.deallocate() }
+        let tmpPathLen = UnsafeMutablePointer<UInt8>.allocate(capacity: max(offeredCount, 1))
+        defer { tmpPathLen.deallocate() }
+        let tmpHeadEntry = UnsafeMutablePointer<Int32>.allocate(capacity: max(offeredCount, 1))
+        defer { tmpHeadEntry.deallocate() }
+        let tmpNextEntry = UnsafeMutablePointer<Int32>.allocate(capacity: max(offeredCount, 1))
+        defer { tmpNextEntry.deallocate() }
+        let tmpWordCount = UnsafeMutablePointer<UInt32>.allocate(capacity: max(offeredCount, 1))
+        defer { tmpWordCount.deallocate() }
+        let tmpSortKey = UnsafeMutablePointer<UInt64>.allocate(capacity: max(offeredCount, 1))
+        defer { tmpSortKey.deallocate() }
+        let tmpOrder = UnsafeMutablePointer<UInt32>.allocate(capacity: max(offeredCount, 1))
+        defer { tmpOrder.deallocate() }
+
+        var maxBucketSize = 0
+        for b in 0..<bucketCount {
+            let sz = bucketStart[b + 1] - bucketStart[b]
+            if sz > maxBucketSize { maxBucketSize = sz }
+        }
+        var htSize = 64
+        while htSize < maxBucketSize * 2 { htSize <<= 1 }
+        let htMask = htSize - 1
+        let hashTable = UnsafeMutablePointer<Int32>.allocate(capacity: htSize)
+        defer { hashTable.deallocate() }
+        hashTable.initialize(repeating: -1, count: htSize)
+        let usedSlots = UnsafeMutablePointer<Int32>.allocate(capacity: max(maxBucketSize, 1))
+        defer { usedSlots.deallocate() }
+        let bucketRankPacked = UnsafeMutablePointer<UInt64>.allocate(capacity: max(maxBucketSize, 1))
+        defer { bucketRankPacked.deallocate() }
+
+        var uniquePathCount = 0
+        var totalPathBytes = 0
+
+        ranks.withUnsafeBufferPointer { rB in
+            scanRank.withUnsafeBufferPointer { srB in
+                let rp = rB.baseAddress!, srp = srB.baseAddress!
+
+                for b in 0..<bucketCount {
+                    outBucketOffsets[b] = UInt32(uniquePathCount)
+                    let lo = bucketStart[b], hi = bucketStart[b + 1]
+                    guard lo < hi else { continue }
+                    let baseGroup = uniquePathCount
+                    var usedCount = 0
+
+                    for pos in lo..<hi {
+                        let eIdx = bucketedEntries[pos]
+                        let span = entrySpan[eIdx]
+                        let pOff = Int(span >> 6), pLen = Int(span & 0x3F)
+                        var h: UInt64 = 0xcbf29ce484222325
+                        var k = 0
+                        while k < pLen {
+                            h ^= UInt64(rawPaths[pOff + k])
+                            h = h &* 0x100000001b3
+                            k += 1
+                        }
+                        var slot = Int(h & UInt64(htMask))
+                        var matchedGroup: Int32 = -1
+                        while hashTable[slot] != -1 {
+                            let g = Int(hashTable[slot])
+                            if Int(tmpPathLen[g]) == pLen {
+                                let gOff = Int(tmpPathStart[g])
+                                var eq = true
+                                var c = 0
+                                while c < pLen {
+                                    if rawPaths[gOff + c] != rawPaths[pOff + c] { eq = false; break }
+                                    c += 1
+                                }
+                                if eq { matchedGroup = Int32(g); break }
+                            }
+                            slot = (slot + 1) & htMask
+                        }
+                        if matchedGroup >= 0 {
+                            let g = Int(matchedGroup)
+                            tmpNextEntry[eIdx] = tmpHeadEntry[g]
+                            tmpHeadEntry[g] = Int32(eIdx)
+                            tmpWordCount[g] += 1
+                        } else {
+                            let g = uniquePathCount
+                            uniquePathCount += 1
+                            hashTable[slot] = Int32(g)
+                            usedSlots[usedCount] = Int32(slot)
+                            usedCount += 1
+                            tmpPathStart[g] = UInt32(pOff)
+                            tmpPathLen[g] = UInt8(pLen)
+                            tmpHeadEntry[g] = Int32(eIdx)
+                            tmpNextEntry[eIdx] = -1
+                            tmpWordCount[g] = 1
+                            totalPathBytes += pLen
+                        }
+                    }
+
+                    // Clear only touched slots in O(uniquePathsInBucket).
+                    for u in 0..<usedCount { hashTable[Int(usedSlots[u])] = -1 }
+
+                    let gCount = uniquePathCount - baseGroup
+                    for offset in 0..<gCount {
+                        let g = baseGroup + offset
+                        var bestW = entryWord[Int(tmpHeadEntry[g])]
+                        var bestR = rp[Int(bestW)]
+                        var bestSR = srp[Int(bestW)]
+                        if tmpWordCount[g] > 1 {
+                            var cur = tmpNextEntry[Int(tmpHeadEntry[g])]
+                            while cur != -1 {
+                                let w = entryWord[Int(cur)]
+                                let r = rp[Int(w)], sr = srp[Int(w)]
+                                if r < bestR || (r == bestR && (sr < bestSR || (sr == bestSR && w < bestW))) {
+                                    bestW = w; bestR = r; bestSR = sr
+                                }
+                                cur = tmpNextEntry[Int(cur)]
+                            }
+                        }
+                        // Non-negative finite Float32 bitPattern preserves exact ascending rank order.
+                        let rankBits = bestR >= 0 ? bestR.bitPattern : 0
+                        tmpSortKey[g] = (UInt64(rankBits) << 32) | UInt64(bestW)
+                        bucketRankPacked[offset] = (UInt64(rankBits) << 32) | UInt64(offset)
+                    }
+
+                    if gCount > 1 {
+                        var slice = UnsafeMutableBufferPointer(start: bucketRankPacked, count: gCount)
+                        slice.sort { a, b in
+                            let ka = a >> 32, kb = b >> 32
+                            if ka != kb { return ka < kb }
+                            let ga = baseGroup + Int(a & 0xFFFF_FFFF)
+                            let gb = baseGroup + Int(b & 0xFFFF_FFFF)
+                            return tmpSortKey[ga] < tmpSortKey[gb]
+                        }
+                        for offset in 0..<gCount {
+                            tmpOrder[baseGroup + offset] = UInt32(baseGroup + Int(bucketRankPacked[offset] & 0xFFFF_FFFF))
+                        }
+                    } else if gCount == 1 {
+                        tmpOrder[baseGroup] = UInt32(baseGroup)
+                    }
+                }
+            }
+        }
+        outBucketOffsets[bucketCount] = UInt32(uniquePathCount)
+
+        let outPathOffsets = UnsafeMutablePointer<UInt32>.allocate(capacity: uniquePathCount + 1)
+        let outPaths = UnsafeMutablePointer<UInt8>.allocate(capacity: max(totalPathBytes, 1))
+        let outPathMinRank = UnsafeMutablePointer<Float>.allocate(capacity: max(uniquePathCount, 1))
+        let outPathWordOffsets = UnsafeMutablePointer<UInt32>.allocate(capacity: uniquePathCount + 1)
+        let outWordIndices = UnsafeMutablePointer<UInt32>.allocate(capacity: max(offeredCount, 1))
+
+        var pWrite = 0
+        var wWrite = 0
+        ranks.withUnsafeBufferPointer { rB in
+            scanRank.withUnsafeBufferPointer { srB in
+                let rp = rB.baseAddress!, srp = srB.baseAddress!
+                for idx in 0..<uniquePathCount {
+                    let g = Int(tmpOrder[idx])
+                    outPathOffsets[idx] = UInt32(pWrite)
+                    let pOff = Int(tmpPathStart[g]), pLen = Int(tmpPathLen[g])
+                    memcpy(outPaths + pWrite, rawPaths + pOff, pLen)
+                    pWrite += pLen
+
+                    outPathWordOffsets[idx] = UInt32(wWrite)
+                    let wStart = wWrite
+                    var cur = tmpHeadEntry[g]
+                    while cur != -1 {
+                        outWordIndices[wWrite] = entryWord[Int(cur)]
+                        wWrite += 1
+                        cur = tmpNextEntry[Int(cur)]
+                    }
+                    // Tiny insertion sort for homograph groups (typically 2-3 spellings sharing one path).
+                    if wWrite - wStart > 1 {
+                        for k in (wStart + 1)..<wWrite {
+                            let val = outWordIndices[k]
+                            let rv = rp[Int(val)], srv = srp[Int(val)]
+                            var p = k - 1
+                            while p >= wStart {
+                                let w = outWordIndices[p]
+                                let rw = rp[Int(w)], srw = srp[Int(w)]
+                                let less = rv < rw || (rv == rw && (srv < srw || (srv == srw && val < w)))
+                                if !less { break }
+                                outWordIndices[p + 1] = w
+                                p -= 1
+                            }
+                            outWordIndices[p + 1] = val
+                        }
+                    }
+                    outPathMinRank[idx] = rp[Int(outWordIndices[wStart])]
+                }
+                outPathOffsets[uniquePathCount] = UInt32(pWrite)
+                outPathWordOffsets[uniquePathCount] = UInt32(wWrite)
+            }
+        }
+
+        return GlideParts(
+            bucketOffsets: IndexColumn(taking: outBucketOffsets, count: bucketCount + 1),
+            pathOffsets: IndexColumn(taking: outPathOffsets, count: uniquePathCount + 1),
+            paths: IndexColumn(taking: outPaths, count: pWrite),
+            pathMinRank: IndexColumn(taking: outPathMinRank, count: uniquePathCount),
+            pathWordOffsets: IndexColumn(taking: outPathWordOffsets, count: uniquePathCount + 1),
+            wordIndices: IndexColumn(taking: outWordIndices, count: wWrite)
+        )
+    }
+
+    /// Exposes raw mmap-backed glide index pointers for zero-allocation SIMD swipe decoding.
+    @inline(__always)
+    func withGlideBuffers<R>(
+        _ body: (
+            _ bucketOffsets: UnsafeBufferPointer<UInt32>,
+            _ pathOffsets: UnsafeBufferPointer<UInt32>,
+            _ paths: UnsafeBufferPointer<UInt8>,
+            _ pathMinRank: UnsafeBufferPointer<Float>,
+            _ pathWordOffsets: UnsafeBufferPointer<UInt32>,
+            _ wordIndices: UnsafeBufferPointer<UInt32>,
+            _ ranks: UnsafeBufferPointer<Float>
+        ) -> R
+    ) -> R {
+        glideBucketOffsets.withUnsafeBufferPointer { bOff in
+            glidePathOffsets.withUnsafeBufferPointer { pOff in
+                glidePaths.withUnsafeBufferPointer { pBytes in
+                    glidePathMinRank.withUnsafeBufferPointer { pMinR in
+                        glidePathWordOffsets.withUnsafeBufferPointer { pwOff in
+                            glideWordIndices.withUnsafeBufferPointer { wIdx in
+                                ranks.withUnsafeBufferPointer { rBuf in
+                                    body(bOff, pOff, pBytes, pMinR, pwOff, wIdx, rBuf)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Exposes raw flat-trie pointers for direct zero-binary-search touch beam traversal.
+    @inline(__always)
+    func withTrieBuffers<R>(
+        _ body: (
+            _ firstEdge: UnsafeBufferPointer<UInt32>,
+            _ edges: UnsafeBufferPointer<UInt32>,
+            _ term: UnsafeBufferPointer<UInt32>,
+            _ flags: UnsafeBufferPointer<UInt8>
+        ) -> R
+    ) -> R {
+        nodeFirstEdge.withUnsafeBufferPointer { fe in
+            edges.withUnsafeBufferPointer { ed in
+                nodeTerm.withUnsafeBufferPointer { tm in
+                    flags.withUnsafeBufferPointer { fl in
+                        body(fe, ed, tm, fl)
+                    }
+                }
+            }
+        }
+    }
+
     /// The order of `write` and `init(_:)`.
     func write(to file: inout KeyboardIndexFile.Writer) {
         func put<T>(_ column: IndexColumn<T>) { column.withUnsafeBufferPointer { file.append($0) } }
         put(utf8Pool); put(codes); put(offsets); put(wordLoc); put(ranks); put(flags); put(scanRank); put(buckets)
         put(nodeFirstEdge); put(edges); put(nodeDepth); put(nodeTerm); put(nodeSubRange)
+        put(glideBucketOffsets); put(glidePathOffsets); put(glidePaths); put(glidePathMinRank); put(glidePathWordOffsets); put(glideWordIndices)
     }
 
     /// Nil unless the arrays fit the file and each other. The file’s checksum vouches for their contents.
@@ -567,12 +943,71 @@ struct WordBeamIndex: Sendable {
               let scanRank: IndexColumn<UInt32> = file.column(), let buckets: IndexColumn<UInt32> = file.column(),
               let firstEdge: IndexColumn<UInt32> = file.column(), let edges: IndexColumn<UInt32> = file.column(),
               let depth: IndexColumn<UInt8> = file.column(), let term: IndexColumn<UInt32> = file.column(),
-              let sub: IndexColumn<UInt64> = file.column() else { return nil }
+              let sub: IndexColumn<UInt64> = file.column(),
+              let gBuckets: IndexColumn<UInt32> = file.column(), let gPathOff: IndexColumn<UInt32> = file.column(),
+              let gPaths: IndexColumn<UInt8> = file.column(), let gMinRank: IndexColumn<Float> = file.column(),
+              let gWordOff: IndexColumn<UInt32> = file.column(), let gWords: IndexColumn<UInt32> = file.column() else { return nil }
         let words = wordLoc.count, nodes = depth.count
-        guard offsets.count == words + 1, ranks.count == words, flags.count == words, scanRank.count == words,
+        let glidePathCount = gPathOff.count - 1
+        guard let words32 = UInt32(exactly: words),
+              let glidePathCount32 = UInt32(exactly: glidePathCount),
+              let gPathsCount32 = UInt32(exactly: gPaths.count),
+              let gWordsCount32 = UInt32(exactly: gWords.count),
+              offsets.count == words + 1, ranks.count == words, flags.count == words, scanRank.count == words,
               offsets[words] == codes.count, buckets.count >= 16, buckets.count & (buckets.count - 1) == 0,
               nodes > 0, firstEdge.count == nodes + 1, term.count == nodes, sub.count == nodes,
-              firstEdge[nodes] == edges.count else { return nil }
+              firstEdge[nodes] == edges.count,
+              gBuckets.count == 677, gMinRank.count == glidePathCount, gWordOff.count == glidePathCount + 1,
+              gBuckets[0] == 0, gBuckets[676] == glidePathCount32,
+              gPathOff[0] == 0, gPathOff[glidePathCount] == gPathsCount32,
+              gWordOff[0] == 0, gWordOff[glidePathCount] == gWordsCount32 else { return nil }
+        let utf8Count = utf8Pool.count
+        let wordLocValid = wordLoc.withUnsafeBufferPointer { wlB in
+            for loc in wlB {
+                if Int(loc >> 8) + Int(loc & 0xFF) > utf8Count { return false }
+            }
+            return true
+        }
+        guard wordLocValid else { return nil }
+        let glideValid = gBuckets.withUnsafeBufferPointer { bB in
+            gPathOff.withUnsafeBufferPointer { poB in
+                gPaths.withUnsafeBufferPointer { pbB in
+                    gMinRank.withUnsafeBufferPointer { mrB in
+                        gWordOff.withUnsafeBufferPointer { woB in
+                            gWords.withUnsafeBufferPointer { wiB in
+                                ranks.withUnsafeBufferPointer { rB in
+                                    for b in pbB where b >= 26 { return false }
+                                    for w in wiB where w >= words32 { return false }
+                                    for b in 0..<676 {
+                                        let pLo = bB[b], pHi = bB[b + 1]
+                                        if pHi < pLo || pHi > glidePathCount32 { return false }
+                                        let expFirst = UInt8(b / 26), expLast = UInt8(b % 26)
+                                        var prevMinRank = -Float.infinity
+                                        var p = Int(pLo)
+                                        let pEnd = Int(pHi)
+                                        while p < pEnd {
+                                            let ps = poB[p], pe = poB[p + 1]
+                                            if pe < ps || pe - ps < 2 || pe > gPathsCount32 { return false }
+                                            if pbB[Int(ps)] != expFirst || pbB[Int(pe - 1)] != expLast { return false }
+                                            let ws = woB[p], we = woB[p + 1]
+                                            if we <= ws || we > gWordsCount32 { return false }
+                                            let mr = mrB[p]
+                                            if !mr.isFinite || mr < prevMinRank { return false }
+                                            let firstWordRank = rB[Int(wiB[Int(ws)])]
+                                            if mr != firstWordRank { return false }
+                                            prevMinRank = mr
+                                            p += 1
+                                        }
+                                    }
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        guard glideValid else { return nil }
         self.utf8Pool = utf8Pool
         self.count = codes.isEmpty ? 0 : words
         self.codes = codes
@@ -588,6 +1023,12 @@ struct WordBeamIndex: Sendable {
         self.nodeDepth = depth
         self.nodeTerm = term
         self.nodeSubRange = sub
+        self.glideBucketOffsets = gBuckets
+        self.glidePathOffsets = gPathOff
+        self.glidePaths = gPaths
+        self.glidePathMinRank = gMinRank
+        self.glidePathWordOffsets = gWordOff
+        self.glideWordIndices = gWords
         self.visitedBox = VisitedBox(stampCount: nodes * 3)
     }
 
@@ -869,8 +1310,7 @@ struct WordBeamIndex: Sendable {
 
 enum TouchBeamDecoder {
     private struct State {
-        var lo: Int32
-        var hi: Int32
+        var node: Int32
         var tap: Int16
         var edits: Int8
         var cost: Float
@@ -878,19 +1318,42 @@ enum TouchBeamDecoder {
 
     @inline(__always) static func priorNats(_ rank: Float) -> Double { Double(rank) * 0.6931471805599453 }
 
-    /// Inserts into a sorted ascending layer capped at `limit` (identical top-K set to append+sort+prefix, O(1) bound).
-    private static func pushBounded(_ layer: inout [State], _ s: State, limit: Int) {
-        if layer.count >= limit {
-            if layer.last.map({ s.cost >= $0.cost }) == true { return }
+    /// Max-heap bounded to `limit` lowest-cost states: O(1) reject when worse than heap root, O(log K) sift, zero memmove.
+    @inline(__always)
+    private static func pushBounded(_ heap: inout [State], _ s: State, limit: Int) {
+        if heap.count < limit {
+            heap.append(s)
+            var idx = heap.count - 1
+            while idx > 0 {
+                let parent = (idx - 1) >> 1
+                if heap[parent].cost < heap[idx].cost {
+                    heap.swapAt(parent, idx)
+                    idx = parent
+                } else {
+                    break
+                }
+            }
+            return
         }
-        var lo = 0, hi = layer.count
-        while lo < hi {
-            let mid = (lo + hi) >> 1
-            if layer[mid].cost < s.cost { lo = mid + 1 } else { hi = mid }
+        guard s.cost < heap[0].cost else { return }
+        heap[0] = s
+        var idx = 0
+        while true {
+            let left = (idx << 1) + 1
+            if left >= limit { break }
+            var largest = left
+            let right = left + 1
+            if right < limit, heap[right].cost > heap[left].cost { largest = right }
+            if heap[largest].cost > heap[idx].cost {
+                heap.swapAt(idx, largest)
+                idx = largest
+            } else {
+                break
+            }
         }
-        layer.insert(s, at: lo)
-        if layer.count > limit { layer.removeLast() }
     }
+
+    private static let alphabetChars: [Character] = Array("abcdefghijklmnopqrstuvwxyz")
 
     static func decode(index: WordBeamIndex, typedLower: String, taps: [CGPoint], centers: [Character: CGPoint],
                        parameters: TouchBeamParameters = .default, limit: Int = 10) -> (literalSpatial: Double, matches: [TouchBeamMatch]) {
@@ -899,38 +1362,56 @@ enum TouchBeamDecoder {
               typedCodes.count == n else { return (0, []) }
         let sx = parameters.sigmaX, sy = parameters.sigmaY
         guard sx > 0, sy > 0 else { return (0, []) }
+        let invSx = 1.0 / sx, invSy = 1.0 / sy
 
-        var baseRel = [[Double]](repeating: [Double](repeating: 0, count: 27), count: n)
-        var letterChoices = [[(code: Int, cost: Double)]](repeating: [], count: n)
-        for i in 0..<n {
-            var raw = [Double](repeating: .infinity, count: 27)
-            for code in 1...26 {
-                let letter = Character(UnicodeScalar(UInt8(ascii: "a") + UInt8(code - 1)))
-                guard let center = centers[letter] else { continue }
-                let dx = Double(taps[i].x - center.x) / sx
-                let dy = Double(taps[i].y - center.y) / sy
-                raw[code] = 0.5 * (dx * dx + dy * dy)
+        // Extract the 26 key centers once so the inner tap loop never constructs Character or hashes Dictionary.
+        var centerX = [Double](repeating: 0, count: 27)
+        var centerY = [Double](repeating: 0, count: 27)
+        var hasCenter = [Bool](repeating: false, count: 27)
+        for code in 1...26 {
+            if let c = centers[alphabetChars[code - 1]] {
+                centerX[code] = Double(c.x)
+                centerY[code] = Double(c.y)
+                hasCenter[code] = true
             }
-            let best = raw.dropFirst().min() ?? 0
+        }
+
+        var baseRel = [Double](repeating: 0, count: n * 27)
+        var letterChoices = [[(code: Int, cost: Double)]](repeating: [], count: n)
+        var raw = [Double](repeating: .infinity, count: 27)
+        for i in 0..<n {
+            let tx = Double(taps[i].x), ty = Double(taps[i].y)
+            var best = Double.infinity
+            for code in 1...26 {
+                guard hasCenter[code] else { raw[code] = .infinity; continue }
+                let dx = (tx - centerX[code]) * invSx
+                let dy = (ty - centerY[code]) * invSy
+                let v = 0.5 * (dx * dx + dy * dy)
+                raw[code] = v
+                if v < best { best = v }
+            }
+            if !best.isFinite { best = 0 }
+            let rowOff = i * 27
             var choices: [(Int, Double)] = []
+            choices.reserveCapacity(parameters.maxBranchLetters + 2)
             for code in 1...26 where raw[code].isFinite {
                 let rel = raw[code] - best
-                baseRel[i][code] = rel
+                baseRel[rowOff + code] = rel
+                if rel <= parameters.maxTapCost {
+                    choices.append((code, rel))
+                }
             }
-            for code in 1...26 where raw[code].isFinite && baseRel[i][code] <= parameters.maxTapCost {
-                choices.append((code, baseRel[i][code]))
-            }
+            if choices.isEmpty { return (0, []) }
             choices.sort { $0.1 < $1.1 }
             if choices.count > parameters.maxBranchLetters {
                 choices.removeLast(choices.count - parameters.maxBranchLetters)
             }
             letterChoices[i] = choices
         }
-        guard letterChoices.allSatisfy({ !$0.isEmpty }) else { return (0, []) }
 
         var literalSpatial = 0.0
-        for (i, codeByte) in typedCodes.enumerated() {
-            literalSpatial += baseRel[i][WordBeamIndex.baseCode(codeByte)]
+        for i in 0..<n {
+            literalSpatial += baseRel[i * 27 + WordBeamIndex.baseCode(typedCodes[i])]
         }
 
         var extraTapCosts = [Double](repeating: parameters.insertionCost, count: n)
@@ -945,72 +1426,148 @@ enum TouchBeamDecoder {
             }
         }
 
-        let maxDepth = n + parameters.maxEdits + 2
-        var layers = [[State]](repeating: [], count: maxDepth + 2)
-        layers[0] = [State(lo: 0, hi: Int32(index.wordCount), tap: 0, edits: 0, cost: 0)]
+        // Direct flat-trie traversal indexed by monotonic `step = nodeDepth + skippedTaps`:
+        // - normal tap match: node -> child, tap+1, step+1
+        // - skipped letter (word has extra letter): node -> child, tap, edits+1, step+1
+        // - extra tap (insertion): node unchanged, tap+1, edits+1, step+1
+        // - transposition: node -> child1 -> child2, tap+2, edits+1, step+2
+        let maxStep = n + parameters.maxEdits + 1
+        var layers = [[State]](repeating: [], count: maxStep + 2)
+        for i in layers.indices { layers[i].reserveCapacity(parameters.beamWidth + 1) }
+        layers[0].append(State(node: 0, tap: 0, edits: 0, cost: 0))
         var found: [(index: Int, approx: Double)] = []
         var sameLength: [(index: Int, approx: Double)] = []
+        found.reserveCapacity(49)
+        sameLength.reserveCapacity(49)
 
+        @inline(__always)
         func record(_ list: inout [(index: Int, approx: Double)], _ word: Int, _ cost: Double, cap: Int) {
             for pos in list.indices where list[pos].index == word {
                 if cost < list[pos].approx { list[pos].approx = cost }
                 return
             }
-            list.append((word, cost))
-            if list.count > cap {
-                list.sort { $0.approx < $1.approx }
-                list.removeLast(list.count - cap)
+            if list.count >= cap {
+                var worstPos = 0
+                var worstVal = list[0].approx
+                for pos in 1..<list.count where list[pos].approx > worstVal {
+                    worstVal = list[pos].approx
+                    worstPos = pos
+                }
+                if cost >= worstVal { return }
+                list[worstPos] = (word, cost)
+                return
             }
+            list.append((word, cost))
         }
 
-        for depth in 0...maxDepth {
-            let layer = layers[depth]
-            for s in layer {
-                let lo = Int(s.lo), hi = Int(s.hi), tap = Int(s.tap)
-                if tap == n {
-                    if hi > lo {
-                        for w in lo..<hi where index.length(w) == depth && index.isOffered(w) {
-                            if s.edits == 0 { record(&sameLength, w, Double(s.cost), cap: 48) }
-                            record(&found, w, Double(s.cost), cap: 48)
+        let beamWidth = parameters.beamWidth
+        let maxEdits = parameters.maxEdits
+        let delCost = parameters.deletionCost
+        let transpCost = parameters.transpositionCost
+
+        index.withTrieBuffers { feB, edB, tmB, flB in
+            guard let nfe = feB.baseAddress, let edgeP = edB.baseAddress,
+                  let termP = tmB.baseAddress, let flagP = flB.baseAddress else { return }
+
+            // O(1) direct lookup table for the root node's 26 outgoing letter edges.
+            var rootChild = (Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1),
+                             Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1),
+                             Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1), Int32(-1),
+                             Int32(-1), Int32(-1))
+            withUnsafeMutablePointer(to: &rootChild) { rcTuple in
+                rcTuple.withMemoryRebound(to: Int32.self, capacity: 26) { rootPtr in
+                    let rStart = Int(nfe[0]), rEnd = Int(nfe[1])
+                    var re = rStart
+                    while re < rEnd {
+                        let packed = edgeP[re]
+                        let ch = Int(packed >> 24) - 97
+                        if ch >= 0 && ch < 26 { rootPtr[ch] = Int32(packed & 0xFF_FFFF) }
+                        re += 1
+                    }
+
+                    @inline(__always)
+                    func childOf(_ node: Int, targetByte: Int) -> Int32 {
+                        if node == 0 {
+                            let idx = targetByte - 97
+                            return (idx >= 0 && idx < 26) ? rootPtr[idx] : -1
                         }
+                        let eStart = Int(nfe[node]), eEnd = Int(nfe[node + 1])
+                        var e = eStart
+                        while e < eEnd {
+                            let packed = edgeP[e]
+                            if Int(packed >> 24) == targetByte {
+                                return Int32(packed & 0xFF_FFFF)
+                            }
+                            e += 1
+                        }
+                        return -1
                     }
-                    continue
-                }
-                guard depth < maxDepth else { continue }
-                let base = Double(s.cost)
-                for choice in letterChoices[tap] {
-                    let (a, b) = index.narrow(lo, hi, depth: depth, byte: choice.code + 96)
-                    if a < b {
-                        pushBounded(&layers[depth + 1],
-                                    State(lo: Int32(a), hi: Int32(b), tap: Int16(tap + 1), edits: s.edits, cost: Float(base + choice.cost)),
-                                    limit: parameters.beamWidth)
-                    }
-                }
-                guard Int(s.edits) < parameters.maxEdits else { continue }
-                let e = s.edits + 1
-                // Letter the finger skipped (word has an extra letter): narrow over plausible letters only (top branch choices).
-                for choice in letterChoices[tap].prefix(3) {
-                    let (a, b) = index.narrow(lo, hi, depth: depth, byte: choice.code + 96)
-                    if a < b {
-                        pushBounded(&layers[depth + 1],
-                                    State(lo: Int32(a), hi: Int32(b), tap: Int16(tap), edits: e, cost: Float(base + parameters.deletionCost)),
-                                    limit: parameters.beamWidth)
-                    }
-                }
-                pushBounded(&layers[depth + 1],
-                            State(lo: s.lo, hi: s.hi, tap: Int16(tap + 1), edits: e, cost: Float(base + extraTapCosts[tap])),
-                            limit: parameters.beamWidth)
-                if tap + 1 < n, depth + 2 <= maxDepth {
-                    for aChoice in letterChoices[tap + 1].prefix(2) {
-                        let (lo2, hi2) = index.narrow(lo, hi, depth: depth, byte: aChoice.code + 96)
-                        guard lo2 < hi2 else { continue }
-                        for bChoice in letterChoices[tap].prefix(2) where bChoice.code != aChoice.code {
-                            let (lo3, hi3) = index.narrow(lo2, hi2, depth: depth + 1, byte: bChoice.code + 96)
-                            guard lo3 < hi3 else { continue }
-                            pushBounded(&layers[depth + 2],
-                                        State(lo: Int32(lo3), hi: Int32(hi3), tap: Int16(tap + 2), edits: e,
-                                              cost: Float(base + aChoice.cost + bChoice.cost + parameters.transpositionCost)),
-                                        limit: parameters.beamWidth)
+
+                    for step in 0...maxStep {
+                        let layer = layers[step]
+                        guard !layer.isEmpty else { continue }
+                        for s in layer {
+                            let node = Int(s.node), tap = Int(s.tap)
+                            if tap == n {
+                                let pt = termP[node]
+                                let cnt = Int(pt >> 24)
+                                if cnt > 0 {
+                                    var w = Int(pt & 0xFF_FFFF)
+                                    let wEnd = w + cnt
+                                    while w < wEnd {
+                                        if (flagP[w] & 4) != 0 {
+                                            if s.edits == 0 { record(&sameLength, w, Double(s.cost), cap: 48) }
+                                            record(&found, w, Double(s.cost), cap: 48)
+                                        }
+                                        w += 1
+                                    }
+                                }
+                                continue
+                            }
+                            guard step < maxStep else { continue }
+                            let base = Double(s.cost)
+                            let choices = letterChoices[tap]
+                            for choice in choices {
+                                let child = childOf(node, targetByte: choice.code + 96)
+                                if child >= 0 {
+                                    pushBounded(&layers[step + 1],
+                                                State(node: child, tap: Int16(tap + 1), edits: s.edits, cost: Float(base + choice.cost)),
+                                                limit: beamWidth)
+                                }
+                            }
+                            guard Int(s.edits) < maxEdits else { continue }
+                            let e = s.edits + 1
+                            let skipLimit = min(3, choices.count)
+                            for idx in 0..<skipLimit {
+                                let child = childOf(node, targetByte: choices[idx].code + 96)
+                                if child >= 0 {
+                                    pushBounded(&layers[step + 1],
+                                                State(node: child, tap: Int16(tap), edits: e, cost: Float(base + delCost)),
+                                                limit: beamWidth)
+                                }
+                            }
+                            pushBounded(&layers[step + 1],
+                                        State(node: s.node, tap: Int16(tap + 1), edits: e, cost: Float(base + extraTapCosts[tap])),
+                                        limit: beamWidth)
+                            if tap + 1 < n, step + 2 <= maxStep {
+                                let nextChoices = letterChoices[tap + 1]
+                                let aLim = min(2, nextChoices.count), bLim = min(2, choices.count)
+                                for ai in 0..<aLim {
+                                    let aChoice = nextChoices[ai]
+                                    let child1 = childOf(node, targetByte: aChoice.code + 96)
+                                    guard child1 >= 0 else { continue }
+                                    for bi in 0..<bLim {
+                                        let bChoice = choices[bi]
+                                        guard bChoice.code != aChoice.code else { continue }
+                                        let child2 = childOf(Int(child1), targetByte: bChoice.code + 96)
+                                        guard child2 >= 0 else { continue }
+                                        pushBounded(&layers[step + 2],
+                                                    State(node: child2, tap: Int16(tap + 2), edits: e,
+                                                          cost: Float(base + aChoice.cost + bChoice.cost + transpCost)),
+                                                    limit: beamWidth)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1018,18 +1575,24 @@ enum TouchBeamDecoder {
         }
 
         var pool: [Int] = []
+        pool.reserveCapacity(32)
         var seen = Set<Int>()
+        seen.reserveCapacity(48)
         let approxSorted = (found + sameLength).sorted { $0.approx < $1.approx }
         for entry in approxSorted where pool.count < 32 {
             if seen.insert(entry.index).inserted { pool.append(entry.index) }
         }
 
+        @inline(__always)
         func letterRel(tap: Int, byte: UInt8) -> Double {
-            baseRel[tap][WordBeamIndex.baseCode(byte)] + (WordBeamIndex.isAccent(byte) ? parameters.accentCost : 0)
+            baseRel[tap * 27 + WordBeamIndex.baseCode(byte)] + (WordBeamIndex.isAccent(byte) ? parameters.accentCost : 0)
         }
 
-        func exactCost(_ wordIndex: Int) -> Double {
-            let slice = index.codeSlice(wordIndex)
+        var prevPrev = [Double](repeating: 0, count: 40)
+        var prev = [Double](repeating: 0, count: 40)
+        var row = [Double](repeating: 0, count: 40)
+
+        func exactCost(_ slice: Slice<UnsafeBufferPointer<UInt8>>) -> Double {
             let m = slice.count
             if m == n {
                 var sum = 0.0
@@ -1041,14 +1604,18 @@ enum TouchBeamDecoder {
                 return sum
             }
             let width = m + 1
-            var prevPrev = [Double](repeating: 0, count: width)
-            var prev = (0..<width).map { Double($0) * parameters.deletionCost }
-            var row = [Double](repeating: 0, count: width)
+            if prevPrev.count < width {
+                prevPrev = [Double](repeating: 0, count: width)
+                prev = [Double](repeating: 0, count: width)
+                row = [Double](repeating: 0, count: width)
+            }
+            for j in 0..<width { prev[j] = Double(j) * parameters.deletionCost }
+            let startIdx = slice.startIndex
             for i in 1...n {
                 row[0] = Double(i) * parameters.insertionCost
                 let tapIdx = i - 1
                 for j in 1...m {
-                    let byte = slice[slice.index(slice.startIndex, offsetBy: j - 1)]
+                    let byte = slice[startIdx + j - 1]
                     let sub = prev[j - 1] + letterRel(tap: tapIdx, byte: byte)
                     let del = prev[j] + parameters.insertionCost
                     let ins = row[j - 1] + parameters.deletionCost
@@ -1056,15 +1623,16 @@ enum TouchBeamDecoder {
                     if i > 1, j > 1 { best = min(best, prevPrev[j - 2] + parameters.transpositionCost) }
                     row[j] = best
                 }
-                (prevPrev, prev, row) = (prev, row, prevPrev)
+                let tmp = prevPrev; prevPrev = prev; prev = row; row = tmp
             }
             return prev[m]
         }
 
         var scored: [TouchBeamMatch] = []
+        scored.reserveCapacity(pool.count)
         for w in pool {
             let slice = index.codeSlice(w)
-            let cost = exactCost(w)
+            let cost = exactCost(slice)
             var peak = Double.infinity
             if slice.count == n {
                 peak = 0
@@ -1073,13 +1641,13 @@ enum TouchBeamDecoder {
                     let code = WordBeamIndex.baseCode(byte)
                     let typedBase = Int(typedCodes[k]) - Int(UInt8(ascii: "a")) + 1
                     if code != typedBase {
-                        peak = max(peak, baseRel[k][code])
+                        peak = max(peak, baseRel[k * 27 + code])
                     }
                     k += 1
                 }
             }
             let word = index.exactString(w)
-            if word.lowercased() == typedLower { continue }
+            if KeyboardAutocorrectEngine.fastLower(word) == typedLower { continue }
             scored.append(TouchBeamMatch(word: word, rank: index.rank(w), spatialCost: cost, changedPeakCost: peak))
         }
         scored.sort { $0.spatialCost < $1.spatialCost }

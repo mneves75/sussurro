@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 import Synchronization
@@ -190,7 +191,8 @@ public enum AudioFileDecoder {
                     throw AudioDecodeError.audioTooLong(url.lastPathComponent)
                 }
                 if gain != 1 {
-                    for index in 0..<count { ptr[index] *= gain }
+                    var g = gain
+                    vDSP_vsmul(ptr, 1, &g, ptr, 1, vDSP_Length(count))
                 }
                 samples.append(contentsOf: UnsafeBufferPointer(start: ptr, count: count))
                 if let onProgress, estimated > 0 {

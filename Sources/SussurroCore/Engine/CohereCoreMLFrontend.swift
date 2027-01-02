@@ -88,6 +88,19 @@ public enum CohereCoreMLFrontend {
     public static let splitStrideSamples = 400
     public static let silenceRMSThreshold: Float = 1e-4
 
+    private final class SharedFFTSetup: Sendable {
+        nonisolated(unsafe) let setup: FFTSetup
+        init(log2n: vDSP_Length) {
+            guard let created = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else {
+                preconditionFailure("Failed to create vDSP FFTSetup for log2n=\(log2n)")
+            }
+            self.setup = created
+        }
+        deinit { vDSP_destroy_fftsetup(setup) }
+    }
+
+    private static let fftSetup9 = SharedFFTSetup(log2n: 9)
+
     private static let hannWindow: [Float] = {
         var win = [Float](repeating: 0, count: nFFT)
         let offset = (nFFT - winLength) / 2
@@ -194,96 +207,162 @@ public enum CohereCoreMLFrontend {
     ) -> (mel: [Float], validFrames: Int) {
         let count = samples.count
         let validFrames = min(count / hopLength, maxMelFrames)
-        guard validFrames > 0 else { return ([], 0) }
+        guard validFrames > 0, melFiltersTransposed.count >= nFreqs * nMels else { return ([], 0) }
 
         let pad = nFFT / 2
         var padded = [Float](repeating: 0, count: count + 2 * pad)
         samples.withUnsafeBufferPointer { src in
             guard let sb = src.baseAddress, count > 0 else { return }
-            padded[pad] = sb[0]
-            for i in 1..<count {
-                padded[pad + i] = sb[i] - preEmphasis * sb[i - 1]
+            padded.withUnsafeMutableBufferPointer { dst in
+                guard let db = dst.baseAddress else { return }
+                db[pad] = sb[0]
+                if count > 1 {
+                    var negPre = -preEmphasis
+                    vDSP_vsma(sb, 1, &negPre, sb.advanced(by: 1), 1, db.advanced(by: pad + 1), 1, vDSP_Length(count - 1))
+                }
             }
         }
 
         let log2n = vDSP_Length(9)
-        guard let fftSetup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else {
-            return ([], 0)
-        }
-        defer { vDSP_destroy_fftsetup(fftSetup) }
+        let fftSetup = Self.fftSetup9.setup
+        let halfFFT = nFFT / 2
 
         var powerSpec = [Float](repeating: 0, count: validFrames * nFreqs)
         var frame = [Float](repeating: 0, count: nFFT)
-        var realBuf = [Float](repeating: 0, count: nFFT / 2)
-        var imagBuf = [Float](repeating: 0, count: nFFT / 2)
-        let win = hannWindow
+        var realBuf = [Float](repeating: 0, count: halfFFT)
+        var imagBuf = [Float](repeating: 0, count: halfFFT)
+        var quarter: Float = 0.25
 
-        padded.withUnsafeBufferPointer { pb in
-            guard let pBase = pb.baseAddress else { return }
-            for f in 0..<validFrames {
-                let start = f * hopLength
-                vDSP_vmul(pBase + start, 1, win, 1, &frame, 1, vDSP_Length(nFFT))
-                realBuf.withUnsafeMutableBufferPointer { rb in
-                    imagBuf.withUnsafeMutableBufferPointer { ib in
-                        var split = DSPSplitComplex(realp: rb.baseAddress!, imagp: ib.baseAddress!)
-                        frame.withUnsafeBufferPointer { fb in
-                            fb.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: nFFT / 2) { cp in
-                                vDSP_ctoz(cp, 2, &split, 1, vDSP_Length(nFFT / 2))
+        hannWindow.withUnsafeBufferPointer { winBuf in
+            padded.withUnsafeBufferPointer { pb in
+                powerSpec.withUnsafeMutableBufferPointer { psBuf in
+                    frame.withUnsafeMutableBufferPointer { fBuf in
+                        realBuf.withUnsafeMutableBufferPointer { rb in
+                            imagBuf.withUnsafeMutableBufferPointer { ib in
+                                guard let winP = winBuf.baseAddress,
+                                      let pBase = pb.baseAddress,
+                                      let psBase = psBuf.baseAddress,
+                                      let fBase = fBuf.baseAddress,
+                                      let rBase = rb.baseAddress,
+                                      let iBase = ib.baseAddress else { return }
+                                var split = DSPSplitComplex(realp: rBase, imagp: iBase)
+                                let vNFFT = vDSP_Length(nFFT)
+                                let vHalf = vDSP_Length(halfFFT)
+
+                                for f in 0..<validFrames {
+                                    vDSP_vmul(pBase + f * hopLength, 1, winP, 1, fBase, 1, vNFFT)
+                                    fBuf.withMemoryRebound(to: DSPComplex.self) { complexBuf in
+                                        if let complexPtr = complexBuf.baseAddress {
+                                            vDSP_ctoz(complexPtr, 2, &split, 1, vHalf)
+                                        }
+                                    }
+                                    vDSP_fft_zrip(fftSetup, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))
+
+                                    let dst = psBase + f * nFreqs
+                                    vDSP_zvmags(&split, 1, dst, 1, vHalf)
+                                    vDSP_vsmul(dst, 1, &quarter, dst, 1, vHalf)
+                                    let dc = rBase[0] * 0.5
+                                    let nyq = iBase[0] * 0.5
+                                    dst[0] = dc * dc
+                                    dst[nFreqs - 1] = nyq * nyq
+                                }
                             }
-                        }
-                        vDSP_fft_zrip(fftSetup, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))
-                        let base = f * nFreqs
-                        let dc = rb[0] * 0.5
-                        let nyq = ib[0] * 0.5
-                        powerSpec[base] = dc * dc
-                        powerSpec[base + nFreqs - 1] = nyq * nyq
-                        for k in 1..<(nFreqs - 1) {
-                            let re = rb[k] * 0.5
-                            let im = ib[k] * 0.5
-                            powerSpec[base + k] = re * re + im * im
                         }
                     }
                 }
             }
         }
 
+        // Single mel buffer: single-threaded AMX vDSP_mmul -> in-place log guard -> in-place vvlogf -> cache-contiguous SIMD4 norm.
         let totalMel = validFrames * nMels
-        var linearMel = [Float](repeating: 0, count: totalMel)
-        vDSP_mmul(
-            powerSpec, 1,
-            melFiltersTransposed, 1,
-            &linearMel, 1,
-            vDSP_Length(validFrames),
-            vDSP_Length(nMels),
-            vDSP_Length(nFreqs)
-        )
-
-        var guardedMel = [Float](repeating: 0, count: totalMel)
-        var guardVal = logGuard
-        vDSP_vsadd(linearMel, 1, &guardVal, &guardedMel, 1, vDSP_Length(totalMel))
-
         var mel = [Float](repeating: 0, count: totalMel)
-        vForce.log(guardedMel, result: &mel)
-
-        if validFrames > 1 {
-            let invN = 1.0 / Float(validFrames)
-            let invNm1 = 1.0 / Float(validFrames - 1)
-            for m in 0..<nMels {
-                var sum: Float = 0
-                for f in 0..<validFrames { sum += mel[f * nMels + m] }
-                let mean = sum * invN
-                var vsum: Float = 0
-                for f in 0..<validFrames {
-                    let d = mel[f * nMels + m] - mean
-                    vsum += d * d
-                }
-                let invStd = 1.0 / (sqrt(vsum * invNm1) + normEps)
-                for f in 0..<validFrames {
-                    mel[f * nMels + m] = (mel[f * nMels + m] - mean) * invStd
+        powerSpec.withUnsafeBufferPointer { psBuf in
+            melFiltersTransposed.withUnsafeBufferPointer { fltBuf in
+                mel.withUnsafeMutableBufferPointer { melBuf in
+                    guard let a = psBuf.baseAddress, let b = fltBuf.baseAddress, let c = melBuf.baseAddress else { return }
+                    vDSP_mmul(
+                        a, 1,
+                        b, 1,
+                        c, 1,
+                        vDSP_Length(validFrames),
+                        vDSP_Length(nMels),
+                        vDSP_Length(nFreqs)
+                    )
+                    var guardVal = logGuard
+                    vDSP_vsadd(c, 1, &guardVal, c, 1, vDSP_Length(totalMel))
+                    var count32 = Int32(totalMel)
+                    vvlogf(c, c, &count32)
                 }
             }
         }
-        guard mel.allSatisfy(\.isFinite) else {
+
+        var allFinite = true
+        if validFrames > 1 {
+            let invN = 1.0 / Float(validFrames)
+            let invNm1 = 1.0 / Float(validFrames - 1)
+            let vecCols = nMels / 4 // 32 SIMD4<Float> vectors per row (512 B, L1-resident)
+            var mean = [SIMD4<Float>](repeating: .zero, count: vecCols)
+            var vsum = [SIMD4<Float>](repeating: .zero, count: vecCols)
+            var invStd = [SIMD4<Float>](repeating: .zero, count: vecCols)
+
+            mel.withUnsafeMutableBufferPointer { melBuf in
+                guard let base = melBuf.baseAddress else { return }
+                let rawBase = UnsafeRawPointer(base)
+                mean.withUnsafeMutableBufferPointer { mBuf in
+                    vsum.withUnsafeMutableBufferPointer { vBuf in
+                        invStd.withUnsafeMutableBufferPointer { isBuf in
+                            let mp = mBuf.baseAddress!, vp = vBuf.baseAddress!, isp = isBuf.baseAddress!
+                            for f in 0..<validFrames {
+                                let rowByte = f * nMels * 4
+                                for c in 0..<vecCols {
+                                    mp[c] += rawBase.loadUnaligned(fromByteOffset: rowByte + c * 16, as: SIMD4<Float>.self)
+                                }
+                            }
+                            let invNV = SIMD4<Float>(repeating: invN)
+                            for c in 0..<vecCols { mp[c] *= invNV }
+
+                            for f in 0..<validFrames {
+                                let rowByte = f * nMels * 4
+                                for c in 0..<vecCols {
+                                    let d = rawBase.loadUnaligned(fromByteOffset: rowByte + c * 16, as: SIMD4<Float>.self) - mp[c]
+                                    vp[c] += d * d
+                                }
+                            }
+                            let invNm1V = SIMD4<Float>(repeating: invNm1)
+                            let epsV = SIMD4<Float>(repeating: normEps)
+                            let oneV = SIMD4<Float>(repeating: 1.0)
+                            for c in 0..<vecCols {
+                                isp[c] = oneV / ((vp[c] * invNm1V).squareRoot() + epsV)
+                            }
+
+                            var badMask = SIMD4<UInt32>.zero
+                            let expMask = SIMD4<UInt32>(repeating: 0x7F80_0000)
+                            for f in 0..<validFrames {
+                                let rowIdx = f * nMels
+                                let rowByte = rowIdx * 4
+                                for c in 0..<vecCols {
+                                    let v = (rawBase.loadUnaligned(fromByteOffset: rowByte + c * 16, as: SIMD4<Float>.self) - mp[c]) * isp[c]
+                                    let dst = base + rowIdx + c * 4
+                                    dst[0] = v[0]; dst[1] = v[1]; dst[2] = v[2]; dst[3] = v[3]
+                                    let bits = unsafeBitCast(v, to: SIMD4<UInt32>.self)
+                                    let isNonFinite = (bits & expMask) .== expMask
+                                    badMask |= SIMD4<UInt32>(
+                                        isNonFinite[0] ? 1 : 0, isNonFinite[1] ? 1 : 0,
+                                        isNonFinite[2] ? 1 : 0, isNonFinite[3] ? 1 : 0
+                                    )
+                                }
+                            }
+                            if (badMask[0] | badMask[1] | badMask[2] | badMask[3]) != 0 {
+                                allFinite = false
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            allFinite = mel.allSatisfy(\.isFinite)
+        }
+        guard allFinite else {
             return ([], 0)
         }
         return (mel, validFrames)

@@ -209,6 +209,10 @@ public final class KeyboardLexicon: Sendable {
         }
     }
 
+    func beamIndex(for language: SupportedLanguage) -> WordBeamIndex {
+        words(in: language).beamIndex
+    }
+
     /// The keyboard types in two languages. Portuguese goes first unless the user chose English.
     static func languages(first: SupportedLanguage) -> [SupportedLanguage] {
         first == .en ? [.en, .pt] : [.pt, .en]
@@ -361,28 +365,80 @@ struct RankedWords: Sendable {
 
     init(_ data: Data) {
         var lines: [UInt8: [Line]] = [:]
-        for line in data.split(separator: UInt8(ascii: "\n")) where line.count > 3 {
-            let key = Array(line.prefix(3)), words = line.dropFirst(3)
-            guard let octave = Character(UnicodeScalar(key[1])).hexDigitValue else { continue }
-            if octave == Self.vulgar {
-                hidden.formUnion(words.split(separator: 32).map { String(decoding: $0, as: UTF8.self).lowercased() })
+        lines.reserveCapacity(26)
+        var counts: [UInt8: [Int]] = [:]
+        counts.reserveCapacity(26)
+        var hiddenSet: Set<String> = []
+        var total = 0
+
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            let n = raw.count
+            let startOffset = data.startIndex
+            var pos = 0
+            while pos < n {
+                let lineStart = pos
+                var spaces = 0
+                while pos < n, base[pos] != 10 {
+                    if base[pos] == 32 { spaces += 1 }
+                    pos += 1
+                }
+                let lineEnd = pos
+                if pos < n { pos += 1 }
+                let len = lineEnd - lineStart
+                guard len > 3 else { continue }
+                let k0 = base[lineStart], k1 = base[lineStart + 1], k2 = base[lineStart + 2]
+                let octave: Int
+                if k1 >= 48 && k1 <= 57 {
+                    octave = Int(k1 - 48)
+                } else if k1 >= 97 && k1 <= 102 {
+                    octave = Int(k1 - 87)
+                } else if k1 >= 65 && k1 <= 70 {
+                    octave = Int(k1 - 55)
+                } else {
+                    continue
+                }
+                let wordSlice = data[(startOffset + lineStart + 3)..<(startOffset + lineEnd)]
+                // Subtract the space at header byte k2 if present.
+                let wordSpaces = k2 == 32 ? max(0, spaces - 1) : spaces
+                let wordCount = wordSpaces + 1
+                if octave == Self.vulgar {
+                    var wPos = lineStart + 3
+                    while wPos < lineEnd {
+                        while wPos < lineEnd, base[wPos] == 32 { wPos += 1 }
+                        let ws = wPos
+                        while wPos < lineEnd, base[wPos] != 32 { wPos += 1 }
+                        if wPos > ws {
+                            hiddenSet.insert(String(decoding: UnsafeBufferPointer(start: base + ws, count: wPos - ws), as: UTF8.self).lowercased())
+                        }
+                    }
+                } else {
+                    total += wordCount
+                }
+                let bucket = k0 | 0x20
+                lines[bucket, default: []].append(Line(
+                    octave: octave,
+                    isReviewed: k0 & 0x20 == 0,
+                    isOffered: octave != Self.vulgar && k2 == 32,
+                    words: wordSlice
+                ))
+                counts[bucket, default: []].append(wordCount)
             }
-            lines[key[0] | 0x20, default: []].append(Line(octave: octave, isReviewed: key[0] & 0x20 == 0,
-                                                          isOffered: octave != Self.vulgar && key[2] == UInt8(ascii: " "), words: words))
         }
+
         // The last octave holds all the rarer words, however many there are.
-        let counts = lines.mapValues { $0.map { line in line.words.withUnsafeBytes { $0.count { $0 == UInt8(ascii: " ") } } + 1 } }
-        let total = lines.reduce(0) { sum, entry in
-            sum + zip(entry.value, counts[entry.key] ?? []).reduce(0) { $0 + ($1.0.octave == Self.vulgar ? 0 : $1.1) }
-        }
         let last = 1 << (Self.vulgar - 1)
-        for (letter, counts) in counts {
-            for (index, count) in counts.enumerated() {
-                let octave = lines[letter]?[index].octave ?? 0
-                lines[letter]?[index].spacing = Float(1 << octave == last ? max(total - last, last) : 1 << octave) / Float(count)
+        for (letter, letterCounts) in counts {
+            guard var arr = lines[letter] else { continue }
+            for index in letterCounts.indices {
+                let octave = arr[index].octave
+                arr[index].spacing = Float(1 << octave == last ? max(total - last, last) : 1 << octave) / Float(letterCounts[index])
             }
+            arr.sort { $0.octave < $1.octave }
+            lines[letter] = arr
         }
-        self.lines = lines.mapValues { $0.sorted { $0.octave < $1.octave } }
+        self.lines = lines
+        self.hidden = hiddenSet
         self.beamIndex = WordBeamIndex(lines: self.lines)
     }
 

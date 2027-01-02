@@ -163,8 +163,8 @@ struct KeyboardIndexFileTests {
         try signed(good).write(to: file)
         #expect(lists.map(file) != nil, "the helper signs as the writer does")
 
-        // Where each of the 30 arrays starts: a line table, the excluded words and 13 index arrays per language.
-        let strides = Array(repeating: [4, 1, 1, 1, 4, 4, 4, 1, 4, 4, 4, 4, 1, 4, 8], count: 2).flatMap { $0 }
+        // Where each of the 42 arrays starts: a line table, the excluded words and 19 index arrays per language.
+        let strides = Array(repeating: [4, 1, 1, 1, 4, 4, 4, 1, 4, 4, 4, 4, 1, 4, 8, 4, 4, 1, 4, 4, 4], count: 2).flatMap { $0 }
         var at = header, counts: [(offset: Int, count: UInt64)] = []
         for stride in strides {
             let count = good.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: UInt64.self) }
@@ -189,6 +189,45 @@ struct KeyboardIndexFileTests {
         }
         try refused(good + Data(repeating: 0, count: 8), "bytes after the last array")
         try refused(good.prefix(header), "no arrays")
+
+        // Corrupt internal invariants of the v2 glide columns (with valid CRC-32) and verify refusal.
+        let gBucketData = counts[15].offset + 8
+        let gPathOffData = counts[16].offset + 8
+        let gPathsData = counts[17].offset + 8
+        let gMinRankData = counts[18].offset + 8
+        let gWordOffData = counts[19].offset + 8
+        let gWordsData = counts[20].offset + 8
+        let ptWordCount = UInt32(counts[5].count)
+
+        var badBucketOrder = good
+        withUnsafeBytes(of: UInt32(1)) { badBucketOrder.replaceSubrange((gBucketData + 4)..<(gBucketData + 8), with: $0) }
+        try refused(badBucketOrder, "non-monotonic glideBucketOffsets")
+
+        var badShortPath = good
+        withUnsafeBytes(of: UInt32(1)) { badShortPath.replaceSubrange((gPathOffData + 4)..<(gPathOffData + 8), with: $0) }
+        try refused(badShortPath, "glide path shorter than 2 letters")
+
+        var badLetterCode = good
+        badLetterCode[gPathsData] = 26
+        try refused(badLetterCode, "glide path letter code >= 26")
+
+        var badMinRank = good
+        withUnsafeBytes(of: Float.nan.bitPattern) { badMinRank.replaceSubrange(gMinRankData..<(gMinRankData + 4), with: $0) }
+        try refused(badMinRank, "non-finite glidePathMinRank")
+
+        var badEmptyWords = good
+        withUnsafeBytes(of: UInt32(0)) { badEmptyWords.replaceSubrange((gWordOffData + 4)..<(gWordOffData + 8), with: $0) }
+        try refused(badEmptyWords, "empty glidePathWordOffsets range")
+
+        var badWordIndex = good
+        withUnsafeBytes(of: ptWordCount) { badWordIndex.replaceSubrange(gWordsData..<(gWordsData + 4), with: $0) }
+        try refused(badWordIndex, "out-of-range glideWordIndices entry")
+
+        let wordLocData = counts[5].offset + 8
+        let utf8PoolLen = UInt32(counts[2].count)
+        var badWordLoc = good
+        withUnsafeBytes(of: (utf8PoolLen << 8) | 1) { badWordLoc.replaceSubrange(wordLocData..<(wordLocData + 4), with: $0) }
+        try refused(badWordLoc, "wordLoc span past utf8Pool end")
     }
 
     @Test("A partial dictionary is not saved, and a failed save still gives a dictionary")

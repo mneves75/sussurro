@@ -69,7 +69,7 @@ struct IndexColumn<Element: BitwiseCopyable & Sendable>: Sendable {
 /// A header names the layout, the binary and both word lists, then gives the length and CRC-32 of the rest. The rest is
 /// a sequence of counted arrays, each padded to 8 bytes. A file that differs in any of this is ignored and replaced.
 enum KeyboardIndexFile {
-    static let version: UInt32 = 1
+    static let version: UInt32 = 2
     private static let magic = Array("SRKBIDX\0".utf8)
     /// The linker derives it from the code, so an index saved by another build is never read.
     private static let binary: [UInt8]? = {
